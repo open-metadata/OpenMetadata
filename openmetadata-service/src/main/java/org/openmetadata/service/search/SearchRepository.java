@@ -86,6 +86,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -166,11 +167,13 @@ import org.openmetadata.service.clients.llm.LlmConfigHolder;
 import org.openmetadata.service.dataInsight.DataInsightReportAccess;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.events.lifecycle.handlers.SearchIndexHandler;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CustomPropertyReferences;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.search.InheritedFieldPropagationCheck.Origin;
 import org.openmetadata.service.search.capability.EntityIndexCapability;
 import org.openmetadata.service.search.capability.EntityIndexCapabilityRegistry;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
@@ -190,6 +193,7 @@ import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
+import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
 import org.openmetadata.service.search.vector.ElasticSearchVectorService;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
@@ -202,6 +206,7 @@ import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.client.GoogleEmbeddingClient;
 import org.openmetadata.service.search.vector.client.OpenAIEmbeddingClient;
 import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -225,7 +230,12 @@ public class SearchRepository {
 
   // Reads each background inherited-field propagation's status through whichever client is current.
   private final InheritedFieldPropagationCheck propagationCheck =
-      new InheritedFieldPropagationCheck(taskId -> searchClient.childUpdateStatus(taskId));
+      new InheritedFieldPropagationCheck(
+          taskId -> searchClient.childUpdateStatus(taskId), SearchRepository::lastChangeOf);
+  // Vector chunks keep their own copy of the access fields, which the update-by-query above does
+  // not reach; the children's chunks are rewritten from the entities instead.
+  private final ChildChunkAccessRefresh childChunkAccess =
+      ChildChunkAccessRefresh.forServer(this::vectorServiceForChunkRefresh);
   private final Cache<String, Boolean> mappedFieldCache =
       Caffeine.newBuilder()
           .maximumSize(MAPPED_FIELD_CACHE_MAX_SIZE)
@@ -577,6 +587,19 @@ public class SearchRepository {
           "queryUsedIn",
           "votes",
           "pipelineStatus");
+
+  /**
+   * A follow or unfollow changes the document's follower set, not its list: a repeated follow adds
+   * nothing, and follows by different users commute, because each write applies only its own
+   * follower to the document as it stands when the write lands. Writing the entity's whole list
+   * instead would let two concurrent follows, each reading only its own uncommitted row, drop one
+   * another's follower.
+   */
+  private static final String FOLLOWERS_UPDATE_SCRIPT =
+      "if (ctx._source.followers == null) { ctx._source.followers = []; }"
+          + "ctx._source.followers.removeAll(params.removedFollowers);"
+          + "for (def follower : params.addedFollowers) {"
+          + " if (!ctx._source.followers.contains(follower)) { ctx._source.followers.add(follower); } }";
 
   private static final String TESTS = "tests";
   private static final String TEST_SUITES_REVISION = "testSuitesRevision";
@@ -1780,7 +1803,10 @@ public class SearchRepository {
     return Map.of("byQuery", byQuery);
   }
 
-  private void syncTableColumns(Table table, ChangeDescription changeDescription) {
+  // Returns whether the table's column documents were written from the table, so that the
+  // change's propagation need not write them again.
+  private boolean syncTableColumns(Table table, ChangeDescription changeDescription) {
+    boolean written = true;
     if (hasColumnsChanged(changeDescription)
         || changesTagsWithOtherFields(changeDescription)
         || changesColumnPolicyTags(changeDescription)) {
@@ -1790,7 +1816,10 @@ public class SearchRepository {
     } else if (!isTagsOnlyChange(changeDescription)) {
       // Only inherited fields changed - use efficient update
       updateTableColumnsInheritedFields(table);
+    } else {
+      written = false;
     }
+    return written && columnIndexMappingIfEnabled() != null;
   }
 
   /**
@@ -1823,9 +1852,9 @@ public class SearchRepository {
    *
    * <p>Running the inherited-field update as well would put two update-by-query operations on the
    * same column documents milliseconds apart. Both are submitted with {@code
-   * wait_for_completion=false} and {@code conflicts=proceed}, so whichever loses the version race is
-   * skipped silently — no failure, no retry, nothing in the response — and the tag write is the one
-   * that tends to lose, leaving the column doc without the term. Nothing in the inherited-field map
+   * wait_for_completion=false} and {@code conflicts=proceed}, so whichever loses the version race
+   * skips the document, counted only in its task's {@code version_conflicts}, and the tag write is
+   * the one that tends to lose, leaving the column doc without the term. Nothing in the inherited-field map
    * changes on a tags-only edit except the table's version/updatedAt mirrored onto the column, which
    * the next column-affecting change or reindex refreshes.
    */
@@ -2297,9 +2326,13 @@ public class SearchRepository {
         invalidateMemoryEmbedding(entity);
       }
 
+      Set<String> childAliasesWritten = Set.of();
       if (Entity.TABLE.equals(entityType)) {
         try {
-          syncTableColumns((Table) entity, changeDescription);
+          childAliasesWritten =
+              syncTableColumns((Table) entity, changeDescription)
+                  ? Set.of(Entity.TABLE_COLUMN)
+                  : Set.of();
         } catch (Exception e) {
           LOG.error(
               "Column sync failed for [{}], continuing with propagation",
@@ -2321,7 +2354,15 @@ public class SearchRepository {
       if (requiresPropagation(changeDescription, entityType, entity)) {
         // Time propagation operations
         startTime = System.currentTimeMillis();
-        propagateEntitySearchChanges(entity, entityType, changeDescription, indexMapping);
+        propagateEntitySearchChanges(
+            new PropagatedChange(
+                entityType,
+                entityId,
+                entity,
+                changeDescription,
+                Origin.CHANGE,
+                childAliasesWritten),
+            indexMapping);
         propagateTime = System.currentTimeMillis() - startTime;
 
         LOG.info(
@@ -2956,21 +2997,143 @@ public class SearchRepository {
     }
   }
 
+  /**
+   * Replays a queued change. The parent the caller passes was loaded before the children were
+   * reindexed, which can take minutes, so the replay is built from the parent read again from the
+   * database just before it is sent; a change made after that read is caught when the replay's
+   * tasks finish (ADR:2026-11-03-a-failed-background-propagation-is-replayed).
+   */
   void propagateEntityAfterRetry(
       EntityInterface<?> entity, ChangeDescription propagationChangeDescription)
       throws IOException {
-    if (entity == null || entity.getId() == null || entity.getEntityReference() == null) {
-      return;
+    if (isReplayable(entity, propagationChangeDescription)) {
+      String entityType = entity.getEntityReference().getType();
+      IndexMapping indexMapping = entityIndexMap.get(entityType);
+      refreshChildIndices(indexMapping);
+      Optional<EntityInterface<?>> current = reloadForReplay(entity);
+      if (current.isPresent()) {
+        replayFromCurrentParent(current.get(), propagationChangeDescription, indexMapping);
+      }
     }
-    String entityType = entity.getEntityReference().getType();
-    ChangeDescription currentPropagation =
-        reconcileQueuedTagChanges(entity, propagationChangeDescription);
-    if (!checkIfIndexingIsSupported(entityType)
-        || !requiresPropagation(currentPropagation, entityType, entity)) {
-      return;
+  }
+
+  private boolean isReplayable(EntityInterface<?> entity, ChangeDescription queuedChange) {
+    return entity != null
+        && entity.getId() != null
+        && entity.getEntityReference() != null
+        && checkIfIndexingIsSupported(entity.getEntityReference().getType())
+        && requiresPropagation(queuedChange, entity.getEntityReference().getType(), entity);
+  }
+
+  private void replayFromCurrentParent(
+      EntityInterface<?> parent, ChangeDescription queuedChange, IndexMapping indexMapping)
+      throws IOException {
+    String entityType = parent.getEntityReference().getType();
+    ChangeDescription replayed =
+        withoutValuesChangedSince(reconcileQueuedTagChanges(parent, queuedChange), parent);
+    if (requiresPropagation(replayed, entityType, parent)) {
+      propagateEntitySearchChanges(
+          new PropagatedChange(
+              entityType, parent.getId().toString(), parent, replayed, Origin.REPLAY, Set.of()),
+          indexMapping);
     }
-    propagateEntitySearchChanges(
-        entity, entityType, currentPropagation, entityIndexMap.get(entityType));
+  }
+
+  // Past the entity caches, with the fields the parent's own document is built from.
+  private static Optional<EntityInterface<?>> reloadForReplay(EntityInterface<?> parent) {
+    String entityType = parent.getEntityReference().getType();
+    Optional<EntityInterface<?>> current;
+    try {
+      current =
+          Optional.ofNullable(
+              Entity.getEntity(
+                  entityType,
+                  parent.getId(),
+                  String.join(",", ReindexingUtil.getSearchIndexFields(entityType)),
+                  Include.ALL,
+                  false));
+    } catch (EntityNotFoundException e) {
+      LOG.debug("Not replaying the propagation of {}: it was deleted", parent.getId());
+      current = Optional.empty();
+    }
+    return current;
+  }
+
+  /**
+   * Owners, domains, data products and followers are taken from the parent and tags reconciled
+   * against it; the other fields carry their value in the queued change. When the parent's value
+   * of such a field is no longer the one the queued change set, a later change set it, and that
+   * change's own propagation writes it: replaying the queued value would put an older one back.
+   */
+  private ChangeDescription withoutValuesChangedSince(
+      ChangeDescription queuedChange, EntityInterface<?> parent) {
+    Map<String, PropagationDescriptor> descriptors =
+        Entity.getEntityRepository(parent.getEntityReference().getType())
+            .getSearchPropagationDescriptors()
+            .stream()
+            .collect(Collectors.toMap(PropagationDescriptor::fieldName, Function.identity()));
+    queuedChange.setFieldsAdded(
+        stillCurrent(queuedChange.getFieldsAdded(), descriptors, parent, true));
+    queuedChange.setFieldsUpdated(
+        stillCurrent(queuedChange.getFieldsUpdated(), descriptors, parent, true));
+    queuedChange.setFieldsDeleted(
+        stillCurrent(queuedChange.getFieldsDeleted(), descriptors, parent, false));
+    return queuedChange;
+  }
+
+  private static final Set<PropagationDescriptor.PropagationType> REPLAYED_FROM_THE_QUEUE =
+      EnumSet.of(
+          PropagationDescriptor.PropagationType.SIMPLE_VALUE,
+          PropagationDescriptor.PropagationType.NESTED_FIELD,
+          PropagationDescriptor.PropagationType.RAW_REPLACE,
+          PropagationDescriptor.PropagationType.ENTITY_REFERENCE);
+
+  private static List<FieldChange> stillCurrent(
+      List<FieldChange> changes,
+      Map<String, PropagationDescriptor> descriptors,
+      EntityInterface<?> parent,
+      boolean setsValue) {
+    return listOrEmpty(changes).stream()
+        .filter(
+            change ->
+                !isReplayedFromTheQueue(descriptors.get(change.getName()))
+                    || QueuedFieldValue.isStillOn(parent, change, setsValue))
+        .toList();
+  }
+
+  private static boolean isReplayedFromTheQueue(PropagationDescriptor descriptor) {
+    return descriptor != null && REPLAYED_FROM_THE_QUEUE.contains(descriptor.propagationType());
+  }
+
+  // Read past the entity caches: another server may have changed the parent.
+  private static Long lastChangeOf(EntityInterface<?> parent) {
+    Long updatedAt;
+    try {
+      EntityInterface<?> current =
+          Entity.getEntity(
+              parent.getEntityReference().getType(), parent.getId(), "", Include.ALL, false);
+      updatedAt = current.getUpdatedAt();
+    } catch (EntityNotFoundException e) {
+      updatedAt = null;
+    }
+    return updatedAt;
+  }
+
+  // The retry worker reindexes the parent's children just before this replay, and an
+  // update-by-query reads only refreshed documents: without a refresh it would skip every child it
+  // just rewrote as a version conflict, be reported incomplete and be queued again.
+  private void refreshChildIndices(IndexMapping indexMapping) {
+    for (String childIndex : clusterChildAliasesOf(indexMapping)) {
+      try {
+        searchClient.refreshIndex(childIndex);
+      } catch (IOException | RuntimeException e) {
+        LOG.warn(
+            "Could not refresh {} before replaying a propagation; the replay may skip the children"
+                + " just reindexed there: {}",
+            childIndex,
+            e.getMessage());
+      }
+    }
   }
 
   /**
@@ -3070,8 +3233,28 @@ public class SearchRepository {
       ChangeDescription changeDescription,
       IndexMapping indexMapping)
       throws IOException {
-    propagateInheritedFieldsToChildren(
-        entityType, entity.getId().toString(), changeDescription, indexMapping, entity);
+    propagateEntitySearchChanges(
+        new PropagatedChange(
+            entityType,
+            entity.getId().toString(),
+            entity,
+            changeDescription,
+            Origin.CHANGE,
+            Set.of()),
+        indexMapping);
+  }
+
+  private void propagateEntitySearchChanges(PropagatedChange propagated, IndexMapping indexMapping)
+      throws IOException {
+    EntityInterface<?> entity = propagated.entity();
+    String entityType = propagated.entityType();
+    ChangeDescription changeDescription = propagated.change();
+    if (propagated.origin() == Origin.CHANGE && propagated.childAliasesWritten().isEmpty()) {
+      propagateInheritedFieldsToChildren(
+          entityType, propagated.entityId(), changeDescription, indexMapping, entity);
+    } else {
+      propagateInheritedFieldsToChildren(propagated, indexMapping);
+    }
     propagateGlossaryTags(entityType, entity.getFullyQualifiedName(), changeDescription);
     propagateCertificationTags(entityType, entity, changeDescription);
     propagateServiceStyle(entityType, entity, changeDescription);
@@ -3360,33 +3543,60 @@ public class SearchRepository {
       IndexMapping indexMapping,
       EntityInterface<?> entity)
       throws IOException {
-    if (changeDescription != null && !nullOrEmpty(indexMapping.getChildAliases())) {
+    propagateInheritedFieldsToChildren(
+        new PropagatedChange(
+            entityType, entityId, entity, changeDescription, Origin.CHANGE, Set.of()),
+        indexMapping);
+  }
+
+  /**
+   * A parent's change as it is propagated: whether it is the change itself or a replay, and the
+   * child aliases the change already wrote from the parent, which its propagation leaves alone (a
+   * second update-by-query over the same documents would conflict with the first).
+   */
+  private record PropagatedChange(
+      String entityType,
+      String entityId,
+      EntityInterface<?> entity,
+      ChangeDescription change,
+      Origin origin,
+      Set<String> childAliasesWritten) {}
+
+  private void propagateInheritedFieldsToChildren(
+      PropagatedChange propagated, IndexMapping indexMapping) throws IOException {
+    String entityType = propagated.entityType();
+    if (propagated.change() != null && !nullOrEmpty(indexMapping.getChildAliases())) {
       if (entityType.equalsIgnoreCase(Entity.DOMAIN)) {
         Pair<String, Map<String, Object>> updates =
-            getInheritedFieldChanges(changeDescription, entity, entityType, descriptor -> true);
+            getInheritedFieldChanges(
+                propagated.change(), propagated.entity(), entityType, descriptor -> true);
         if (hasScript(updates)) {
-          propagateToDomainChildren(entityId, indexMapping, updates);
+          propagateToDomainChildren(propagated.entityId(), indexMapping, updates);
         }
+        refreshChildChunkAccess(
+            propagated.entity(),
+            propagated.change(),
+            domainChildren(propagated.entityId(), indexMapping));
       } else {
-        propagateToEntityChildren(entityType, entityId, changeDescription, indexMapping, entity);
+        propagateToEntityChildren(propagated, indexMapping);
       }
     }
   }
 
   // A child index gets only the fields whose descriptor reaches it, and of a tag list only the
   // inherited terms when its descriptor says so, so children that see the change differently are
-  // updated by requests of their own. Time-series children get only the tag changes.
-  private void propagateToEntityChildren(
-      String entityType,
-      String entityId,
-      ChangeDescription changeDescription,
-      IndexMapping indexMapping,
-      EntityInterface<?> entity)
+  // updated by requests of their own. Time-series children get only the tag changes. The requests
+  // of one change are checked together, as one outcome.
+  private void propagateToEntityChildren(PropagatedChange propagated, IndexMapping indexMapping)
       throws IOException {
+    String entityType = propagated.entityType();
+    EntityInterface<?> entity = propagated.entity();
+    ChangeDescription changeDescription = propagated.change();
     Pair<String, String> parentMatch =
-        new ImmutablePair<>(resolveParentFieldName(entityType), entityId);
+        new ImmutablePair<>(resolveParentFieldName(entityType), propagated.entityId());
+    List<String> taskIds = new ArrayList<>();
     for (Map.Entry<ChildView, List<String>> group :
-        childAliasesByView(entityType, indexMapping).entrySet()) {
+        childAliasesByView(entityType, indexMapping, propagated.childAliasesWritten()).entrySet()) {
       ChildView view = group.getKey();
       Pair<String, Map<String, Object>> updates =
           getInheritedFieldChanges(
@@ -3395,17 +3605,65 @@ public class SearchRepository {
               entityType,
               descriptor -> !view.skippedFields().contains(descriptor.fieldName()));
       if (hasScript(updates)) {
-        String taskId =
+        taskIds.add(
             searchClient.updateChildrenInBackground(
-                withClusterAlias(group.getValue()), parentMatch, updates);
-        propagationCheck.watch(taskId, entity, changeDescription);
+                withClusterAlias(group.getValue()), parentMatch, updates));
       }
     }
+    propagationCheck.watch(taskIds, entity, changeDescription, propagated.origin());
     Pair<String, Map<String, Object>> updates =
         getInheritedFieldChanges(changeDescription, entity, entityType, descriptor -> true);
     if (hasScript(updates)) {
       propagateTagChangesToTimeSeriesChildren(indexMapping, parentMatch, updates);
     }
+    refreshChildChunkAccess(
+        entity,
+        changeDescription,
+        embeddedChildrenOf(entityType, propagated.entityId(), indexMapping));
+  }
+
+  private void refreshChildChunkAccess(
+      EntityInterface<?> parent,
+      ChangeDescription changeDescription,
+      List<ChildChunkAccessRefresh.Children> children) {
+    List<ChildChunkAccessRefresh.Children> withIndices =
+        children.stream().filter(child -> !child.indices().isEmpty()).toList();
+    if (ChildChunkAccessRefresh.changesChunkAccess(changeDescription)) {
+      childChunkAccess.schedule(
+          ChildChunkAccessRefresh.Refresh.ofChildren(
+              withIndices,
+              () ->
+                  SearchIndexRetryQueue.enqueueWithPropagation(
+                      parent, changeDescription, ChildChunkAccessRefresh.REQUEUE_REASON)));
+    }
+  }
+
+  // The children whose documents carry chunks: the data-asset types that are embedded.
+  private List<String> embeddedChildAliases(IndexMapping indexMapping) {
+    return childAliasesWithCapability(
+            indexMapping, capability -> capability == null || !capability.isTimeSeries())
+        .stream()
+        .filter(EmbeddedEntityTypes::isDataAsset)
+        .toList();
+  }
+
+  private List<ChildChunkAccessRefresh.Children> domainChildren(
+      String domainId, IndexMapping indexMapping) {
+    return List.of(
+        new ChildChunkAccessRefresh.Children(
+            List.of(indexMapping.getIndexName(clusterAlias)),
+            List.of(Entity.DOMAIN),
+            PARENT_ID,
+            domainId),
+        new ChildChunkAccessRefresh.Children(
+            List.of(entityIndexMap.get(Entity.DATA_PRODUCT).getIndexName(clusterAlias)),
+            List.of(Entity.DATA_PRODUCT),
+            DOMAINS_ID,
+            domainId));
+  }
+
+  private VectorIndexService vectorServiceForChunkRefresh() {
+    return isVectorEmbeddingEnabled() ? vectorIndexService : null;
   }
 
   // Each propagated field adds a separator, so a change whose fields produced no statement leaves a
@@ -3420,13 +3678,16 @@ public class SearchRepository {
 
   // The entity's non-time-series child aliases, grouped by how they take the propagated fields.
   private Map<ChildView, List<String>> childAliasesByView(
-      String entityType, IndexMapping indexMapping) {
+      String entityType, IndexMapping indexMapping, Set<String> skippedAliases) {
     List<PropagationDescriptor> descriptors =
         Entity.getEntityRepository(entityType).getSearchPropagationDescriptors();
     Map<ChildView, List<String>> groups = new LinkedHashMap<>();
     for (String alias :
         childAliasesWithCapability(
-            indexMapping, capability -> capability == null || !capability.isTimeSeries())) {
+                indexMapping, capability -> capability == null || !capability.isTimeSeries())
+            .stream()
+            .filter(alias -> !skippedAliases.contains(alias))
+            .toList()) {
       ChildView view =
           new ChildView(
               fieldNames(descriptors, descriptor -> !descriptor.reaches(alias)),
@@ -3612,7 +3873,67 @@ public class SearchRepository {
       assetIdsByType.forEach(
           (entityType, assetIds) ->
               propagateInheritedDomainsForType(entityType, assetIds, newDomains));
+      refreshMovedAssetsChunkAccess(assets);
     }
+  }
+
+  /**
+   * The moved assets' chunks, and those of their children that inherit the domain, keep their own
+   * copy of it. The move runs inside the data product's update transaction, and the refresh reads
+   * the assets from the database on another thread, so it is scheduled after the commit, as the
+   * sibling writes are, and dropped with a rollback. A refresh that cannot run replays each asset's
+   * domain change, whose propagation schedules the refresh of its children again and whose retry
+   * rewrites its own chunks.
+   */
+  private void refreshMovedAssetsChunkAccess(List<EntityReference> assets) {
+    List<ChildChunkAccessRefresh.Children> children =
+        assets.stream()
+            .flatMap(
+                asset ->
+                    embeddedChildrenOf(
+                        asset.getType(),
+                        asset.getId().toString(),
+                        entityIndexMap.get(asset.getType()))
+                        .stream())
+            .toList();
+    ChangeDescription domainsMoved =
+        new ChangeDescription()
+            .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
+    ChildChunkAccessRefresh.Refresh refresh =
+        new ChildChunkAccessRefresh.Refresh(
+            List.copyOf(assets),
+            children,
+            () ->
+                assets.forEach(
+                    asset ->
+                        SearchIndexRetryQueue.enqueueWithPropagation(
+                            asset, domainsMoved, ChildChunkAccessRefresh.REQUEUE_REASON)));
+    deferIfFlushScopeActive(
+        () -> childChunkAccess.schedule(refresh),
+        "refreshMovedAssetsChunkAccess",
+        null,
+        null,
+        assets.getFirst().getType());
+  }
+
+  /**
+   * Stops the refresh of children's chunks at a server stop; the changes it had not carried go to
+   * the search retry queue.
+   */
+  public void closeChildChunkAccessRefresh() {
+    childChunkAccess.close();
+  }
+
+  // The children of one entity whose documents carry chunks, matched on the parent field the
+  // update-by-query uses; none when its type has no embedded children.
+  private List<ChildChunkAccessRefresh.Children> embeddedChildrenOf(
+      String entityType, String entityId, IndexMapping indexMapping) {
+    List<String> types = indexMapping == null ? List.of() : embeddedChildAliases(indexMapping);
+    return types.isEmpty()
+        ? List.of()
+        : List.of(
+            new ChildChunkAccessRefresh.Children(
+                withClusterAlias(types), types, resolveParentFieldName(entityType), entityId));
   }
 
   private void propagateInheritedDomainsForType(
@@ -4095,6 +4416,7 @@ public class SearchRepository {
         PropagationDescriptor desc = descriptorMap.get(field.getName());
         if (desc != null) appendAddScript(scriptTxt, fieldData, field, desc, entity);
       }
+      PropagationNoop.wrap(scriptTxt, changeDescription, descriptorMap);
     }
     return new ImmutablePair<>(scriptTxt.toString(), fieldData);
   }
@@ -4852,17 +5174,15 @@ public class SearchRepository {
     StringBuilder scriptTxt = new StringBuilder();
     fieldAddParams.put("updatedAt", entity.getUpdatedAt());
     scriptTxt.append("ctx._source.updatedAt=params.updatedAt;");
+    if (getChangedFieldNames(changeDescription).contains(FIELD_FOLLOWERS)) {
+      fieldAddParams.put(
+          "addedFollowers", changedFollowerIds(fieldsAdded, FieldChange::getNewValue));
+      fieldAddParams.put(
+          "removedFollowers",
+          changedFollowerIds(changeDescription.getFieldsDeleted(), FieldChange::getOldValue));
+      scriptTxt.append(FOLLOWERS_UPDATE_SCRIPT);
+    }
     for (FieldChange fieldChange : fieldsAdded) {
-      if (fieldChange.getName().equalsIgnoreCase(FIELD_FOLLOWERS)) {
-        @SuppressWarnings("unchecked")
-        List<EntityReference> entityReferences = (List<EntityReference>) fieldChange.getNewValue();
-        List<String> newFollowers = new ArrayList<>();
-        for (EntityReference follower : entityReferences) {
-          newFollowers.add(follower.getId().toString());
-        }
-        fieldAddParams.put(fieldChange.getName(), newFollowers);
-        scriptTxt.append("ctx._source.followers.addAll(params.followers);");
-      }
       if (fieldChange.getName().equalsIgnoreCase("extension")) {
         String entityType = entity.getEntityReference().getType();
         List<Map<String, Object>> customPropertiesTyped =
@@ -4879,15 +5199,6 @@ public class SearchRepository {
     }
 
     for (FieldChange fieldChange : changeDescription.getFieldsDeleted()) {
-      if (fieldChange.getName().equalsIgnoreCase(FIELD_FOLLOWERS)) {
-        @SuppressWarnings("unchecked")
-        List<EntityReference> entityReferences = (List<EntityReference>) fieldChange.getOldValue();
-        for (EntityReference follower : entityReferences) {
-          fieldAddParams.put(fieldChange.getName(), follower.getId().toString());
-        }
-        scriptTxt.append(
-            "ctx._source.followers.removeAll(Collections.singleton(params.followers));");
-      }
       if (fieldChange.getName().equalsIgnoreCase(FIELD_DESCRIPTION)) {
         scriptTxt.append("ctx._source.description = null;");
       }
@@ -4944,6 +5255,17 @@ public class SearchRepository {
       }
     }
     return scriptTxt.toString();
+  }
+
+  private static List<String> changedFollowerIds(
+      List<FieldChange> changes, Function<FieldChange, Object> value) {
+    return listOrEmpty(changes).stream()
+        .filter(change -> FIELD_FOLLOWERS.equals(change.getName()))
+        .flatMap(
+            change ->
+                JsonUtils.readOrConvertValues(value.apply(change), EntityReference.class).stream())
+        .map(follower -> follower.getId().toString())
+        .toList();
   }
 
   public ScriptedPartialUpdate buildBulkScriptedPartialUpdate(EntityInterface<?> entity) {
@@ -5567,6 +5889,29 @@ public class SearchRepository {
       Long startTime,
       Long endTime)
       throws IOException {
+    return getLineagePaginationInfo(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        includeDeleted,
+        entityType,
+        startTime,
+        endTime,
+        null);
+  }
+
+  public LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID rootId)
+      throws IOException {
     return searchClient.getLineagePaginationInfo(
         fqn,
         upstreamDepth,
@@ -5575,7 +5920,8 @@ public class SearchRepository {
         includeDeleted,
         entityType,
         startTime,
-        endTime);
+        endTime,
+        rootId);
   }
 
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
@@ -5597,9 +5943,11 @@ public class SearchRepository {
   }
 
   public Response searchDataQualityLineage(
-      String fqn, int upstreamDepth, String queryFilter, boolean deleted) throws IOException {
+      String fqn, UUID rootId, int upstreamDepth, String queryFilter, boolean deleted)
+      throws IOException {
     return searchClient.searchDataQualityLineage(
         fqn,
+        rootId,
         upstreamDepth,
         queryFilter,
         deleted,
@@ -5608,13 +5956,14 @@ public class SearchRepository {
 
   public Response searchDataQualityLineage(
       String fqn,
+      UUID rootId,
       int upstreamDepth,
       String queryFilter,
       boolean deleted,
       SubjectContext subjectContext)
       throws IOException {
     return searchClient.searchDataQualityLineage(
-        fqn, upstreamDepth, queryFilter, deleted, AccessScope.forUser(subjectContext));
+        fqn, rootId, upstreamDepth, queryFilter, deleted, AccessScope.forUser(subjectContext));
   }
 
   public Response searchSchemaEntityRelationship(
@@ -5632,8 +5981,23 @@ public class SearchRepository {
       String queryFilter,
       boolean deleted,
       String entityType) {
+    return exportRequest(
+        fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType, null);
+  }
+
+  /** As {@link #exportRequest}, rooted on the resolved entity when its id is known. */
+  public static SearchLineageRequest exportRequest(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      String entityType,
+      UUID rootId) {
     return new SearchLineageRequest()
         .withFqn(fqn)
+        .withEntityType(entityType)
+        .withRootId(rootId)
         .withUpstreamDepth(upstreamDepth)
         .withDownstreamDepth(downstreamDepth)
         .withQueryFilter(queryFilter)

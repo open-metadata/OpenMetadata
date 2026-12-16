@@ -148,6 +148,7 @@ class EntityNeighborhoodToolTest {
                     99));
 
     assertEquals(3, result.depth());
+    ToolOutputSchemas.assertMatchesOutputSchema("entity_neighborhood", result);
     assertNotNull(result.triples());
     assertEquals(1, result.edges().size());
     assertEquals("outgoing", result.edges().getFirst().direction());

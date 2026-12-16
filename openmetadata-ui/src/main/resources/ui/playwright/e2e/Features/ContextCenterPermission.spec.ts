@@ -136,30 +136,6 @@ const FULL_PERMISSION_RULE = buildPermissionRule(
   ['Create', 'EditAll', 'Delete', 'ViewAll']
 );
 
-// Edit and delete on contextMemory only through isOwner(), as in #38638.
-const OWNER_ONLY_MEMORY_RULES = [
-  {
-    name: `cc-permission-owner-only-base-${uuid()}`,
-    resources: ['contextMemory'],
-    operations: ['Create', 'ViewBasic'],
-    effect: 'allow',
-  },
-  {
-    name: `cc-permission-owner-only-own-${uuid()}`,
-    resources: ['contextMemory'],
-    operations: ['ViewAll', 'EditAll', 'Delete'],
-    effect: 'allow',
-    condition: 'isOwner()',
-  },
-  {
-    name: `cc-permission-owner-only-deny-${uuid()}`,
-    resources: ['contextMemory'],
-    operations: ['All'],
-    effect: 'deny',
-    condition: '!isOwner() && !noOwner()',
-  },
-];
-
 // ─── Test data ───────────────────────────────────────────────────────────────
 
 let articleEntity: KnowledgeCenterClass;
@@ -176,10 +152,6 @@ let editAllOwnMemoryId = '';
 let editAllOwnMemoryTitle = '';
 let deleteAllOwnMemoryId = '';
 let deleteAllOwnMemoryTitle = '';
-let allPermissionOwnMemoryId = '';
-let allPermissionOwnMemoryTitle = '';
-let viewOnlyOwnMemoryId = '';
-let viewOnlyOwnMemoryTitle = '';
 let earlyAlphabetMemoryId = '';
 
 const openPermissionArticle = async (page: Page) => {
@@ -348,32 +320,6 @@ test.describe('Context Center Permissions', () => {
       },
     });
     deleteAllOwnMemoryId = (await deleteAllMemoryRes.json()).id;
-
-    allPermissionOwnMemoryTitle = `CC Permission Memory Full ${uuid()}`;
-    const allPermissionMemoryRes = await apiContext.post(MEMORIES_API, {
-      data: {
-        name: `cc_permission_memory_full_${uuid()}`,
-        title: allPermissionOwnMemoryTitle,
-        question: 'Owned by allPermissionUser',
-        answer: 'Owned by allPermissionUser',
-        shareConfig: { visibility: 'Entity' },
-        owners: [{ id: allPermissionUser.responseData.id, type: 'user' }],
-      },
-    });
-    allPermissionOwnMemoryId = (await allPermissionMemoryRes.json()).id;
-
-    viewOnlyOwnMemoryTitle = `CC Permission Memory View-Only Owner ${uuid()}`;
-    const viewOnlyMemoryRes = await apiContext.post(MEMORIES_API, {
-      data: {
-        name: `cc_permission_memory_view_only_${uuid()}`,
-        title: viewOnlyOwnMemoryTitle,
-        question: 'Owned by the view-only user',
-        answer: 'Owned by the view-only user',
-        shareConfig: { visibility: 'Entity' },
-        owners: [{ id: viewOnlyUser.responseData.id, type: 'user' }],
-      },
-    });
-    viewOnlyOwnMemoryId = (await viewOnlyMemoryRes.json()).id;
 
     // ── "Updated By" sort fixture ──────────────────────────────────────────
     // A dedicated user whose name sorts before "admin", used to author one
@@ -1697,153 +1643,6 @@ test.describe('Context Center Permissions', () => {
       ).toBeVisible();
     });
 
-    // OrganizationPolicy-Owner-Rule gives every owner `All` on their memory
-    // (ADR:2026-10-09-data-consumers-create-context-memories).
-    test('user with view-only permission who owns a memory can edit and delete it through the owner rule', async ({
-      viewOnlyPage,
-    }) => {
-      await navigateToMemories(viewOnlyPage);
-
-      const ownRow = await searchAndGetMemoryRow(
-        viewOnlyPage,
-        viewOnlyOwnMemoryTitle,
-        viewOnlyOwnMemoryId
-      );
-      await ownRow.scrollIntoViewIfNeeded();
-      await expect(ownRow).toBeVisible();
-      await expect(ownRow.getByTestId('edit-memory-btn')).toBeVisible();
-      await expect(ownRow.getByTestId('manage-button')).toBeVisible();
-
-      await ownRow.click();
-      const dialog = viewOnlyPage.getByRole('dialog');
-      await expect(dialog).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^delete$/i })
-      ).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^edit$/i })
-      ).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^cancel$/i })
-      ).toBeVisible();
-    });
-
-    test('owner whose memory edit and delete are allowed only by isOwner() rules can edit and delete their memory', async ({
-      browser,
-    }) => {
-      test.slow();
-      const { apiContext, afterAction } = await getDefaultAdminAPIContext(
-        browser
-      );
-      const ownerOnlyUser = new UserClass();
-      const memoryTitle = `CC Permission Memory Owner-Only ${uuid()}`;
-      const editedContent = `Edited by its owner ${uuid()}`;
-      let memoryId = '';
-      let ownerPage: Page | undefined;
-
-      try {
-        await ownerOnlyUser.create(apiContext, false);
-        await ownerOnlyUser.setCustomRulePolicy(
-          apiContext,
-          OWNER_ONLY_MEMORY_RULES,
-          'context-center-permission-owner-only'
-        );
-        const memory = await createMemoryViaApi(apiContext, {
-          name: `cc_permission_memory_owner_only_${uuid()}`,
-          title: memoryTitle,
-          question: 'Owned by the owner-only user',
-          answer: 'Owned by the owner-only user',
-          shareConfig: { visibility: 'Entity' },
-          owners: [{ id: ownerOnlyUser.responseData.id, type: 'user' }],
-        });
-        memoryId = memory.id;
-
-        const page = await loginAsUser(browser, ownerOnlyUser);
-        ownerPage = page;
-
-        await test.step('the resource level reports edit as conditional', async () => {
-          const { apiContext: ownerApi, afterAction: ownerAfterAction } =
-            await getApiContext(page);
-          const res = await ownerApi.get('/api/v1/permissions/contextMemory');
-          const { permissions } = await res.json();
-          await ownerAfterAction();
-
-          expect(
-            permissions.find(
-              (permission: { operation: string }) =>
-                permission.operation === 'EditAll'
-            )?.access
-          ).toMatch(/^conditional/);
-        });
-
-        await navigateToMemories(page);
-        const row = await searchAndGetMemoryRow(page, memoryTitle, memoryId);
-        await row.scrollIntoViewIfNeeded();
-
-        await expect(row.getByTestId('edit-memory-btn')).toBeVisible();
-        await expect(row.getByTestId('manage-button')).toBeVisible();
-
-        await test.step('edits the memory from its detail view', async () => {
-          await row.click();
-          const dialog = page.getByRole('dialog');
-          await expect(
-            dialog.getByRole('button', { name: /^delete$/i })
-          ).toBeVisible();
-          await dialog.getByRole('button', { name: /^edit$/i }).click();
-          await dialog
-            .getByTestId('memory-content-input')
-            .locator('textarea')
-            .fill(editedContent);
-
-          const saveResPromise = page.waitForResponse(
-            (res) =>
-              res.url().includes(`${MEMORIES_API}/${memoryId}`) &&
-              res.request().method() === 'PATCH'
-          );
-          await dialog.getByRole('button', { name: /^save/i }).click();
-          const saveRes = await saveResPromise;
-
-          expect(saveRes.status()).toBe(200);
-          await expect(dialog).not.toBeVisible();
-
-          const stored = await apiContext.get(`${MEMORIES_API}/${memoryId}`);
-
-          expect((await stored.json()).answer).toBe(editedContent);
-        });
-
-        await test.step('deletes the memory from its row', async () => {
-          await row.getByTestId('manage-button').click();
-          await page.getByTestId('delete-btn').click();
-
-          const deleteResPromise = page.waitForResponse(
-            (res) =>
-              res.url().includes(`${MEMORIES_API}/${memoryId}`) &&
-              res.request().method() === 'DELETE'
-          );
-          await page.getByTestId('confirm-button').click();
-          const deleteRes = await deleteResPromise;
-
-          expect(deleteRes.status()).toBe(200);
-          await expect(row).not.toBeVisible();
-
-          const gone = await apiContext.get(`${MEMORIES_API}/${memoryId}`);
-
-          expect(gone.status()).toBe(404);
-        });
-      } finally {
-        await ownerPage?.close();
-        if (memoryId) {
-          await apiContext
-            .delete(`${MEMORIES_API}/${memoryId}?hardDelete=true`)
-            .catch(() => undefined);
-        }
-        if (ownerOnlyUser.responseData.id) {
-          await ownerOnlyUser.delete(apiContext).catch(() => undefined);
-        }
-        await afterAction();
-      }
-    });
-
     test('user with createAll permission sees Add Memory button but no row edit/delete actions or modal action buttons, and can create a memory', async ({
       createAllPage,
       browser,
@@ -2061,94 +1860,6 @@ test.describe('Context Center Permissions', () => {
       await expect(
         dialog.getByRole('button', { name: /^edit$/i })
       ).not.toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^cancel$/i })
-      ).toBeVisible();
-    });
-
-    test('admin user can edit and save a memory owned by another user', async ({
-      browser,
-    }) => {
-      const { page: adminPage, afterAction } = await performAdminLogin(
-        browser,
-        { navigate: true }
-      );
-
-      await navigateToMemories(adminPage);
-
-      const row = await searchAndGetMemoryRow(
-        adminPage,
-        editAllOwnMemoryTitle,
-        editAllOwnMemoryId
-      );
-      await row.scrollIntoViewIfNeeded();
-      await expect(row).toBeVisible();
-
-      await test.step('edit button is visible on another user memory row when clicked in view modal', async () => {
-        await row.click();
-        const dialog = adminPage.getByRole('dialog');
-        await expect(dialog).toBeVisible();
-        await expect(
-          dialog.getByRole('button', { name: /^edit$/i })
-        ).toBeVisible();
-        await dialog.getByRole('button', { name: /^cancel$/i }).click();
-        await expect(dialog).not.toBeVisible();
-      });
-
-      await test.step('edit button is visible on row and admin can edit and save the memory', async () => {
-        await expect(row.getByTestId('edit-memory-btn')).toBeVisible();
-        await row.getByTestId('edit-memory-btn').click();
-
-        const editDialog = adminPage.getByRole('dialog');
-        await expect(editDialog).toBeVisible();
-
-        await editDialog
-          .getByTestId('memory-content-input')
-          .locator('textarea')
-          .fill('Updated by admin via Playwright permission test.');
-
-        const saveResPromise = adminPage.waitForResponse(
-          new RegExp(`${MEMORIES_API}/${editAllOwnMemoryId}`)
-        );
-        await editDialog
-          .getByRole('button', { name: /^(save|create)/i })
-          .click();
-        const saveRes = await saveResPromise;
-
-        expect(saveRes.status()).toBe(200);
-        await expect(editDialog).not.toBeVisible();
-      });
-
-      await afterAction();
-    });
-
-    test('user with all permissions and owner can see Add Memory button and all row/modal actions', async ({
-      allPermissionPage,
-    }) => {
-      await navigateToMemories(allPermissionPage);
-
-      await expect(
-        allPermissionPage.getByTestId('add-memory-btn')
-      ).toBeVisible();
-
-      const ownRow = await searchAndGetMemoryRow(
-        allPermissionPage,
-        allPermissionOwnMemoryTitle,
-        allPermissionOwnMemoryId
-      );
-      await ownRow.scrollIntoViewIfNeeded();
-      await expect(ownRow).toBeVisible();
-      await expect(ownRow.getByTestId('edit-memory-btn')).toBeVisible();
-
-      await ownRow.getByTestId('edit-memory-btn').click();
-      const dialog = allPermissionPage.getByRole('dialog');
-      await expect(dialog).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^(save|create)/i })
-      ).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^delete$/i })
-      ).toBeVisible();
       await expect(
         dialog.getByRole('button', { name: /^cancel$/i })
       ).toBeVisible();

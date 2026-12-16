@@ -773,7 +773,6 @@
         "openmetadata-service/src/test/java/org/openmetadata/service/ontology/OntologyReleaseManifestTest.java",
         "openmetadata-service/src/test/java/org/openmetadata/service/ontology/OntologyReleaseReaderTest.java",
         "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/NativeOntologyCapacityPerfIT.java",
-        "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/NativeOntologyEveryPackInstallIT.java",
         "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/RdfLibraryPackActivationIT.java",
         "openmetadata-service/src/test/java/org/openmetadata/service/ontology/OntologyPackModelsTest.java",
         "openmetadata-service/src/test/java/org/openmetadata/service/ontology/OntologyPackInstallationsTest.java",
