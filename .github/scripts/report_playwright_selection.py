@@ -84,8 +84,9 @@ def read_run(repo: str, run: dict[str, Any], workdir: Path) -> dict[str, Any]:
         # The latest attempt only: a re-run re-uploads just the shards it re-ran.
         pattern = f"playwright-results-json-*-a{run['attempt']}*"
         results = run_dir / "results"
-        # Results expire long before plans (1 day on push, 3 in the queue); a
-        # failed run without them is unknown, not clean.
+        # Results expire long before plans (1 day on push, 3 in the queue), and a
+        # run that failed in setup uploads none. Either way the escapes are
+        # unknown, not clean.
         if not download(repo, run, results, "-p", pattern) or not any(
             results.rglob("results.json")
         ):
@@ -121,7 +122,7 @@ def main() -> int:
         print(
             f"| {run['databaseId']} | {event} | {run['headSha'][:10]} | {run['conclusion']} "
             f"| {row['tier']} | {row['selected']} "
-            f"| {'results expired' if row['failed'] is None else len(row['failed'])} "
+            f"| {'no results' if row['failed'] is None else len(row['failed'])} "
             f"| {'?' if row['escapes'] is None else ', '.join(row['escapes']) or '-'} |"
         )
     tiers = Counter(row["tier"] for _, _, row in rows)
@@ -137,7 +138,7 @@ def main() -> int:
         f"{len(failed_runs)} failed runs, "
         f"{sum(1 for row in failed_runs if row['tier'] == 'targeted')} with a targeted plan, "
         f"{len(escaped_runs)} with escapes, "
-        f"{len(unread_runs)} unread (results expired)"
+        f"{len(unread_runs)} unread (no results: expired, or failed before any test ran)"
     )
     return 0
 

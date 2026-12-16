@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-04 (initial) · v2 2026-12-09 (the merge queue is unused, so the plan
   is recorded against main pushes; test/mock/docs files, generated types and ingestion-only diffs
-  stop sending commits full)
+  stop sending commits full) · v3 2026-12-16 (the queue is in use and `enforce` is on)
 - **Deciders:** Chirag Madlani
 - **Guard:** `.github/scripts/tests/test_playwright_ci_planning.py` (every area glob matches a file;
   every runnable spec belongs to exactly one area; the ladder rungs) and
@@ -63,3 +63,13 @@ full for no reason a spec can see, so the selector now applies them:
 
 The replay moved from 10 targeted / 20 full to 18 targeted / 12 full. Raising the import-walk bound
 from 5 to 8 areas moved no commit, so it stays 5.
+
+## Amendment — 2026-12-16: the queue is in use and runs the plan
+The merge queue is back on, and `PLAYWRIGHT_SELECTION` is set to `enforce`. From 2026-12-09 to
+2026-12-16, the failed tests that could be recovered gave 6 escapes, none caused by the PR under
+test: one spec was already broken on main, and five failures were flaky tests that passed a later
+full queue run of the same PR. Most shard results had expired, so those came from run annotations.
+
+Under `enforce` the queue does not run specs outside a targeted plan, so it records no escapes for
+them. The full runs on main pushes record them, and the daily scheduled run is the backstop.
+Setting the variable to `shadow` restores the full suite in the queue.
