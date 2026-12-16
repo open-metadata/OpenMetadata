@@ -10,6 +10,7 @@ import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -728,6 +729,120 @@ public class McpIntegrationIT extends McpTestBase {
     assertThat(seen)
         .as("every edge is returned exactly once across the pages")
         .containsExactlyInAnyOrderElementsOf(expected);
+  }
+
+  /**
+   * An edge is judged by the asset it leads to, before paging and after the permission filter: a
+   * services or owners filter keeps the edge into the wanted asset even though it drops the hop
+   * before it, for a non-admin too, and filteredEdges is always reported, so an emptied graph does
+   * not read as "no lineage".
+   */
+  @Test
+  void lineageFiltersEdgesByTheAssetTheyLeadTo() throws Exception {
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    Table root = createServiceDatabaseSchemaTable("mcp_filter_root_" + suffix);
+    Table mid = createServiceDatabaseSchemaTable("mcp_filter_mid_" + suffix);
+    Table far = createServiceDatabaseSchemaTable("mcp_filter_far_" + suffix);
+    Table other = createServiceDatabaseSchemaTable("mcp_filter_other_" + suffix);
+    addLineageEdge(root, mid);
+    addLineageEdge(mid, far);
+    addLineageEdge(root, other);
+
+    JsonNode byService =
+        filteredDownstream(root, Map.of("services", List.of(far.getService().getName())));
+    JsonNode kept = byService.get("downstream");
+    assertThat(kept.size()).as("only the edge into the far table's service").isEqualTo(1);
+    assertThat(kept.get(0).get("fromFQN").asText()).isEqualTo(mid.getFullyQualifiedName());
+    assertThat(kept.get(0).get("toFQN").asText()).isEqualTo(far.getFullyQualifiedName());
+    assertThat(byService.get("filteredEdges").asInt()).isEqualTo(2);
+    assertThat(byService.get("totalEdges").asInt()).as("filtered before paging").isEqualTo(1);
+
+    // The permission filter keeps only what stays connected to the root, and it skips admins.
+    String tagFqn = createRestrictedTag(suffix);
+    for (Table table : List.of(root, mid, far, other)) {
+      tagTable(table.getId().toString(), tagFqn);
+    }
+    String token = createUserDeniedByCondition(suffix, String.format("!matchAnyTag('%s')", tagFqn));
+    JsonNode asNonAdmin =
+        filteredDownstream(root, Map.of("services", List.of(far.getService().getName())), token);
+    assertThat(asNonAdmin.get("downstream").size())
+        .as("a non-admin keeps the edge past the dropped hop too")
+        .isEqualTo(1);
+
+    // Mixed case, matched against the lower-cased request.
+    JsonNode team =
+        post(
+            "teams",
+            Map.of("name", "MCP_Filter_Owner_" + suffix, "teamType", "Group"),
+            JsonNode.class);
+    // On the schema, not the table: the far table's owner is inherited, as get_entity_details
+    // shows.
+    patch(
+        "databaseSchemas/" + far.getDatabaseSchema().getId(),
+        String.format(
+            "[{\"op\":\"add\",\"path\":\"/owners\",\"value\":[{\"id\":\"%s\",\"type\":\"team\"}]}]",
+            team.get("id").asText()));
+    JsonNode byOwner =
+        filteredDownstream(
+            root, Map.of("owners", List.of(team.get("name").asText().toLowerCase(Locale.ROOT))));
+    assertThat(byOwner.get("downstream").size())
+        .as("only the edge into the table that inherits the team as owner")
+        .isEqualTo(1);
+    assertThat(byOwner.get("downstream").get(0).get("toFQN").asText())
+        .isEqualTo(far.getFullyQualifiedName());
+    assertThat(byOwner.get("filteredEdges").asInt()).isEqualTo(2);
+
+    JsonNode noTables = filteredDownstream(root, Map.of("excludeEntityTypes", List.of("table")));
+    assertThat(noTables.get("downstream").size()).isZero();
+    assertThat(noTables.get("filteredEdges").asInt())
+        .as("an emptied graph says how many edges the filter removed")
+        .isEqualTo(3);
+
+    JsonNode allTables = filteredDownstream(root, Map.of("entityTypes", List.of("table")));
+    assertThat(allTables.get("downstream").size()).isEqualTo(3);
+    assertThat(allTables.get("filteredEdges").asInt())
+        .as("reported even when the filter removed nothing")
+        .isZero();
+  }
+
+  /**
+   * The unmapped count is taken before the edge filters, so it is the same whatever they name and
+   * cannot reveal an asset the caller cannot view; a filtered call says so.
+   */
+  @Test
+  void columnLineageCountsUnmappedEdgesBeforeTheFilters() throws Exception {
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    Table root = createServiceDatabaseSchemaTable("mcp_colfilter_root_" + suffix);
+    Table kept = createServiceDatabaseSchemaTable("mcp_colfilter_kept_" + suffix);
+    Table dropped = createServiceDatabaseSchemaTable("mcp_colfilter_dropped_" + suffix);
+    addLineageEdge(root, kept);
+    addLineageEdge(root, dropped);
+    String column = columnFqn(root, "id");
+
+    JsonNode unfiltered = filteredDownstream(root, Map.of("column", column));
+    JsonNode byService =
+        filteredDownstream(
+            root, Map.of("column", column, "services", List.of(kept.getService().getName())));
+
+    assertThat(unfiltered.get("columnUnmappedEdges").asInt()).isEqualTo(2);
+    assertThat(byService.get("columnUnmappedEdges").asInt()).isEqualTo(2);
+    assertThat(byService.get("message").asText()).contains("taken before entityTypes");
+  }
+
+  private JsonNode filteredDownstream(Table root, Map<String, Object> filter) throws Exception {
+    return filteredDownstream(root, filter, authToken);
+  }
+
+  private JsonNode filteredDownstream(Table root, Map<String, Object> filter, String token)
+      throws Exception {
+    Map<String, Object> options = new HashMap<>(filter);
+    options.put("upstreamDepth", 0);
+    options.put("downstreamDepth", 2);
+    return toolPayload(
+        executeMcpRequest(
+            McpTestUtils.createGetLineageToolCall(
+                Entity.TABLE, root.getFullyQualifiedName(), options),
+            token));
   }
 
   private void addSqlLineageEdge(Table from, Table to, String sql) throws Exception {

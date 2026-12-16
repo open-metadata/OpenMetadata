@@ -1,0 +1,135 @@
+package org.openmetadata.mcp.tools;
+
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.mcp.tools.GetLineageTool.SlimEdge;
+import org.openmetadata.mcp.tools.GetLineageTool.SlimLineage;
+import org.openmetadata.service.util.FullyQualifiedName;
+
+/**
+ * Which lineage edges a caller wants, judged by the asset each edge leads to: the target of a
+ * downstream edge, the source of an upstream one. "Tables only" is about what the lineage reaches,
+ * not the assets it passes through, so excluding a hop never hides what lies past it.
+ *
+ * <p>It filters the slim graph, after the permission filter has run on the full one: filtering
+ * first would let a non-admin lose everything past an excluded hop, since the permission filter
+ * keeps only what stays connected to the root
+ * (ADR:2026-12-16-mcp-lineage-filters-judge-edges-by-the-asset-they-lead-to).
+ */
+@Slf4j
+record LineageEdgeFilter(
+    Set<String> entityTypes,
+    Set<String> excludedEntityTypes,
+    Set<String> services,
+    Set<String> owners) {
+
+  record Result(SlimLineage lineage, int removedEdges) {}
+
+  /**
+   * Lower-cased: types are camelCase ids, names are typed by hand. Only the type lists are split on
+   * commas, since a service or team name may contain one.
+   */
+  LineageEdgeFilter {
+    entityTypes = normalized(splitOnCommas(entityTypes));
+    excludedEntityTypes = normalized(splitOnCommas(excludedEntityTypes));
+    services = normalized(services);
+    owners = normalized(owners);
+  }
+
+  boolean isActive() {
+    return !entityTypes.isEmpty()
+        || !excludedEntityTypes.isEmpty()
+        || !services.isEmpty()
+        || !owners.isEmpty();
+  }
+
+  /**
+   * @param ownedAssets FQNs of the graph's assets that {@link #owners} own, inherited owners
+   *     included, as {@link LineageAssetOwners#ownedBy} reads them; ignored when no owner is asked
+   *     for
+   */
+  Result apply(SlimLineage slim, Set<String> ownedAssets) {
+    return isActive() ? filter(slim, ownedAssets) : new Result(slim, 0);
+  }
+
+  private Result filter(SlimLineage slim, Set<String> ownedAssets) {
+    List<SlimEdge> upstream =
+        keep(
+            slim.upstream(),
+            edge -> leadsToWantedAsset(edge.fromType(), edge.fromFQN(), ownedAssets));
+    List<SlimEdge> downstream =
+        keep(
+            slim.downstream(),
+            edge -> leadsToWantedAsset(edge.toType(), edge.toFQN(), ownedAssets));
+    int found = listOrEmpty(slim.upstream()).size() + listOrEmpty(slim.downstream()).size();
+    return new Result(
+        new SlimLineage(slim.root(), slim.rootId(), slim.rootType(), upstream, downstream),
+        found - upstream.size() - downstream.size());
+  }
+
+  private static List<SlimEdge> keep(List<SlimEdge> edges, Predicate<SlimEdge> wanted) {
+    return listOrEmpty(edges).stream().filter(wanted).toList();
+  }
+
+  /** The FQN is parsed only for a services filter, so a bad one cannot fail any other filter. */
+  private boolean leadsToWantedAsset(String type, String fqn, Set<String> ownedAssets) {
+    return isWantedType(lowerCased(type))
+        && (services.isEmpty() || isInWantedService(fqn))
+        && (owners.isEmpty() || (fqn != null && ownedAssets.contains(fqn)));
+  }
+
+  private boolean isWantedType(String type) {
+    boolean included = entityTypes.isEmpty() || (type != null && entityTypes.contains(type));
+    boolean excluded = type != null && excludedEntityTypes.contains(type);
+    return included && !excluded;
+  }
+
+  private boolean isInWantedService(String fqn) {
+    String service = serviceOf(fqn);
+    return service != null && services.contains(service);
+  }
+
+  /**
+   * An asset's FQN starts with its service, quoted when the name has dots. A one-segment FQN,
+   * like a metric's, names no service, and neither does one that does not parse.
+   */
+  private static String serviceOf(String fqn) {
+    String service = null;
+    try {
+      String root = fqn == null ? null : FullyQualifiedName.getRoot(fqn);
+      service = root == null ? null : lowerCased(FullyQualifiedName.unquoteName(root));
+    } catch (IllegalArgumentException e) {
+      LOG.debug("Lineage asset FQN '{}' does not parse; it matches no service", fqn, e);
+    }
+    return service;
+  }
+
+  private static String lowerCased(String value) {
+    return value == null ? null : value.toLowerCase(Locale.ROOT);
+  }
+
+  private static Set<String> splitOnCommas(Set<String> values) {
+    return values == null
+        ? Set.of()
+        : values.stream()
+            .flatMap(value -> Arrays.stream(value.split(",")))
+            .collect(Collectors.toSet());
+  }
+
+  private static Set<String> normalized(Set<String> values) {
+    return values == null
+        ? Set.of()
+        : values.stream()
+            .map(String::trim)
+            .filter(value -> !value.isEmpty())
+            .map(LineageEdgeFilter::lowerCased)
+            .collect(Collectors.toUnmodifiableSet());
+  }
+}
