@@ -183,6 +183,84 @@ class AISkillPermissionIT extends McpTestBase {
   }
 
   @Test
+  void scopedSkillAuditSearchPagesOnlyReadableChanges(final TestNamespace ns) throws Exception {
+    final String reader =
+        bot(
+            ns,
+            List.of(
+                grant("discover", Entity.AI_SKILL, MetadataOperation.VIEW_BASIC),
+                grant("detail", Entity.AI_SKILL, MetadataOperation.VIEW_ALL)
+                    .withCondition("matchAnyTag('PII.Sensitive')"),
+                grant("tables", Entity.TABLE, MetadataOperation.VIEW_BASIC)
+                    .withCondition("!matchAnyTag('PII.Sensitive')")));
+    final var schema = DatabaseSchemaTestFactory.createSimple(ns);
+    final var table =
+        TableTestFactory.createSimpleWithName("herbarium", ns, schema.getFullyQualifiedName());
+    final CreateAISkill request = definition(ns).withInstructions("marigold");
+    final AISkill skill = ns.trackRoot(Entity.AI_SKILL, post(SKILLS, request, AISkill.class));
+    put(SKILLS, request.withDescription("spring almanac"), AISkill.class);
+    request.getFiles().getFirst().setContent("field notes");
+    put(
+        SKILLS,
+        request
+            .withInstructions("almanac clover")
+            .withDataSources(List.of(table.getEntityReference())),
+        AISkill.class);
+    put(SKILLS, request.withDescription("summer edition"), AISkill.class);
+
+    final String audit = "audit/logs?entityType=aiSkill&entityFQN=" + skill.getFullyQualifiedName();
+    await()
+        .atMost(Duration.ofSeconds(45))
+        .untilAsserted(
+            () ->
+                assertThat(read(audit + "&q=almanac", authToken).at("/paging/total").asInt())
+                    .isEqualTo(3));
+    assertDescriptionSearchPages(audit, reader);
+
+    final String relation = audit + "&q=herbarium";
+    assertThat(read(relation, reader).at("/paging/total").asInt()).isEqualTo(1);
+    patch(
+        "tables/" + table.getId(),
+        """
+        [{"op":"add","path":"/tags","value":[{"tagFQN":"PII.Sensitive"}]}]
+        """);
+    for (final String term : List.of("instructions", "files", "marigold", "clover", "herbarium")) {
+      final JsonNode result = read(audit + "&limit=1&q=" + term, reader);
+      assertThat(result.required("data").size()).as(term).isZero();
+      assertThat(result.requiredAt("/paging/total").intValue()).as(term).isZero();
+      assertThat(result.path("paging").has("before")).as(term).isFalse();
+      assertThat(result.path("paging").has("after")).as(term).isFalse();
+    }
+    patch(
+        SKILLS + "/" + skill.getId(),
+        """
+        [{"op":"add","path":"/tags","value":[{"tagFQN":"PII.Sensitive"}]}]
+        """);
+    assertThat(read(audit + "&q=marigold", reader).at("/paging/total").asInt()).isEqualTo(1);
+    assertThat(read(relation, reader).requiredAt("/paging/total").asInt()).isZero();
+  }
+
+  private static void assertDescriptionSearchPages(final String audit, final String reader)
+      throws Exception {
+    final JsonNode descriptions = read(audit + "&q=description", reader).path("data");
+    assertThat(descriptions.size()).isEqualTo(2);
+    final String query = audit + "&q=ALMANAC&limit=1";
+    final JsonNode first = read(query, reader);
+    assertThat(first.at("/paging/total").asInt()).isEqualTo(2);
+    assertThat(first.path("data").findValuesAsText("changeEventId"))
+        .containsExactly(descriptions.get(0).get("changeEventId").asText());
+    assertThat(first.at("/paging/before").isMissingNode()).isTrue();
+    final JsonNode second = read(query + "&after=" + first.at("/paging/after").textValue(), reader);
+    assertThat(second.at("/paging/total").asInt()).isEqualTo(2);
+    assertThat(second.path("data").findValuesAsText("changeEventId"))
+        .containsExactly(descriptions.get(1).get("changeEventId").asText());
+    assertThat(second.at("/paging/after").isMissingNode()).isTrue();
+    final JsonNode back =
+        read(query + "&before=" + second.at("/paging/before").textValue(), reader);
+    assertThat(back).isEqualTo(first);
+  }
+
+  @Test
   void metadataPutPreservesMaskedInstructionsAndFiles(TestNamespace ns) throws Exception {
     final String editor =
         bot(

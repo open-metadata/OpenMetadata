@@ -12,9 +12,12 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -22,6 +25,8 @@ import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
@@ -47,6 +52,7 @@ import org.openmetadata.service.util.RestUtil;
 @Slf4j
 public class AuditLogRepository {
   private static final int MAX_PAGE_SIZE = 200;
+  private static final Pattern WORD_SEPARATOR = Pattern.compile("[^\\p{L}\\p{M}\\p{N}]+");
 
   /**
    * Ceiling on the reported {@code total}. Paging here is keyset-based, so the exact total is
@@ -245,16 +251,30 @@ public class AuditLogRepository {
   private static final int MAX_SEARCH_TEXT_LENGTH = 2000;
 
   private String buildSearchText(ChangeEvent changeEvent) {
+    final String text =
+        buildSearchText(
+            changeEvent.getUserName(),
+            changeEvent.getEntityType(),
+            changeEvent.getEntityFullyQualifiedName(),
+            changeEvent.getEventType() == null ? null : changeEvent.getEventType().value(),
+            changeEvent.getChangeDescription());
+    return text == null ? null : text.toLowerCase();
+  }
+
+  private String buildSearchText(
+      final String userName,
+      final String entityType,
+      final String fqn,
+      final String eventType,
+      final ChangeDescription desc) {
+    String searchText = null;
     try {
-      StringJoiner joiner = new StringJoiner(" ");
-      addIfNotEmpty(joiner, changeEvent.getUserName());
-      addIfNotEmpty(joiner, changeEvent.getEntityType());
-      addIfNotEmpty(joiner, changeEvent.getEntityFullyQualifiedName());
-      addIfNotEmpty(joiner, extractServiceName(changeEvent.getEntityFullyQualifiedName()));
-      if (changeEvent.getEventType() != null) {
-        addIfNotEmpty(joiner, changeEvent.getEventType().value());
-      }
-      ChangeDescription desc = changeEvent.getChangeDescription();
+      final StringJoiner joiner = new StringJoiner(" ");
+      addIfNotEmpty(joiner, userName);
+      addIfNotEmpty(joiner, entityType);
+      addIfNotEmpty(joiner, fqn);
+      addIfNotEmpty(joiner, extractServiceName(fqn));
+      addIfNotEmpty(joiner, eventType);
       if (desc != null) {
         appendFieldChanges(joiner, desc.getFieldsAdded());
         appendFieldChanges(joiner, desc.getFieldsUpdated());
@@ -262,7 +282,6 @@ public class AuditLogRepository {
       }
       // Postgres full-text search reads a dotted FQN (e.g. svc.db.schema.orders) as one or two
       // words, so the asset's own name never matches. Added last, so the length cap trims it first.
-      String fqn = changeEvent.getEntityFullyQualifiedName();
       if (!nullOrEmpty(fqn) && fqn.contains(".")) {
         joiner.add(fqn.replace('.', ' '));
       }
@@ -270,11 +289,11 @@ public class AuditLogRepository {
       if (text.length() > MAX_SEARCH_TEXT_LENGTH) {
         text = text.substring(0, MAX_SEARCH_TEXT_LENGTH);
       }
-      return text.isEmpty() ? null : text.toLowerCase();
+      searchText = text.isEmpty() ? null : text;
     } catch (Exception ex) {
-      LOG.debug("Failed to build search text for change event {}", changeEvent.getId(), ex);
-      return null;
+      LOG.debug("Failed to build audit search text for {} {}", entityType, fqn, ex);
     }
+    return searchText;
   }
 
   private void appendFieldChanges(StringJoiner joiner, List<FieldChange> fields) {
@@ -539,21 +558,177 @@ public class AuditLogRepository {
       boolean readsUserEmails,
       UUID entityId) {
     return list(
-        userName,
-        actorType,
-        serviceName,
-        entityType,
-        entityFqn,
-        eventType,
-        startTs,
-        endTs,
+        new AuditLogFilter(
+            userName,
+            actorType,
+            serviceName,
+            entityType,
+            entityFqn,
+            eventType,
+            startTs,
+            endTs,
+            entityId),
+        new PageRequest(limitParam, before, after),
         searchTerm,
-        sanitizeLimit(limitParam),
-        before,
-        after,
-        true,
+        readsUserEmails);
+  }
+
+  public record AuditLogFilter(
+      String userName,
+      String actorType,
+      String serviceName,
+      String entityType,
+      String entityFqn,
+      String eventType,
+      Long startTs,
+      Long endTs,
+      UUID entityId) {}
+
+  public record PageRequest(int limit, String before, String after) {
+    public PageRequest {
+      limit = sanitizeLimit(limit);
+    }
+  }
+
+  public ResultList<AuditLogEntry> list(
+      final AuditLogFilter filters,
+      final PageRequest page,
+      final String searchTerm,
+      final boolean readsUserEmails) {
+    return readPage(filters, page, searchTerm, true, readsUserEmails);
+  }
+
+  /** Applies current skill and reference permissions before matching or returning audit evidence. */
+  public ResultList<AuditLogEntry> listSkillEvents(
+      final AuditLogFilter filters,
+      final PageRequest page,
+      final String searchTerm,
+      final ViewPermissionFilter permissions,
+      final SecurityContext caller) {
+    final ResultList<AuditLogEntry> result;
+    if (nullOrEmpty(searchTerm)) {
+      result = list(filters, page, null, false);
+      showSkillEvents(result.getData(), permissions, caller);
+    } else {
+      result = searchSkillEvents(filters, page, searchTerm, permissions, caller);
+    }
+    return result;
+  }
+
+  // The stored full-text index contains changes the caller may no longer read. Walk this
+  // skill's filtered history in key order and apply the same current-policy view as the response.
+  private ResultList<AuditLogEntry> searchSkillEvents(
+      final AuditLogFilter filters,
+      final PageRequest page,
+      final String searchTerm,
+      final ViewPermissionFilter permissions,
+      final SecurityContext caller) {
+    RestUtil.validateCursors(page.before(), page.after());
+    final ProjectedPage matches = new ProjectedPage(page);
+    final Set<String> terms = searchWords(searchTerm);
+    if (!terms.isEmpty()) {
+      String after = null;
+      do {
+        final ResultList<AuditLogEntry> batch =
+            readPage(filters, new PageRequest(MAX_PAGE_SIZE, null, after), null, false, false);
+        showSkillEvents(batch.getData(), permissions, caller);
+        batch.getData().stream()
+            .filter(entry -> matchesProjectedText(entry, terms))
+            .forEach(matches::add);
+        after = batch.getPaging().getAfter();
+      } while (after != null && !matches.isComplete());
+    }
+    return matches.result();
+  }
+
+  private static Set<String> searchWords(final String text) {
+    return WORD_SEPARATOR
+        .splitAsStream(text.toLowerCase(Locale.ROOT))
+        .filter(word -> !word.isEmpty())
+        .collect(Collectors.toSet());
+  }
+
+  private boolean matchesProjectedText(final AuditLogEntry entry, final Set<String> terms) {
+    // The envelope remains visible even when a historical event cannot be decoded.
+    final ChangeEvent event = entry.getChangeEvent();
+    final String text =
+        buildSearchText(
+            entry.getUserName(),
+            entry.getEntityType(),
+            entry.getEntityFQN(),
+            entry.getEventType(),
+            event == null ? null : event.getChangeDescription());
+    return text != null && searchWords(text).containsAll(terms);
+  }
+
+  private static final class ProjectedPage {
+    private final Deque<AuditLogEntry> entries = new ArrayDeque<>();
+    private final int limit;
+    private final AuditLogCursor before;
+    private final AuditLogCursor after;
+    private int total;
+    private boolean hasNewer;
+    private boolean hasOlder;
+
+    private ProjectedPage(final PageRequest page) {
+      limit = page.limit();
+      before = AuditLogCursor.fromEncoded(page.before());
+      after = AuditLogCursor.fromEncoded(page.after());
+    }
+
+    private void add(final AuditLogEntry entry) {
+      total = Math.min(total + 1, MAX_COUNTED_TOTAL);
+      if (after != null && after.compareTo(entry) <= 0) {
+        hasNewer = true;
+      } else if (before != null && before.compareTo(entry) >= 0) {
+        hasOlder = true;
+      } else if (entries.size() < limit) {
+        entries.addLast(entry);
+      } else if (before != null) {
+        // Scanning newest first: keep the nearest page of matches above the before cursor.
+        entries.removeFirst();
+        entries.addLast(entry);
+        hasNewer = true;
+      } else {
+        hasOlder = true;
+      }
+    }
+
+    private boolean isComplete() {
+      return total == MAX_COUNTED_TOTAL && hasOlder;
+    }
+
+    private ResultList<AuditLogEntry> result() {
+      final String beforeOut =
+          hasNewer && !entries.isEmpty() ? AuditLogCursor.encode(entries.getFirst()) : null;
+      final String afterOut =
+          hasOlder && !entries.isEmpty() ? AuditLogCursor.encode(entries.getLast()) : null;
+      return new ResultList<>(List.copyOf(entries), beforeOut, afterOut, total);
+    }
+  }
+
+  private ResultList<AuditLogEntry> readPage(
+      final AuditLogFilter filters,
+      final PageRequest page,
+      final String searchTerm,
+      final boolean countTotal,
+      final boolean readsUserEmails) {
+    return list(
+        filters.userName(),
+        filters.actorType(),
+        filters.serviceName(),
+        filters.entityType(),
+        filters.entityFqn(),
+        filters.eventType(),
+        filters.startTs(),
+        filters.endTs(),
+        searchTerm,
+        page.limit(),
+        page.before(),
+        page.after(),
+        countTotal,
         readsUserEmails,
-        entityId);
+        filters.entityId());
   }
 
   private ResultList<AuditLogEntry> list(
@@ -687,12 +862,12 @@ public class AuditLogRepository {
 
       // Before cursor points to the first (newest) record for backward navigation
       if (afterCursor != null || isBackward) {
-        beforeCursorOut = AuditLogCursor.encode(first.getEventTs(), first.getId());
+        beforeCursorOut = AuditLogCursor.encode(first);
       }
 
       // After cursor points to the last (oldest) record for forward navigation
       if (hasMore || isBackward) {
-        afterCursorOut = AuditLogCursor.encode(last.getEventTs(), last.getId());
+        afterCursorOut = AuditLogCursor.encode(last);
       }
     }
 
@@ -1051,7 +1226,7 @@ public class AuditLogRepository {
   private static final String ORDER_DESC_QUALIFIED = "ORDER BY a.event_ts DESC, a.id DESC";
   private static final String ORDER_ASC_QUALIFIED = "ORDER BY a.event_ts ASC, a.id ASC";
 
-  private int sanitizeLimit(int requested) {
+  private static int sanitizeLimit(int requested) {
     int limit = requested <= 0 ? 25 : requested;
     return Math.min(limit, MAX_PAGE_SIZE);
   }
@@ -1126,6 +1301,15 @@ public class AuditLogRepository {
       } catch (Exception ignored) {
         return null;
       }
+    }
+
+    int compareTo(final AuditLogEntry entry) {
+      final int timeOrder = Long.compare(eventTs, entry.getEventTs());
+      return timeOrder != 0 ? timeOrder : Long.compare(id, entry.getId());
+    }
+
+    static String encode(final AuditLogEntry entry) {
+      return encode(entry.getEventTs(), entry.getId());
     }
 
     static String encode(Long eventTs, Long id) {
