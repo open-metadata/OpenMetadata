@@ -24,6 +24,7 @@ import {
   TestCase as TestCaseIcon,
 } from '@openmetadata/ui-core-components/icons';
 import { useQuery } from '@tanstack/react-query';
+import classNames from 'classnames';
 import { isUndefined, toString } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,7 +32,6 @@ import { useNavigate } from 'react-router-dom';
 import { EntityType } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
-import { VERSION_TIMELINE_WIDTH } from '../../../pages/data-contract/DataContractVersionPage/DataContractVersionPage.constants';
 import { TestCasePageTabs } from '../../../pages/IncidentManager/IncidentManager.interface';
 import { TEST_CASE_NEXT_RUN_QUERY_KEY } from '../../../pages/IncidentManager/IncidentManagerDetailPage/IncidentManagerDetailPage.constants';
 import {
@@ -341,7 +341,11 @@ const TestCaseDetail = ({ isVersionPage = false }: TestCaseDetailProps) => {
   return (
     <>
       <PageLayout
-        className={OBSERVABILITY_PAGE_LAYOUT_CLASS}
+        className={classNames(OBSERVABILITY_PAGE_LAYOUT_CLASS, {
+          // Same width as `version-data`; PageLayout's cx (tailwind-merge) only drops its own
+          // `tw:w-full` for a tw: width, so the LESS class would lose.
+          'tw:w-[calc(100%-330px)]': isVersionPage,
+        })}
         data-testid="test-case-detail-page">
         <DocumentTitle title={getPageTitle()} />
         <PageLayout.Header>
@@ -468,22 +472,16 @@ const TestCaseDetail = ({ isVersionPage = false }: TestCaseDetailProps) => {
             <div className="test-case-detail-tab-panel">{activeTabContent}</div>
           </div>
         </PageLayout.Content>
-        {isVersionPage && (
-          <PageLayout.RightPanel
-            aria-label={t('label.version-plural-history')}
-            bordered={false}
-            width={VERSION_TIMELINE_WIDTH}>
-            <EntityVersionTimeLine
-              inline
-              currentVersion={toString(version)}
-              entityType={EntityType.TEST_CASE}
-              versionHandler={versionHandler}
-              versionList={versionList}
-              onBack={onVersionClick}
-            />
-          </PageLayout.RightPanel>
-        )}
       </PageLayout>
+      {isVersionPage && (
+        <EntityVersionTimeLine
+          currentVersion={toString(version)}
+          entityType={EntityType.TEST_CASE}
+          versionHandler={versionHandler}
+          versionList={versionList}
+          onBack={onVersionClick}
+        />
+      )}
       {testCase && isDimensionEdit && (
         <TestCaseFormDrawer
           open={isDimensionEdit}

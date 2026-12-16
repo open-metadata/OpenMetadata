@@ -215,7 +215,7 @@ export const VersionHistoryPanel = ({
       <section
         aria-label={t('label.version-history')}
         // Same overlay as EntityVersionTimeLine: fixed to the viewport edge, full height.
-        className="versions-list-container tw:outline-none"
+        className="versions-list-container"
         data-testid="persona-context-version-history"
         ref={panelRef}
         tabIndex={-1}>

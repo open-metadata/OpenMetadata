@@ -239,32 +239,16 @@ describe('EntityVersionTimeLine', () => {
     );
   });
 
-  it('renders as a fixed overlay dialog by default and as plain panel content when inline', () => {
-    const versionList = { entityType: 'table', versions: [entry(0.1, 0.1)] };
-    const { rerender } = render(
+  it('renders as the fixed full-height overlay dialog', () => {
+    render(
       <EntityVersionTimeLine
         currentVersion="0.1"
         versionHandler={jest.fn()}
-        versionList={versionList}
+        versionList={{ entityType: 'table', versions: [entry(0.1, 0.1)] }}
         onBack={jest.fn()}
       />
     );
 
     expect(screen.getByRole('dialog')).toHaveClass('versions-list-container');
-
-    rerender(
-      <EntityVersionTimeLine
-        inline
-        currentVersion="0.1"
-        versionHandler={jest.fn()}
-        versionList={versionList}
-        onBack={jest.fn()}
-      />
-    );
-
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByTestId('versions-list-container')).not.toHaveClass(
-      'versions-list-container'
-    );
   });
 });

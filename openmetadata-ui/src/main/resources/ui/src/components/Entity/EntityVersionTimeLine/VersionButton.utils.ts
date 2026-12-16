@@ -19,7 +19,12 @@ export const getInteractiveProps = (select?: () => void) =>
         tabIndex: 0,
         onClick: select,
         onKeyDown: (e: KeyboardEvent) => {
-          if (e.key === 'Enter' || e.key === ' ') {
+          // Keys from nested controls (author link, row action) are theirs to handle.
+          if (
+            e.target === e.currentTarget &&
+            (e.key === 'Enter' || e.key === ' ')
+          ) {
+            e.preventDefault();
             select();
           }
         },

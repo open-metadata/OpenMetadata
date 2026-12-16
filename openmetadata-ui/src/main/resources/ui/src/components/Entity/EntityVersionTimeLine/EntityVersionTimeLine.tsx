@@ -32,7 +32,6 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
   versionHandler,
   onBack,
   entityType,
-  inline = false,
 }) => {
   const { t } = useTranslation();
 
@@ -93,18 +92,12 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
   }, [versionList, currentVersion, versionHandler, maxVersions, t]);
 
   return (
-    // Default: the legacy overlay fixed to the viewport edge (LESS `versions-list-container`),
-    // with the page reserving room via `version-data`. `inline` renders panel content for a
-    // layout's right panel.
+    // Fixed to the viewport edge (LESS `versions-list-container`); the page reserves room with `version-data`.
     <section
       aria-label={t('label.version-plural-history')}
-      className={
-        inline
-          ? 'tw:flex tw:h-full tw:min-h-0 tw:flex-col tw:border-l tw:border-secondary'
-          : 'versions-list-container'
-      }
+      className="versions-list-container"
       data-testid="versions-list-container"
-      role={inline ? undefined : 'dialog'}>
+      role="dialog">
       {/* versions-list-header is a hook Collate's AskCollate spec still
           targets; drop it with the LESS file (collate#9695). */}
       <header className="versions-list-header tw:border-b tw:border-secondary tw:px-4 tw:py-3">

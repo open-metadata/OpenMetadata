@@ -21,8 +21,6 @@ export type EntityVersionTimelineProps = {
   versionHandler: (v: string) => void;
   onBack: () => void;
   entityType?: EntityType;
-  /** Render as right-panel content instead of the fixed overlay. */
-  inline?: boolean;
 };
 
 export type EntityVersionButtonProps = {
