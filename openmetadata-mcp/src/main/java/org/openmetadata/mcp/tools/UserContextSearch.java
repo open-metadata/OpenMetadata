@@ -93,7 +93,7 @@ final class UserContextSearch {
     ObjectNode followersClause = flatTerms("followers", List.of(userId));
     // A column cannot be followed on its own, but column documents written before columns stopped
     // copying their table's followers keep them until a reindex: without the exclusion a followed
-    // table brings those columns along.
+    // table brings those columns along (ADR:2026-12-16-column-search-documents-carry-no-followers).
     ObjectNode notColumns = mustNot(term("entityType", Entity.TABLE_COLUMN));
     Map<String, Object> raw =
         runSearch(query(List.of(followersClause, notColumns)), ALL_INDEX, limit, subjectContext);

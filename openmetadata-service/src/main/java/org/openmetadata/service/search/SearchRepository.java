@@ -1790,7 +1790,8 @@ public class SearchRepository {
     } else if (!isTagsOnlyChange(changeDescription)
         && !changesOnly(changeDescription, Entity.FIELD_FOLLOWERS)) {
       // Only inherited fields changed - use efficient update. A column cannot be followed and its
-      // entry carries no followers, so a follow or unfollow leaves the column entries alone.
+      // entry carries no followers, so a follow or unfollow leaves the column entries alone
+      // (ADR:2026-12-16-column-search-documents-carry-no-followers).
       updateTableColumnsInheritedFields(table);
     }
   }
