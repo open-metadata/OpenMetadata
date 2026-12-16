@@ -115,7 +115,7 @@ public class OpenSearchClient implements SearchClient {
   private volatile boolean isNewClientAvailable;
   private final OpenSearchTransport transport;
   private final SdkHttpClient awsHttpClient; // Stored for cleanup on close()
-  private final IoThreadWatcher ioThreadWatcher = new IoThreadWatcher("httpclient-dispatch");
+  private final IoThreadWatcher ioThreadWatcher = new IoThreadWatcher("opensearch-io");
 
   /** Caps bulk requests in flight on this client's connection pool, across all bulk sinks. */
   @Getter private final BulkConnectionBudget bulkConnectionBudget;

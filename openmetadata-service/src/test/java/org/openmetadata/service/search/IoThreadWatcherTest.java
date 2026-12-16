@@ -9,10 +9,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
+import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.apache.hc.client5.http.async.methods.SimpleHttpRequest;
@@ -33,6 +35,9 @@ import org.apache.hc.core5.util.TimeValue;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
+import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
+import org.openmetadata.service.search.opensearch.OpenSearchClient;
 
 class IoThreadWatcherTest {
   private HttpServer server;
@@ -98,6 +103,52 @@ class IoThreadWatcherTest {
 
     assertTrue(thread.isDaemon());
     assertEquals("test-dispatch-1", thread.getName());
+  }
+
+  // If a client library upgrade stops using our thread factory, the health check can never fail.
+  // These two tests catch that.
+  @Test
+  void openSearchClientRunsItsIoOnWatchedThreads() {
+    final Set<Thread> before = Thread.getAllStackTraces().keySet();
+    final OpenSearchClient client = new OpenSearchClient(searchConfiguration());
+    try {
+      awaitNewThreadNamed("opensearch-io-", before);
+    } finally {
+      client.close();
+    }
+  }
+
+  @Test
+  void elasticSearchClientRunsItsIoOnWatchedThreads() throws IOException {
+    final Set<Thread> before = Thread.getAllStackTraces().keySet();
+    final ElasticSearchClient client = new ElasticSearchClient(searchConfiguration());
+    try {
+      awaitNewThreadNamed("elasticsearch-io-", before);
+    } finally {
+      ((Rest5Client) client.getLowLevelClient()).close();
+    }
+  }
+
+  private ElasticSearchConfiguration searchConfiguration() {
+    return new ElasticSearchConfiguration()
+        .withHost("127.0.0.1")
+        .withPort(server.getAddress().getPort())
+        .withScheme("http")
+        .withConnectionTimeoutSecs(5)
+        .withSocketTimeoutSecs(5)
+        .withConnectionRequestTimeoutSecs(5)
+        .withMaxConnTotal(5)
+        .withMaxConnPerRoute(5);
+  }
+
+  private static void awaitNewThreadNamed(final String prefix, final Set<Thread> before) {
+    await()
+        .atMost(Duration.ofSeconds(10))
+        .until(
+            () ->
+                Thread.getAllStackTraces().keySet().stream()
+                    .anyMatch(
+                        thread -> thread.getName().startsWith(prefix) && !before.contains(thread)));
   }
 
   // The error the test throws must end on the client's thread: a default handler (Awaitility sets

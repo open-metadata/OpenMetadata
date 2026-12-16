@@ -98,7 +98,7 @@ public class ElasticSearchClient implements SearchClient {
   // New Java API client support for migration
   @Getter protected final ElasticsearchClient newClient;
   private final Rest5Client lowLevelClient;
-  private final IoThreadWatcher ioThreadWatcher = new IoThreadWatcher("elasticsearch-rest-client");
+  private final IoThreadWatcher ioThreadWatcher = new IoThreadWatcher("elasticsearch-io");
 
   /** Caps bulk requests in flight on this client's connection pool, across all bulk sinks. */
   @Getter private final BulkConnectionBudget bulkConnectionBudget;

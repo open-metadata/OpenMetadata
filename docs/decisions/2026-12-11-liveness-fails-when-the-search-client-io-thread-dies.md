@@ -43,6 +43,9 @@ after the thread dies and changes only once a new connection reaches that thread
   serving failed searches until someone restarts it by hand. While the cause persists (the heap
   keeps running out), the pod can restart more than once; pod-restart alerts are what surface
   that.
+- A readiness probe pointed at the same check (the OpenMetadata Helm chart does this) fails too, so
+  the pod stops receiving any traffic, API and UI included and not only search, until the restarted
+  server is ready.
 - Exiting the JVM on any `OutOfMemoryError` (`-XX:+ExitOnOutOfMemoryError`) stays off: most such
   errors fail one request and leave the server healthy, and restarting on each of them caused
   repeated restarts when it was tried.
