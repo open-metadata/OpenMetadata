@@ -5167,6 +5167,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       boolean requireCurrentVersion,
       Set<String> patchedFields) {
     final T stored = restoreBeforePut(original, updated, requireCurrentVersion);
+    final boolean restoredBeforeUpdate = stored != original;
 
     // Update the attributes and relationships of an entity. When patchedFields is non-null, only
     // those fields are compared and persisted (EntityUpdater.shouldCompare returns false for the
@@ -5176,6 +5177,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         requireCurrentVersion
             ? getUpdater(stored, updated, Operation.PUT, null, true)
             : getUpdater(stored, updated, Operation.PUT, null);
+    entityUpdater.deferRestoreSideEffects = restoredBeforeUpdate;
     entityUpdater.setPatchedFields(patchedFields);
     try (var ignored = phase("putEntityUpdate")) {
       if (requireCurrentVersion) {
@@ -5185,7 +5187,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
     }
     EventType change = entityUpdater.getChangeType();
-    if (stored != original && change == ENTITY_NO_CHANGE) {
+    if (restoredBeforeUpdate && change == ENTITY_NO_CHANGE) {
       change = ENTITY_RESTORED;
     }
     try (var ignored = phase("putSetInheritedFields")) {
@@ -5202,7 +5204,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     T stored = original;
     if (Boolean.TRUE.equals(original.getDeleted())) {
       try (var ignored = phase("putRestoreEntity")) {
-        final PutResponse<T> restored = restoreEntity(updated.getUpdatedBy(), original.getId());
+        final PutResponse<T> restored =
+            restoreEntity(updated.getUpdatedBy(), original.getId(), requireCurrentVersion);
         if (requireCurrentVersion) {
           stored = snapshotRestoredVersion(restored);
           updated.setUpdatedAt(Math.max(updated.getUpdatedAt(), stored.getUpdatedAt()));
@@ -5222,6 +5225,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     final T stored = JsonUtils.deepCopy(response.getEntity(), entityClass);
     setFieldsInternal(stored, putFields);
     return stored;
+  }
+
+  private static void runAfterUpdate(final boolean deferAfterCommit, final Runnable action) {
+    if (deferAfterCommit) {
+      PostCommitActionQueue.runOrDefer(action);
+    } else {
+      action.run();
+    }
   }
 
   public final PutResponse<T> updateForImport(
@@ -8766,13 +8777,20 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   public final PutResponse<T> restoreEntity(String updatedBy, UUID id) {
+    return restoreEntity(updatedBy, id, false);
+  }
+
+  private PutResponse<T> restoreEntity(
+      final String updatedBy, final UUID id, final boolean deferRestoreSideEffects) {
     // Repositories are instantiated directly rather than as JDBI SQL-object proxies, so an
     // annotation here would not create a transaction. The explicit boundary also drains deferred
     // credential/cache work only after the restore commits.
-    return executeInTransaction(() -> restoreEntityInternal(updatedBy, id));
+    return executeInTransaction(
+        () -> restoreEntityInternal(updatedBy, id, deferRestoreSideEffects));
   }
 
-  private PutResponse<T> restoreEntityInternal(String updatedBy, UUID id) {
+  private PutResponse<T> restoreEntityInternal(
+      final String updatedBy, final UUID id, final boolean deferRestoreSideEffects) {
     // Confirm the entity exists at all (in any state). If the row is truly gone
     // (e.g., hard-deleted), propagate EntityNotFoundException so the caller surfaces
     // a clean 404 instead of running children / hooks against a non-existent id and
@@ -8781,10 +8799,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return RdfUpdater.restoring(
         () ->
             executeEntityWrite(
-                List.of(restoredEntity), () -> restoreLoadedEntity(updatedBy, id, restoredEntity)));
+                List.of(restoredEntity),
+                () -> restoreLoadedEntity(updatedBy, id, restoredEntity, deferRestoreSideEffects)));
   }
 
-  private PutResponse<T> restoreLoadedEntity(String updatedBy, UUID id, T restoredEntity) {
+  private PutResponse<T> restoreLoadedEntity(
+      final String updatedBy,
+      final UUID id,
+      T restoredEntity,
+      final boolean deferRestoreSideEffects) {
     // If an entity being restored contains other **deleted** children entities, restore them
     restoreChildren(id, updatedBy);
 
@@ -8809,10 +8832,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       updated.setUpdatedBy(updatedBy);
       updated.setUpdatedAt(System.currentTimeMillis());
       EntityUpdater updater = getUpdater(original, updated, Operation.PUT, null);
+      updater.deferRestoreSideEffects = deferRestoreSideEffects;
       updater.update();
       RdfUpdater.recordRestored(List.of(updated));
       // Restore moves the row from deleted=true to deleted=false, changing the listing total.
-      PostCommitActionQueue.runOrDefer(() -> ListCountCache.invalidate(entityType));
+      runAfterUpdate(deferRestoreSideEffects, () -> ListCountCache.invalidate(entityType));
       response = new PutResponse<>(Status.OK, updated, ENTITY_RESTORED);
       restoredEntity = updated;
     } catch (EntityNotFoundException e) {
@@ -11545,6 +11569,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     private final ChangeSource changeSource;
     @Setter private boolean useOptimisticLocking;
+    private boolean deferRestoreSideEffects;
     @Setter private Set<String> patchedFields;
 
     // Set when the update applies a change request a reviewer approved: its stage change was
@@ -11773,7 +11798,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           });
       if (entityStored) {
         try (var ignored = phase("entityUpdateCacheEvict")) {
-          PostCommitActionQueue.runOrDefer(this::invalidateCachesAfterStore);
+          runAfterUpdate(deferRestoreSideEffects, this::invalidateCachesAfterStore);
         }
       }
     }
@@ -11966,7 +11991,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // the search index. The incremental description captures the per-request change that
       // needs to be reconciled in ES even when the consolidated version doesn't change.
       if (versionChanged || entityChanged || incrementalFieldsChanged()) {
-        PostCommitActionQueue.runOrDefer(this::runUpdateReactions);
+        runAfterUpdate(deferRestoreSideEffects, this::runUpdateReactions);
       }
     }
 
