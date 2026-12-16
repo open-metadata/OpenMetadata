@@ -4123,6 +4123,39 @@ class TestAddDbtTestResultSkipsCompiledOnly(TestCase):
         source.metadata.add_test_case_results.assert_called_once()
 
 
+class TestAddDbtTestResultNestedColumn(TestCase):
+    """
+    Results of a test on a nested column (e.g. a BigQuery STRUCT field) must be sent to the
+    test case FQN the server creates. The server derives it from the entityLink as
+    `<table fqn>.<column path>.<test name>`, one FQN segment per nesting level, so the
+    client must not quote the dotted column path as a single segment.
+    """
+
+    def test_nested_column_result_targets_server_test_case_fqn(self):
+        from metadata.ingestion.source.database.dbt.constants import DbtCommonEnum
+
+        source = TestAddDbtTestResultSkipsCompiledOnly._make_dbt_source()
+        manifest_node = TestAddDbtTestResultSkipsCompiledOnly._make_manifest_node(name="not_null_tbl_address_city")
+        manifest_node.column_name = "address.city"
+        manifest_node.test_metadata = None
+        dbt_test = {
+            DbtCommonEnum.MANIFEST_NODE.value: manifest_node,
+            DbtCommonEnum.RESULTS.value: TestAddDbtTestResultSkipsCompiledOnly._make_parsed_test_result(
+                status="pass", message=None
+            ),
+            DbtCommonEnum.UPSTREAM.value: ["svc.db.schema.tbl"],
+        }
+
+        source.add_dbt_test_result(dbt_test)
+
+        source.status.failed.assert_not_called()
+        source.metadata.add_test_case_results.assert_called_once()
+        self.assertEqual(
+            source.metadata.add_test_case_results.call_args.kwargs["test_case_fqn"],
+            "svc.db.schema.tbl.address.city.not_null_tbl_address_city",
+        )
+
+
 class TestAddDbtTestResultNullMessage:
     """
     Regression coverage for issue #29824.
