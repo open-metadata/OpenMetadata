@@ -256,8 +256,9 @@ public class McpSdkUpgradeTest {
 
     assertThat(schema.at("/properties/displayName/type").asText()).isEqualTo("string");
     assertThat(schema.at("/properties/tags/type").asText()).isEqualTo("array");
-    assertThat(schema.at("/properties/tags/items/properties/tagFQN/type").asText())
-        .isEqualTo("string");
+    final JsonNode tagVariants = schema.at("/properties/tags/items/anyOf");
+    assertThat(tagVariants.at("/0/type").asText()).isEqualTo("string");
+    assertThat(tagVariants.at("/1/properties/tagFQN/type").asText()).isEqualTo("string");
     assertThat(tool.inputSchema()).containsEntry("additionalProperties", false);
     assertThat(JsonUtils.convertObjects(tool.inputSchema().get("required"), String.class))
         .doesNotContain("displayName", "tags");

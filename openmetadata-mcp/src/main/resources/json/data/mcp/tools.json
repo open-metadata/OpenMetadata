@@ -1958,44 +1958,51 @@
           },
           "tags": {
             "type": "array",
-            "description": "Tag labels to apply. Use the same TagLabel objects as the REST CreateTestCase request.",
+            "description": "Classification tag FQNs such as PII.Sensitive, or REST TagLabel objects.",
             "items": {
-              "type": "object",
-              "properties": {
-                "tagFQN": {
-                  "type": "string",
-                  "description": "Fully qualified name of a tag or glossary term, such as 'PII.Sensitive'."
+              "anyOf": [
+                {
+                  "type": "string"
                 },
-                "source": {
-                  "type": "string",
-                  "enum": [
-                    "Classification",
-                    "Glossary"
-                  ],
-                  "default": "Classification"
-                },
-                "labelType": {
-                  "type": "string",
-                  "enum": [
-                    "Manual",
-                    "Propagated",
-                    "Automated",
-                    "Derived",
-                    "Generated"
-                  ],
-                  "default": "Manual"
-                },
-                "state": {
-                  "type": "string",
-                  "enum": [
-                    "Suggested",
-                    "Confirmed"
-                  ],
-                  "default": "Confirmed"
+                {
+                  "type": "object",
+                  "properties": {
+                    "tagFQN": {
+                      "type": "string",
+                      "description": "Fully qualified name of a tag or glossary term, such as 'PII.Sensitive'."
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "Classification",
+                        "Glossary"
+                      ],
+                      "default": "Classification"
+                    },
+                    "labelType": {
+                      "type": "string",
+                      "enum": [
+                        "Manual",
+                        "Propagated",
+                        "Automated",
+                        "Derived",
+                        "Generated"
+                      ],
+                      "default": "Manual"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "Suggested",
+                        "Confirmed"
+                      ],
+                      "default": "Confirmed"
+                    }
+                  },
+                  "required": [
+                    "tagFQN"
+                  ]
                 }
-              },
-              "required": [
-                "tagFQN"
               ]
             }
           },

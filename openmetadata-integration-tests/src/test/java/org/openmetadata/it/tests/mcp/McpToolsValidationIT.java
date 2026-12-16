@@ -530,7 +530,7 @@ public class McpToolsValidationIT extends McpTestBase {
     String tableFqn = testTable.getFullyQualifiedName();
     Map<String, Object> arguments = rowCountTestCaseArguments(testCaseName, tableFqn);
     arguments.put("displayName", displayName);
-    arguments.put("tags", List.of(tag));
+    arguments.put("tags", List.of(tag, "Tier.Tier1"));
 
     JsonNode result =
         executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments));
@@ -541,7 +541,9 @@ public class McpToolsValidationIT extends McpTestBase {
             .testCases()
             .getByName(FullyQualifiedName.add(tableFqn, testCaseName), "tags");
     assertThat(created.getDisplayName()).isEqualTo(displayName);
-    assertThat(created.getTags()).extracting(TagLabel::getTagFQN).containsExactly(tag.getTagFQN());
+    assertThat(created.getTags())
+        .extracting(TagLabel::getTagFQN)
+        .containsExactlyInAnyOrder(tag.getTagFQN(), "Tier.Tier1");
   }
 
   @Test
@@ -567,6 +569,35 @@ public class McpToolsValidationIT extends McpTestBase {
         SdkClients.adminClient().testCases().getByName(FullyQualifiedName.add(tableFqn, name));
     assertThat(stored.getDisplayName()).isEqualTo(displayName);
     assertThat(stored.getDescription()).isEqualTo(description);
+    assertThat(stored.getParameterValues().getFirst().getValue()).isEqualTo("101");
+  }
+
+  @Test
+  void testCreateTestCaseOverwriteRestoresSoftDeletedCase(TestNamespace ns) throws Exception {
+    final String name = ns.prefix("restore_row_count");
+    final String tableFqn = testTable.getFullyQualifiedName();
+    final Map<String, Object> arguments = rowCountTestCaseArguments(name, tableFqn);
+    final JsonNode created =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments));
+    assertThat(created.path("isError").asBoolean()).as(created.toString()).isFalse();
+
+    final var testCases = SdkClients.adminClient().testCases();
+    final String testCaseFqn = FullyQualifiedName.add(tableFqn, name);
+    final String id = testCases.getByName(testCaseFqn).getId().toString();
+    testCases.delete(id);
+    assertThat(testCases.get(id, null, "deleted").getDeleted()).isTrue();
+
+    arguments.put("description", "Updated check after soft deletion");
+    arguments.put("parameterValues", List.of(Map.of("name", "value", "value", "101")));
+    final JsonNode restored =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments));
+    assertThat(restored.path("isError").asBoolean()).as(restored.toString()).isFalse();
+    assertThat(restored.path("structuredContent").path("_operation").asText()).isEqualTo("updated");
+
+    final TestCase stored = testCases.getByName(testCaseFqn);
+    assertThat(stored.getId().toString()).isEqualTo(id);
+    assertThat(stored.getDeleted()).isFalse();
+    assertThat(stored.getDescription()).isEqualTo("Updated check after soft deletion");
     assertThat(stored.getParameterValues().getFirst().getValue()).isEqualTo("101");
   }
 

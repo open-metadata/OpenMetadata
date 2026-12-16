@@ -81,7 +81,8 @@ public final class TestCaseWriteAuthRequests {
   }
 
   /** Loads the same version that an MCP overwrite later uses for optimistic locking. */
-  public static TestCase loadStoredForUpdate(TestCaseRepository repository, String fqn) {
+  public static TestCase loadStoredForUpdate(
+      final TestCaseRepository repository, final String fqn) {
     TestCase stored;
     try {
       stored = repository.findByName(fqn, Include.ALL, false);

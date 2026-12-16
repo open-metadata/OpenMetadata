@@ -167,14 +167,14 @@ public class CommonUtils {
     return resolved;
   }
 
-  static List<EntityReference> readUserOrTeamReferences(Object raw, String parameter) {
-    List<?> values = listOrEmpty(JsonUtils.readOrConvertValues(raw, Object.class));
-    List<EntityReference> references = new ArrayList<>();
-    for (Object value : values) {
+  static List<EntityReference> readUserOrTeamReferences(final Object raw, final String parameter) {
+    final List<?> values = listOrEmpty(JsonUtils.readOrConvertValues(raw, Object.class));
+    final List<EntityReference> references = new ArrayList<>();
+    for (final Object value : values) {
       if (value instanceof String name) {
         references.addAll(requireTeamsOrUsers(List.of(name), parameter));
       } else {
-        EntityReference reference = JsonUtils.convertValue(value, EntityReference.class);
+        final EntityReference reference = JsonUtils.convertValue(value, EntityReference.class);
         if (reference == null
             || reference.getId() == null
             || !(Entity.USER.equals(reference.getType())
@@ -400,18 +400,18 @@ public class CommonUtils {
     return tags;
   }
 
-  static List<TagLabel> readTagLabels(Object raw) {
-    List<TagLabel> tags = new ArrayList<>();
-    for (Object value : listOrEmpty(JsonUtils.readOrConvertValues(raw, Object.class))) {
+  static List<TagLabel> readTagLabels(final Object raw) {
+    final List<TagLabel> tags = new ArrayList<>();
+    for (final Object value : listOrEmpty(JsonUtils.readOrConvertValues(raw, Object.class))) {
       if (value == null) {
         throw new IllegalArgumentException(
             "Parameter 'tags' must contain tag label objects or tag FQNs");
       }
-      TagLabel tag =
+      final TagLabel tag =
           value instanceof String fqn
               ? new TagLabel().withTagFQN(fqn)
               : JsonUtils.convertValue(value, TagLabel.class);
-      String violations = ValidatorUtil.validate(tag);
+      final String violations = ValidatorUtil.validate(tag);
       if (violations != null) {
         throw new IllegalArgumentException("Invalid tag label in parameter 'tags': " + violations);
       }
