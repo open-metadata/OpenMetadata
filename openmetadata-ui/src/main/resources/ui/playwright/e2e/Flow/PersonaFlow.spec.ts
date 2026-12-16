@@ -16,6 +16,7 @@ import { expect, test } from '../../support/fixtures/userPages';
 import { PersonaClass } from '../../support/persona/PersonaClass';
 import { UserClass } from '../../support/user/UserClass';
 import { selectOption } from '../../utils/advancedSearch';
+import { deleteFixtureEntity } from '../../utils/apiResponse';
 import {
   createNewPage,
   descriptionBox,
@@ -75,7 +76,8 @@ test.describe.serial('Persona operations', () => {
 
     await Promise.all([
       user.delete(apiContext),
-      apiContext.delete(
+      deleteFixtureEntity(
+        apiContext,
         `/api/v1/personas/name/${encodeURIComponent(
           PERSONA_DETAILS.name
         )}?hardDelete=true`
@@ -231,7 +233,8 @@ test.describe.serial('Default persona setting and removal flow', () => {
         user1.delete(apiContext),
         persona1.delete(apiContext),
         persona2.delete(apiContext),
-        apiContext.delete(
+        deleteFixtureEntity(
+          apiContext,
           `/api/v1/personas/name/${encodeURIComponent(
             DEFAULT_PERSONA_DETAILS.name
           )}?hardDelete=true`

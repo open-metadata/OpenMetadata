@@ -109,14 +109,19 @@ const archiveInsteadOfPurge = async (
   return apiContext.delete(`${path}?${params}`, options);
 };
 
-const isDroppedSocket = (error: unknown) =>
-  error instanceof Error && /ECONNRESET|socket hang up/.test(error.message);
+// Node reports a keep-alive socket the server closed mid-request as a thrown
+// transport error rather than a response, and Playwright does not retry a POST.
+const TRANSPORT_FAILURE =
+  /socket hang up|ECONNRESET|EPIPE|socket disconnected|connection closed/i;
+
+const isTransportFailure = (error: unknown): boolean =>
+  error instanceof Error && TRANSPORT_FAILURE.test(error.message);
 
 /**
  * Teardowns fire many deletes at once and the server can reset one socket;
  * DELETE is idempotent (a 404 on the retry is tolerated), so retry it once.
  */
-const deleteRetryingDroppedSocket = async (
+const deleteRetryingTransportFailure = async (
   apiContext: APIRequestContext,
   url: string,
   options?: Parameters<APIRequestContext['delete']>[1]
@@ -124,7 +129,7 @@ const deleteRetryingDroppedSocket = async (
   try {
     return await apiContext.delete(url, options);
   } catch (error) {
-    if (!isDroppedSocket(error)) {
+    if (!isTransportFailure(error)) {
       throw error;
     }
 
@@ -138,7 +143,11 @@ export const deleteFixtureEntity = async (
   url: string,
   options?: Parameters<APIRequestContext['delete']>[1]
 ): Promise<APIResponse> => {
-  const attempt = await deleteRetryingDroppedSocket(apiContext, url, options);
+  const attempt = await deleteRetryingTransportFailure(
+    apiContext,
+    url,
+    options
+  );
   const response = await archiveInsteadOfPurge(
     apiContext,
     url,
@@ -251,14 +260,6 @@ export const buildFqn = (...segments: string[]): string =>
  * `fqnSegments` are the entity's raw name parts, outermost first. They are quoted
  * and joined here so no call site has to know the FQN escaping rules.
  */
-// Node reports a keep-alive socket the server closed mid-request as a thrown
-// transport error rather than a response, and Playwright does not retry a POST.
-const TRANSPORT_FAILURE =
-  /socket hang up|ECONNRESET|EPIPE|socket disconnected|connection closed/i;
-
-const isTransportFailure = (error: unknown): boolean =>
-  error instanceof Error && TRANSPORT_FAILURE.test(error.message);
-
 export const createOrFetch = async <T = ResponseBody>(
   apiContext: APIRequestContext,
   options: {
