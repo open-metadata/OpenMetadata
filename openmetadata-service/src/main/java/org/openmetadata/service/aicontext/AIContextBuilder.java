@@ -1064,7 +1064,7 @@ public class AIContextBuilder {
         items,
         capWithLog(findAttachedPages(entity), MAX_ARTICLES, "articles"),
         this::toArticleKnowledgeItem);
-    List<ContextMemory> attached =
+    final List<ContextMemory> attached =
         withLinkedDocumentPills(
             loadPills(findAttachedPills(entity)),
             findLinkedDocuments(entity),
@@ -1081,14 +1081,15 @@ public class AIContextBuilder {
    * (ADR:2026-12-08-linked-documents-reach-ai-context-as-their-approved-memories).
    */
   static List<ContextMemory> withLinkedDocumentPills(
-      List<ContextMemory> attached,
-      List<ContextFile> linkedDocuments,
-      UnaryOperator<List<ContextFile>> openableByCaller,
-      Function<List<UUID>, List<ContextMemory>> extractedPills) {
-    List<ContextFile> live =
+      final List<ContextMemory> attached,
+      final List<ContextFile> linkedDocuments,
+      final UnaryOperator<List<ContextFile>> openableByCaller,
+      final Function<List<UUID>, List<ContextMemory>> extractedPills) {
+    final List<ContextFile> live =
         linkedDocuments.stream().filter(file -> !Boolean.TRUE.equals(file.getDeleted())).toList();
-    List<UUID> documentIds = openableByCaller.apply(live).stream().map(ContextFile::getId).toList();
-    Map<UUID, ContextMemory> pills = new LinkedHashMap<>();
+    final List<UUID> documentIds =
+        openableByCaller.apply(live).stream().map(ContextFile::getId).toList();
+    final Map<UUID, ContextMemory> pills = new LinkedHashMap<>();
     attached.forEach(pill -> pills.putIfAbsent(pill.getId(), pill));
     if (!documentIds.isEmpty()) {
       extractedPills.apply(documentIds).forEach(pill -> pills.putIfAbsent(pill.getId(), pill));
@@ -1101,11 +1102,11 @@ public class AIContextBuilder {
    * extracted text. Which documents a caller may open depends on who asks, so a build with no
    * caller (persona materialization, whose shared documents drop pills anyway) reads none.
    */
-  private List<ContextFile> findLinkedDocuments(EntityInterface<?> entity) {
+  private List<ContextFile> findLinkedDocuments(final EntityInterface<?> entity) {
     List<ContextFile> documents = List.of();
     if (authorizer != null && securityContext != null) {
       try {
-        List<UUID> ids =
+        final List<UUID> ids =
             Entity.getEntityRepository(entityType)
                 .findToRecords(
                     entity.getId(), entityType, Relationship.RELATED_TO, Entity.CONTEXT_FILE)
@@ -1121,8 +1122,8 @@ public class AIContextBuilder {
     return documents;
   }
 
-  private List<ContextFile> loadDocuments(List<UUID> ids) {
-    ContextFileRepository files = contextFileRepository();
+  private List<ContextFile> loadDocuments(final List<UUID> ids) {
+    final ContextFileRepository files = contextFileRepository();
     return files.getWithoutExtractedText(
         capWithLog(ids, MAX_PILLS_SCANNED, "linked documents"),
         ResourceContext.authorizationFields(
@@ -1131,7 +1132,7 @@ public class AIContextBuilder {
   }
 
   /** The rule the Documents listing applies: the caller's row check, then the file's sharing. */
-  private List<ContextFile> openableByCaller(List<ContextFile> documents) {
+  private List<ContextFile> openableByCaller(final List<ContextFile> documents) {
     List<ContextFile> openable = List.of();
     try {
       openable =
@@ -1155,8 +1156,8 @@ public class AIContextBuilder {
    * contextMemory}), newest first. The query filters the status, so unapproved candidates cannot
    * fill the scan window.
    */
-  private List<ContextMemory> extractedPills(List<UUID> documentIds) {
-    List<EntityReference> refs = new ArrayList<>();
+  private List<ContextMemory> extractedPills(final List<UUID> documentIds) {
+    final List<EntityReference> refs = new ArrayList<>();
     try {
       Entity.getCollectionDAO()
           .contextMemoryDAO()
@@ -1174,7 +1175,10 @@ public class AIContextBuilder {
     } catch (Exception e) {
       LOG.warn("AIContext: failed to list document pills for {}: {}", fqn, e.getMessage());
     }
-    return refs.isEmpty() ? List.of() : loadPills(refs);
+    // The bulk read by id does not keep the query's order, and the pill cap keeps the first ones.
+    return loadPills(refs).stream()
+        .sorted(Comparator.comparing(ContextMemory::getUpdatedAt).reversed())
+        .toList();
   }
 
   private static ContextFileRepository contextFileRepository() {

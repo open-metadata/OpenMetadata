@@ -166,14 +166,13 @@ public class AIContextKnowledgeAuthorizationIT {
       User owner = createUser(admin, p + "_owner", cleanup);
       EntityReference ownerRef = owner.getEntityReference();
 
-      EntityReference open = linkedDocument(ns, "open-doc", null, table, admin);
+      EntityReference open = linkedDocument(ns, "open-doc", null, table);
       EntityReference closed =
           linkedDocument(
               ns,
               "private-doc",
               new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE),
               table,
-              admin,
               ownerRef);
       ContextMemory approved = extractedPill(ns, open, ContextMemoryStatus.APPROVED);
       ContextMemory unapproved = extractedPill(ns, open, ContextMemoryStatus.UNPROCESSED);
@@ -205,7 +204,7 @@ public class AIContextKnowledgeAuthorizationIT {
       Table table =
           createTable(
               admin, p + "_t", createSchema(ns, cleanup), createDomain(admin, p + "_d", cleanup));
-      EntityReference document = linkedDocument(ns, "large-doc", null, table, admin);
+      EntityReference document = linkedDocument(ns, "large-doc", null, table);
       for (int i = 0; i < 101; i++) {
         extractedPill(ns, document, ContextMemoryStatus.UNPROCESSED);
       }
@@ -215,6 +214,32 @@ public class AIContextKnowledgeAuthorizationIT {
 
       assertTrue(
           articleFqns(assetContext(admin, table)).contains(approved.getFullyQualifiedName()));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void assetContext_keepsTheNewestPillsOfALinkedDocument(final TestNamespace ns) throws Exception {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Deque<CleanupStep> cleanup = new ArrayDeque<>();
+    try {
+      final String p = ns.shortPrefix();
+      final Table table =
+          createTable(
+              admin, p + "_t", createSchema(ns, cleanup), createDomain(admin, p + "_d", cleanup));
+      final EntityReference document = linkedDocument(ns, "many-pills", null, table);
+      for (int i = 0; i < 20; i++) {
+        extractedPill(ns, document, ContextMemoryStatus.APPROVED);
+      }
+      // Written last and with the highest id, so a read in id or insertion order returns it last.
+      final UUID lastId = UUID.fromString("ffffffff" + UUID.randomUUID().toString().substring(8));
+      final ContextMemory newest =
+          extractedPill(ns, document, ContextMemoryStatus.APPROVED, lastId);
+
+      final Set<String> pills = articleFqns(assetContext(admin, table));
+      assertEquals(20, pills.size());
+      assertTrue(pills.contains(newest.getFullyQualifiedName()));
     } finally {
       drain(cleanup);
     }
@@ -231,7 +256,6 @@ public class AIContextKnowledgeAuthorizationIT {
       String label,
       MemoryShareConfig sharing,
       Table table,
-      OpenMetadataClient admin,
       EntityReference... owners) {
     ContextFile file =
         ((ContextFileRepository) Entity.getEntityRepository(Entity.CONTEXT_FILE))
@@ -247,7 +271,7 @@ public class AIContextKnowledgeAuthorizationIT {
                     .withUpdatedBy(Entity.ADMIN_USER_NAME)
                     .withUpdatedAt(System.currentTimeMillis()));
     ns.trackRoot(Entity.CONTEXT_FILE, file);
-    admin
+    SdkClients.adminClient()
         .getHttpClient()
         .execute(
             HttpMethod.PUT,
