@@ -19,7 +19,6 @@ import { ExploreSearchCard } from './ExploreSearchCard';
 const mockNavigate = jest.fn();
 const mockGetExplorePath = jest.fn();
 const mockAddToRecentSearched = jest.fn();
-const mockInitNLP = jest.fn();
 const mockSetNLPActive = jest.fn();
 const mockSearchQuery = jest.fn();
 const mockSetPreference = jest.fn();
@@ -116,7 +115,6 @@ jest.mock('../../../../hooks/useApplicationStore', () => ({
 
 jest.mock('../../../../hooks/useSearchStore', () => ({
   useSearchStore: () => ({
-    initNLP: mockInitNLP,
     isNLPActive: mockIsNLPActive,
     isNLPEnabled: mockIsNLPEnabled,
     setNLPActive: mockSetNLPActive,
@@ -269,7 +267,6 @@ describe('ExploreSearchCard', () => {
     mockGetExplorePath.mockReturnValue(
       '/explore/tables?search=orders&sort=_score'
     );
-    mockInitNLP.mockClear();
     mockSetNLPActive.mockClear();
     mockSetPreference.mockClear();
     mockSearchQuery.mockReset();

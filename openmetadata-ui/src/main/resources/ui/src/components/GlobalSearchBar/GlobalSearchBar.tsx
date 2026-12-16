@@ -24,16 +24,9 @@ import {
   XCircle,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { debounce, isEmpty, isString } from 'lodash';
+import { debounce, isString } from 'lodash';
 import Qs from 'qs';
-import {
-  KeyboardEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { KeyboardEvent, useCallback, useMemo, useRef, useState } from 'react';
 import { useInteractOutside } from 'react-aria';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -69,15 +62,13 @@ const ALL_SEARCH_CRITERIA_KEY = 'all';
 
 export const GlobalSearchBar = () => {
   const tabsInfo = searchClassBase.getTabsInfo();
-  const { searchCriteria, updateSearchCriteria, currentUser } =
-    useApplicationStore(
-      useShallow((state) => ({
-        searchCriteria: state.searchCriteria,
-        updateSearchCriteria: state.updateSearchCriteria,
-        currentUser: state.currentUser,
-      }))
-    );
-  const { isNLPEnabled, isNLPActive, setNLPActive, initNLP } = useSearchStore();
+  const { searchCriteria, updateSearchCriteria } = useApplicationStore(
+    useShallow((state) => ({
+      searchCriteria: state.searchCriteria,
+      updateSearchCriteria: state.updateSearchCriteria,
+    }))
+  );
+  const { isNLPEnabled, isNLPActive, setNLPActive } = useSearchStore();
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const { t, i18n } = useTranslation();
   const [isSearchBlur, setIsSearchBlur] = useState<boolean>(true);
@@ -181,12 +172,6 @@ export const GlobalSearchBar = () => {
     setSearchValue(value);
     setIsSearchBoxOpen(Boolean(value));
   };
-
-  useEffect(() => {
-    if (!isEmpty(currentUser)) {
-      initNLP();
-    }
-  }, [currentUser]);
 
   const shouldShowSearchContent = Boolean(searchValue) || isNLPActive;
 

@@ -32,7 +32,7 @@ import './marketplace-search-bar.less';
 
 const MarketplaceSearchBar = ({ isEditView }: { isEditView?: boolean }) => {
   const { t } = useTranslation();
-  const { isNLPEnabled, isNLPActive, setNLPActive, initNLP } = useSearchStore();
+  const { isNLPEnabled, isNLPActive, setNLPActive } = useSearchStore();
   const [searchValue, setSearchValue] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -40,11 +40,6 @@ const MarketplaceSearchBar = ({ isEditView }: { isEditView?: boolean }) => {
   const { dataProducts, domains, isSearching, search } =
     useMarketplaceEntitySearch();
   const isNlq = isNLPEnabled && isNLPActive;
-
-  // GlobalSearchBar is absent on marketplace pages, so bootstrap the store if not yet populated.
-  useEffect(() => {
-    initNLP();
-  }, [initNLP]);
 
   const debouncedSearch = useMemo(() => debounce(search, 400), [search]);
 

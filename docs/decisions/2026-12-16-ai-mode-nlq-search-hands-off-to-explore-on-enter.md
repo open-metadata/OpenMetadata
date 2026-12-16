@@ -30,6 +30,9 @@ Explore also reads), the modal, outside a scoped source search:
   ⌘/Ctrl+Enter runs it (ADR:2026-11-24-global-search-sources-and-query-action-extension-points).
 
 ## Consequences
+The NLQ status is fetched once per app load, by both shells, and the per-component loads in the
+classic navbar and the Marketplace search bars are gone. Because the saved choice is applied at
+start, classic mode honours it from the first page, not only after Explore has mounted.
 NLQ costs one request per submitted question, not per keystroke, and the modal shows no preview of
 NLQ results. Previewing them in the modal would need a cheap NLQ path (or an explicit "search"
 action that is not typing) and a result shape the modal can list; revisit then.

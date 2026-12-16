@@ -14,6 +14,10 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { getLimitConfig } from '../rest/limitsAPI';
 import { getNLPEnabledStatus } from '../rest/searchAPI';
 import { getSettingsByType } from '../rest/settingConfigAPI';
+import {
+  usePersistentStorage,
+  UserPreferences,
+} from './currentUserStore/useCurrentUserStore';
 import { useAppConfigurations } from './useAppConfigurations';
 import { useSearchStore } from './useSearchStore';
 
@@ -21,12 +25,11 @@ const mockSetAppPreferences = jest.fn();
 const mockSetConfig = jest.fn();
 const mockSetSavedLineageConfig = jest.fn();
 let mockUserId: string | undefined;
-let mockSavedNLPActive: boolean | undefined;
 
 jest.mock('./useApplicationStore', () => ({
   useApplicationStore: jest.fn((selector) =>
     selector({
-      currentUser: mockUserId ? { id: mockUserId } : undefined,
+      currentUser: mockUserId ? { id: mockUserId, name: 'aaron' } : undefined,
       setAppPreferences: mockSetAppPreferences,
     })
   ),
@@ -40,12 +43,6 @@ jest.mock('./useLineageStore', () => ({
   useLineageStore: jest.fn(() => ({
     setSavedLineageConfig: mockSetSavedLineageConfig,
   })),
-}));
-
-jest.mock('./currentUserStore/useCurrentUserStore', () => ({
-  useCurrentUserPreferences: () => ({
-    preferences: { isNLPActive: mockSavedNLPActive },
-  }),
 }));
 
 jest.mock('../rest/searchAPI', () => ({
@@ -70,7 +67,7 @@ describe('useAppConfigurations', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockUserId = 'user-1';
-    mockSavedNLPActive = undefined;
+    usePersistentStorage.setState({ preferences: {} });
     useSearchStore.setState({
       isNLPEnabled: false,
       isNLPActive: false,
@@ -117,7 +114,9 @@ describe('useAppConfigurations', () => {
   });
 
   it('applies the saved natural-language search choice', () => {
-    mockSavedNLPActive = true;
+    usePersistentStorage.setState({
+      preferences: { aaron: { isNLPActive: true } as UserPreferences },
+    });
 
     renderHook(() => useAppConfigurations());
 

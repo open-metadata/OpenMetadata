@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { FormEvent, useCallback, useRef, useState } from 'react';
 import { useSearchStore } from '../../../hooks/useSearchStore';
 import { useListSearchInput } from '../../common/atoms/navigation/useListSearchInput';
 import { ExploreSearchInput } from '../../discovery/explore/ExploreHeader/ExploreSearchInput';
@@ -45,18 +45,13 @@ const MarketplaceSearchInput = ({
   placeholder,
   isDisabled,
 }: MarketplaceSearchInputProps) => {
-  const { isNLPEnabled, isNLPActive, setNLPActive, initNLP } = useSearchStore();
+  const { isNLPEnabled, isNLPActive, setNLPActive } = useSearchStore();
   const [isSearchBoxOpen, setIsSearchBoxOpen] = useState(false);
   const searchContainerRef = useRef<HTMLFormElement>(null);
   const showsResults = !onSearchChange;
   const isNlq = isNLPEnabled && isNLPActive;
   const { dataProducts, domains, isSearching, search } =
     useMarketplaceEntitySearch();
-
-  // GlobalSearchBar is absent on these pages, so bootstrap the store.
-  useEffect(() => {
-    initNLP();
-  }, [initNLP]);
 
   const { searchInputValue, handleChange, handleSubmit, handleClear } =
     useListSearchInput({

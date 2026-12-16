@@ -187,31 +187,16 @@ describe('MarketplaceSearchBar', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('bootstraps isNLPEnabled from API when store is cold (direct marketplace navigation)', async () => {
+  it('shows the NLQ toggle from the status the app loaded, without fetching it', () => {
     useSearchStore.setState({
-      isNLPEnabled: false,
-      isNLPActive: false,
-      isNLPInitialized: false,
-    });
-    (getNLPEnabledStatus as jest.Mock).mockResolvedValue(true);
-
-    renderComponent();
-
-    await waitFor(() => {
-      expect(getNLPEnabledStatus).toHaveBeenCalledTimes(1);
-      expect(screen.getByTestId('marketplace-nlq-toggle')).toBeInTheDocument();
-    });
-  });
-
-  it('skips the API call when store is already initialized', () => {
-    useSearchStore.setState({
-      isNLPEnabled: false,
+      isNLPEnabled: true,
       isNLPActive: false,
       isNLPInitialized: true,
     });
 
     renderComponent();
 
+    expect(screen.getByTestId('marketplace-nlq-toggle')).toBeInTheDocument();
     expect(getNLPEnabledStatus).not.toHaveBeenCalled();
   });
 

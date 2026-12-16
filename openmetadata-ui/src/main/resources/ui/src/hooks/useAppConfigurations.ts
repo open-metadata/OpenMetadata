@@ -16,7 +16,7 @@ import { LineageSettings } from '../generated/configuration/lineageSettings';
 import { SettingType } from '../generated/settings/settings';
 import { getLimitConfig } from '../rest/limitsAPI';
 import { getSettingsByType } from '../rest/settingConfigAPI';
-import { useCurrentUserPreferences } from './currentUserStore/useCurrentUserStore';
+import { usePersistentStorage } from './currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from './useApplicationStore';
 import { useLineageStore } from './useLineageStore';
 import { useSearchStore } from './useSearchStore';
@@ -38,9 +38,13 @@ export const useAppConfigurations = () => {
   const { setSavedLineageConfig } = useLineageStore();
   const initNLP = useSearchStore((state) => state.initNLP);
   const setNLPActive = useSearchStore((state) => state.setNLPActive);
-  const {
-    preferences: { isNLPActive: savedNLPActive },
-  } = useCurrentUserPreferences();
+  const userName = useApplicationStore((state) => state.currentUser?.name);
+  // A selector, not useCurrentUserPreferences: the app shells call this hook,
+  // and the whole-store subscription would re-render them on every preference
+  // write (recent views, recent searches).
+  const savedNLPActive = usePersistentStorage((state) =>
+    userName ? state.preferences[userName]?.isNLPActive : undefined
+  );
 
   useEffect(() => {
     if (currentUserId) {
