@@ -22,7 +22,9 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
@@ -42,6 +44,7 @@ import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateAPICollection;
 import org.openmetadata.schema.api.data.CreateAPIEndpoint;
+import org.openmetadata.schema.api.data.CreateChart;
 import org.openmetadata.schema.api.data.CreateDashboard;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
@@ -50,8 +53,10 @@ import org.openmetadata.schema.api.data.CreateFile;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateSpreadsheet;
+import org.openmetadata.schema.api.data.CreateStoredProcedure;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.CreateWorksheet;
+import org.openmetadata.schema.api.data.StoredProcedureCode;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestCase;
@@ -59,6 +64,7 @@ import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.APICollection;
 import org.openmetadata.schema.entity.data.APIEndpoint;
+import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.entity.data.Dashboard;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
@@ -67,6 +73,7 @@ import org.openmetadata.schema.entity.data.File;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Spreadsheet;
+import org.openmetadata.schema.entity.data.StoredProcedure;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.Worksheet;
 import org.openmetadata.schema.entity.domains.Domain;
@@ -78,7 +85,9 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.type.APIRequestMethod;
+import org.openmetadata.schema.type.ChartType;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.StoredProcedureLanguage;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
 import org.openmetadata.service.Entity;
@@ -399,6 +408,104 @@ public class NearestInheritedValuePropagationIT {
     assertEquals(ids(databaseOwner), apiTestCaseOwners(client, openTest));
     awaitEntry(Entity.TEST_CASE, openTest.getId(), OWNERS, ids(databaseOwner));
     assertEntryStays(Entity.TEST_CASE, assignedTest.getId(), OWNERS, ids(tableOwner));
+    // The tables span three pages; every page, and the column documents of each, took the change.
+    Map<String, List<String>> tableOwners =
+        entryOwnersMatching(Entity.TABLE, "databaseSchema.id", schema.getId());
+    assertEquals(258, tableOwners.size());
+    tableOwners.forEach(
+        (id, owners) ->
+            assertEquals(
+                id.equals(open.getId().toString()) ? ids(databaseOwner) : ids(tableOwner),
+                owners,
+                "owners of table " + id));
+    awaitColumnOwners(open.getId(), ids(databaseOwner));
+    awaitColumnOwners(assigned.getId(), ids(tableOwner));
+  }
+
+  @Test
+  void aDatabaseOwnerReachesStoredProceduresTestSuitesAndDeletedTables(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    EntityReference databaseOwner = SharedEntities.get().USER1_REF;
+    DatabaseService service =
+        DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
+    Database database = createDatabase(client, ns, service, "sp_db", List.of());
+    DatabaseSchema schema = createSchema(client, ns, database, "sp_schema", null, List.of());
+    StoredProcedure procedure =
+        client
+            .storedProcedures()
+            .create(
+                new CreateStoredProcedure()
+                    .withName(ns.shortPrefix("procedure"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withStoredProcedureCode(
+                        new StoredProcedureCode()
+                            .withCode("SELECT 1")
+                            .withLanguage(StoredProcedureLanguage.SQL)));
+    Table tested = createTable(client, ns, schema, "tested");
+    createTestCase(client, ns, tested, "row_count");
+    UUID basicSuite =
+        client.tables().get(tested.getId().toString(), "testSuite").getTestSuite().getId();
+    Table deleted = createTable(client, ns, schema, "deleted");
+    client.tables().delete(deleted.getId().toString());
+
+    Database current = client.databases().get(database.getId().toString(), OWNERS);
+    client
+        .databases()
+        .update(database.getId().toString(), current.withOwners(List.of(databaseOwner)));
+
+    assertEquals(
+        ids(databaseOwner),
+        refIds(client.storedProcedures().get(procedure.getId().toString(), OWNERS).getOwners()));
+    assertEquals(
+        ids(databaseOwner),
+        refIds(client.testSuites().get(basicSuite.toString(), OWNERS).getOwners()));
+    assertEquals(
+        ids(databaseOwner),
+        refIds(client.tables().get(deleted.getId().toString(), OWNERS, "deleted").getOwners()));
+    awaitEntry(Entity.STORED_PROCEDURE, procedure.getId(), OWNERS, ids(databaseOwner));
+    awaitEntry(Entity.TEST_SUITE, basicSuite, OWNERS, ids(databaseOwner));
+    awaitEntry(Entity.TABLE, deleted.getId(), OWNERS, ids(databaseOwner));
+  }
+
+  @Test
+  void aDashboardOwnerAndDomainStayOffItsCharts(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    EntityReference dashboardOwner = SharedEntities.get().USER1_REF;
+    DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
+    Chart chart =
+        client
+            .charts()
+            .create(
+                new CreateChart()
+                    .withName(ns.shortPrefix("chart"))
+                    .withService(service.getFullyQualifiedName())
+                    .withChartType(ChartType.Bar));
+    Dashboard dashboard =
+        client
+            .dashboards()
+            .create(
+                new CreateDashboard()
+                    .withName(ns.shortPrefix("dashboard"))
+                    .withService(service.getFullyQualifiedName())
+                    .withCharts(List.of(chart.getFullyQualifiedName())));
+    Domain domain = createDomain(client, ns, "dashboard_only_domain");
+    Dashboard current = client.dashboards().get(dashboard.getId().toString(), "owners,domains");
+    client
+        .dashboards()
+        .update(
+            dashboard.getId().toString(),
+            current
+                .withOwners(List.of(dashboardOwner))
+                .withDomains(List.of(domain.getEntityReference())));
+
+    Chart response = client.charts().get(chart.getId().toString(), "owners,domains");
+    assertEquals(List.of(), refIds(response.getOwners()));
+    assertEquals(List.of(), refIds(response.getDomains()));
+    awaitEntry(Entity.DASHBOARD, dashboard.getId(), OWNERS, ids(dashboardOwner));
+    awaitEntry(Entity.DASHBOARD, dashboard.getId(), DOMAINS, ids(domain));
+    assertEntryStays(Entity.CHART, chart.getId(), OWNERS, List.of());
+    assertEntryStays(Entity.CHART, chart.getId(), DOMAINS, List.of());
   }
 
   private static GlossaryTerm createTerm(
@@ -765,10 +872,63 @@ public class NearestInheritedValuePropagationIT {
         .toList();
   }
 
+  private static Map<String, List<String>> entryOwnersMatching(
+      String entityType, String field, UUID value) throws Exception {
+    JsonNode hits =
+        MAPPER
+            .readTree(
+                search(
+                    "POST",
+                    "/%s/_search".formatted(indexOf(entityType)),
+                    """
+                    {"size": 1000, "_source": ["id", "owners"],
+                     "query": {"term": {"%s": "%s"}}}
+                    """
+                        .formatted(field, value)))
+            .path("hits")
+            .path("hits");
+    Map<String, List<String>> owners = new LinkedHashMap<>();
+    for (JsonNode hit : hits) {
+      owners.put(
+          hit.path("_id").asText(),
+          StreamSupport.stream(hit.path("_source").path(OWNERS).spliterator(), false)
+              .map(ref -> ref.path("id").asText())
+              .toList());
+    }
+    return owners;
+  }
+
+  private static void awaitColumnOwners(UUID tableId, List<String> expected) {
+    Awaitility.await("column owners of table %s in search".formatted(tableId))
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofMillis(500))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              Map<String, List<String>> columns =
+                  entryOwnersMatching(Entity.TABLE_COLUMN, "table.id", tableId);
+              assertEquals(1, columns.size());
+              columns.values().forEach(owners -> assertEquals(expected, owners));
+            });
+  }
+
+  private static String indexOf(String entityType) {
+    SearchRepository repository = Entity.getSearchRepository();
+    return repository.getIndexMapping(entityType).getIndexName(repository.getClusterAlias());
+  }
+
   private static String search(String method, String path) throws Exception {
+    return search(method, path, null);
+  }
+
+  private static String search(String method, String path, String body) throws Exception {
+    Request request = new Request(method, path);
+    if (body != null) {
+      request.setJsonEntity(body);
+    }
     try (Rest5Client client = TestSuiteBootstrap.createSearchClient()) {
       return new String(
-          client.performRequest(new Request(method, path)).getEntity().getContent().readAllBytes(),
+          client.performRequest(request).getEntity().getContent().readAllBytes(),
           StandardCharsets.UTF_8);
     }
   }
