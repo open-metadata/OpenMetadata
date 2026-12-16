@@ -9557,7 +9557,9 @@ public abstract class EntityRepository<T extends EntityInterface> {
           });
       if (entityStored) {
         try (var ignored = phase("entityUpdateCacheWriteThrough")) {
-          PostCommitActionQueue.runOrDefer(this::invalidateCachesAfterStore);
+          // A nested write may be followed by another update in the same transaction.
+          final boolean populateCache = !TransactionRollbackTracker.isActive();
+          PostCommitActionQueue.runOrDefer(() -> invalidateCachesAfterStore(populateCache));
         }
       }
     }
@@ -11350,7 +11352,7 @@ public abstract class EntityRepository<T extends EntityInterface> {
      * write-through latency — the exact cost this change exists to remove. The optimistic-locking
      * path ({@code storeNewVersionWithOptimisticLocking}) already serializes at the DB version check.
      */
-    private void invalidateCachesAfterStore() {
+    private void invalidateCachesAfterStore(final boolean populateCache) {
       UUID id = updated.getId();
       String fqn = updated.getFullyQualifiedName();
 
@@ -11405,9 +11407,9 @@ public abstract class EntityRepository<T extends EntityInterface> {
         cachedLineage.invalidate(id);
       }
 
-      // Synchronous repopulate: the write path holds the request thread until Redis is updated,
-      // so the next GET on this instance can't race an in-flight async repopulate.
-      EntityRepository.this.writeThroughCache(updated, true);
+      if (populateCache) {
+        EntityRepository.this.writeThroughCache(updated, true);
+      }
       RequestEntityCache.invalidate(entityType, id, fqn);
       CacheBundle.invalidateEntity(entityType, id, fqn);
 
