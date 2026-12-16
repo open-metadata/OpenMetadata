@@ -128,6 +128,7 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
     if (shouldPromote) {
       // Restore live serving settings on the staged index before alias swap. The bulk-build
       // overrides (refresh=-1, replicas=0, async translog) must NOT be the new live settings.
+      searchRepository.reconcileStagedEmbeddingMapping(stagedIndex);
       applyLiveServingSettings(searchClient, stagedIndex, entityType);
       maybeForceMerge(searchClient, stagedIndex, entityType);
 
@@ -354,6 +355,7 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
     // searchable on a manual _refresh, which surfaces as the "create-then-search returns
     // nothing until reindex" symptom on knowledge pages. This mirrors the call in
     // finalizeReindex; the per-entity distributed promotion path was missing it.
+    searchRepository.reconcileStagedEmbeddingMapping(stagedIndex);
     applyLiveServingSettings(searchClient, stagedIndex, entityType);
     maybeForceMerge(searchClient, stagedIndex, entityType);
 

@@ -26,7 +26,11 @@ type Doc = {
 export type SearchCorpus = Partial<Record<string, Doc[]>>;
 
 const matches = (doc: Doc, q: string) => {
-  const term = q.replace(/\*/g, '').toLowerCase();
+  // The UI wraps the text in `*` and backslash-escapes Elasticsearch's
+  // reserved characters (`-`, `/`, ...); the index reads those literally.
+  const term = q
+    .replace(/\\([\s\S])|\*/g, (_, escaped?: string) => escaped ?? '')
+    .toLowerCase();
 
   return (
     !term ||

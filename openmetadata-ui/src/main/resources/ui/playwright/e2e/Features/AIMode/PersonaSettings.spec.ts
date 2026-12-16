@@ -23,6 +23,7 @@
 
 import { expect, Page, Response } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { PersonaClass } from '../../../support/persona/PersonaClass';
 import { UserClass } from '../../../support/user/UserClass';
 import { performAdminLogin } from '../../../utils/admin';
@@ -158,289 +159,325 @@ test.describe(
       await enableAiAppMode(page);
     });
 
-    test('copy link puts a deep link to the persona on the clipboard', async ({
-      page,
-    }) => {
-      const personaName = persona.data.name;
-      await page
-        .context()
-        .grantPermissions(['clipboard-read', 'clipboard-write']);
-
-      await openPersonaSettings(page, personaName);
-      await expect(page.getByTestId('persona-detail-container')).toBeVisible();
-
-      await page.getByTestId('copy-persona-link').click();
-
-      await expect
-        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-        .toContain(`#personas/${personaName}`);
-    });
-
-    test('browser Back returns to the previous persona view', async ({
-      page,
-    }) => {
-      const personaName = persona.data.name;
-      const detailUrl = new RegExp(`#personas/${personaName}$`);
-
-      await openPersonaSettings(page, personaName);
-      await expect(page.getByTestId('persona-detail-container')).toBeVisible();
-
-      await test.step('from the personas list back to the persona', async () => {
+    test(
+      'copy link puts a deep link to the persona on the clipboard',
+      migratedTo.browser(
+        'src/test/browser/customize-page/PersonaSettingsModal.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const personaName = persona.data.name;
         await page
-          .getByTestId('profile-content-header')
-          .getByRole('link', { name: 'Personas', exact: true })
-          .click();
-        await expect(page.getByTestId('personas-landing')).toBeVisible();
+          .context()
+          .grantPermissions(['clipboard-read', 'clipboard-write']);
 
-        await page.goBack();
-
+        await openPersonaSettings(page, personaName);
         await expect(
           page.getByTestId('persona-detail-container')
         ).toBeVisible();
-        await expect(page).toHaveURL(detailUrl);
-      });
 
-      await test.step('from an entity full page back into the modal', async () => {
-        await page.getByTestId('customize-card-data-assets').click();
-        await expect(
-          page.getByTestId('persona-sub-category-grid')
-        ).toBeVisible();
-        await page.getByTestId('sub-category-card-Table').click();
-        await expectFullscreenView(page, 'entity-customize-overlay');
-        // The unsaved-changes guard arms once the default layout loads.
-        await expect(page.getByTestId('save-button')).toBeEnabled();
+        await page.getByTestId('copy-persona-link').click();
 
-        await page.goBack();
-        await discardUnsavedDefaultLayout(page);
+        await expect
+          .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+          .toContain(`#personas/${personaName}`);
+      }
+    );
 
-        await expect(
-          page.getByTestId('persona-sub-category-grid')
-        ).toBeVisible();
-        await expect(page.getByTestId('ai-profile-page')).toBeVisible();
-        await expect(
-          page.getByTestId('persona-fullscreen-view')
-        ).not.toBeVisible();
+    test(
+      'browser Back returns to the previous persona view',
+      migratedTo.browser(
+        'src/test/browser/customize-page/PersonaSettingsModal.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const personaName = persona.data.name;
+        const detailUrl = new RegExp(`#personas/${personaName}$`);
 
-        await page.goBack();
-
-        await expect(page.getByTestId('persona-customize-grid')).toBeVisible();
-        await expect(page).toHaveURL(detailUrl);
-      });
-    });
-
-    test('closing settings opened from the user menu leaves no settings entry for Back', async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
-      await page.goto('/explore');
-      await page.getByTestId('ask-ai-user-menu-trigger').click();
-      await page.getByTestId('ask-user-menu-settings').click();
-      await page.getByTestId('profile-nav-personas').click();
-      await expect(page.getByTestId('personas-landing')).toBeVisible();
-      await page.getByTestId('add-persona-button').click();
-      await expect(page.getByTestId('add-persona-container')).toBeVisible();
-
-      await page
-        .getByRole('dialog')
-        .filter({ has: page.getByTestId('ai-profile-page') })
-        .getByRole('button', { name: 'Close', exact: true })
-        .click();
-
-      await expect(page.getByTestId('app-shell')).toBeVisible();
-      await expect(page.getByTestId('ai-profile-page')).not.toBeVisible();
-      await expect(page).toHaveURL(
-        (url) => url.pathname === '/explore' && url.hash === ''
-      );
-
-      await page.goBack();
-
-      await expect(page).toHaveURL(
-        (url) => url.pathname !== '/explore' && url.hash === ''
-      );
-      await expect(page.getByTestId('app-shell')).toBeVisible();
-      await expect(page.getByTestId('ai-profile-page')).not.toBeVisible();
-    });
-
-    test('Governance keeps the persona detail tabs and opens an entity full page', async ({
-      page,
-    }) => {
-      await openPersonaSettings(
-        page,
-        persona.data.name,
-        '/customize/governance'
-      );
-
-      await test.step('sub-grid keeps Customize UI / Users tabs', async () => {
+        await openPersonaSettings(page, personaName);
         await expect(
           page.getByTestId('persona-detail-container')
         ).toBeVisible();
-        await expect(
-          page.getByRole('tab', { name: 'Customize UI' })
-        ).toBeVisible();
-        await expect(page.getByRole('tab', { name: /Users/ })).toBeVisible();
-        await expect(
-          page.getByTestId('persona-sub-category-grid')
-        ).toBeVisible();
-      });
 
-      await test.step('an entity tile replaces the modal with a full page', async () => {
-        await page.getByTestId('sub-category-card-Domain').click();
+        await test.step('from the personas list back to the persona', async () => {
+          await page
+            .getByTestId('profile-content-header')
+            .getByRole('link', { name: 'Personas', exact: true })
+            .click();
+          await expect(page.getByTestId('personas-landing')).toBeVisible();
 
-        await expectFullscreenView(page, 'entity-customize-overlay');
-        await expect(
-          page.getByTestId('customize-page-breadcrumbs')
-        ).toContainText(persona.data.displayName);
-      });
+          await page.goBack();
 
-      await test.step('minimize returns to the Governance sub-grid in the modal', async () => {
-        await page.getByTestId('customize-minimize-button').click();
-        await discardUnsavedDefaultLayout(page);
-
-        await expect(
-          page.getByTestId('persona-sub-category-grid')
-        ).toBeVisible();
-        await expect(
-          page.getByTestId('persona-fullscreen-view')
-        ).not.toBeVisible();
-      });
-    });
-
-    test('Data Assets entity page opens dialogs on top and discards back into the modal', async ({
-      page,
-    }) => {
-      test.slow();
-
-      await openPersonaSettings(
-        page,
-        persona.data.name,
-        '/customize/data-assets'
-      );
-      await page.getByTestId('sub-category-card-Table').click();
-      await expectFullscreenView(page, 'entity-customize-overlay');
-      await expect(page.getByTestId('customize-tab-card')).toBeVisible();
-
-      await test.step('Add Tab dialog is on top and usable', async () => {
-        await page
-          .getByTestId('customize-tab-card')
-          .getByRole('button', { name: 'Add Tab' })
-          .click();
-
-        const addTabDialog = page.getByRole('dialog', { name: 'Add Tab' });
-
-        await expect(addTabDialog).toBeVisible();
-
-        await addTabDialog
-          .getByTestId('add-tab-input')
-          .fill(`pw-tab-${uuid()}`);
-        await addTabDialog
-          .getByRole('button', { name: 'Add', exact: true })
-          .click();
-
-        await expect(addTabDialog).not.toBeVisible();
-        await expect(page.getByTestId('save-button')).toBeEnabled();
-      });
-
-      await test.step('discarding unsaved changes returns to the modal, not the legacy page', async () => {
-        await page.getByTestId('cancel-button').click();
-
-        const unsavedDialog = page.getByTestId('unsaved-changes-modal');
-
-        await expect(unsavedDialog).toBeVisible();
-
-        await page.getByTestId('unsaved-changes-modal-discard').click();
-
-        await expect(
-          page.getByTestId('persona-sub-category-grid')
-        ).toBeVisible();
-        await expect(page.getByTestId('ai-profile-page')).toBeVisible();
-        await expect(page).toHaveURL(
-          new RegExp(`#personas/${persona.data.name}/customize/data-assets$`)
-        );
-        await expect(page).not.toHaveURL(/\/settings\/persona/);
-      });
-
-      await test.step('another entity opened in the same session shows its default widgets', async () => {
-        // Regression: the shared customize store still held Table, so the
-        // next entity mounted with an empty layout until a page refresh.
-        await page.getByTestId('sub-category-card-APIEndpoint').click();
-        await expectFullscreenView(page, 'entity-customize-overlay');
-
-        await expect(
-          page
-            .getByTestId('entity-customize-overlay')
-            .getByTestId('remove-widget-button')
-        ).not.toHaveCount(0);
-      });
-    });
-
-    test('Home page opens full page and Add Widget stays a modal', async ({
-      page,
-    }) => {
-      // The Home page customize route renders every landing-page widget, so
-      // it pulls ~42s of API work (17s of it `metadata/types/customProperties`,
-      // fetched again after each reload) and does not fit the 60s default.
-      test.slow();
-      await openPersonaSettings(page, persona.data.name);
-      await page.getByTestId('customize-card-LandingPage').click();
-
-      await expectFullscreenView(page, 'landing-page-editor-overlay');
-
-      await test.step('Add Widget opens the Customize Home dialog', async () => {
-        await page
-          .getByTestId('customize-landing-page-header')
-          .getByTestId('add-widget-button')
-          .click();
-
-        const customizeHomeDialog = page.getByRole('dialog', {
-          name: 'Customize Home',
+          await expect(
+            page.getByTestId('persona-detail-container')
+          ).toBeVisible();
+          await expect(page).toHaveURL(detailUrl);
         });
 
-        await expect(customizeHomeDialog).toBeVisible();
+        await test.step('from an entity full page back into the modal', async () => {
+          await page.getByTestId('customize-card-data-assets').click();
+          await expect(
+            page.getByTestId('persona-sub-category-grid')
+          ).toBeVisible();
+          await page.getByTestId('sub-category-card-Table').click();
+          await expectFullscreenView(page, 'entity-customize-overlay');
+          // The unsaved-changes guard arms once the default layout loads.
+          await expect(page.getByTestId('save-button')).toBeEnabled();
 
-        await customizeHomeDialog.getByTestId('cancel-btn').click();
+          await page.goBack();
+          await discardUnsavedDefaultLayout(page);
 
-        await expect(customizeHomeDialog).not.toBeVisible();
+          await expect(
+            page.getByTestId('persona-sub-category-grid')
+          ).toBeVisible();
+          await expect(page.getByTestId('ai-profile-page')).toBeVisible();
+          await expect(
+            page.getByTestId('persona-fullscreen-view')
+          ).not.toBeVisible();
+
+          await page.goBack();
+
+          await expect(
+            page.getByTestId('persona-customize-grid')
+          ).toBeVisible();
+          await expect(page).toHaveURL(detailUrl);
+        });
+      }
+    );
+
+    test(
+      'closing settings opened from the user menu leaves no settings entry for Back',
+      migratedTo.browser(
+        'src/test/browser/customize-page/PersonaSettingsModal.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await page.goto('/explore');
+        await page.getByTestId('ask-ai-user-menu-trigger').click();
+        await page.getByTestId('ask-user-menu-settings').click();
+        await page.getByTestId('profile-nav-personas').click();
+        await expect(page.getByTestId('personas-landing')).toBeVisible();
+        await page.getByTestId('add-persona-button').click();
+        await expect(page.getByTestId('add-persona-container')).toBeVisible();
+
+        await page
+          .getByRole('dialog')
+          .filter({ has: page.getByTestId('ai-profile-page') })
+          .getByRole('button', { name: 'Close', exact: true })
+          .click();
+
+        await expect(page.getByTestId('app-shell')).toBeVisible();
+        await expect(page.getByTestId('ai-profile-page')).not.toBeVisible();
+        await expect(page).toHaveURL(
+          (url) => url.pathname === '/explore' && url.hash === ''
+        );
+
+        await page.goBack();
+
+        await expect(page).toHaveURL(
+          (url) => url.pathname !== '/explore' && url.hash === ''
+        );
+        await expect(page.getByTestId('app-shell')).toBeVisible();
+        await expect(page.getByTestId('ai-profile-page')).not.toBeVisible();
+      }
+    );
+
+    test(
+      'Governance keeps the persona detail tabs and opens an entity full page',
+      migratedTo.browser(
+        'src/test/browser/customize-page/PersonaSettingsModal.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await openPersonaSettings(
+          page,
+          persona.data.name,
+          '/customize/governance'
+        );
+
+        await test.step('sub-grid keeps Customize UI / Users tabs', async () => {
+          await expect(
+            page.getByTestId('persona-detail-container')
+          ).toBeVisible();
+          await expect(
+            page.getByRole('tab', { name: 'Customize UI' })
+          ).toBeVisible();
+          await expect(page.getByRole('tab', { name: /Users/ })).toBeVisible();
+          await expect(
+            page.getByTestId('persona-sub-category-grid')
+          ).toBeVisible();
+        });
+
+        await test.step('an entity tile replaces the modal with a full page', async () => {
+          await page.getByTestId('sub-category-card-Domain').click();
+
+          await expectFullscreenView(page, 'entity-customize-overlay');
+          await expect(
+            page.getByTestId('customize-page-breadcrumbs')
+          ).toContainText(persona.data.displayName);
+        });
+
+        await test.step('minimize returns to the Governance sub-grid in the modal', async () => {
+          await page.getByTestId('customize-minimize-button').click();
+          await discardUnsavedDefaultLayout(page);
+
+          await expect(
+            page.getByTestId('persona-sub-category-grid')
+          ).toBeVisible();
+          await expect(
+            page.getByTestId('persona-fullscreen-view')
+          ).not.toBeVisible();
+        });
+      }
+    );
+
+    test(
+      'Data Assets entity page opens dialogs on top and discards back into the modal',
+      migratedTo.browser(
+        'src/test/browser/customize-page/PersonaSettingsModal.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
+
+        await openPersonaSettings(
+          page,
+          persona.data.name,
+          '/customize/data-assets'
+        );
+        await page.getByTestId('sub-category-card-Table').click();
+        await expectFullscreenView(page, 'entity-customize-overlay');
+        await expect(page.getByTestId('customize-tab-card')).toBeVisible();
+
+        await test.step('Add Tab dialog is on top and usable', async () => {
+          await page
+            .getByTestId('customize-tab-card')
+            .getByRole('button', { name: 'Add Tab' })
+            .click();
+
+          const addTabDialog = page.getByRole('dialog', { name: 'Add Tab' });
+
+          await expect(addTabDialog).toBeVisible();
+
+          await addTabDialog
+            .getByTestId('add-tab-input')
+            .fill(`pw-tab-${uuid()}`);
+          await addTabDialog
+            .getByRole('button', { name: 'Add', exact: true })
+            .click();
+
+          await expect(addTabDialog).not.toBeVisible();
+          await expect(page.getByTestId('save-button')).toBeEnabled();
+        });
+
+        await test.step('discarding unsaved changes returns to the modal, not the legacy page', async () => {
+          await page.getByTestId('cancel-button').click();
+
+          const unsavedDialog = page.getByTestId('unsaved-changes-modal');
+
+          await expect(unsavedDialog).toBeVisible();
+
+          await page.getByTestId('unsaved-changes-modal-discard').click();
+
+          await expect(
+            page.getByTestId('persona-sub-category-grid')
+          ).toBeVisible();
+          await expect(page.getByTestId('ai-profile-page')).toBeVisible();
+          await expect(page).toHaveURL(
+            new RegExp(`#personas/${persona.data.name}/customize/data-assets$`)
+          );
+          await expect(page).not.toHaveURL(/\/settings\/persona/);
+        });
+
+        await test.step('another entity opened in the same session shows its default widgets', async () => {
+          // Regression: the shared customize store still held Table, so the
+          // next entity mounted with an empty layout until a page refresh.
+          await page.getByTestId('sub-category-card-APIEndpoint').click();
+          await expectFullscreenView(page, 'entity-customize-overlay');
+
+          await expect(
+            page
+              .getByTestId('entity-customize-overlay')
+              .getByTestId('remove-widget-button')
+          ).not.toHaveCount(0);
+        });
+      }
+    );
+
+    test(
+      'Home page opens full page and Add Widget stays a modal',
+      migratedTo.browser(
+        'src/test/browser/customize-page/PersonaSettingsModal.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        // The Home page customize route renders every landing-page widget, so
+        // it pulls ~42s of API work (17s of it `metadata/types/customProperties`,
+        // fetched again after each reload) and does not fit the 60s default.
+        test.slow();
+        await openPersonaSettings(page, persona.data.name);
+        await page.getByTestId('customize-card-LandingPage').click();
+
+        await expectFullscreenView(page, 'landing-page-editor-overlay');
+
+        await test.step('Add Widget opens the Customize Home dialog', async () => {
+          await page
+            .getByTestId('customize-landing-page-header')
+            .getByTestId('add-widget-button')
+            .click();
+
+          const customizeHomeDialog = page.getByRole('dialog', {
+            name: 'Customize Home',
+          });
+
+          await expect(customizeHomeDialog).toBeVisible();
+
+          await customizeHomeDialog.getByTestId('cancel-btn').click();
+
+          await expect(customizeHomeDialog).not.toBeVisible();
+          await expect(
+            page.getByTestId('landing-page-editor-overlay')
+          ).toBeVisible();
+        });
+
+        await test.step('closing returns to the persona detail in the modal', async () => {
+          await page.getByTestId('cancel-button').click();
+          await discardUnsavedDefaultLayout(page);
+
+          await expect(
+            page.getByTestId('persona-detail-container')
+          ).toBeVisible();
+          await expect(
+            page.getByTestId('persona-fullscreen-view')
+          ).not.toBeVisible();
+        });
+      }
+    );
+
+    test(
+      'Data Marketplace is customized inside the modal',
+      migratedTo.browser(
+        'src/test/browser/customize-page/PersonaSettingsModal.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await openPersonaSettings(page, persona.data.name);
+        await page.getByTestId('customize-card-DataMarketplace').click();
+
+        const profilePage = page.getByTestId('ai-profile-page');
+
         await expect(
-          page.getByTestId('landing-page-editor-overlay')
+          profilePage.getByTestId('marketplace-editor')
         ).toBeVisible();
-      });
-
-      await test.step('closing returns to the persona detail in the modal', async () => {
-        await page.getByTestId('cancel-button').click();
-        await discardUnsavedDefaultLayout(page);
-
         await expect(
-          page.getByTestId('persona-detail-container')
+          profilePage.getByTestId('marketplace-overview-header')
         ).toBeVisible();
+        // The preview header is read-only: search is disabled, Add New is hidden.
+        await expect(
+          profilePage
+            .getByTestId('marketplace-overview-header')
+            .getByRole('textbox')
+        ).toBeDisabled();
+        await expect(profilePage.getByTestId('customize-save')).toBeDisabled();
         await expect(
           page.getByTestId('persona-fullscreen-view')
         ).not.toBeVisible();
-      });
-    });
-
-    test('Data Marketplace is customized inside the modal', async ({
-      page,
-    }) => {
-      await openPersonaSettings(page, persona.data.name);
-      await page.getByTestId('customize-card-DataMarketplace').click();
-
-      const profilePage = page.getByTestId('ai-profile-page');
-
-      await expect(profilePage.getByTestId('marketplace-editor')).toBeVisible();
-      await expect(
-        profilePage.getByTestId('marketplace-overview-header')
-      ).toBeVisible();
-      // The preview header is read-only: search is disabled, Add New is hidden.
-      await expect(
-        profilePage
-          .getByTestId('marketplace-overview-header')
-          .getByRole('textbox')
-      ).toBeDisabled();
-      await expect(profilePage.getByTestId('customize-save')).toBeDisabled();
-      await expect(
-        page.getByTestId('persona-fullscreen-view')
-      ).not.toBeVisible();
-    });
+      }
+    );
   }
 );
 
@@ -1179,99 +1216,123 @@ test.describe(
       await enableAiAppMode(page);
     });
 
-    test('footer Cancel asks in a popover and Discard returns to the persona detail', async ({
-      page,
-    }) => {
-      await openDirtyNavigationEditor(page, persona.data.name);
+    test(
+      'footer Cancel asks in a popover and Discard returns to the persona detail',
+      migratedTo.browser(
+        'src/test/browser/customize-page/PersonaSettingsModal.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await openDirtyNavigationEditor(page, persona.data.name);
 
-      await page.getByTestId('customize-cancel').click();
+        await page.getByTestId('customize-cancel').click();
 
-      await expect(unsavedPopover(page)).toBeVisible();
-      await expect(
-        page.getByTestId('unsaved-changes-popover-confirm')
-      ).toHaveText('Discard & go');
-      await expect(page.getByTestId('unsaved-changes-modal')).not.toBeVisible();
+        await expect(unsavedPopover(page)).toBeVisible();
+        await expect(
+          page.getByTestId('unsaved-changes-popover-confirm')
+        ).toHaveText('Discard & go');
+        await expect(
+          page.getByTestId('unsaved-changes-modal')
+        ).not.toBeVisible();
 
-      await page.getByTestId('unsaved-changes-popover-confirm').click();
+        await page.getByTestId('unsaved-changes-popover-confirm').click();
 
-      await expect(page.getByTestId('persona-detail-container')).toBeVisible();
-      await expect(page.getByTestId('ai-profile-page')).toBeVisible();
-      await expect(unsavedPopover(page)).not.toBeVisible();
-      await expect(page).not.toHaveURL(/\/customize\/navigation/);
-    });
+        await expect(
+          page.getByTestId('persona-detail-container')
+        ).toBeVisible();
+        await expect(page.getByTestId('ai-profile-page')).toBeVisible();
+        await expect(unsavedPopover(page)).not.toBeVisible();
+        await expect(page).not.toHaveURL(/\/customize\/navigation/);
+      }
+    );
 
-    test('breadcrumb and side nav ask first and Escape keeps the edits', async ({
-      page,
-    }) => {
-      await openDirtyNavigationEditor(page, persona.data.name);
+    test(
+      'breadcrumb and side nav ask first and Escape keeps the edits',
+      migratedTo.browser(
+        'src/test/browser/customize-page/PersonaSettingsModal.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await openDirtyNavigationEditor(page, persona.data.name);
 
-      await test.step('breadcrumb', async () => {
+        await test.step('breadcrumb', async () => {
+          await page
+            .getByTestId('profile-content-header')
+            .getByRole('link', { name: 'Personas', exact: true })
+            .click();
+
+          await expect(unsavedPopover(page)).toBeVisible();
+
+          await page
+            .getByTestId('unsaved-changes-popover-confirm')
+            .press('Escape');
+
+          await expectEditorKeepsEdits(page);
+        });
+
+        await test.step('settings side nav', async () => {
+          await page.getByTestId('profile-nav-profile').click();
+
+          await expect(unsavedPopover(page)).toBeVisible();
+
+          await page
+            .getByTestId('unsaved-changes-popover-confirm')
+            .press('Escape');
+
+          await expectEditorKeepsEdits(page);
+        });
+      }
+    );
+
+    test(
+      'modal close asks first and Discard closes the settings modal',
+      migratedTo.browser(
+        'src/test/browser/customize-page/PersonaSettingsModal.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await openDirtyNavigationEditor(page, persona.data.name);
+
         await page
-          .getByTestId('profile-content-header')
-          .getByRole('link', { name: 'Personas', exact: true })
+          .getByRole('dialog')
+          .filter({ has: page.getByTestId('ai-profile-page') })
+          .getByRole('button', { name: 'Close', exact: true })
           .click();
 
         await expect(unsavedPopover(page)).toBeVisible();
+        await expect(
+          page.getByTestId('unsaved-changes-modal')
+        ).not.toBeVisible();
 
-        await page
-          .getByTestId('unsaved-changes-popover-confirm')
-          .press('Escape');
+        await page.getByTestId('unsaved-changes-popover-confirm').click();
 
-        await expectEditorKeepsEdits(page);
-      });
+        await expect(page.getByTestId('app-shell')).toBeVisible();
+        await expect(page.getByTestId('ai-profile-page')).not.toBeVisible();
+        await expect(unsavedPopover(page)).not.toBeVisible();
+      }
+    );
 
-      await test.step('settings side nav', async () => {
-        await page.getByTestId('profile-nav-profile').click();
+    test(
+      'Home page minimize returns to the persona detail in the modal',
+      migratedTo.browser(
+        'src/test/browser/customize-page/PersonaSettingsModal.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        // The Home page customize route renders every landing-page widget.
+        test.slow();
+        await openPersonaSettings(page, persona.data.name);
+        await page.getByTestId('customize-card-LandingPage').click();
 
-        await expect(unsavedPopover(page)).toBeVisible();
+        await expectFullscreenView(page, 'landing-page-editor-overlay');
 
-        await page
-          .getByTestId('unsaved-changes-popover-confirm')
-          .press('Escape');
+        await page.getByTestId('customize-minimize-button').click();
+        await discardUnsavedDefaultLayout(page);
 
-        await expectEditorKeepsEdits(page);
-      });
-    });
-
-    test('modal close asks first and Discard closes the settings modal', async ({
-      page,
-    }) => {
-      await openDirtyNavigationEditor(page, persona.data.name);
-
-      await page
-        .getByRole('dialog')
-        .filter({ has: page.getByTestId('ai-profile-page') })
-        .getByRole('button', { name: 'Close', exact: true })
-        .click();
-
-      await expect(unsavedPopover(page)).toBeVisible();
-      await expect(page.getByTestId('unsaved-changes-modal')).not.toBeVisible();
-
-      await page.getByTestId('unsaved-changes-popover-confirm').click();
-
-      await expect(page.getByTestId('app-shell')).toBeVisible();
-      await expect(page.getByTestId('ai-profile-page')).not.toBeVisible();
-      await expect(unsavedPopover(page)).not.toBeVisible();
-    });
-
-    test('Home page minimize returns to the persona detail in the modal', async ({
-      page,
-    }) => {
-      // The Home page customize route renders every landing-page widget.
-      test.slow();
-      await openPersonaSettings(page, persona.data.name);
-      await page.getByTestId('customize-card-LandingPage').click();
-
-      await expectFullscreenView(page, 'landing-page-editor-overlay');
-
-      await page.getByTestId('customize-minimize-button').click();
-      await discardUnsavedDefaultLayout(page);
-
-      await expect(page.getByTestId('persona-detail-container')).toBeVisible();
-      await expect(page.getByTestId('ai-profile-page')).toBeVisible();
-      await expect(
-        page.getByTestId('persona-fullscreen-view')
-      ).not.toBeVisible();
-    });
+        await expect(
+          page.getByTestId('persona-detail-container')
+        ).toBeVisible();
+        await expect(page.getByTestId('ai-profile-page')).toBeVisible();
+        await expect(
+          page.getByTestId('persona-fullscreen-view')
+        ).not.toBeVisible();
+      }
+    );
   }
 );
