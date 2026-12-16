@@ -9,8 +9,8 @@
 
 ## Context
 
-Workflow conditions, Data Contract semantics and data-asset rules needed "the asset has a tag from
-classification X" and "a term from glossary Y". A data asset has no classification or glossary
+Workflow conditions and trigger filters, and Data Contract semantics, needed "the asset has a tag
+from classification X" and "a term from glossary Y". A data asset has no classification or glossary
 property (only a tag or a glossary term names its own parent), and the stored rule is read by the
 server's json-logic-java `RuleEngine`, by the query-builder UI on reload, and by any client that
 reads or writes the rule through the API.
@@ -46,5 +46,6 @@ other shape stays a plain rule.
 - The rule names the parent by FQN, so renaming a classification or glossary leaves saved rules
   pointing at the old name.
 - Only the entity's own `tags` are checked; column tags are not.
+- The data-asset rules editor picks its own short field list, so it does not offer these fields.
 - The pickers load up to 1000 classifications or glossaries, without paging.
 - Changing the stored shape requires keeping the loader able to read rules saved in this one.

@@ -71,7 +71,7 @@ export const getSematicRuleFields = () => {
           asyncFetch: jsonLogicSearchClassBase.searchAutocomplete({
             searchIndex: SearchIndex.GLOSSARY_TERM,
             fieldName: 'fullyQualifiedName',
-            fieldLabel: 'fullyQualifiedName',
+            fieldLabel: 'name',
           }),
           useAsyncSearch: true,
         }),

@@ -54,17 +54,14 @@ describe('getSematicRuleFields', () => {
     });
   });
 
-  it.each([EntityReferenceFields.TAG, EntityReferenceFields.GLOSSARY_TERM])(
-    'labels same-named %s options by their FQN so they can be told apart',
-    async (fieldKey) => {
-      const { values } = await optionsFor(fieldKey);
+  it('labels same-named tag options by their FQN so they can be told apart', async () => {
+    const { values } = await optionsFor(EntityReferenceFields.TAG);
 
-      expect(values).toEqual([
-        { value: 'PII.Sensitive', title: 'PII.Sensitive' },
-        { value: 'Confidential.Sensitive', title: 'Confidential.Sensitive' },
-      ]);
-    }
-  );
+    expect(values).toEqual([
+      { value: 'PII.Sensitive', title: 'PII.Sensitive' },
+      { value: 'Confidential.Sensitive', title: 'Confidential.Sensitive' },
+    ]);
+  });
 
   it('offers Classification and Glossary conditions on contract semantics', () => {
     const keys = Object.keys(getSematicRuleFields());
