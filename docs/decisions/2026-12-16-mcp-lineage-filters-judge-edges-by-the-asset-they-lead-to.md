@@ -4,7 +4,8 @@
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `LineageEdgeFilterTest`, `McpIntegrationIT.lineageFiltersEdgesByTheAssetTheyLeadTo`
-- **Related:** #32487, #34375, ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request
+- **Related:** #32487, #34375, ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request,
+  ADR:2026-12-10-lineage-graph-filters-apply-before-the-page-is-cut
 
 ## Context
 
@@ -19,8 +20,10 @@ reads, and for where it runs relative to authorization and paging.
 to: the target of a downstream edge, the source of an upstream one. The asset an edge starts from
 is not checked, so excluding a hop keeps the edges past it. Types and names match regardless of
 case; a service is the first FQN segment; an owner is any user or team in the asset's owners as
-get_entity_details returns them, inherited owners included, with no team-membership expansion.
-Only the type lists are split on commas; a service or team name may contain one. With `column`,
+get_entity_details returns them, inherited owners included, with no team-membership expansion,
+matched by type and FQN since an FQN repeats across types (a Superset chart and dashboard).
+Only the type lists are split on commas; a service or team name may contain one, so a lone string
+is one name. With `column`,
 `columnUnmappedEdges` is counted before the filters, and a filtered call says so: judging unmapped
 ends would mean authorizing nodes outside the column's graph past the node ceiling, or else letting
 the count reveal assets the caller cannot view.
@@ -38,4 +41,7 @@ for nodes the caller can already see, so an owner filter never reveals whether a
 exists elsewhere. Reading inherited owners means a bulk entity read of the graph's nodes, in
 chunks of 500, on calls that set `owners`, repeated on every page. A kept edge can start at an
 asset of an excluded type; a client that wants only table-to-table edges filters the near end
-itself.
+itself. The UI's lineage filters keep every route from the root to a match
+(ADR:2026-12-10-lineage-graph-filters-apply-before-the-page-is-cut); this tool keeps only the edge
+into it, since an agent asking which tables consume a column wants the matches, and each kept edge
+names where it comes from.

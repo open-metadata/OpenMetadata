@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.openmetadata.mcp.tools.LineageEdgeFilter.Asset;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.EntityLineage;
 import org.openmetadata.schema.type.EntityReference;
@@ -31,14 +32,14 @@ final class LineageAssetOwners {
 
   private LineageAssetOwners() {}
 
-  /** FQNs of the graph's nodes owned by any of {@code ownerNames}, which are lower-cased. */
-  static Set<String> ownedBy(Set<String> ownerNames, EntityLineage lineage) {
+  /** The graph's nodes owned by any of {@code ownerNames}, which are lower-cased. */
+  static Set<Asset> ownedBy(Set<String> ownerNames, EntityLineage lineage) {
     return ownerNames.isEmpty() || nullOrEmpty(lineage.getNodes())
         ? Set.of()
         : lookUp(ownerNames, lineage.getNodes());
   }
 
-  private static Set<String> lookUp(Set<String> ownerNames, List<EntityReference> nodes) {
+  private static Set<Asset> lookUp(Set<String> ownerNames, List<EntityReference> nodes) {
     Map<String, List<UUID>> idsByType =
         nodes.stream()
             .filter(node -> hasOwners(node.getType()))
@@ -55,11 +56,11 @@ final class LineageAssetOwners {
   }
 
   /** Soft-deleted endpoints stay in the lineage graph, so they are read too. */
-  private static List<String> ownedIn(String type, List<UUID> ids, Set<String> ownerNames) {
+  private static List<Asset> ownedIn(String type, List<UUID> ids, Set<String> ownerNames) {
     EntityRepository<?> repository = Entity.getEntityRepository(type);
     return repository.get(null, ids, repository.getFields(FIELD_OWNERS), Include.ALL).stream()
         .filter(entity -> isOwnedByAny(entity, ownerNames))
-        .map(EntityInterface::getFullyQualifiedName)
+        .map(entity -> new Asset(type, entity.getFullyQualifiedName()))
         .toList();
   }
 

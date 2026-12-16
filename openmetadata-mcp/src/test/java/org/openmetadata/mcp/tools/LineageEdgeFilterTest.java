@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -73,6 +74,10 @@ class LineageEdgeFilterTest {
         ROOT.type(),
         List.of(),
         Stream.of(targets).map(target -> edge(ROOT, target)).toList());
+  }
+
+  private static LineageEdgeFilter.Asset owned(Asset asset) {
+    return new LineageEdgeFilter.Asset(asset.type(), asset.fqn());
   }
 
   private static LineageEdgeFilter filter(
@@ -183,7 +188,7 @@ class LineageEdgeFilterTest {
         new LineageEdgeFilter(Set.of(), Set.of(), Set.of(), Set.of("Data_Team"));
 
     LineageEdgeFilter.Result result =
-        byOwner.apply(graph(), Set.of(RAW_TABLE.fqn(), PAST_DASHBOARD.fqn()));
+        byOwner.apply(graph(), Set.of(owned(RAW_TABLE), owned(PAST_DASHBOARD)));
 
     assertEquals(Set.of("data_team"), byOwner.owners());
     assertEquals(List.of(RAW_TABLE.fqn(), PAST_DASHBOARD.fqn()), farEnds(result.lineage()));
@@ -198,9 +203,49 @@ class LineageEdgeFilterTest {
         new LineageEdgeFilter(Set.of(), Set.of(), Set.of(), Set.of("data_team"));
 
     LineageEdgeFilter.Result result =
-        assertDoesNotThrow(() -> byOwner.apply(graph, Set.of(TABLE.fqn())));
+        assertDoesNotThrow(() -> byOwner.apply(graph, Set.of(owned(TABLE))));
 
     assertEquals(List.of(TABLE.fqn()), farEnds(result.lineage()));
     assertEquals(1, result.removedEdges());
+  }
+
+  /** A Superset chart and dashboard can share an FQN; owning one says nothing of the other. */
+  @Test
+  void anOwnedAssetIsMatchedByTypeAndFqn() {
+    Asset dashboard = new Asset("dashboard", "superset.5");
+    Asset chart = new Asset("chart", "superset.5");
+    SlimLineage graph =
+        new SlimLineage(
+            ROOT.fqn(),
+            null,
+            ROOT.type(),
+            List.of(),
+            List.of(edge(ROOT, dashboard), edge(dashboard, chart)));
+    LineageEdgeFilter byOwner =
+        new LineageEdgeFilter(Set.of(), Set.of(), Set.of(), Set.of("sales"));
+
+    LineageEdgeFilter.Result result = byOwner.apply(graph, Set.of(owned(dashboard)));
+
+    assertEquals(1, result.lineage().downstream().size());
+    assertEquals("dashboard", result.lineage().downstream().getFirst().toType());
+    assertEquals(1, result.removedEdges());
+  }
+
+  /** Clients send a lone string as readily as a list: types split on commas, names do not. */
+  @Test
+  void aLoneStringIsSplitForTypesButIsOneName() {
+    LineageEdgeFilter parsed =
+        LineageEdgeFilter.fromParams(
+            Map.of(
+                "entityTypes",
+                "table,dashboard",
+                "services",
+                "Prod, EU",
+                "owners",
+                "Finance, EMEA"));
+
+    assertEquals(Set.of("table", "dashboard"), parsed.entityTypes());
+    assertEquals(Set.of("prod, eu"), parsed.services());
+    assertEquals(Set.of("finance, emea"), parsed.owners());
   }
 }

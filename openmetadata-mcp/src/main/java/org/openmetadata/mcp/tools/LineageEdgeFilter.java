@@ -5,12 +5,14 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.mcp.tools.GetLineageTool.SlimEdge;
 import org.openmetadata.mcp.tools.GetLineageTool.SlimLineage;
+import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -32,6 +34,14 @@ record LineageEdgeFilter(
 
   record Result(SlimLineage lineage, int removedEdges) {}
 
+  /** An FQN is unique only within its type: a Superset chart and dashboard can share one. */
+  record Asset(String type, String fqn) {}
+
+  private static final String PARAM_ENTITY_TYPES = "entityTypes";
+  private static final String PARAM_EXCLUDE_ENTITY_TYPES = "excludeEntityTypes";
+  private static final String PARAM_SERVICES = "services";
+  private static final String PARAM_OWNERS = "owners";
+
   /**
    * Lower-cased: types are camelCase ids, names are typed by hand. Only the type lists are split on
    * commas, since a service or team name may contain one.
@@ -43,6 +53,22 @@ record LineageEdgeFilter(
     owners = normalized(owners);
   }
 
+  static LineageEdgeFilter fromParams(Map<String, Object> params) {
+    return new LineageEdgeFilter(
+        Set.copyOf(McpParams.getStringList(params, PARAM_ENTITY_TYPES)),
+        Set.copyOf(McpParams.getStringList(params, PARAM_EXCLUDE_ENTITY_TYPES)),
+        namesOf(params, PARAM_SERVICES),
+        namesOf(params, PARAM_OWNERS));
+  }
+
+  /** A name may contain a comma, so a lone string is one name, not a comma-separated list. */
+  private static Set<String> namesOf(Map<String, Object> params, String key) {
+    Object value = params == null ? null : params.get(key);
+    return value instanceof String name
+        ? Set.of(name)
+        : Set.copyOf(McpParams.getStringList(params, key));
+  }
+
   boolean isActive() {
     return !entityTypes.isEmpty()
         || !excludedEntityTypes.isEmpty()
@@ -51,15 +77,15 @@ record LineageEdgeFilter(
   }
 
   /**
-   * @param ownedAssets FQNs of the graph's assets that {@link #owners} own, inherited owners
+   * @param ownedAssets the graph's assets that {@link #owners} own, inherited owners
    *     included, as {@link LineageAssetOwners#ownedBy} reads them; ignored when no owner is asked
    *     for
    */
-  Result apply(SlimLineage slim, Set<String> ownedAssets) {
+  Result apply(SlimLineage slim, Set<Asset> ownedAssets) {
     return isActive() ? filter(slim, ownedAssets) : new Result(slim, 0);
   }
 
-  private Result filter(SlimLineage slim, Set<String> ownedAssets) {
+  private Result filter(SlimLineage slim, Set<Asset> ownedAssets) {
     List<SlimEdge> upstream =
         keep(
             slim.upstream(),
@@ -79,10 +105,10 @@ record LineageEdgeFilter(
   }
 
   /** The FQN is parsed only for a services filter, so a bad one cannot fail any other filter. */
-  private boolean leadsToWantedAsset(String type, String fqn, Set<String> ownedAssets) {
+  private boolean leadsToWantedAsset(String type, String fqn, Set<Asset> ownedAssets) {
     return isWantedType(lowerCased(type))
         && (services.isEmpty() || isInWantedService(fqn))
-        && (owners.isEmpty() || (fqn != null && ownedAssets.contains(fqn)));
+        && (owners.isEmpty() || ownedAssets.contains(new Asset(type, fqn)));
   }
 
   private boolean isWantedType(String type) {

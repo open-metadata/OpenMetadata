@@ -59,10 +59,6 @@ public class GetLineageTool implements McpTool {
   private static final String PARAM_INCLUDE_COLUMN_LINEAGE = "includeColumnLineage";
   private static final String PARAM_INCLUDE_SQL = "includeSql";
   private static final String PARAM_COLUMN = "column";
-  private static final String PARAM_ENTITY_TYPES = "entityTypes";
-  private static final String PARAM_EXCLUDE_ENTITY_TYPES = "excludeEntityTypes";
-  private static final String PARAM_SERVICES = "services";
-  private static final String PARAM_OWNERS = "owners";
   private static final String FILTERED_EDGES_KEY = "filteredEdges";
   private static final String UNMAPPED_BEFORE_FILTERS =
       " This count is taken before entityTypes, excludeEntityTypes, services and owners, so it"
@@ -130,7 +126,7 @@ public class GetLineageTool implements McpTool {
         new EdgeOptions(
             column != null || McpParams.getBoolean(params, PARAM_INCLUDE_COLUMN_LINEAGE, false),
             McpParams.getBoolean(params, PARAM_INCLUDE_SQL, false));
-    LineageEdgeFilter edgeFilter = edgeFilterOf(params);
+    LineageEdgeFilter edgeFilter = LineageEdgeFilter.fromParams(params);
     LOG.info(
         "Getting lineage for entity type: {}, FQN: {}, upstreamDepth: {}, downstreamDepth: {}, "
             + "includeColumnLineage: {}, column: {}",
@@ -178,14 +174,6 @@ public class GetLineageTool implements McpTool {
       annotateFilteredEdges(result, kept.removedEdges());
     }
     return annotateVisibility(result, filtered, pruned.hiddenNodes());
-  }
-
-  private static LineageEdgeFilter edgeFilterOf(Map<String, Object> params) {
-    return new LineageEdgeFilter(
-        Set.copyOf(McpParams.getStringList(params, PARAM_ENTITY_TYPES)),
-        Set.copyOf(McpParams.getStringList(params, PARAM_EXCLUDE_ENTITY_TYPES)),
-        Set.copyOf(McpParams.getStringList(params, PARAM_SERVICES)),
-        Set.copyOf(McpParams.getStringList(params, PARAM_OWNERS)));
   }
 
   /**
