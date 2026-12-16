@@ -37,10 +37,12 @@ const renderContent = (maxGridSizeSupport = TAB_GRID_MAX_COLUMNS) => {
 };
 
 describe('AddDescriptionWidgetTabContent', () => {
-  it('starts on Compact and adds a small, clamped widget', async () => {
+  it('starts on Collapsible and adds a small, clamped widget', async () => {
     const { onAdd } = renderContent();
 
-    expect(screen.getByRole('radio', { name: /label.collapsible/ })).toBeChecked();
+    expect(
+      screen.getByRole('radio', { name: /label.collapsible/ })
+    ).toBeChecked();
     expect(
       screen.getByTestId('description-widget-preview')
     ).toBeInTheDocument();
@@ -50,19 +52,21 @@ describe('AddDescriptionWidgetTabContent', () => {
     expect(onAdd).toHaveBeenCalledWith(DESCRIPTION_WIDGET, WidgetWidths.small);
   });
 
-  it('adds a large, full-text widget when Expanded is picked', async () => {
+  it('adds a large, full-text widget when Full text is picked', async () => {
     const { onAdd } = renderContent();
 
     await user.click(screen.getByTestId('widget-style-expanded'));
 
-    expect(screen.getByRole('radio', { name: /label.full-text/ })).toBeChecked();
+    expect(
+      screen.getByRole('radio', { name: /label.full-text/ })
+    ).toBeChecked();
 
     await user.click(screen.getByTestId('add-widget-button'));
 
     expect(onAdd).toHaveBeenCalledWith(DESCRIPTION_WIDGET, WidgetWidths.large);
   });
 
-  it('blocks Expanded when the slot only fits a small widget', async () => {
+  it('blocks Full text when the slot only fits a small widget', async () => {
     renderContent(WidgetWidths.small);
 
     expect(screen.getByTestId('add-widget-button')).toBeEnabled();
