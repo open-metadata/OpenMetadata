@@ -22,8 +22,10 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RestUtil;
 
 /**
- * When SQL can select only a superset (for example a policy on inherited tags), count authorized
- * rows in bounded batches. Only the visible keys for the requested page survive the scan.
+ * Registry pages carry an exact readable total, including requests with a cursor or a zero limit.
+ * When SQL selects a superset, a readable row anywhere in it contributes to that total. Each
+ * request therefore authorizes every candidate, retaining one batch and the requested page keys
+ * (ADR:2026-12-10-registry-list-totals-count-authorized-rows).
  */
 public final class EntityPermissionFilteredPage<T extends EntityInterface<?>> {
   private static final int BATCH_SIZE = 256;

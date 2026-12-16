@@ -27,6 +27,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateContextFile;
@@ -41,6 +42,7 @@ import org.openmetadata.schema.api.tests.CreateLogicalTestCases;
 import org.openmetadata.schema.api.tests.CreateTestSuite;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.ContextFile;
@@ -71,6 +73,7 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.sdk.services.drives.FolderService;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.util.ListCursors;
 
 /**
  * A listing returns only the rows its caller may read, and a tag condition sees the tags of an
@@ -645,32 +648,86 @@ public class ListRowAuthorizationIT {
             registryGet(reader, withSources + "&include=all").at("/data/0/dataSources/0");
         assertEquals(source.getId().toString(), deletedSource.path("id").asText());
         assertTrue(deletedSource.path("deleted").asBoolean());
-        final var first = registryGet(reader, list);
-        assertEquals(List.of(visible.getFirst()), names(first));
-        assertEquals(2, first.at("/paging/total").asInt(-1));
-        final var last =
-            registryGet(
-                reader,
-                list
-                    + "&after="
-                    + URLEncoder.encode(
-                        first.at("/paging/after").textValue(), StandardCharsets.UTF_8));
-        assertEquals(List.of(visible.getLast()), names(last));
-        assertNull(last.at("/paging/after").textValue());
-        final var back =
-            registryGet(
-                reader,
-                list
-                    + "&before="
-                    + URLEncoder.encode(
-                        last.at("/paging/before").textValue(), StandardCharsets.UTF_8));
-        assertEquals(List.of(visible.getFirst()), names(back));
-        assertNull(back.at("/paging/before").textValue());
+        assertReadableSkillPages(reader, list, visible);
         assertThrows(ForbiddenException.class, () -> registryGet(reader, list + "&fields=files"));
       }
+      admin
+          .getHttpClient()
+          .executeForString(HttpMethod.DELETE, "/v1/aiSkills/name/" + visible.getLast(), null);
+      assertSparseSkillPages(reader, prefix, visible);
     } finally {
       RbacPreferencesFixture.enforce(admin, surface, original);
     }
+  }
+
+  private static void assertSparseSkillPages(
+      OpenMetadataClient reader, String prefix, List<String> visible) {
+    final var dao = Entity.getCollectionDAO().aiSkillDAO();
+    // Place more than the generic refill budget between the two readable skills.
+    final var hidden = deletedUntaggedSkills(prefix + "2_hidden_");
+    try {
+      dao.insertMany(hidden);
+      final String all = "/v1/aiSkills?include=all";
+      final var count = registryGet(reader, all + "&limit=0");
+      assertEquals(List.of(), names(count));
+      assertEquals(2, count.at("/paging/total").asInt(-1));
+      assertNull(count.at("/paging/before").textValue());
+      assertNull(count.at("/paging/after").textValue());
+      assertReadableSkillPages(reader, all + "&limit=1", visible);
+      final var deleted = registryGet(reader, "/v1/aiSkills?include=deleted&limit=1");
+      assertEquals(List.of(visible.getLast()), names(deleted));
+      assertEquals(1, deleted.at("/paging/total").asInt(-1));
+      final var live = registryGet(reader, "/v1/aiSkills?limit=1");
+      assertEquals(List.of(visible.getFirst()), names(live));
+      assertEquals(1, live.at("/paging/total").asInt(-1));
+    } finally {
+      dao.deleteByIds(hidden.stream().map(EntityInterface::getId).toList());
+    }
+  }
+
+  private static List<EntityInterface<?>> deletedUntaggedSkills(String prefix) {
+    final List<EntityInterface<?>> hidden = new ArrayList<>();
+    for (int i = 0; i < 1001; i++) {
+      final String name = prefix + i;
+      hidden.add(
+          new AISkill()
+              .withId(UUID.randomUUID())
+              .withName(name)
+              .withFullyQualifiedName(name)
+              .withInstructions("Hidden skill")
+              .withUpdatedBy("admin")
+              .withUpdatedAt(1L)
+              .withDeleted(true));
+    }
+    return hidden;
+  }
+
+  private static void assertReadableSkillPages(
+      OpenMetadataClient reader, String list, List<String> visible) {
+    final var first = registryGet(reader, list);
+    assertEquals(List.of(visible.getFirst()), names(first));
+    assertEquals(visible.size(), first.at("/paging/total").asInt(-1));
+    assertNull(first.at("/paging/before").textValue());
+    final var last = registryGet(reader, list + "&after=" + skillCursor(first, "after"));
+    assertEquals(List.of(visible.getLast()), names(last));
+    assertEquals(visible.size(), last.at("/paging/total").asInt(-1));
+    assertNull(last.at("/paging/after").textValue());
+    final var back = registryGet(reader, list + "&before=" + skillCursor(last, "before"));
+    assertEquals(names(first), names(back));
+    assertEquals(visible.size(), back.at("/paging/total").asInt(-1));
+    assertNull(back.at("/paging/before").textValue());
+    assertNotNull(back.at("/paging/after").textValue());
+  }
+
+  private static String skillCursor(JsonNode page, String direction) {
+    final String cursor = page.at("/paging/" + direction).textValue();
+    assertNotNull(cursor);
+    if (!ListCursors.isSealed(cursor)) {
+      final var key = JsonUtils.readTree(cursorText(cursor));
+      assertEquals(page.at("/data/0/name"), key.path("name"));
+      assertEquals(page.at("/data/0/id"), key.path("id"));
+    }
+    return URLEncoder.encode(cursor, StandardCharsets.UTF_8);
   }
 
   private static JsonNode registryGet(OpenMetadataClient client, String path) {
