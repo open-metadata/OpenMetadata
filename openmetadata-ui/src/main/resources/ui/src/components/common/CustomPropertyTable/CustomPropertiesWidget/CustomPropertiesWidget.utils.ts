@@ -103,8 +103,14 @@ export const getCustomPropertiesWidgetSettings = (
   config?: Record<string, unknown>
 ): CustomPropertiesWidgetSettings => {
   const defaults = DEFAULT_CUSTOM_PROPERTIES_WIDGET_SETTINGS;
-  const { displayMode, propertyNames, showHeader, size, propertyLayout } =
-    config ?? {};
+  const {
+    displayMode,
+    propertyNames,
+    showHeader,
+    size,
+    propertyLayout,
+    title,
+  } = config ?? {};
 
   return {
     displayMode: isOneOf(displayMode, CUSTOM_PROPERTIES_DISPLAY_MODES)
@@ -117,6 +123,7 @@ export const getCustomPropertiesWidgetSettings = (
       typeof showHeader === 'boolean' ? showHeader : defaults.showHeader,
     size: isOneOf(size, CARD_SIZES) ? size : defaults.size,
     propertyLayout: parsePropertyLayout(propertyLayout),
+    title: typeof title === 'string' ? title.trim() : defaults.title,
   };
 };
 
