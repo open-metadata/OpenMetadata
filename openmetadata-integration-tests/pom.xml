@@ -300,6 +300,17 @@
   </dependencies>
   <build>
     <plugins>
+      <!-- The parent's surefire includes cover org.openmetadata.service.* packages, where ITs that
+           need package-private access live; they run only in the failsafe lanes. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <excludes>
+            <exclude>**/*IT.java</exclude>
+          </excludes>
+        </configuration>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
