@@ -1120,7 +1120,7 @@
         "idempotentHint": false,
         "openWorldHint": false
       },
-      "description": "Create a new entity through the repository registered for its entityType. This tool never modifies an existing entity; a name that is already taken fails. Use patch_entity for every edit. Fields every type shares are top-level parameters; fields specific to the entity go in 'attributes'. Call describe_entity_type first when the requirements are not known. Reference-valued attributes take EntityReference objects naming the target, such as {'type': 'glossary', 'fullyQualifiedName': 'Finance'}; an id may be given instead of the name. Unknown entity types and attributes are rejected before anything is written. Entity types whose resource endpoint performs required authentication, scheduling, specialized authorization, or secret-handling work are rejected with the dedicated API to use. To create a test case use create_test_case; for lineage use create_lineage. A Knowledge Center article is entityType 'page' with attributes {\"pageType\": \"Article\", \"page\": {}}, its markdown body in 'description', the assets it documents in 'relatedEntities' and an optional 'parent' page to nest it under. Writes take effect immediately - confirm the target with the user before calling. An entity that needs approval, such as a glossary term whose glossary has reviewers, starts in review: when the response has an entityStatus of Draft or In Review and lists reviewers, tell the user it was submitted to those reviewers for approval instead of reporting it as created.",
+      "description": "Create a new entity through the repository registered for its entityType. This tool never modifies an existing entity; a name that is already taken fails. Use patch_entity for every edit. Fields every type shares are top-level parameters; fields specific to the entity go in 'attributes'. Call describe_entity_type first when the requirements are not known. Reference-valued attributes take EntityReference objects naming the target, such as {'type': 'glossary', 'fullyQualifiedName': 'Finance'}; an id may be given instead of the name. Unknown entity types, parameters, and attributes are rejected before anything is written. Entity types whose resource endpoint performs required authentication, scheduling, specialized authorization, or secret-handling work are rejected with the dedicated API to use. To create a test case use create_test_case; for lineage use create_lineage. A Knowledge Center article is entityType 'page' with attributes {\"pageType\": \"Article\", \"page\": {}}, its markdown body in 'description', the assets it documents in 'relatedEntities' and an optional 'parent' page to nest it under. Writes take effect immediately - confirm the target with the user before calling. An entity that needs approval, such as a glossary term whose glossary has reviewers, starts in review: when the response has an entityStatus of Draft or In Review and lists reviewers, tell the user it was submitted to those reviewers for approval instead of reporting it as created.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1143,16 +1143,83 @@
           "owners": {
             "type": "array",
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "team"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type"
+                  ]
+                }
+              ]
             },
-            "description": "User or team names to own the entity, e.g. ['john.doe', 'Data Platform']. A name that resolves to neither fails the call."
+            "description": "User or team names or REST EntityReference objects to own the entity."
           },
           "tags": {
             "type": "array",
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "tagFQN": {
+                      "type": "string",
+                      "description": "Fully qualified name of a tag or glossary term, such as 'PII.Sensitive'."
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "Classification",
+                        "Glossary"
+                      ],
+                      "default": "Classification"
+                    },
+                    "labelType": {
+                      "type": "string",
+                      "enum": [
+                        "Manual",
+                        "Propagated",
+                        "Automated",
+                        "Derived",
+                        "Generated"
+                      ],
+                      "default": "Manual"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "Suggested",
+                        "Confirmed"
+                      ],
+                      "default": "Confirmed"
+                    }
+                  },
+                  "required": [
+                    "tagFQN"
+                  ]
+                }
+              ]
             },
-            "description": "Tag FQNs to apply, e.g. ['PII.Sensitive', 'Tier.Tier1']."
+            "description": "Classification tag FQNs such as PII.Sensitive, or REST TagLabel objects."
           },
           "domains": {
             "type": "array",
@@ -1164,9 +1231,33 @@
           "reviewers": {
             "type": "array",
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "team"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type"
+                  ]
+                }
+              ]
             },
-            "description": "User or team names to review the entity."
+            "description": "User or team names or REST EntityReference objects to review the entity."
           },
           "extension": {
             "type": "object",
@@ -1174,13 +1265,14 @@
           },
           "attributes": {
             "type": "object",
-            "description": "Fields specific to this entityType. Values match the entity schema returned by describe_entity_type. EntityReference fields use objects such as {'type': 'glossary', 'fullyQualifiedName': 'Finance'} or {'type': 'glossary', 'id': '<uuid>'}; arrays of references use arrays of those objects."
+            "description": "Fields specific to this entityType. Values match the entity schema returned by describe_entity_type. EntityReference fields use objects such as {'type': 'glossary', 'fullyQualifiedName': 'Finance'} or {'type': 'glossary', 'id': '<uuid>'}; arrays of references use arrays of those objects. Use FQNs or entity references for dataProducts. For spreadsheets, the REST parent field is an alias for directory."
           }
         },
         "required": [
           "entityType",
           "name"
-        ]
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1609,12 +1701,122 @@
             "required": [
               "type"
             ]
+          },
+          "description": {
+            "type": "string",
+            "description": "Description stored on the lineage edge. Use the same value if also setting lineageDetails.description."
+          },
+          "lineageDetails": {
+            "description": "Caller-supplied REST lineage details, including SQL, column mappings, and an optional pipeline or stored procedure.",
+            "type": "object",
+            "properties": {
+              "sqlQuery": {
+                "description": "SQL used for transformation.",
+                "type": "string"
+              },
+              "columnsLineage": {
+                "description": "Lineage information of how upstream columns were combined to get downstream column.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "fromColumns": {
+                      "description": "One or more source columns identified by fully qualified column name used by transformation function to create destination column.",
+                      "type": "array",
+                      "items": {
+                        "description": "A unique name that identifies an entity. Example for table 'DatabaseService.Database.Schema.Table'.",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 3072
+                      }
+                    },
+                    "toColumn": {
+                      "description": "Destination column identified by fully qualified column name created by the transformation of source columns.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 3072
+                    },
+                    "function": {
+                      "description": "Transformation function applied to source columns to create destination column. That is `function(fromColumns) -> toColumn`.",
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "pipeline": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "pipeline",
+                      "storedProcedure"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ],
+                "description": "Pipeline or stored procedure linked to this edge."
+              },
+              "description": {
+                "description": "description of lineage",
+                "type": "string"
+              },
+              "source": {
+                "description": "Lineage type describes how a lineage was created.",
+                "type": "string",
+                "enum": [
+                  "Manual",
+                  "ViewLineage",
+                  "QueryLineage",
+                  "PipelineLineage",
+                  "DashboardLineage",
+                  "DbtLineage",
+                  "SparkLineage",
+                  "OpenLineage",
+                  "ExternalTableLineage",
+                  "CrossDatabaseLineage",
+                  "DashboardChartLineage"
+                ],
+                "default": "Manual"
+              },
+              "tempLineageTables": {
+                "description": "Lineage path through temporary/intermediate tables. Each element represents a hop with fromEntity and toEntity fields.",
+                "type": "array",
+                "items": {
+                  "description": "A single hop in a temporary table lineage path.",
+                  "type": "object",
+                  "properties": {
+                    "fromEntity": {
+                      "description": "Source entity or table name for this hop.",
+                      "type": "string"
+                    },
+                    "toEntity": {
+                      "description": "Target entity or table name for this hop.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "fromEntity",
+                    "toEntity"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
           "fromEntity",
           "toEntity"
-        ]
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1730,6 +1932,10 @@
             "type": "string",
             "description": "Name of the test case. Either the user tells the name or auto generate a name based on the test definition and entity fqn."
           },
+          "displayName": {
+            "type": "string",
+            "description": "Human-readable display name. When omitted, a new test case uses its name and an existing test case keeps its display name."
+          },
           "fqn": {
             "type": "string",
             "description": "Fully qualified name of the table for which the test case is being added. Always use the table FQN, not the column FQN."
@@ -1748,7 +1954,50 @@
           },
           "description": {
             "type": "string",
-            "description": "Description of the test case. This can be auto generated based on entity details, the test definition and type of test."
+            "description": "Description of the test case. When omitted, a new test case uses the default description and an existing test case keeps its description."
+          },
+          "tags": {
+            "type": "array",
+            "description": "Tag labels to apply. Use the same TagLabel objects as the REST CreateTestCase request.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tagFQN": {
+                  "type": "string",
+                  "description": "Fully qualified name of a tag or glossary term, such as 'PII.Sensitive'."
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "Classification",
+                    "Glossary"
+                  ],
+                  "default": "Classification"
+                },
+                "labelType": {
+                  "type": "string",
+                  "enum": [
+                    "Manual",
+                    "Propagated",
+                    "Automated",
+                    "Derived",
+                    "Generated"
+                  ],
+                  "default": "Manual"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "Suggested",
+                    "Confirmed"
+                  ],
+                  "default": "Confirmed"
+                }
+              },
+              "required": [
+                "tagFQN"
+              ]
+            }
           },
           "parameterValues": {
             "type": "array",
@@ -1771,14 +2020,107 @@
                 "value"
               ]
             }
+          },
+          "owners": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "team"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type"
+                  ]
+                }
+              ]
+            },
+            "description": "User or team names or REST EntityReference objects to own the entity."
+          },
+          "reviewers": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "team"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type"
+                  ]
+                }
+              ]
+            },
+            "description": "User or team names or REST EntityReference objects to review the entity."
+          },
+          "dataQualityDimension": {
+            "description": "Name of the data quality dimension this test case belongs to. When not set, it defaults to the dimension of the test definition. Any dimension registered in Settings > Preferences > Data Quality can be used, system and custom alike.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "computePassedFailedRowCount": {
+            "description": "Compute the passed and failed row count for the test case.",
+            "type": "boolean",
+            "default": false
+          },
+          "useDynamicAssertion": {
+            "description": "If the test definition supports it, use dynamic assertion to evaluate the test case.",
+            "type": "boolean",
+            "default": false
+          },
+          "dimensionColumns": {
+            "description": "List of columns to group test results by dimensions. When specified, the test will be executed both overall and grouped by these columns to provide fine-grained data quality insights.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "topDimensions": {
+            "description": "Number of top dimension values to show before grouping the rest as Others. Controls the cardinality of dimensional test results. Defaults to 5 when not specified.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 5
           }
         },
         "required": [
           "name",
           "fqn",
-          "testDefinitionName",
-          "parameterValues"
-        ]
+          "testDefinitionName"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
