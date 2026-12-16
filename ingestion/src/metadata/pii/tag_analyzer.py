@@ -1,7 +1,7 @@
 import copy
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from itertools import groupby, islice
+from itertools import groupby
 from typing import final
 
 from presidio_analyzer import (
@@ -165,31 +165,21 @@ class TagAnalyzer:
             {} if nlp_artifacts_memo is None else nlp_artifacts_memo
         )
 
-    def _nlp_artifacts(self, value: str, language: str, nlp_engine: NlpEngine) -> NlpArtifacts:
-        key = (language, value)
-        artifacts = self._nlp_artifacts_memo.get(key)
-        if artifacts is None:
-            artifacts = nlp_engine.process_text(value, language)
-            if len(self._nlp_artifacts_memo) < NLP_ARTIFACTS_MEMO_MAX_SIZE:
-                self._nlp_artifacts_memo[key] = artifacts
-        return artifacts
-
     def _nlp_artifacts_for_values(
         self, values: Sequence[str], language: str, nlp_engine: NlpEngine
     ) -> Iterator[tuple[str, NlpArtifacts]]:
-        remaining = iter(values)
-        while batch := list(islice(remaining, NLP_BATCH_SIZE)):
-            missing = list(dict.fromkeys(value for value in batch if (language, value) not in self._nlp_artifacts_memo))
+        memo = self._nlp_artifacts_memo
+        for start in range(0, len(values), NLP_BATCH_SIZE):
+            batch = values[start : start + NLP_BATCH_SIZE]
+            missing = [value for value in dict.fromkeys(batch) if (language, value) not in memo]
             artifacts = {}
-            if len(missing) == 1:
-                artifacts[missing[0]] = self._nlp_artifacts(missing[0], language, nlp_engine)
-            elif missing:
+            if missing:
                 for value, parsed in nlp_engine.process_batch(missing, language, batch_size=NLP_BATCH_SIZE):
                     artifacts[value] = parsed
-                    if len(self._nlp_artifacts_memo) < NLP_ARTIFACTS_MEMO_MAX_SIZE:
-                        self._nlp_artifacts_memo[(language, value)] = parsed
+                    if len(memo) < NLP_ARTIFACTS_MEMO_MAX_SIZE:
+                        memo[(language, value)] = parsed
             for value in batch:
-                yield value, self._nlp_artifacts_memo.get((language, value)) or artifacts[value]
+                yield value, memo.get((language, value)) or artifacts[value]
 
     def should_skip_recognizer(self, exception_list: list[RecognizerException]):
         # Compare FQNs rather than links: splitting the column FQN on every dot to build its link broke

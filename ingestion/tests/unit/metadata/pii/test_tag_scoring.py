@@ -53,21 +53,13 @@ from metadata.pii.tag_analyzer import TagAnalysis, TagAnalyzer
 def record_parses(engine):
     parsed = []
     engine_class = type(engine)
-    process_text = engine_class.process_text
     process_batch = engine_class.process_batch
-
-    def single(self, text, language):
-        parsed.append(text)
-        return process_text(self, text, language)
 
     def batch(self, texts, language, **kwargs):
         parsed.extend(texts)
         yield from process_batch(self, texts, language, **kwargs)
 
-    with (
-        patch.object(engine_class, "process_text", single),
-        patch.object(engine_class, "process_batch", batch),
-    ):
+    with patch.object(engine_class, "process_batch", batch):
         yield parsed
 
 
@@ -391,10 +383,18 @@ class TestTagScorer:
         assert [parse_counts[value] for value in sample_data] == [1, 1, 2]
 
     @pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any])
-    def test_batching_preserves_real_scores_and_metadata(self, email_tag, phone_tag, column_to_analyze, language):
+    @pytest.mark.parametrize(
+        "values",
+        [
+            ["john@example.com"],
+            ["john@example.com", "555-123-4567", "john@example.com", "plain text"],
+        ],
+    )
+    def test_batching_preserves_real_scores_and_metadata(
+        self, email_tag, phone_tag, column_to_analyze, language, values
+    ):
         engine = load_nlp_engine()
         service = ScoreTagsForColumnService(nlp_engine=engine, language=language)
-        values = ["john@example.com", "555-123-4567", "john@example.com", "plain text"]
         with patch.object(
             TagAnalyzer,
             "_nlp_artifacts_for_values",

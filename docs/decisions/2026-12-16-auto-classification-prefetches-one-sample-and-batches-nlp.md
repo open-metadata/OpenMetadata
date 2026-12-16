@@ -14,7 +14,7 @@ Database sampling and per-value NLP parsing run sequentially. Bounded prefetch a
 
 Database auto-classification uses one sampling thread and keeps at most one next table in flight while the current table is classified and written. Discovery, classification and writing remain on the main thread in source order. The sampler uses a separate catalog client. Pending sampling stops before that client closes. Storage, messaging and workflows with classification disabled retain sequential execution.
 
-Tag analysis processes sample values in chunks of at most 50, parsing distinct uncached values with Presidio `process_batch` in the same process. Single uncached values use `process_text`. The per-column memo retains its first 500 language/value pairs. Original sample order, duplicate evidence, language selection and recognizer filtering are preserved.
+Tag analysis processes sample values in chunks of at most 50, parsing distinct uncached values with Presidio `process_batch` in the same process. This includes single values and column names. The per-column memo retains its first 500 language/value pairs. Original sample order, duplicate evidence, language selection and recognizer filtering are preserved.
 
 ## Consequences
 
