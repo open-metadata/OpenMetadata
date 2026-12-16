@@ -989,7 +989,8 @@ public class CreateTask implements TaskListener {
   // close waits for that resolution and runs only if it left the task open. A decided task keeps
   // its outcome and its run, which ends on its own; a resolution starting during the close finds
   // the task cancelled. A run continuing inside a resolution, on its request thread, does not wait:
-  // a prior still being resolved stays open beside this run's task.
+  // the close is deferred to the end of the resolution holding the prior on this server, and a
+  // prior another server holds stays open beside this run's task.
   private void cancelAndTerminatePriorApproval(
       DelegateTask delegateTask, TaskRepository taskRepository, Task prior, String updatedBy) {
     LOG.info(

@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -48,6 +49,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -161,6 +163,7 @@ public class DerivedTaskAssigneesIT {
   @Test
   void glossaryReviewerChange_leavesAnApprovalBeingResolvedToItsReviewer(TestNamespace ns)
       throws Exception {
+    requireEmbeddedServer();
     Glossary glossary = createGlossary(ns, shared().USER1);
     GlossaryTerm held = createTerm(glossary, null, "being_resolved", List.of(), List.of());
     GlossaryTerm control = createTerm(glossary, null, "restarted", List.of(), List.of());
@@ -190,6 +193,7 @@ public class DerivedTaskAssigneesIT {
   @Test
   void termEdit_supersedesAnApprovalOnlyAfterTheResolutionInProgressEnds(TestNamespace ns)
       throws Exception {
+    requireEmbeddedServer();
     // The server runs in this JVM, so holding the scope stands for a reviewer's resolve still in
     // progress on this server when the edit starts the term's approval again.
     editSupersedesTheApprovalOnlyOnceItsResolutionEnds(
@@ -199,6 +203,7 @@ public class DerivedTaskAssigneesIT {
   @Test
   void termEdit_supersedesAnApprovalAnotherServerResolvesOnlyAfterThatResolutionEnds(
       TestNamespace ns) throws Exception {
+    requireEmbeddedServer();
     editSupersedesTheApprovalOnlyOnceItsResolutionEnds(
         ns, "edited_while_resolving_elsewhere", DerivedTaskAssigneesIT::anotherServerHolds);
   }
@@ -206,6 +211,7 @@ public class DerivedTaskAssigneesIT {
   @Test
   void resolve_waitsForAnotherServerSupersedingTheApprovalAndIsRefusedOnceItIsCancelled(
       TestNamespace ns) throws Exception {
+    requireEmbeddedServer();
     Glossary glossary = createGlossary(ns, shared().USER1);
     GlossaryTerm term = createTerm(glossary, null, "superseded_elsewhere", List.of(), List.of());
     Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
@@ -244,8 +250,40 @@ public class DerivedTaskAssigneesIT {
   }
 
   @Test
+  void close_waitsForAReviewerResolvingTheTaskAndIsRefusedOnceTheyApprove(TestNamespace ns)
+      throws Exception {
+    requireEmbeddedServer();
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "closed_while_approved", List.of(), List.of());
+    Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+
+    CompletableFuture<Task> close;
+    // The reviewer's approve joins this resolution, so the close waits for both to end.
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(approval.getId())) {
+      close =
+          CompletableFuture.supplyAsync(
+              () -> SdkClients.adminClient().tasks().close(approval.getId().toString()));
+      Awaitility.await("the close waits for the resolution in progress")
+          .during(Duration.ofSeconds(3))
+          .atMost(Duration.ofSeconds(10))
+          .pollInterval(Duration.ofMillis(500))
+          .until(() -> !close.isDone());
+      ChangeRequestITSupport.resolveAs(
+          SdkClients.user1Client(), approval, "approve", TaskResolutionType.Approved, null);
+    }
+
+    ExecutionException refused =
+        assertThrows(ExecutionException.class, () -> close.get(1, TimeUnit.MINUTES));
+    OpenMetadataException error = assertInstanceOf(OpenMetadataException.class, refused.getCause());
+    assertEquals(409, error.getStatusCode(), error.getMessage());
+    assertEquals(TaskEntityStatus.Approved, readTask(approval.getId()).getStatus());
+    awaitTermStatus(term, EntityStatus.APPROVED);
+  }
+
+  @Test
   void terminate_isRefusedWhileAnotherServerResolvesTheRunsApprovalAndEndsItOnceThatEnds(
       TestNamespace ns) throws Exception {
+    requireEmbeddedServer();
     Glossary glossary = createGlossary(ns, shared().USER1);
     GlossaryTerm term = createTerm(glossary, null, "terminated_in_review", List.of(), List.of());
     Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
@@ -1411,6 +1449,11 @@ public class DerivedTaskAssigneesIT {
     try (HttpClient http = HttpClient.newHttpClient()) {
       return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
+  }
+
+  // These tests hold a task the way the server's own resolution does, so they need its JVM.
+  private static void requireEmbeddedServer() {
+    assumeFalse(OssTestServer.isExternalMode(), "Holds a task inside the embedded server's JVM");
   }
 
   private static AutoCloseable anotherServerHolds(Task task) {

@@ -318,6 +318,19 @@ class TaskResolutionScopeTest {
   }
 
   @Test
+  void holdingSeveralTasksTakesAllTheirLocksOnOneSession() {
+    final List<UUID> taskIds = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+    final AtomicInteger runs = new AtomicInteger();
+
+    assertTrue(TaskResolutionScope.holdAllExclusively(taskIds, runs::incrementAndGet));
+
+    assertEquals(1, runs.get());
+    assertEquals(1, sharedLocks.sessions());
+    taskIds.forEach(taskId -> assertEquals(1, sharedLocks.acquisitions(taskId)));
+    taskIds.forEach(taskId -> assertTrue(sharedLocks.acquire(taskId, Duration.ZERO).isPresent()));
+  }
+
+  @Test
   void aCloseDeferredToAResolutionThatNeverGetsTheLockTakesTheLockItself() throws Exception {
     final UUID taskId = UUID.randomUUID();
     final CountDownLatch otherServerKeepsTheTask = new CountDownLatch(1);
@@ -429,6 +442,14 @@ class TaskResolutionScopeTest {
   private static final class SharedLocks implements TaskLocks {
     private final Map<UUID, Semaphore> locks = new ConcurrentHashMap<>();
     private final Map<UUID, AtomicInteger> acquisitions = new ConcurrentHashMap<>();
+    private final AtomicInteger sessions = new AtomicInteger();
+
+    // Each call stands for one database session, as DatabaseTaskLocks takes all the locks on one.
+    @Override
+    public Optional<Held> acquireAll(final List<UUID> taskIds, final Duration wait) {
+      sessions.incrementAndGet();
+      return TaskLocks.super.acquireAll(taskIds, wait);
+    }
 
     @Override
     public Optional<Held> acquire(final UUID taskId, final Duration wait) {
@@ -444,6 +465,10 @@ class TaskResolutionScopeTest {
         acquisitions.computeIfAbsent(taskId, id -> new AtomicInteger()).incrementAndGet();
       }
       return acquired ? Optional.of(lock::release) : Optional.empty();
+    }
+
+    int sessions() {
+      return sessions.get();
     }
 
     int acquisitions(final UUID taskId) {

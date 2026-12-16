@@ -1,7 +1,10 @@
 package org.openmetadata.service.tasks;
 
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
@@ -33,17 +36,39 @@ public final class DatabaseTaskLocks implements TaskLocks {
 
   @Override
   public Optional<Held> acquire(final UUID taskId, final Duration wait) {
+    return acquireAll(List.of(taskId), wait);
+  }
+
+  /** Takes every lock on one database session, so holding many tasks costs one connection. */
+  @Override
+  public Optional<Held> acquireAll(final List<UUID> taskIds, final Duration wait) {
     final Handle handle = jdbi.open();
+    final List<UUID> taken = new ArrayList<>();
     boolean acquired = false;
     try {
-      acquired =
-          mysql ? acquireOnMySql(handle, taskId, wait) : acquireOnPostgres(handle, taskId, wait);
+      acquired = acquireEach(handle, taskIds, System.nanoTime() + wait.toNanos(), taken);
     } finally {
       if (!acquired) {
-        handle.close();
+        release(handle, taken);
       }
     }
-    return acquired ? Optional.of(() -> release(handle, taskId)) : Optional.empty();
+    return acquired ? Optional.of(() -> release(handle, taken)) : Optional.empty();
+  }
+
+  private boolean acquireEach(
+      final Handle handle, final List<UUID> taskIds, final long deadline, final List<UUID> taken) {
+    boolean acquired = true;
+    for (final UUID taskId : taskIds) {
+      if (acquired) {
+        final Duration wait = Duration.ofNanos(Math.max(0, deadline - System.nanoTime()));
+        acquired =
+            mysql ? acquireOnMySql(handle, taskId, wait) : acquireOnPostgres(handle, taskId, wait);
+      }
+      if (acquired) {
+        taken.add(taskId);
+      }
+    }
+    return acquired;
   }
 
   private static boolean acquireOnMySql(
@@ -106,30 +131,55 @@ public final class DatabaseTaskLocks implements TaskLocks {
         && POSTGRES_LOCK_NOT_AVAILABLE.equals(sqlException.getSQLState());
   }
 
-  private void release(final Handle handle, final UUID taskId) {
+  private void release(final Handle handle, final List<UUID> taskIds) {
     try {
-      final boolean released =
-          mysql
-              ? handle
-                      .createQuery("SELECT COALESCE(RELEASE_LOCK(:name), 0)")
-                      .bind("name", mySqlLockName(taskId))
-                      .mapTo(Integer.class)
-                      .one()
-                  == 1
-              : handle
-                  .createQuery("SELECT pg_advisory_unlock(:key)")
-                  .bind("key", postgresLockKey(taskId))
-                  .mapTo(Boolean.class)
-                  .one();
-      if (!released) {
-        LOG.warn("[DatabaseTaskLocks] The lock of task {} was no longer held to release", taskId);
-      }
+      taskIds.forEach(taskId -> unlock(handle, taskId));
     } catch (RuntimeException e) {
-      // The connection goes back to the pool still holding the lock; the pool retires it within
-      // its maximum lifetime, which frees the lock.
-      LOG.error("[DatabaseTaskLocks] Could not release the lock of task {}", taskId, e);
+      LOG.error(
+          "[DatabaseTaskLocks] Could not release the locks of tasks {}; ending their session",
+          taskIds,
+          e);
+      endSession(handle);
     } finally {
+      closeQuietly(handle);
+    }
+  }
+
+  private void unlock(final Handle handle, final UUID taskId) {
+    final boolean released =
+        mysql
+            ? handle
+                    .createQuery("SELECT COALESCE(RELEASE_LOCK(:name), 0)")
+                    .bind("name", mySqlLockName(taskId))
+                    .mapTo(Integer.class)
+                    .one()
+                == 1
+            : handle
+                .createQuery("SELECT pg_advisory_unlock(:key)")
+                .bind("key", postgresLockKey(taskId))
+                .mapTo(Boolean.class)
+                .one();
+    if (!released) {
+      LOG.warn("[DatabaseTaskLocks] The lock of task {} was no longer held to release", taskId);
+    }
+  }
+
+  // Back in the pool, a session whose unlock failed would keep its locks until the pool retired it.
+  // Closing the physical connection ends the session, which frees them, and the pool then evicts
+  // it.
+  private static void endSession(final Handle handle) {
+    try {
+      handle.getConnection().unwrap(Connection.class).close();
+    } catch (SQLException e) {
+      LOG.error("[DatabaseTaskLocks] Could not end the session holding task locks", e);
+    }
+  }
+
+  private static void closeQuietly(final Handle handle) {
+    try {
       handle.close();
+    } catch (RuntimeException e) {
+      LOG.warn("[DatabaseTaskLocks] Could not return the task lock session to the pool", e);
     }
   }
 

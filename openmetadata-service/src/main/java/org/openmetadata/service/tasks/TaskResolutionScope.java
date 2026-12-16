@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.exception.TaskStateConflictException;
 
@@ -118,7 +119,7 @@ public final class TaskResolutionScope implements AutoCloseable {
       close.run();
     } else {
       final Duration wait = holdsAnyTaskOnThisThread() ? Duration.ZERO : HOLD_WAIT;
-      ran = claimThenRun(taskId, System.nanoTime() + wait.toNanos(), close);
+      ran = claimInOrder(List.of(taskId), 0, System.nanoTime() + wait.toNanos(), close);
     }
     return ran;
   }
@@ -131,28 +132,9 @@ public final class TaskResolutionScope implements AutoCloseable {
    */
   public static boolean holdAllExclusively(final List<UUID> taskIds, final Runnable action) {
     final Duration wait = holdsAnyTaskOnThisThread() ? Duration.ZERO : HOLD_WAIT;
-    return holdInOrder(
-        taskIds.stream().distinct().sorted().toList(), System.nanoTime() + wait.toNanos(), action);
-  }
-
-  private static boolean holdInOrder(
-      final List<UUID> taskIds, final long deadline, final Runnable action) {
-    boolean ran = true;
-    if (taskIds.isEmpty()) {
-      action.run();
-    } else {
-      final UUID first = taskIds.getFirst();
-      final AtomicBoolean restRan = new AtomicBoolean();
-      final Runnable rest =
-          () -> restRan.set(holdInOrder(taskIds.subList(1, taskIds.size()), deadline, action));
-      if (isHeldByThisThread(first)) {
-        rest.run();
-      } else {
-        ran = claimThenRun(first, deadline, rest);
-      }
-      ran = ran && restRan.get();
-    }
-    return ran;
+    final List<UUID> toHold =
+        taskIds.stream().distinct().filter(id -> !isHeldByThisThread(id)).sorted().toList();
+    return claimInOrder(toHold, 0, System.nanoTime() + wait.toNanos(), action);
   }
 
   /**
@@ -261,14 +243,24 @@ public final class TaskResolutionScope implements AutoCloseable {
     }
   }
 
-  private static boolean claimThenRun(
-      final UUID taskId, final long deadline, final Runnable close) {
+  // Claims the tasks on this server one at a time, in order, then takes all their locks on one
+  // database session, so holding many tasks costs one pooled connection, not one per task.
+  private static boolean claimInOrder(
+      final List<UUID> taskIds, final int next, final long deadline, final Runnable action) {
+    return next == taskIds.size()
+        ? runHoldingTaskLocks(taskIds, Duration.ofNanos(remaining(deadline)), action)
+        : whileClaimed(
+            taskIds.get(next), deadline, () -> claimInOrder(taskIds, next + 1, deadline, action));
+  }
+
+  private static boolean whileClaimed(
+      final UUID taskId, final long deadline, final BooleanSupplier body) {
     final Holders claim = Holders.closeClaim();
     boolean ran = false;
     if (awaitClaim(taskId, claim, deadline)) {
       rememberOnThisThread(taskId);
       try {
-        ran = runHoldingTaskLock(taskId, Duration.ofNanos(remaining(deadline)), close);
+        ran = body.getAsBoolean();
       } finally {
         forgetOnThisThread(taskId);
         RESOLVING.remove(taskId, claim);
@@ -300,13 +292,14 @@ public final class TaskResolutionScope implements AutoCloseable {
     return released;
   }
 
-  private static boolean runHoldingTaskLock(
-      final UUID taskId, final Duration wait, final Runnable close) {
-    final Optional<TaskLocks.Held> held = taskLocks.acquire(taskId, wait);
+  private static boolean runHoldingTaskLocks(
+      final List<UUID> taskIds, final Duration wait, final Runnable action) {
+    final Optional<TaskLocks.Held> held =
+        taskIds.isEmpty() ? Optional.of(() -> {}) : taskLocks.acquireAll(taskIds, wait);
     held.ifPresent(
         lock -> {
           try {
-            close.run();
+            action.run();
           } finally {
             lock.release();
           }

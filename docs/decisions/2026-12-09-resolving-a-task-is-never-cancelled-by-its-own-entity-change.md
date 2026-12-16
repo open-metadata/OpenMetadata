@@ -17,11 +17,13 @@
   `termEdit_supersedesAnApprovalOnlyAfterTheResolutionInProgressEnds`,
   `termEdit_supersedesAnApprovalAnotherServerResolvesOnlyAfterThatResolutionEnds`,
   `resolve_waitsForAnotherServerSupersedingTheApprovalAndIsRefusedOnceItIsCancelled`,
+  `close_waitsForAReviewerResolvingTheTaskAndIsRefusedOnceTheyApprove`,
   `terminate_isRefusedWhileAnotherServerResolvesTheRunsApprovalAndEndsItOnceThatEnds`);
   `WorkflowInstanceTerminatorTest`
   (`aTaskAReviewerIsStillResolvingRefusesTheTerminationAndKeepsTheProcess`);
   `CreateTaskTest` (`aPriorApprovalAReviewerDecidedSinceItWasListedKeepsItsRun`,
-  `aRunContinuingInsideAResolutionLeavesAPriorBeingResolvedOpen`); `TaskWorkflowHandlerTest`
+  `aRunContinuingInsideAResolutionSupersedesAPriorBeingResolvedOnceThatResolutionEnds`);
+  `TaskWorkflowHandlerTest`
   (`testResolutionRefusesATaskANewerRunCancelledAfterTheRequestReadIt`)
 - **Related:** #40150; ADR:2026-11-17-closing-a-workflow-task-ends-only-the-process-holding-it;
   ADR:2026-10-13-a-memory-conflict-opens-a-review-task-and-approving-it-supersedes-the-disputed-memory
@@ -113,7 +115,8 @@ close was harmless. The 2.0 task model maps it to Cancelled.
   edit win instead would refuse the reviewer's resolve after it started, which the workflow step's
   entity write cannot undo.
 - Each resolution in progress keeps one database connection for the task's lock, besides those
-  its work uses, and two reviewers resolving one task on different servers take turns. A reviewer's
+  its work uses, and two reviewers resolving one task on different servers take turns. A close
+  holding several tasks, such as a termination, takes all their locks on one connection. A reviewer's
   resolve waits for the lock before any workflow step, so it holds no resolution permit and no
   engine transaction while it waits. A resolution the engine makes itself, such as the automatic
   approval when an assignee refresh leaves nobody to ask, and a close made inside a workflow step,

@@ -1379,10 +1379,11 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   // Runs holding the task against resolutions: one a reviewer decided since the caller read it
-  // keeps the decision and the run that carries it.
+  // keeps the decision and the run that carries it. Only an open task is closed: Approved, Granted
+  // and ManualRevoke are not terminal, but a close would erase the decision they carry.
   private Task closeUndecidedTaskAndItsRun(Task task, String user, String comment) {
     Task committed = findCommittedTask(task.getId());
-    if (committed != null && isTerminalStatus(committed.getStatus())) {
+    if (committed != null && !OPEN_TASK_STATUSES.contains(committed.getStatus())) {
       throw TaskStateConflictException.of(
           "Task '%s' is already in status '%s'".formatted(task.getId(), committed.getStatus()));
     }
