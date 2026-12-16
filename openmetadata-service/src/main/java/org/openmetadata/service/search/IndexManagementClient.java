@@ -1,7 +1,9 @@
 package org.openmetadata.service.search;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.openmetadata.search.IndexMapping;
 
@@ -149,6 +151,19 @@ public interface IndexManagementClient {
    * @return set of indices that start with the prefix
    */
   Set<String> listIndicesByPrefix(String prefix);
+
+  /**
+   * Waits until every primary shard of {@code indexName} is allocated, i.e. the index is at least
+   * yellow. Writes sent to an index whose primaries are not yet assigned fail with "primary shard
+   * is not active" after a minute each, and a node past the low disk watermark is given no new
+   * shards at all.
+   *
+   * @return why the primaries are not allocated within {@code timeout} (timed out, red, or the
+   *     cluster could not be asked); empty once they are
+   */
+  default Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    return Optional.empty();
+  }
 
   /**
    * Update mutable index settings on an existing index. Used to flip refresh_interval,

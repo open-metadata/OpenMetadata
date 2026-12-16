@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
@@ -198,6 +199,7 @@ public class OpenSearchBulkSink implements BulkSink {
 
   // Failure callback
   private volatile FailureCallback failureCallback;
+  private final ClusterWriteBlockLatch writeBlock = new ClusterWriteBlockLatch();
 
   // Stats callback for per-entity-type reporting
   private volatile SinkStatsCallback statsCallback;
@@ -302,7 +304,8 @@ public class OpenSearchBulkSink implements BulkSink {
             bulkActions, maxPayloadSizeBytes, concurrentRequests, 1000, retryPolicy),
         new BulkProcessorCounters(
             totalSubmitted, totalSuccess, totalFailed, totalWarnings, this::updateStats),
-        new BulkCircuitBreaker(5, 30_000, 10_000));
+        new BulkCircuitBreaker(5, 30_000, 10_000),
+        writeBlock);
   }
 
   private CustomBulkProcessor createColumnBulkProcessor(long maxPayloadSizeBytes) {
@@ -312,7 +315,8 @@ public class OpenSearchBulkSink implements BulkSink {
         new BulkProcessorSettings(500, maxPayloadSizeBytes, 2, 1000, retryPolicy),
         new BulkProcessorCounters(
             columnSinkSubmitted, columnSinkSuccess, columnSinkFailed, columnSinkWarnings, () -> {}),
-        new BulkCircuitBreaker(5, 30_000, 10_000));
+        new BulkCircuitBreaker(5, 30_000, 10_000),
+        writeBlock);
   }
 
   @Override
@@ -1140,6 +1144,11 @@ public class OpenSearchBulkSink implements BulkSink {
     }
   }
 
+  @Override
+  public void setWriteBlockListener(Consumer<String> listener) {
+    writeBlock.arm(listener);
+  }
+
   public void setStatsCallback(SinkStatsCallback callback) {
     this.statsCallback = callback;
     if (bulkProcessor != null) {
@@ -1219,12 +1228,22 @@ public class OpenSearchBulkSink implements BulkSink {
     private volatile FailureCallback failureCallback;
     private volatile SinkStatsCallback statsCallback;
     private final BulkCircuitBreaker circuitBreaker;
+    private final ClusterWriteBlockLatch writeBlock;
 
     CustomBulkProcessor(
         OpenSearchClient client,
         BulkProcessorSettings settings,
         BulkProcessorCounters counters,
         BulkCircuitBreaker circuitBreaker) {
+      this(client, settings, counters, circuitBreaker, new ClusterWriteBlockLatch());
+    }
+
+    CustomBulkProcessor(
+        OpenSearchClient client,
+        BulkProcessorSettings settings,
+        BulkProcessorCounters counters,
+        BulkCircuitBreaker circuitBreaker,
+        ClusterWriteBlockLatch writeBlock) {
       this.asyncClient = new OpenSearchAsyncClient(client.getNewClient()._transport());
       this.bulkActions = settings.bulkActions();
       this.maxPayloadSizeBytes = settings.maxPayloadSizeBytes();
@@ -1237,6 +1256,7 @@ public class OpenSearchBulkSink implements BulkSink {
       this.totalWarnings = counters.warnings();
       this.statsUpdater = counters.onUpdate();
       this.circuitBreaker = circuitBreaker;
+      this.writeBlock = writeBlock;
       this.scheduler =
           Executors.newScheduledThreadPool(BulkSendPermits.PROCESSOR_SCHEDULER_THREADS);
 
@@ -1419,6 +1439,11 @@ public class OpenSearchBulkSink implements BulkSink {
     }
 
     private void executeBulkWithRetry(BulkAttempt<BulkOperation> attempt) {
+      String blocked = writeBlock.blockedReason();
+      if (blocked != null) {
+        failBulk(attempt, blocked);
+        return;
+      }
       // Connection before circuit: a half-open circuit admits a single probe, and a probe that then
       // waited for a connection would keep every other bulk paused behind it.
       if (!acquireConnection(attempt)) {
@@ -1608,6 +1633,7 @@ public class OpenSearchBulkSink implements BulkSink {
             attempt.attemptNumber() + 1,
             attempt.size(),
             error);
+        BulkRetryPolicy.clusterWriteBlock(error).ifPresent(writeBlock::trip);
         recordPermanentFailure(attempt.operations(), attempt.size(), error.getMessage());
       }
       return retrying;
@@ -1672,6 +1698,7 @@ public class OpenSearchBulkSink implements BulkSink {
       // Record what the cluster did settle before scheduling, so each item is counted once even
       // when the re-send is refused and only the deferred items are then recorded as failed.
       recordItemOutcomes(attempt, items, retrying);
+      tripOnWriteBlock(items);
       if (retrying) {
         scheduleCapacityRetry(attempt, rejected);
       }
@@ -1725,7 +1752,23 @@ public class OpenSearchBulkSink implements BulkSink {
 
     private boolean isCapacityRejection(BulkResponseItem item) {
       return item.error() != null
+          && !isWriteBlock(item)
           && BulkRetryPolicy.isCapacityRejection(item.status(), item.error().reason());
+    }
+
+    private static boolean isWriteBlock(BulkResponseItem item) {
+      return item.error() != null
+          && BulkRetryPolicy.isClusterWriteBlock(
+              item.error().type() + ": " + item.error().reason());
+    }
+
+    private void tripOnWriteBlock(List<BulkResponseItem> items) {
+      for (BulkResponseItem item : items) {
+        if (isWriteBlock(item)) {
+          writeBlock.trip(item.error().reason());
+          return;
+        }
+      }
     }
 
     private void recordItemOutcomes(

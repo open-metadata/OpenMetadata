@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import es.co.elastic.clients.elasticsearch._types.ElasticsearchException;
+import es.co.elastic.clients.elasticsearch._types.HealthStatus;
 import es.co.elastic.clients.elasticsearch._types.mapping.Property;
+import es.co.elastic.clients.elasticsearch.cluster.HealthResponse;
 import es.co.elastic.clients.elasticsearch.indices.CreateIndexRequest;
 import es.co.elastic.clients.elasticsearch.indices.DeleteIndexRequest;
 import es.co.elastic.clients.elasticsearch.indices.DeleteIndexResponse;
@@ -25,11 +27,13 @@ import es.co.elastic.clients.transport.endpoints.BooleanResponse;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.UncheckedIOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -670,6 +674,31 @@ public class ElasticSearchIndexManager implements IndexManagementClient {
     } catch (Exception e) {
       throw new IllegalStateException(
           "Failed to update settings on index " + indexName + ": " + e.getMessage(), e);
+    }
+  }
+
+  @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    if (!isClientAvailable) {
+      return Optional.of("the search client is not available");
+    }
+    try {
+      HealthResponse response =
+          client
+              .cluster()
+              .health(
+                  h ->
+                      h.index(indexName)
+                          .waitForStatus(HealthStatus.Yellow)
+                          .timeout(t -> t.time(timeout.toSeconds() + "s")));
+      if (response.timedOut() || response.status() == HealthStatus.Red) {
+        return Optional.of(
+            String.format(
+                "index health was %s after %d s", response.status(), timeout.toSeconds()));
+      }
+      return Optional.empty();
+    } catch (Exception e) {
+      return Optional.of("cluster health could not be read: " + e.getMessage());
     }
   }
 

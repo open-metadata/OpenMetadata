@@ -44,6 +44,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.distributed.Distributed
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.EntityCompletionTracker;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.IndexJobStatus;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.LocalReindexRegistry;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.ReindexWriteBlock;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.SearchIndexJob;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityDAO;
@@ -538,12 +539,17 @@ class DistributedIndexingStrategyTest {
             invokePrivate(
                 "finalizeAllEntityReindex",
                 new Class<?>[] {
-                  UUID.class, RecreateIndexHandler.class, ReindexContext.class, boolean.class
+                  UUID.class,
+                  RecreateIndexHandler.class,
+                  ReindexContext.class,
+                  boolean.class,
+                  boolean.class
                 },
                 UUID.randomUUID(),
                 indexPromotionHandler,
                 stagedIndexContext,
-                true);
+                true,
+                false);
 
     assertTrue(result);
     ArgumentCaptor<EntityReindexContext> contextCaptor =
@@ -603,12 +609,17 @@ class DistributedIndexingStrategyTest {
             invokePrivate(
                 "finalizeAllEntityReindex",
                 new Class<?>[] {
-                  UUID.class, RecreateIndexHandler.class, ReindexContext.class, boolean.class
+                  UUID.class,
+                  RecreateIndexHandler.class,
+                  ReindexContext.class,
+                  boolean.class,
+                  boolean.class
                 },
                 UUID.randomUUID(),
                 indexPromotionHandler,
                 stagedIndexContext,
-                true);
+                true,
+                false);
 
     assertTrue(result);
 
@@ -751,6 +762,84 @@ class DistributedIndexingStrategyTest {
       InOrder promotionThenRelease = inOrder(constructed);
       promotionThenRelease.verify(constructed).markPromotionComplete(jobId, true, Set.of());
       promotionThenRelease.verify(constructed).finishRun();
+    }
+  }
+
+  @Test
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  void aRunStoppedByAWriteBlockFailsWithTheBlockAndKeepsLiveIndexes() {
+    EntityRepository entityRepository = mock(EntityRepository.class);
+    EntityDAO entityDao = mock(EntityDAO.class);
+    BulkSink bulkSink = mock(BulkSink.class);
+    CollectionDAO.SearchIndexServerStatsDAO serverStatsDao =
+        mock(CollectionDAO.SearchIndexServerStatsDAO.class);
+    UUID jobId = UUID.fromString("00000000-0000-0000-0000-000000000034");
+    String cause =
+        ReindexWriteBlock.jobError(
+            "server-2", "index [t] blocked by: [TOO_MANY_REQUESTS/12/disk usage exceeded]");
+    SearchIndexJob failedJob =
+        SearchIndexJob.builder()
+            .id(jobId)
+            .status(IndexJobStatus.FAILED)
+            .errorMessage(cause)
+            .totalRecords(5)
+            .successRecords(2)
+            .failedRecords(3)
+            .entityStats(
+                Map.of(
+                    Entity.TABLE,
+                    SearchIndexJob.EntityTypeStats.builder()
+                        .entityType(Entity.TABLE)
+                        .totalRecords(5)
+                        .successRecords(2)
+                        .failedRecords(3)
+                        .build()))
+            .build();
+    RecreateIndexHandler indexPromotionHandler = mock(RecreateIndexHandler.class);
+    when(indexPromotionHandler.finalizeReindex(any(), anyBoolean())).thenReturn(true);
+    ReindexContext stagedIndexContext = stagedContext(Entity.TABLE);
+    ReindexingConfiguration reindexConfig =
+        ReindexingConfiguration.builder()
+            .entities(Set.of(Entity.TABLE))
+            .batchSize(25)
+            .maxConcurrentRequests(3)
+            .payloadSize(1024L)
+            .build();
+
+    when(entityRepository.getDao()).thenReturn(entityDao);
+    when(entityRepository.getReindexFilter()).thenReturn(new ListFilter(Include.ALL));
+    when(entityDao.listCount(any(ListFilter.class))).thenReturn(5);
+    when(searchRepository.createBulkSink(anyInt(), anyInt(), anyLong(), any(BulkRetryPolicy.class)))
+        .thenReturn(bulkSink);
+    when(searchRepository.createReindexHandler()).thenReturn(indexPromotionHandler);
+    when(indexPromotionHandler.reCreateIndexes(reindexConfig.entities()))
+        .thenReturn(stagedIndexContext);
+    when(bulkSink.flushAndAwait(60)).thenReturn(true);
+    when(bulkSink.getStats())
+        .thenReturn(new StepStats().withSuccessRecords(2).withFailedRecords(3));
+    when(collectionDAO.searchIndexServerStatsDAO()).thenReturn(serverStatsDao);
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedConstruction<DistributedSearchIndexExecutor> executorConstruction =
+            mockConstruction(
+                DistributedSearchIndexExecutor.class,
+                (mock, context) -> {
+                  when(mock.createJob(
+                          any(Set.class), any(EventPublisherJob.class), eq("admin"), any()))
+                      .thenReturn(failedJob);
+                  when(mock.getJobWithFreshStats()).thenReturn(failedJob);
+                })) {
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(entityRepository);
+      entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+
+      ExecutionResult result = strategy.execute(reindexConfig, context(jobId));
+
+      assertEquals(ExecutionResult.Status.FAILED, result.status());
+      assertEquals(cause, result.metadata().get(ExecutionResult.FAILURE_REASON_KEY));
+      ArgumentCaptor<EntityReindexContext> promoted =
+          ArgumentCaptor.forClass(EntityReindexContext.class);
+      verify(indexPromotionHandler).finalizeReindex(promoted.capture(), eq(false));
+      assertTrue(promoted.getValue().isStoppedByWriteBlock());
     }
   }
 

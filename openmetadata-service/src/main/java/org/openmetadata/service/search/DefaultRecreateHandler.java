@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -62,6 +63,13 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
   static final int PROMOTION_ATTEMPTS = 6;
 
   private static final Duration PROMOTION_MAX_BACKOFF = Duration.ofSeconds(60);
+
+  /**
+   * How long a new staged index may take to get its primary shards. Normally milliseconds; kept
+   * well under the search client's socket timeout (120 s by default) so the wait is not cut off.
+   */
+  static final Duration STAGED_INDEX_READY_TIMEOUT = Duration.ofSeconds(30);
+
   private static volatile Duration promotionInitialBackoff = Duration.ofSeconds(2);
 
   private EventPublisherJob jobData;
@@ -85,18 +93,54 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
       return context;
     }
 
-    for (String entityType : indexesToRecreate(entities, searchRepository)) {
-      IndexMapping indexMapping = searchRepository.getIndexMapping(entityType);
-      if (indexMapping == null) {
-        LOG.warn(
-            "No index mapping found for entityType '{}'. Skipping index recreation.", entityType);
-        continue;
-      }
+    try {
+      for (String entityType : indexesToRecreate(entities, searchRepository)) {
+        IndexMapping indexMapping = searchRepository.getIndexMapping(entityType);
+        if (indexMapping == null) {
+          LOG.warn(
+              "No index mapping found for entityType '{}'. Skipping index recreation.", entityType);
+          continue;
+        }
 
-      recreateIndexFromMapping(context, indexMapping, entityType);
+        recreateIndexFromMapping(context, indexMapping, entityType);
+      }
+    } catch (RuntimeException e) {
+      discardStagedIndexes(context, searchRepository);
+      throw e;
     }
 
     return context;
+  }
+
+  /**
+   * A run that cannot prepare every staged index never starts, so the staged indexes it already
+   * made are deleted and live writes stop being routed to them; left registered, those writes would
+   * land in indexes nothing ever promotes.
+   */
+  private static void discardStagedIndexes(
+      ReindexContext context, SearchRepository searchRepository) {
+    SearchClient searchClient = searchRepository.getSearchClient();
+    for (String entityType : context.getEntities()) {
+      context
+          .getStagedIndex(entityType)
+          .ifPresent(
+              stagedIndex ->
+                  discardStagedIndex(searchRepository, searchClient, entityType, stagedIndex));
+    }
+  }
+
+  private static void discardStagedIndex(
+      SearchRepository searchRepository,
+      SearchClient searchClient,
+      String entityType,
+      String stagedIndex) {
+    try {
+      searchClient.deleteIndexWithBackoff(stagedIndex);
+    } catch (Exception e) {
+      LOG.warn("Could not delete staged index '{}' after a failed reindex setup", stagedIndex, e);
+    } finally {
+      searchRepository.unregisterStagedIndex(entityType, stagedIndex);
+    }
   }
 
   /**
@@ -139,7 +183,7 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
     // whose indexing was turned off while this reindex ran: promoting it would bring it back.
     boolean shouldPromote =
         !isDisabledColumnIndex(searchRepository, entityType)
-            && shouldPromoteStagedIndex(searchClient, stagedIndex, entityType, reindexSuccess);
+            && shouldPromoteStagedIndex(searchClient, context, reindexSuccess);
 
     boolean promoted;
     if (shouldPromote) {
@@ -190,13 +234,30 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
    * staged index. Using {@code docs.count} here would read 0 for a fully-built index and delete it,
    * turning a single bad record into total data loss.
    *
+   * <p>A run the search cluster stopped by refusing writes is the exception: its staged index is
+   * incomplete by construction and the cluster is short of disk, so a live index that still serves
+   * documents is kept and the staged copy dropped, which also gives its disk back.
+   * ADR:2026-12-16-a-reindex-stops-on-a-cluster-write-block-and-keeps-its-live-indexes
+   *
    * @return {@code true} to promote (success, received documents, or count indeterminate);
-   *     {@code false} only when the staged index is confirmed to have received zero documents.
+   *     {@code false} when the staged index received zero documents, or the run was stopped by a
+   *     write block and the live index serves documents.
    */
   private boolean shouldPromoteStagedIndex(
-      SearchClient searchClient, String stagedIndex, String entityType, boolean reindexSuccess) {
+      SearchClient searchClient, EntityReindexContext context, boolean reindexSuccess) {
+    String stagedIndex = context.getStagedIndex();
+    String entityType = context.getEntityType();
     boolean shouldPromote = reindexSuccess;
-    if (!reindexSuccess) {
+    if (!reindexSuccess
+        && context.isStoppedByWriteBlock()
+        && liveIndexServes(searchClient, context)) {
+      LOG.warn(
+          "Reindex of '{}' was stopped by a search cluster write block; keeping live index '{}' "
+              + "and dropping the incomplete staged index '{}'",
+          entityType,
+          context.getOriginalIndex(),
+          stagedIndex);
+    } else if (!reindexSuccess) {
       long indexedDocs = searchClient.getIndexedDocumentCount(stagedIndex);
       if (indexedDocs > 0) {
         LOG.info(
@@ -225,6 +286,17 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
   }
 
   /**
+   * True when the index the entity was served from before the run has documents, or its count
+   * cannot be read; an unknown live index is not replaced by one known to be incomplete.
+   */
+  private static boolean liveIndexServes(SearchClient searchClient, EntityReindexContext context) {
+    String liveIndex = context.getOriginalIndex();
+    return liveIndex != null
+        && !liveIndex.equals(context.getStagedIndex())
+        && searchClient.getDocumentCount(liveIndex) != 0;
+  }
+
+  /**
    * Promotes a single entity's staged index immediately after reindexing completes.
    * Uses aliases from indexMapping.json instead of reading from old index.
    */
@@ -247,8 +319,7 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
     }
 
     // Always-promote: check doc count when reindex failed
-    boolean shouldPromote =
-        shouldPromoteStagedIndex(searchClient, stagedIndex, entityType, reindexSuccess);
+    boolean shouldPromote = shouldPromoteStagedIndex(searchClient, context, reindexSuccess);
 
     if (!shouldPromote) {
       try {
@@ -551,6 +622,7 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
 
     String stagedIndexName = buildStagedIndexName(canonicalIndexName);
     searchClient.createIndex(stagedIndexName, mappingContent);
+    awaitStagedPrimaries(searchClient, stagedIndexName, entityType);
     applyBulkBuildSettings(searchClient, stagedIndexName, entityType);
     searchRepository.registerStagedIndex(entityType, stagedIndexName);
 
@@ -573,6 +645,30 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
         "Created staged index '{}' for entity '{}' using provided IndexMapping.",
         stagedIndexName,
         entityType);
+  }
+
+  /**
+   * Stops the run before any document is written when a staged index's primary shards are not
+   * allocated. Bulk writes to such an index fail with "primary shard is not active" after a minute
+   * each, and on a cluster past its low disk watermark the shards are never allocated at all.
+   */
+  private static void awaitStagedPrimaries(
+      SearchClient searchClient, String stagedIndex, String entityType) {
+    Optional<String> notReady =
+        searchClient.waitForPrimaryShards(stagedIndex, STAGED_INDEX_READY_TIMEOUT);
+    if (notReady.isEmpty()) {
+      return;
+    }
+    try {
+      searchClient.deleteIndexWithBackoff(stagedIndex);
+    } catch (Exception e) {
+      LOG.warn("Could not delete staged index '{}' that never became ready", stagedIndex, e);
+    }
+    throw new IllegalStateException(
+        String.format(
+            "Staged index '%s' for '%s' was not created or its primary shards were not allocated"
+                + " (%s); check the search nodes' disk watermarks and shard limits",
+            stagedIndex, entityType, notReady.get()));
   }
 
   private String buildStagedIndexName(String originalIndexName) {

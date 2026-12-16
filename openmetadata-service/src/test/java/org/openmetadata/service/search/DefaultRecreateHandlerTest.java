@@ -3,11 +3,13 @@ package org.openmetadata.service.search;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -20,8 +22,10 @@ import static org.mockito.Mockito.when;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
@@ -30,6 +34,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
@@ -794,6 +799,53 @@ class DefaultRecreateHandlerTest {
       assertEquals(Set.of("table"), handler.recreatedEntities);
     }
 
+    @Test
+    @DisplayName("A staged index whose primaries never allocate stops setup and drops the others")
+    void aStagedIndexThatNeverGetsItsPrimariesStopsTheSetupAndDropsTheOthers() {
+      SearchClient client = mock(SearchClient.class);
+      when(client.waitForPrimaryShards(anyString(), any()))
+          .thenAnswer(
+              invocation ->
+                  invocation.<String>getArgument(0).startsWith("glossary_term_")
+                      ? Optional.of("index health was RED after 30 s")
+                      : Optional.empty());
+      SearchRepository repo = mock(SearchRepository.class);
+      when(repo.getClusterAlias()).thenReturn("");
+      when(repo.getSearchClient()).thenReturn(client);
+      when(repo.getIndexMapping("table")).thenReturn(mapping("table_search_index", "table"));
+      when(repo.getIndexMapping("glossaryTerm"))
+          .thenReturn(mapping("glossary_term_search_index", "glossaryTerm"));
+      when(repo.readIndexMapping(any(IndexMapping.class))).thenReturn("{\"mappings\":{}}");
+
+      IllegalStateException failure;
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getSearchRepository).thenReturn(repo);
+        failure =
+            assertThrows(
+                IllegalStateException.class,
+                () ->
+                    new DefaultRecreateHandler()
+                        .reCreateIndexes(new LinkedHashSet<>(List.of("table", "glossaryTerm"))));
+      }
+
+      assertTrue(failure.getMessage().contains("index health was RED"), failure.getMessage());
+      ArgumentCaptor<String> deleted = ArgumentCaptor.forClass(String.class);
+      verify(client, times(2)).deleteIndexWithBackoff(deleted.capture());
+      assertTrue(deleted.getAllValues().stream().anyMatch(i -> i.startsWith("table_search_")));
+      assertTrue(deleted.getAllValues().stream().anyMatch(i -> i.startsWith("glossary_term_")));
+      verify(repo).unregisterStagedIndex(eq("table"), startsWith("table_search_index_rebuild_"));
+      verify(repo, never()).registerStagedIndex(eq("glossaryTerm"), anyString());
+    }
+
+    private IndexMapping mapping(String indexName, String alias) {
+      return IndexMapping.builder()
+          .indexName(indexName)
+          .alias(alias)
+          .parentAliases(List.of())
+          .childAliases(List.of())
+          .build();
+    }
+
     private SearchRepository repositoryWithTableAndColumnMappings(boolean columnIndexingEnabled) {
       SearchRepository repo = mock(SearchRepository.class);
       when(repo.isColumnIndexingEnabled()).thenReturn(columnIndexingEnabled);
@@ -890,6 +942,91 @@ class DefaultRecreateHandlerTest {
       }
 
       assertTrue(aliasState.deletedIndices.contains("table_search_index_rebuild_new"));
+    }
+
+    @Test
+    @DisplayName("A run stopped by a write block keeps a live index that has documents")
+    void aRunStoppedByAWriteBlockKeepsTheLiveIndexAndDropsTheStagedOne() {
+      AliasState aliasState = new AliasState();
+      aliasState.put("table_search_index_rebuild_old", new HashSet<>(Set.of("table", "all")));
+      aliasState.put("table_search_index_rebuild_new", new HashSet<>());
+
+      SearchClient client = aliasState.toMock();
+      // The staged index has documents, so only the write-block rule can be what discards it.
+      lenient()
+          .when(client.getIndexedDocumentCount("table_search_index_rebuild_new"))
+          .thenReturn(12L);
+      when(client.getDocumentCount("table_search_index_rebuild_old")).thenReturn(500L);
+
+      SearchRepository repo = mock(SearchRepository.class);
+      when(repo.getSearchClient()).thenReturn(client);
+
+      boolean finalized;
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getSearchRepository).thenReturn(repo);
+
+        EntityReindexContext context =
+            EntityReindexContext.builder()
+                .entityType("table")
+                .canonicalIndex("table_search_index")
+                .originalIndex("table_search_index_rebuild_old")
+                .stagedIndex("table_search_index_rebuild_new")
+                .stoppedByWriteBlock(true)
+                .build();
+
+        finalized = new DefaultRecreateHandler().finalizeReindex(context, false);
+      }
+
+      assertTrue(finalized, "keeping the live index is a decision, not a failed promotion");
+      assertTrue(aliasState.deletedIndices.contains("table_search_index_rebuild_new"));
+      assertFalse(aliasState.deletedIndices.contains("table_search_index_rebuild_old"));
+      assertTrue(aliasState.indexAliases.get("table_search_index_rebuild_old").contains("table"));
+      verify(repo).unregisterStagedIndex("table", "table_search_index_rebuild_new");
+    }
+
+    @Test
+    @DisplayName("A run stopped by a write block still promotes when nothing was live")
+    void aRunStoppedByAWriteBlockPromotesItsPartialIndexWhenTheLiveOneIsEmpty() {
+      AliasState aliasState = new AliasState();
+      aliasState.put("table_search_index", Set.of());
+      aliasState.put("table_search_index_rebuild_new", new HashSet<>());
+
+      SearchClient client = aliasState.toMock();
+      when(client.getIndexedDocumentCount("table_search_index_rebuild_new")).thenReturn(12L);
+      when(client.getDocumentCount("table_search_index")).thenReturn(0L);
+
+      SearchRepository repo = mock(SearchRepository.class);
+      when(repo.getSearchClient()).thenReturn(client);
+      when(repo.getClusterAlias()).thenReturn("");
+      when(repo.getIndexMapping("table"))
+          .thenReturn(
+              IndexMapping.builder()
+                  .indexName("table_search_index")
+                  .alias("table")
+                  .parentAliases(List.of("all"))
+                  .childAliases(List.of())
+                  .build());
+
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+          MockedStatic<ReindexingMetrics> metricsMock = mockStatic(ReindexingMetrics.class)) {
+        entityMock.when(Entity::getSearchRepository).thenReturn(repo);
+        metricsMock.when(ReindexingMetrics::getInstance).thenReturn(mock(ReindexingMetrics.class));
+
+        EntityReindexContext context =
+            EntityReindexContext.builder()
+                .entityType("table")
+                .canonicalIndex("table_search_index")
+                .originalIndex("table_search_index")
+                .activeIndex("table_search_index")
+                .stagedIndex("table_search_index_rebuild_new")
+                .stoppedByWriteBlock(true)
+                .build();
+
+        new DefaultRecreateHandler().finalizeReindex(context, false);
+      }
+
+      assertTrue(aliasState.indexAliases.get("table_search_index_rebuild_new").contains("table"));
+      assertFalse(aliasState.deletedIndices.contains("table_search_index_rebuild_new"));
     }
 
     @Test

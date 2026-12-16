@@ -156,6 +156,61 @@ class ReindexingOrchestratorTest {
   }
 
   @Test
+  void aRunThatFailedWithAReasonShowsItAsTheRunsFailure() {
+    EventPublisherJob jobData =
+        new EventPublisherJob().withEntities(Set.of(Entity.TABLE)).withBatchSize(25);
+    ReindexingJobContext jobContext = mock(ReindexingJobContext.class);
+    EntityRepository entityRepository = mock(EntityRepository.class);
+    EntityDAO entityDao = mock(EntityDAO.class);
+    Stats stats = createStats(5);
+    String reason = "Search cluster refused writes on server a: index [t] blocked by: [x]";
+
+    when(context.getJobName()).thenReturn("scheduled");
+    when(context.createProgressListener(jobData))
+        .thenReturn(mock(ReindexingProgressListener.class));
+    when(context.createReindexingContext()).thenReturn(jobContext);
+    when(entityRepository.getDao()).thenReturn(entityDao);
+    when(entityDao.listCount(any())).thenReturn(5);
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<ReindexingMetrics> metricsMock = mockStatic(ReindexingMetrics.class);
+        MockedStatic<WebSocketManager> websocketMock = mockStatic(WebSocketManager.class);
+        MockedConstruction<OrphanedIndexCleaner> cleanerConstruction = mockOrphanCleaner();
+        MockedConstruction<DistributedIndexingStrategy> strategyConstruction =
+            mockConstruction(
+                DistributedIndexingStrategy.class,
+                (strategy, context1) -> {
+                  when(strategy.execute(any(), any()))
+                      .thenReturn(
+                          ExecutionResult.builder()
+                              .status(ExecutionResult.Status.FAILED)
+                              .totalRecords(5)
+                              .successRecords(2)
+                              .failedRecords(3)
+                              .startTime(10L)
+                              .endTime(20L)
+                              .finalStats(stats)
+                              .metadata(Map.of(ExecutionResult.FAILURE_REASON_KEY, reason))
+                              .build());
+                  when(strategy.getStats()).thenReturn(Optional.of(stats));
+                })) {
+      metricsMock.when(ReindexingMetrics::getInstance).thenReturn(null);
+      websocketMock.when(WebSocketManager::getInstance).thenReturn(null);
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(entityRepository);
+
+      orchestrator.run(jobData);
+
+      assertEquals(EventPublisherJob.Status.FAILED, orchestrator.getJobData().getStatus());
+      assertEquals(reason, orchestrator.getJobData().getFailure().getMessage());
+      assertEquals(
+          AppRunRecord.Status.FAILED,
+          appRunRecord.getStatus(),
+          "the run record shows the failure the job recorded");
+      assertNotNull(appRunRecord.getFailureContext());
+    }
+  }
+
+  @Test
   void runLoadsOnDemandConfigAndCompletesWithoutBuildingStrategy() {
     EventPublisherJob jobData = new EventPublisherJob().withEntities(Set.of());
 

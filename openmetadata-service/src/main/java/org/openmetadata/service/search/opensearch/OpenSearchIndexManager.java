@@ -4,18 +4,22 @@ import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.json.stream.JsonParser;
 import java.io.IOException;
 import java.io.StringReader;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.search.IndexManagementClient;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
+import os.org.opensearch.client.opensearch._types.HealthStatus;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
 import os.org.opensearch.client.opensearch._types.mapping.TypeMapping;
+import os.org.opensearch.client.opensearch.cluster.HealthResponse;
 import os.org.opensearch.client.opensearch.indices.CreateIndexRequest;
 import os.org.opensearch.client.opensearch.indices.CreateIndexResponse;
 import os.org.opensearch.client.opensearch.indices.DeleteIndexRequest;
@@ -670,6 +674,31 @@ public class OpenSearchIndexManager implements IndexManagementClient {
     } catch (Exception e) {
       throw new IllegalStateException(
           "Failed to update settings on index " + indexName + ": " + e.getMessage(), e);
+    }
+  }
+
+  @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    if (!isClientAvailable) {
+      return Optional.of("the search client is not available");
+    }
+    try {
+      HealthResponse response =
+          client
+              .cluster()
+              .health(
+                  h ->
+                      h.index(indexName)
+                          .waitForStatus(HealthStatus.Yellow)
+                          .timeout(t -> t.time(timeout.toSeconds() + "s")));
+      if (response.timedOut() || response.status() == HealthStatus.Red) {
+        return Optional.of(
+            String.format(
+                "index health was %s after %d s", response.status(), timeout.toSeconds()));
+      }
+      return Optional.empty();
+    } catch (Exception e) {
+      return Optional.of("cluster health could not be read: " + e.getMessage());
     }
   }
 

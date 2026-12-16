@@ -3,13 +3,16 @@ package org.openmetadata.service.apps.bundles.searchIndex;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import es.co.elastic.clients.elasticsearch.core.bulk.BulkOperation;
 import java.lang.reflect.Field;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -374,6 +377,76 @@ class ElasticSearchBulkProcessorConnectionPoolTest {
     }
   }
 
+  @Test
+  void aFloodStageBlockFailsItsItemsAtOnceAndNoFurtherBulkIsSent() throws Exception {
+    BulkCircuitBreaker breaker = new BulkCircuitBreaker(5, 30_000, 10_000);
+    List<String> blocks = new CopyOnWriteArrayList<>();
+    try (FakeSearchCluster cluster = FakeSearchCluster.start(20);
+        ProcessorRun run =
+            ProcessorRun.start(
+                cluster.configuration(searchType(), 20, 5), 2, breaker, retries(5, 50))) {
+      run.writeBlock().arm(blocks::add);
+      cluster.blockWritesForDisk(true);
+      run.index(1);
+
+      assertTrue(run.processor().flushAndWait(30, TimeUnit.SECONDS));
+      assertEquals(1, cluster.rejectedItems(), "a 429 from a full disk is not re-sent");
+      assertEquals(1, run.failed().get());
+      await().atMost(Duration.ofSeconds(5)).until(() -> blocks.size() == 1);
+      assertTrue(blocks.getFirst().contains("flood-stage"), blocks.getFirst());
+
+      run.index(3);
+
+      assertTrue(run.processor().flushAndWait(30, TimeUnit.SECONDS));
+      assertEquals(1, cluster.bulksReceived(), "once blocked, later bulks fail without a send");
+      assertEquals(4, run.failed().get());
+      assertEquals(1, blocks.size(), "the block is reported once");
+    }
+  }
+
+  @Test
+  void aSinkNobodyArmedDoesNotReSendABlockedItemAndSendsAgainOnceTheBlockLifts() throws Exception {
+    BulkCircuitBreaker breaker = new BulkCircuitBreaker(5, 30_000, 10_000);
+    try (FakeSearchCluster cluster = FakeSearchCluster.start(20);
+        ProcessorRun run =
+            ProcessorRun.start(
+                cluster.configuration(searchType(), 20, 5), 2, breaker, retries(5, 50))) {
+      cluster.blockWritesForDisk(true);
+      run.index(1);
+      assertTrue(run.processor().flushAndWait(30, TimeUnit.SECONDS));
+      assertEquals(1, cluster.rejectedItems());
+      assertEquals(1, run.failed().get());
+
+      cluster.blockWritesForDisk(false);
+      run.index(1);
+
+      assertTrue(run.processor().flushAndWait(30, TimeUnit.SECONDS));
+      assertEquals(1, cluster.indexedDocuments(), "live writes resume once disk is freed");
+      assertEquals(1, run.succeeded().get());
+      assertNull(run.writeBlock().blockedReason());
+    }
+  }
+
+  @Test
+  void aBulkRefusedByAReadOnlyClusterStopsTheSink() throws Exception {
+    BulkCircuitBreaker breaker = new BulkCircuitBreaker(5, 30_000, 10_000);
+    List<String> blocks = new CopyOnWriteArrayList<>();
+    try (FakeSearchCluster cluster = FakeSearchCluster.start(20);
+        ProcessorRun run =
+            ProcessorRun.start(
+                cluster.configuration(searchType(), 20, 5), 2, breaker, retries(5, 50))) {
+      run.writeBlock().arm(blocks::add);
+      cluster.makeClusterReadOnly(true);
+      run.index(1);
+
+      assertTrue(run.processor().flushAndWait(30, TimeUnit.SECONDS));
+      await().atMost(Duration.ofSeconds(5)).until(() -> blocks.size() == 1);
+      assertTrue(blocks.getFirst().contains("cluster read-only"), blocks.getFirst());
+      assertEquals(1, cluster.bulksReceived());
+      assertEquals(1, run.failed().get());
+    }
+  }
+
   private static BulkRetryPolicy retries(int maxRetries, long initialBackoffMillis) {
     return new BulkRetryPolicy(maxRetries, initialBackoffMillis, 1_000L);
   }
@@ -386,6 +459,7 @@ class ElasticSearchBulkProcessorConnectionPoolTest {
       ElasticSearchBulkSink.CustomBulkProcessor processor,
       AtomicLong succeeded,
       AtomicLong failed,
+      ClusterWriteBlockLatch writeBlock,
       ElasticSearchClient client,
       boolean ownsClient)
       implements AutoCloseable {
@@ -421,14 +495,16 @@ class ElasticSearchBulkProcessorConnectionPoolTest {
         boolean ownsClient) {
       AtomicLong succeeded = new AtomicLong();
       AtomicLong failed = new AtomicLong();
+      ClusterWriteBlockLatch writeBlock = new ClusterWriteBlockLatch();
       ElasticSearchBulkSink.CustomBulkProcessor processor =
           new ElasticSearchBulkSink.CustomBulkProcessor(
               client,
               settings,
               new BulkProcessorCounters(
                   new AtomicLong(), succeeded, failed, new AtomicLong(), () -> {}),
-              breaker);
-      return new ProcessorRun(processor, succeeded, failed, client, ownsClient);
+              breaker,
+              writeBlock);
+      return new ProcessorRun(processor, succeeded, failed, writeBlock, client, ownsClient);
     }
 
     ScheduledExecutorService scheduler() throws ReflectiveOperationException {

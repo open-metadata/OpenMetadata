@@ -1611,6 +1611,53 @@ class DistributedSearchIndexCoordinatorTest {
   }
 
   @Test
+  void failJobRecordsTheCauseAndCancelsTheUnfinishedPartitions() {
+    UUID jobId = UUID.randomUUID();
+    String cause = ReindexWriteBlock.jobError("server-a", "index [t] blocked by: [FORBIDDEN/8]");
+    when(jobDAO.findById(jobId.toString()))
+        .thenReturn(createJobRecord(jobId, IndexJobStatus.RUNNING, null, "{}"));
+
+    assertTrue(coordinator.failJob(jobId, cause));
+
+    verify(jobDAO)
+        .update(
+            eq(jobId.toString()),
+            eq(IndexJobStatus.FAILED.name()),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            any(),
+            any(),
+            any(),
+            anyLong(),
+            eq(cause));
+    verify(partitionDAO).cancelInFlightPartitions(eq(jobId.toString()), anyLong());
+  }
+
+  @Test
+  void failJobLeavesAJobThatAlreadyEndedWithItsFirstCause() {
+    UUID jobId = UUID.randomUUID();
+    when(jobDAO.findById(jobId.toString()))
+        .thenReturn(failedJobRecord(jobId, "Lost distributed lock - another server took over"));
+
+    assertFalse(coordinator.failJob(jobId, ReindexWriteBlock.jobError("server-a", "blocked")));
+
+    verify(jobDAO, never())
+        .update(
+            anyString(),
+            anyString(),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            any(),
+            any(),
+            any(),
+            anyLong(),
+            any());
+    verify(partitionDAO, never()).cancelInFlightPartitions(anyString(), anyLong());
+  }
+
+  @Test
   void testMarkPromotionComplete_NoOpWhenNotPromoting() {
     UUID jobId = UUID.randomUUID();
     when(jobDAO.findById(jobId.toString()))

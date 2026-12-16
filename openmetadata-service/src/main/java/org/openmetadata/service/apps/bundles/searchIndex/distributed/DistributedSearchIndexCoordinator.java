@@ -808,6 +808,33 @@ public class DistributedSearchIndexCoordinator {
   }
 
   /**
+   * Fails a job that has not ended, recording {@code reason}, and cancels its unfinished partitions
+   * so no server goes on claiming them. Returns false when the job had already ended, so the first
+   * recorded cause stands.
+   */
+  public boolean failJob(UUID jobId, String reason) {
+    SearchIndexJobDAO jobDAO = collectionDAO.searchIndexJobDAO();
+    SearchIndexJobRecord jobRecord = jobDAO.findById(jobId.toString());
+    if (jobRecord == null) {
+      return false;
+    }
+    SearchIndexJob job = recordToJob(jobRecord);
+    if (job.isTerminal()) {
+      LOG.warn(
+          "Job {} already ended as {}; not failing it again: {}", jobId, job.getStatus(), reason);
+      return false;
+    }
+    writeJobStatusWithStats(
+        jobDAO, job.toBuilder().errorMessage(reason).build(), IndexJobStatus.FAILED, true);
+    int cancelled =
+        collectionDAO
+            .searchIndexPartitionDAO()
+            .cancelInFlightPartitions(jobId.toString(), System.currentTimeMillis());
+    LOG.error("Job {} failed, {} unfinished partitions cancelled: {}", jobId, cancelled, reason);
+    return true;
+  }
+
+  /**
    * Get the current state of a job.
    *
    * @param jobId The job ID

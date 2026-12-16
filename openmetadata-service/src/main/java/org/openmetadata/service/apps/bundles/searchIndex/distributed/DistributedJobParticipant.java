@@ -351,6 +351,19 @@ public class DistributedJobParticipant implements Managed {
    * Process partitions for a job. The job counts as running on this server meanwhile, so this
    * server's orphan sweep does not fail it if its database heartbeat stalls.
    */
+  /**
+   * The cluster refused this server's writes for the job. Every server's writes would be refused,
+   * so fail the job with the block as its cause and stop this server's partition.
+   */
+  private void stopOnWriteBlock(UUID jobId, PartitionWorker worker, String blockReason) {
+    try {
+      coordinator.failJob(jobId, ReindexWriteBlock.jobError(serverId, blockReason));
+    } catch (Exception e) {
+      LOG.error("Could not fail job {} after a search cluster write block", jobId, e);
+    }
+    worker.stop();
+  }
+
   private void processJobPartitions(SearchIndexJob job) {
     try (LocalReindexRegistry.Registration running =
         LocalReindexRegistry.register(job.getId(), LocalReindexRegistry.Role.PARTICIPANT)) {
@@ -434,6 +447,7 @@ public class DistributedJobParticipant implements Managed {
 
       PartitionWorker worker =
           new PartitionWorker(coordinator, bulkSink, batchSize, reindexContext, failureRecorder);
+      bulkSink.setWriteBlockListener(reason -> stopOnWriteBlock(job.getId(), worker, reason));
 
       int partitionsProcessed = 0;
       long totalReaderSuccess = 0;

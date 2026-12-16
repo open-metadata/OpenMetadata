@@ -2,6 +2,9 @@ package org.openmetadata.service.apps.bundles.searchIndex;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * How a failed bulk request is re-sent: how many times, the exponential backoff between attempts,
@@ -49,6 +52,21 @@ public record BulkRetryPolicy(
           "413",
           "circuit_breaking_exception",
           "too_many_requests");
+  private static final List<String> WRITE_BLOCK_MARKERS =
+      List.of(
+          "cluster_block_exception",
+          "flood-stage",
+          "flood stage",
+          "read-only-allow-delete",
+          "read_only_allow_delete",
+          "read-only / allow delete",
+          "index read-only",
+          "index write (api)",
+          "cluster read-only");
+  // A block the cluster lifts by itself once a master is elected or its state is recovered.
+  private static final String TRANSIENT_BLOCK_MARKER = "service_unavailable/";
+  private static final int MAX_CAUSE_DEPTH = 8;
+  private static final Pattern JSON_REASON = Pattern.compile("\"reason\"\\s*:\\s*\"([^\"]+)\"");
 
   public BulkRetryPolicy {
     maxRetries = Math.max(0, maxRetries);
@@ -78,14 +96,51 @@ public record BulkRetryPolicy(
    * ADR:2026-11-24-bulk-items-rejected-for-capacity-are-re-sent
    */
   public static boolean isCapacityRejection(int status, String reason) {
-    return status == TOO_MANY_REQUESTS
-        || status == SERVICE_UNAVAILABLE
-        || (reason != null
-            && containsMarker(reason.toLowerCase(Locale.ROOT), CAPACITY_REJECTION_MARKERS));
+    return !isClusterWriteBlock(reason)
+        && (status == TOO_MANY_REQUESTS
+            || status == SERVICE_UNAVAILABLE
+            || (reason != null
+                && containsMarker(reason.toLowerCase(Locale.ROOT), CAPACITY_REJECTION_MARKERS)));
+  }
+
+  /**
+   * True when the cluster refused a write because the index or the whole cluster is blocked for
+   * writes. A node past the flood-stage disk watermark blocks every index with a shard on it, and
+   * answers with a 429 that looks like indexing pressure; an operator can set the same blocks by
+   * hand (a 403). Neither lifts until disk is freed or the block is removed, so re-sending only adds
+   * load to a full cluster and turns a failure that should stop the run into a two-minute wait per
+   * bulk. A block that a master election or state recovery lifts by itself is not one.
+   */
+  public static boolean isClusterWriteBlock(String message) {
+    if (message == null) {
+      return false;
+    }
+    String lowerCaseMessage = message.toLowerCase(Locale.ROOT);
+    return !lowerCaseMessage.contains(TRANSIENT_BLOCK_MARKER)
+        && containsMarker(lowerCaseMessage, WRITE_BLOCK_MARKERS);
+  }
+
+  /**
+   * The write block a failed request ran into, or empty when it failed for another reason. The
+   * block can sit in a nested cause: the OpenSearch transport wraps the response that carries the
+   * error body in an exception that says only "Forbidden access".
+   */
+  public static Optional<String> clusterWriteBlock(Throwable error) {
+    Throwable current = error;
+    for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+      String message = current.getMessage();
+      if (isClusterWriteBlock(message)) {
+        Matcher reason = JSON_REASON.matcher(message);
+        return Optional.of(reason.find() ? reason.group(1) : message);
+      }
+      current = current.getCause();
+    }
+    return Optional.empty();
   }
 
   private static boolean isRetryable(Throwable error) {
-    return BulkConnectionBudget.isPoolWaitTimeout(error) || hasRetryableMessage(error.getMessage());
+    return BulkConnectionBudget.isPoolWaitTimeout(error)
+        || (clusterWriteBlock(error).isEmpty() && hasRetryableMessage(error.getMessage()));
   }
 
   private static boolean hasRetryableMessage(String message) {

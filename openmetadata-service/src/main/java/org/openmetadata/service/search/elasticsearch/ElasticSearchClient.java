@@ -29,6 +29,7 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.security.KeyStoreException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -366,6 +367,11 @@ public class ElasticSearchClient implements SearchClient {
   @Override
   public void updateIndexSettings(String indexName, String settingsJson) {
     indexManager.updateIndexSettings(indexName, settingsJson);
+  }
+
+  @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    return indexManager.waitForPrimaryShards(indexName, timeout);
   }
 
   @Override

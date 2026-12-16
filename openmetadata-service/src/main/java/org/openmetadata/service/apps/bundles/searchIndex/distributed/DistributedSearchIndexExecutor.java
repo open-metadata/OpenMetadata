@@ -510,6 +510,7 @@ public class DistributedSearchIndexExecutor {
             }
           }
         });
+    bulkSink.setWriteBlockListener(reason -> stopOnWriteBlock(jobId, reason));
 
     // Stats are tracked per-entityType by StageStatsTracker in PartitionWorker
     // No need for redundant server-level stats persistence
@@ -677,6 +678,7 @@ public class DistributedSearchIndexExecutor {
       try {
         if (searchIndexSink != null) {
           searchIndexSink.setFailureCallback(null);
+          searchIndexSink.setWriteBlockListener(null);
         }
       } catch (Exception e) {
         LOG.debug("Error clearing failure callback", e);
@@ -1279,6 +1281,39 @@ public class DistributedSearchIndexExecutor {
     }
   }
 
+  /**
+   * The cluster refused this run's writes, and would refuse the rest too. Fail the job with the
+   * block as its cause and stop, instead of letting every remaining bulk spend its retries first.
+   */
+  private void stopOnWriteBlock(UUID jobId, String blockReason) {
+    try {
+      coordinator.failJob(jobId, ReindexWriteBlock.jobError(serverId, blockReason));
+    } catch (Exception e) {
+      LOG.error("Could not fail job {} after a search cluster write block", jobId, e);
+    }
+    stop();
+  }
+
+  /**
+   * Whether any server stopped this run on a write block. Read from the job, because a
+   * participant's sink may have hit the block rather than this server's.
+   */
+  private boolean isStoppedByWriteBlock() {
+    SearchIndexJob job = currentJob;
+    if (job == null) {
+      return false;
+    }
+    try {
+      return coordinator
+          .getJob(job.getId())
+          .map(ReindexWriteBlock::isWriteBlockFailure)
+          .orElse(false);
+    } catch (Exception e) {
+      LOG.warn("Could not read job {} before promoting an entity", job.getId(), e);
+      return false;
+    }
+  }
+
   private void markJobAsFailedDueToLostLock(UUID jobId) {
     markJobAsFailed(
         jobId, "Lost distributed lock - another server may have taken over or lock expired");
@@ -1471,6 +1506,7 @@ public class DistributedSearchIndexExecutor {
     }
     EntityReindexContext entityContext =
         EntityReindexContextMapper.fromStagedContext(stagedIndexContext, entityType);
+    entityContext.setStoppedByWriteBlock(isStoppedByWriteBlock());
 
     boolean promoted = false;
     try {

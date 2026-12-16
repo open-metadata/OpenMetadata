@@ -20,6 +20,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.DistributedSearchIndexExecutor;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.LocalReindexRegistry;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.ReindexWriteBlock;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.SearchIndexJob;
 import org.openmetadata.service.apps.bundles.searchIndex.promotion.RatioPromotionPolicy;
 import org.openmetadata.service.jdbi3.CollectionDAO;
@@ -163,6 +164,7 @@ public class DistributedIndexingStrategy {
     flushAndAwaitSink();
 
     SearchIndexJob finalJob = distributedExecutor.getJobWithFreshStats();
+    boolean stoppedByWriteBlock = ReindexWriteBlock.isWriteBlockFailure(finalJob);
     Map<String, Object> metadata = new HashMap<>();
 
     if (finalJob != null) {
@@ -190,7 +192,8 @@ public class DistributedIndexingStrategy {
             distributedJob.getId(),
             stagedIndexHandler,
             stagedIndexContext,
-            !isStopped() && !hasIncompleteProcessing(stats));
+            !isStopped() && !hasIncompleteProcessing(stats),
+            stoppedByWriteBlock);
 
     // Promotion sweep is done; flip the job from PROMOTING to its terminal status. The job stayed
     // non-terminal until now, so the pod was not torn down mid-promotion.
@@ -203,6 +206,11 @@ public class DistributedIndexingStrategy {
           "Reindex finished but one or more staged indexes could not be promoted; reporting "
               + "COMPLETED_WITH_ERRORS so the stale indexes are not treated as a clean rebuild");
       resultStatus = ExecutionResult.Status.COMPLETED_WITH_ERRORS;
+    }
+
+    if (stoppedByWriteBlock) {
+      resultStatus = ExecutionResult.Status.FAILED;
+      metadata.put(ExecutionResult.FAILURE_REASON_KEY, finalJob.getErrorMessage());
     }
 
     StatsReconciler.reconcile(stats);
@@ -343,7 +351,8 @@ public class DistributedIndexingStrategy {
       UUID jobId,
       RecreateIndexHandler indexPromotionHandler,
       ReindexContext stagedIndexContext,
-      boolean finalSuccess) {
+      boolean finalSuccess,
+      boolean stoppedByWriteBlock) {
     if (indexPromotionHandler == null || stagedIndexContext == null) {
       return finalSuccess;
     }
@@ -356,6 +365,7 @@ public class DistributedIndexingStrategy {
             stagedIndexContext,
             new RatioPromotionPolicy(minRatio),
             () -> LocalReindexRegistry.recordProgress(jobId));
+    finalizer.stoppedByWriteBlock(stoppedByWriteBlock);
     boolean allPromoted =
         finalizer.finalizeRemainingEntities(
             getPromotedEntities(), getFinalEntityStats(), finalSuccess);

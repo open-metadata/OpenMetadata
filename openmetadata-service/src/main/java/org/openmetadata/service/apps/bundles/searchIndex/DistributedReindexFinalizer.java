@@ -22,6 +22,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.SearchIndexJob;
 import org.openmetadata.service.apps.bundles.searchIndex.promotion.EntityPromotionContext;
 import org.openmetadata.service.apps.bundles.searchIndex.promotion.PromotionPolicy;
+import org.openmetadata.service.search.EntityReindexContext;
 import org.openmetadata.service.search.RecreateIndexHandler;
 import org.openmetadata.service.search.ReindexContext;
 
@@ -32,6 +33,7 @@ class DistributedReindexFinalizer {
   private final PromotionPolicy promotionPolicy;
   private final Runnable entityFinalized;
   private final Set<String> unpromotedEntities = new TreeSet<>();
+  private boolean stoppedByWriteBlock;
 
   DistributedReindexFinalizer(
       RecreateIndexHandler indexPromotionHandler,
@@ -53,6 +55,15 @@ class DistributedReindexFinalizer {
     this.stagedIndexContext = stagedIndexContext;
     this.promotionPolicy = promotionPolicy;
     this.entityFinalized = entityFinalized;
+  }
+
+  /**
+   * Marks the run as stopped by a search cluster write block, so an entity left incomplete keeps
+   * its live index rather than having it replaced by the partial staged one.
+   */
+  DistributedReindexFinalizer stoppedByWriteBlock(boolean stopped) {
+    this.stoppedByWriteBlock = stopped;
+    return this;
   }
 
   /** Entities whose staged index this finalizer could not put into service. */
@@ -204,7 +215,9 @@ class DistributedReindexFinalizer {
   }
 
   private boolean finalizeEntityReindex(String entityType, boolean success) {
-    return indexPromotionHandler.finalizeReindex(
-        EntityReindexContextMapper.fromStagedContext(stagedIndexContext, entityType), success);
+    EntityReindexContext context =
+        EntityReindexContextMapper.fromStagedContext(stagedIndexContext, entityType);
+    context.setStoppedByWriteBlock(stoppedByWriteBlock);
+    return indexPromotionHandler.finalizeReindex(context, success);
   }
 }

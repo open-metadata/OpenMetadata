@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNotNull;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
@@ -631,6 +632,53 @@ class DistributedSearchIndexExecutorTest {
   }
 
   @Test
+  void anEntityFinishingAfterAWriteBlockIsPromotedAsStoppedByIt() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    ReindexContext stagedIndexContext = mock(ReindexContext.class);
+    DefaultRecreateHandler defaultHandler = mock(DefaultRecreateHandler.class);
+    when(stagedIndexContext.getStagedIndex("table")).thenReturn(Optional.of("staged_table"));
+    setField("stagedIndexContext", stagedIndexContext);
+    setField("indexPromotionHandler", defaultHandler);
+    setField(
+        "currentJob", SearchIndexJob.builder().id(jobId).status(IndexJobStatus.RUNNING).build());
+    when(coordinator.getJob(jobId))
+        .thenReturn(
+            Optional.of(
+                SearchIndexJob.builder()
+                    .id(jobId)
+                    .status(IndexJobStatus.FAILED)
+                    .errorMessage(ReindexWriteBlock.jobError("server-b", "blocked"))
+                    .build()));
+
+    invokePrivate(
+        "promoteEntityIndex", new Class<?>[] {String.class, boolean.class}, "table", false);
+
+    ArgumentCaptor<EntityReindexContext> contextCaptor =
+        ArgumentCaptor.forClass(EntityReindexContext.class);
+    verify(defaultHandler).promoteEntityIndex(contextCaptor.capture(), eq(false));
+    assertTrue(contextCaptor.getValue().isStoppedByWriteBlock());
+  }
+
+  @Test
+  void aWriteBlockFailsTheJobWithItsCauseAndStopsTheRun() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    setField(
+        "currentJob", SearchIndexJob.builder().id(jobId).status(IndexJobStatus.RUNNING).build());
+
+    invokePrivate(
+        "stopOnWriteBlock",
+        new Class<?>[] {UUID.class, String.class},
+        jobId,
+        "index [t] blocked by: [TOO_MANY_REQUESTS/12/disk usage exceeded flood-stage watermark]");
+
+    ArgumentCaptor<String> cause = ArgumentCaptor.forClass(String.class);
+    verify(coordinator).failJob(eq(jobId), cause.capture());
+    assertTrue(cause.getValue().startsWith("Search cluster refused writes on server "));
+    assertTrue(cause.getValue().contains("flood-stage"), cause.getValue());
+    assertTrue(executor.isStopped());
+  }
+
+  @Test
   void promoteEntityIndexUsesDefaultAndGenericHandlers() throws Exception {
     ReindexContext stagedIndexContext = mock(ReindexContext.class);
     DefaultRecreateHandler defaultHandler = mock(DefaultRecreateHandler.class);
@@ -1014,6 +1062,8 @@ class DistributedSearchIndexExecutorTest {
 
       assertEquals(IndexJobStatus.COMPLETED, result.status());
       assertFalse(executor.isStopped());
+      verify(bulkSink).setWriteBlockListener(isNotNull());
+      verify(bulkSink).setWriteBlockListener(isNull());
       verify(jobDAO, never())
           .update(
               anyString(),

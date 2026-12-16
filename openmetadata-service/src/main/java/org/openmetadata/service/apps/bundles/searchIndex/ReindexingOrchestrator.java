@@ -319,6 +319,11 @@ public class ReindexingOrchestrator {
       case FAILED -> jobData.setStatus(EventPublisherJob.Status.FAILED);
       case STOPPED -> jobData.setStatus(EventPublisherJob.Status.STOPPED);
     }
+    if (result.status() == ExecutionResult.Status.FAILED
+        && resultMetadata.get(ExecutionResult.FAILURE_REASON_KEY) instanceof String reason) {
+      jobData.setFailure(
+          new IndexingError().withErrorSource(IndexingError.ErrorSource.JOB).withMessage(reason));
+    }
   }
 
   private void updateRunRecordConfig(ReindexingConfiguration config) {
