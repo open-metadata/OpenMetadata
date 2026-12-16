@@ -58,11 +58,23 @@ export const VersionHistoryPanel = ({
 }: VersionHistoryPanelProps) => {
   const { t } = useTranslation();
   const isMountedRef = useRef(true);
+  const panelRef = useRef<HTMLElement>(null);
   const [loading, setLoading] = useState(false);
   const [entries, setEntries] = useState<PersonaContextVersionEntry[]>([]);
   const [restoringVersion, setRestoringVersion] = useState<string>();
   const [restoreTarget, setRestoreTarget] =
     useState<PersonaContextVersionEntry>();
+
+  // Non-modal panel: move focus in on open and hand it back to the opener on close.
+  useEffect(() => {
+    const opener =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    panelRef.current?.focus();
+
+    return () => opener?.focus();
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -203,29 +215,29 @@ export const VersionHistoryPanel = ({
       <section
         aria-label={t('label.version-history')}
         // Same overlay as EntityVersionTimeLine: fixed to the viewport edge, full height.
-        className="versions-list-container"
-        data-testid="persona-context-version-history">
-        <Box
-          align="start"
-          className="tw:border-b tw:border-secondary tw:px-4 tw:py-3"
-          gap={2}
-          justify="between">
-          <Box direction="col" gap={1}>
-            <Typography size="text-md" weight="semibold">
-              {t('label.version-history')}
-            </Typography>
-            <Typography color="secondary" size="text-sm">
-              {t('message.persona-context-history-subtitle')}
-            </Typography>
+        className="versions-list-container tw:outline-none"
+        data-testid="persona-context-version-history"
+        ref={panelRef}
+        tabIndex={-1}>
+        <header className="tw:border-b tw:border-secondary tw:px-4 tw:py-3">
+          <Box align="start" gap={2} justify="between">
+            <Box direction="col" gap={1}>
+              <Typography size="text-md" weight="semibold">
+                {t('label.version-history')}
+              </Typography>
+              <Typography color="secondary" size="text-sm">
+                {t('message.persona-context-history-subtitle')}
+              </Typography>
+            </Box>
+            <ButtonUtility
+              data-testid="version-history-close"
+              icon={XClose}
+              size="lg"
+              tooltip={t('label.close')}
+              onClick={onClose}
+            />
           </Box>
-          <ButtonUtility
-            data-testid="version-history-close"
-            icon={XClose}
-            size="lg"
-            tooltip={t('label.close')}
-            onClick={onClose}
-          />
-        </Box>
+        </header>
         <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-auto tw:p-4">
           {renderBody()}
         </div>

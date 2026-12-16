@@ -74,6 +74,25 @@ describe('VersionHistoryPanel', () => {
     });
   });
 
+  it('moves focus into the panel on open and returns it to the opener on close', async () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const { unmount } = render(
+      <VersionHistoryPanel canEdit personaId="p1" onClose={jest.fn()} />
+    );
+
+    expect(screen.getByTestId('persona-context-version-history')).toHaveFocus();
+
+    await waitFor(() => expect(mockedGetPersonaVersions).toHaveBeenCalled());
+    unmount();
+
+    expect(opener).toHaveFocus();
+
+    opener.remove();
+  });
+
   it('renders the version timeline newest-first with a Current badge', async () => {
     render(<VersionHistoryPanel canEdit personaId="p1" onClose={jest.fn()} />);
 

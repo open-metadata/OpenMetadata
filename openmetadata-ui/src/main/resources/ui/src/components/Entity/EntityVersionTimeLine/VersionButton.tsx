@@ -13,7 +13,7 @@
 import { Badge, Box, Typography } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { toString } from 'lodash';
-import { forwardRef, KeyboardEvent } from 'react';
+import { forwardRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { useUserProfile } from '../../../hooks/user-profile/useUserProfile';
@@ -23,6 +23,7 @@ import { getUserPath } from '../../../utils/RouterUtils';
 import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
 import UserPopOverCard from '../../common/PopOverCard/UserPopOverCard';
 import { VersionButtonProps } from './EntityVersionTimeline.interface';
+import { getInteractiveProps } from './VersionButton.utils';
 
 const VersionAuthor = ({
   updatedBy,
@@ -85,20 +86,6 @@ const VersionAuthor = ({
     </>
   );
 };
-
-const getInteractiveProps = (select?: () => void) =>
-  select
-    ? {
-        role: 'button',
-        tabIndex: 0,
-        onClick: select,
-        onKeyDown: (e: KeyboardEvent) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            select();
-          }
-        },
-      }
-    : {};
 
 /**
  * One row of a version-history timeline: dot and connector, version title with

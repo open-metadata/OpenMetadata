@@ -107,21 +107,20 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
       role={inline ? undefined : 'dialog'}>
       {/* versions-list-header is a hook Collate's AskCollate spec still
           targets; drop it with the LESS file (collate#9695). */}
-      <Box
-        align="center"
-        className="versions-list-header tw:border-b tw:border-secondary tw:px-4 tw:py-3"
-        justify="between">
-        <Typography size="text-md" weight="semibold">
-          {t('label.version-plural-history')}
-        </Typography>
-        <ButtonUtility
-          data-testid="version-history-close"
-          icon={XClose}
-          size="lg"
-          tooltip={t('label.close')}
-          onClick={onBack}
-        />
-      </Box>
+      <header className="versions-list-header tw:border-b tw:border-secondary tw:px-4 tw:py-3">
+        <Box align="center" justify="between">
+          <Typography size="text-md" weight="semibold">
+            {t('label.version-plural-history')}
+          </Typography>
+          <ButtonUtility
+            data-testid="version-history-close"
+            icon={XClose}
+            size="lg"
+            tooltip={t('label.close')}
+            onClick={onBack}
+          />
+        </Box>
+      </header>
       <div className="versions-list-body tw:min-h-0 tw:flex-1 tw:overflow-auto tw:p-4">
         {versions}
       </div>
