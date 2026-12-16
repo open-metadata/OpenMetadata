@@ -7,14 +7,14 @@
   "javaType": "org.openmetadata.schema.auth.ldapTrustStoreConfig.CustomTrustManagerConfig",
   "properties": {
     "verifyHostname": {
-      "description": "list of host names to verify",
+      "description": "Verify that the certificate is issued for the LDAP server host name",
       "type": "boolean",
-      "default": false
+      "default": true
     },
     "examineValidityDates": {
       "description": "Examine validity dates of certificate",
       "type": "boolean",
-      "default": false
+      "default": true
     },
     "trustStoreFilePath": {
       "description": "Truststore file path",
