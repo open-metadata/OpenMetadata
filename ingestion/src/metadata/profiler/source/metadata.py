@@ -15,6 +15,7 @@ OpenMetadata source for the profiler
 from collections.abc import Callable, Iterable
 from typing import ClassVar
 
+from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
     DatabaseServiceAutoClassificationPipeline,  # noqa: TC001
 )
@@ -58,7 +59,7 @@ class OpenMetadataSource(Source):
     We do this here as well.
     """
 
-    checkpoint_batch: Callable | None = None
+    checkpoint_batch: Callable[[list[Table]], list[Table]] | None = None
 
     progress_mode: ClassVar[ProgressMode] = ProgressMode.MANUAL
 
@@ -120,7 +121,7 @@ class OpenMetadataSource(Source):
         """
         self.metadata.health_check()
 
-    def _iter(self, *_, **__) -> Iterable[Either[ProfilerSourceAndEntity]]:
+    def _iter(self, *_: object, **__: object) -> Iterable[Either[ProfilerSourceAndEntity]]:
         global_profiler_config = self.metadata.get_profiler_config_settings()
         entity_fetcher = EntityFetcher(
             self.config,

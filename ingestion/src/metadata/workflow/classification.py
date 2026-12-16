@@ -14,12 +14,18 @@ Workflow definition for the profiler
 
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
 
+from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import PipelineState
 from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipelineCheckpoint import (
     IngestionPipelineCheckpoint,
 )
-from metadata.generated.schema.entity.services.ingestionPipelines.status import Progress, StackTraceError
+from metadata.generated.schema.entity.services.ingestionPipelines.status import (
+    IngestionStatus,
+    Progress,
+    StackTraceError,
+)
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
     DatabaseServiceAutoClassificationPipeline,
 )
@@ -29,6 +35,7 @@ from metadata.generated.schema.metadataIngestion.messagingServiceAutoClassificat
 from metadata.generated.schema.metadataIngestion.storageServiceAutoClassificationPipeline import (
     StorageServiceAutoClassificationPipeline,
 )
+from metadata.ingestion.api.models import Entity
 from metadata.ingestion.api.step import Step
 from metadata.ingestion.api.steps import Processor
 from metadata.ingestion.ometa.utils import model_str
@@ -36,7 +43,6 @@ from metadata.ingestion.sink.metadata_rest import MetadataRestSink
 from metadata.pii.base_processor import AutoClassificationProcessor
 from metadata.pii.constants import PII
 from metadata.pii.processor_factory import create_pii_processor
-from metadata.sampler.models import CompletionEvidence, SamplerResponse
 from metadata.sampler.processor import SamplerProcessor
 from metadata.utils.auto_classification_logging import AutoClassificationStage, auto_classification_logging, stage
 from metadata.utils.logger import profiler_logger
@@ -44,6 +50,7 @@ from metadata.workflow.profiler import ProfilerWorkflow
 
 if TYPE_CHECKING:
     from metadata.profiler.source.metadata import OpenMetadataSource
+    from metadata.profiler.source.model import ProfilerSourceAndEntity
 
 logger = profiler_logger()
 _Response = TypeVar("_Response")
@@ -65,7 +72,7 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
         return bool(self._checkpoint_configured and self.config.sink and self.config.sink.type == "metadata-rest")
 
     @auto_classification_logging()
-    def set_steps(self):
+    def set_steps(self) -> None:
         # NOTE: Call test_connection to update host value before creating the source class
         with stage(AutoClassificationStage.SOURCE_CONNECTION):
             self.test_connection()
@@ -104,35 +111,24 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
             cast("OpenMetadataSource", self.source).checkpoint_batch = self._recovery.batch
             self._recovery.restore()
 
-    def _process_record(self, record, steps):
+    def _process_record(self, record: Entity | None) -> Entity | None:
         recovery = getattr(self, "_recovery", None)
         if recovery is None:
-            return super()._process_record(record, steps)
+            return super()._process_record(record)
         if record is None:
             return None
-        entity_id = record.entity.id.root
+        entity_id = cast("ProfilerSourceAndEntity", record).entity.id.root
         before = {name: step.status.counts() for name, step in recovery.steps.items() if name != "source"}
-        sampled = super()._process_record(record, steps[:1])
-        result = sampled
-        if isinstance(sampled, SamplerResponse):
-            sampled.completion = CompletionEvidence(classified="classifier" not in recovery.steps)
-            result = super()._process_record(sampled, steps[1:])
+        result = super()._process_record(record)
         deltas = {"source": {"records": 1}}
         for name, counts in before.items():
             after = recovery.steps[name].status.counts()
             deltas[name] = {key: after[key] - value for key, value in counts.items()}
-        completed = bool(
-            isinstance(sampled, SamplerResponse)
-            and result is not None
-            and sampled.completion is not None
-            and sampled.completion.classified
-            and sampled.completion.sample_written
-            and sampled.completion.tags_written
-        )
+        completed = result is not None and not any(counts.get("errors", 0) for counts in deltas.values())
         recovery.finish(entity_id, deltas, completed)
         return result
 
-    def build_ingestion_status(self):
+    def build_ingestion_status(self) -> IngestionStatus:
         status = super().build_ingestion_status()
         if getattr(self, "_recovery", None) is not None and status.root:
             for name, done, total in cast(
@@ -168,13 +164,13 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
 class ClassificationRecovery:
     """One active writer restores run counters and retains only the current batch."""
 
-    def __init__(self, workflow: AutoClassificationWorkflow, steps: dict[str, Step]):
+    def __init__(self, workflow: AutoClassificationWorkflow, steps: dict[str, Step]) -> None:
         self.workflow = workflow
         self.steps = steps
-        self.prior = {}
+        self.prior: dict[UUID, IngestionPipelineCheckpoint] = {}
         self.summary_loaded = False
         self.restored_completed = 0
-        self.failures = {}
+        self.failures: dict[str, int] = {}
         self.progress = cast("OpenMetadataSource", workflow.source).progress_tracking.manual
         self.progress.set_total("Table", None)
 
@@ -195,12 +191,12 @@ class ClassificationRecovery:
             self.failures[operation] = 0
             return response
 
-    def add_counts(self, steps):
+    def add_counts(self, steps: dict[str, dict[str, int]]) -> None:
         for name, counts in steps.items():
             if name in self.steps:
                 self.steps[name].status.add_prior_counts(counts)
 
-    def restore(self):
+    def restore(self) -> None:
         summary = self.call("summary", self.workflow.metadata.get_checkpoint_summary)
         if summary is not None:
             self.summary_loaded = True
@@ -209,7 +205,7 @@ class ClassificationRecovery:
             self.progress.track_asset("Table", summary.completedCount, restored=True)
             self.workflow.set_ingestion_pipeline_status(PipelineState.running, self.workflow.build_ingestion_status())
 
-    def batch(self, tables):
+    def batch(self, tables: list[Table]) -> list[Table]:
         self.prior = {}
         self.lookup_available = True
         for offset in range(0, len(tables), 100):
@@ -235,7 +231,12 @@ class ClassificationRecovery:
                 pending.append(table)
         return pending
 
-    def finish(self, entity_id, deltas, completed):
+    def finish(
+        self,
+        entity_id: UUID,
+        deltas: dict[str, dict[str, int]],
+        completed: bool,
+    ) -> None:
         previous = self.prior.get(entity_id)
         if completed and (self.lookup_available or self.restored_completed == 0):
             self.progress.track_asset("Table")

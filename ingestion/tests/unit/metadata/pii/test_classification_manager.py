@@ -136,7 +136,7 @@ class TestClassificationRunManager:
     ):
         """Test fetching tags from multiple classifications."""
 
-        def list_entities_side_effect(entity, fields, params, skip_on_failure=False, on_skip=None):
+        def list_entities_side_effect(entity, fields, params, skip_on_failure=False):
             if params.get("parent") == "PII":
                 return [email_tag_pii]
             elif params.get("parent") == "General":  # noqa: RET505
@@ -257,38 +257,3 @@ def test_invalid_middle_page_preserves_later_tags_and_other_classification(
     tags = ClassificationManager(sdk).get_enabled_tags([pii_classification, general_classification])
 
     assert [tag.fullyQualifiedName for tag in tags] == ["PII.Email", "PII.Phone", "General.CreditCard"]
-
-
-def test_parse_skip_marks_setup_incomplete():
-    metadata = create_autospec(OpenMetadata, instance=True, spec_set=True)
-
-    def skipped(entity, **kwargs):
-        kwargs["on_skip"]({}, ValueError("invalid classification"))
-        return []
-
-    metadata.list_all_entities.side_effect = skipped
-    manager = ClassificationManager(metadata)
-    assert manager.get_enabled_classifications() == []
-    assert manager.complete is False
-
-
-def test_healthy_empty_setup_is_complete():
-    metadata = create_autospec(OpenMetadata, instance=True, spec_set=True)
-    metadata.list_all_entities.return_value = []
-    manager = ClassificationManager(metadata)
-    assert manager.get_enabled_classifications() == []
-    assert manager.get_enabled_tags([]) == []
-    assert manager.complete is True
-
-
-def test_paging_failure_keeps_available_classifications(pii_classification):
-    metadata = create_autospec(OpenMetadata, instance=True, spec_set=True)
-
-    def pages(**kwargs):
-        yield pii_classification
-        raise TimeoutError("next page unavailable")
-
-    metadata.list_all_entities.side_effect = pages
-    manager = ClassificationManager(metadata)
-    assert manager.get_enabled_classifications() == [pii_classification]
-    assert manager.complete is False

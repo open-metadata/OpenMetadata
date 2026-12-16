@@ -281,7 +281,7 @@ def test_restart_uses_persisted_table_outcomes(
     db_service,
     monkeypatch,
 ):
-    """A returned tag failure must replay after a fresh workflow replaces the runner."""
+    """A tag write exception must replay after a fresh workflow replaces the runner."""
     from unittest.mock import patch
     from uuid import uuid4
 
@@ -324,7 +324,7 @@ def test_restart_uses_persisted_table_outcomes(
         nonlocal failed_id
         if entity.name.root == "example_table":
             failed_id = entity.id.root
-            return None
+            raise RuntimeError("Simulated tag write failure")
         return original_patch(client, entity, column_tags, **kwargs)
 
     def interrupt_after_outcomes(client, fqn, run_id, entity_type, entity_id, outcome):
@@ -348,7 +348,7 @@ def test_restart_uses_persisted_table_outcomes(
         assert sum(outcome.completed for outcome in outcomes) == 1
         summary = bot_metadata.get_checkpoint_summary(pipeline.fullyQualifiedName.root, config["pipelineRunId"])
         assert summary.completedCount == 1
-        assert summary.steps.model_dump()["sink"]["warnings"] > 0
+        assert summary.steps.model_dump()["sink"]["errors"] == 1
 
         retry = AutoClassificationWorkflow.create(deepcopy(config))
         workflows.append(retry)
@@ -357,7 +357,7 @@ def test_restart_uses_persisted_table_outcomes(
         assert retry.steps[0].status.counts()["records"] == 3
         summary = bot_metadata.get_checkpoint_summary(pipeline.fullyQualifiedName.root, config["pipelineRunId"])
         assert summary.completedCount == 2
-        assert summary.steps.model_dump()["sink"]["warnings"] > 0
+        assert summary.steps.model_dump()["sink"]["errors"] == 1
         table = bot_metadata.get_by_id(entity=Table, entity_id=failed_id, fields=["columns", "tags"])
         assert any(column.tags for column in table.columns)
         sample = bot_metadata.get_sample_data(table)

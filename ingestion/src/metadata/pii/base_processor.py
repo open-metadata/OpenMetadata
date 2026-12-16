@@ -255,9 +255,6 @@ class AutoClassificationProcessor(Processor, ABC):
             record.column_tags = []
             return self._forward_record(record)
 
-        if record.completion is not None:
-            record.completion.classified = getattr(getattr(self, "run_manager", None), "complete", True)
-
         entity = record.entity
         columns = self._get_entity_columns(entity)
 
@@ -286,14 +283,10 @@ class AutoClassificationProcessor(Processor, ABC):
                     column_tag = ColumnTag(column_fqn=column.fullyQualifiedName.root, tag_label=tag)
                     column_tags.append(column_tag)
             except ClassificationModelLoadError as err:
-                if record.completion is not None:
-                    record.completion.classified = False
                 self.disable_classification(err)
                 column_tags = []
                 break
             except Exception as err:
-                if record.completion is not None:
-                    record.completion.classified = False
                 self.status.failed(
                     StackTraceError(
                         name=entity.fullyQualifiedName.root,

@@ -274,7 +274,7 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
             return True
         return status.calculate_success() >= self.workflow_config.successThreshold  # pyright: ignore[reportOperatorIssue]
 
-    def raise_from_status_internal(self, raise_warnings=False) -> None:
+    def raise_from_status_internal(self, raise_warnings: bool = False) -> None:
         """Based on the internal workflow status, raise a WorkflowExecutionError"""
         for step in self.workflow_steps():
             if not self._step_meets_success_threshold(step):
@@ -457,7 +457,7 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
             fqn=self.config.source.serviceName,
         )
 
-    def _report_ingestion_status(self):
+    def _report_ingestion_status(self) -> None:
         """
         Given a logger, use it to INFO the workflow status
         """

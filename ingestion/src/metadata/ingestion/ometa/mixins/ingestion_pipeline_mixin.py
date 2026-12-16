@@ -14,7 +14,7 @@ Mixin class containing ingestion pipeline specific methods
 To be used by OpenMetadata class
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from metadata.generated.schema.api.services.ingestionPipelines.lookupIngestionPipelineCheckpoints import (
@@ -171,7 +171,15 @@ class OMetaIngestionPipelineMixin:
             logger.error(f"Failed to extract pipeline ID from FQN {ingestion_pipeline_fqn}: {e}")
         return None
 
-    def _checkpoint_request(self, method: str, fqn: str, run_id: str, suffix: str, data=None, timeout=(3, 5)):
+    def _checkpoint_request(
+        self,
+        method: str,
+        fqn: str,
+        run_id: str,
+        suffix: str,
+        data: dict[str, Any] | None = None,
+        timeout: tuple[int, int] = (3, 5),
+    ) -> dict[str, Any]:
         path = f"{self.get_suffix(IngestionPipeline)}/{quote(fqn)}/checkpoints/{UUID(str(run_id))}/{suffix}"
         response = self.client._request(method, path, json=data, timeout=timeout, retries=0)
         if not isinstance(response, dict):
@@ -179,7 +187,7 @@ class OMetaIngestionPipelineMixin:
         return response
 
     @staticmethod
-    def _validate_checkpoint_counts(steps):
+    def _validate_checkpoint_counts(steps: dict[str, dict[str, int]]) -> None:
         if not isinstance(steps, dict) or any(
             not isinstance(counts, dict) or any(type(value) is not int for value in counts.values())
             for counts in steps.values()
@@ -187,7 +195,7 @@ class OMetaIngestionPipelineMixin:
             raise ValueError("Checkpoint counters must be integers")
 
     @classmethod
-    def _parse_checkpoint(cls, response) -> IngestionPipelineCheckpoint:
+    def _parse_checkpoint(cls, response: dict[str, Any]) -> IngestionPipelineCheckpoint:
         checkpoint = IngestionPipelineCheckpoint.model_validate(response)
         if type(response["completed"]) is not bool:
             raise ValueError("Checkpoint completion must be a boolean")

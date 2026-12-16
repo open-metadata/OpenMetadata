@@ -275,22 +275,20 @@ class CheckpointSampler(RecordingSink):
         return Either(right=SamplerResponse(entity=record.entity))
 
 
-class CheckpointClassifier(RecordingSink):
-    def _run(self, record):
-        record.completion.classified = True
-        return Either(right=record)
-
-
 class CheckpointSink(RecordingSink):
-    def __init__(self, failed):
-        super().__init__()
-        self.failed = failed
+    failed = frozenset()
+    warned = frozenset()
+    skipped = frozenset()
 
     def _run(self, record):
-        record.completion.sample_written = True
-        record.completion.tags_written = record.entity.id.root not in self.failed
-        if not record.completion.tags_written:
+        from metadata.generated.schema.entity.services.ingestionPipelines.status import StackTraceError
+
+        if record.entity.id.root in self.failed:
+            self.status.failed(StackTraceError(name=record.entity.name.root, error="sample write failed"))
+        if record.entity.id.root in self.warned:
             self.status.warning(record.entity.name.root, "Error patching tags for entity")
+        if record.entity.id.root in self.skipped:
+            return Either(right=None)
         return Either(right=record.entity)
 
 
@@ -333,7 +331,7 @@ class CheckpointCatalog:
         return checkpoint
 
 
-def checkpoint_workflow(catalog, tables, run_id, failed=(), classification=False):
+def checkpoint_workflow(catalog, tables, run_id, classification=False):
     from metadata.workflow.classification import ClassificationRecovery
 
     workflow = object.__new__(AutoClassificationWorkflow)
@@ -347,8 +345,8 @@ def checkpoint_workflow(catalog, tables, run_id, failed=(), classification=False
     workflow.source = CheckpointSource(tables)
     steps = {"sampler": CheckpointSampler()}
     if classification:
-        steps["classifier"] = CheckpointClassifier()
-    steps["sink"] = CheckpointSink(failed)
+        steps["classifier"] = RecordingSink()
+    steps["sink"] = CheckpointSink()
     workflow.steps = tuple(steps.values())
     workflow._recovery = ClassificationRecovery(workflow, {"source": workflow.source, **steps})
     workflow.source.checkpoint_batch = workflow._recovery.batch
@@ -361,7 +359,9 @@ def test_restart_retries_returned_sink_failure_and_restores_cumulative_outcomes(
     tables = [sample_record().entity for _ in range(3)]
     catalog = CheckpointCatalog()
     run_id = uuid4()
-    first = checkpoint_workflow(catalog, tables, run_id, failed=[tables[1].id.root])
+    first = checkpoint_workflow(catalog, tables, run_id)
+    first.steps[-1].warned = {tables[0].id.root}
+    first.steps[-1].failed = {tables[1].id.root}
     first.execute_internal()
     assert [row.completed for row in catalog.rows.values()] == [True, False, True]
     replacement = checkpoint_workflow(catalog, list(reversed(tables)), run_id)
@@ -372,6 +372,7 @@ def test_restart_retries_returned_sink_failure_and_restores_cumulative_outcomes(
     assert all(row.completed for row in catalog.rows.values())
     assert replacement.source.status.counts()["records"] == 4
     assert replacement.steps[-1].status.counts()["warnings"] == 1
+    assert replacement.steps[-1].status.counts()["errors"] == 1
     assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 3, 3)]
     repeated = checkpoint_workflow(catalog, tables, run_id)
     repeated.execute_internal()
@@ -379,6 +380,20 @@ def test_restart_retries_returned_sink_failure_and_restores_cumulative_outcomes(
     fresh = checkpoint_workflow(catalog, tables, uuid4())
     fresh.execute_internal()
     assert len(fresh.steps[0].received) == 3
+
+
+def test_missing_result_without_errors_is_retried():
+    tables = [sample_record().entity]
+    catalog = CheckpointCatalog()
+    run_id = uuid4()
+    first = checkpoint_workflow(catalog, tables, run_id)
+    first.steps[-1].skipped = {tables[0].id.root}
+    first.execute_internal()
+    assert first.steps[-1].status.counts()["errors"] == 0
+    assert not catalog.rows[tables[0].id.root].completed
+    retry = checkpoint_workflow(catalog, tables, run_id)
+    retry.execute_internal()
+    assert retry.steps[0].received == [tables[0].id.root]
 
 
 def test_failed_summary_falls_back_to_batches_without_double_counting():

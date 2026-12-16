@@ -619,16 +619,3 @@ def test_deprecated_processor_disables_after_lazy_model_failure(workflow_config,
     assert processor.model_load_failure.phase == "local_load"
     presidio_utils.spacy.load.assert_called_once()
     presidio_utils.load_nlp_engine.cache_clear()
-
-
-@pytest.mark.parametrize("failure", [False, True])
-def test_checkpoint_evidence_requires_complete_classification(workflow_config, failure):
-    from metadata.sampler.models import CompletionEvidence
-
-    processor = RecordingClassificationProcessor(workflow_config)
-    record = SamplerResponse(entity=_table([_column("email")]), completion=CompletionEvidence())
-    if failure:
-        processor.create_column_tag_labels = Mock(side_effect=RuntimeError("column failed"))
-    result = processor.run(record)
-    assert result is record
-    assert record.completion.classified is not failure

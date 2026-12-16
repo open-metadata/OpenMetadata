@@ -12,8 +12,9 @@
 Entity Fetcher
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
+from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.databaseService import DatabaseService
 from metadata.generated.schema.entity.services.messagingService import MessagingService
 from metadata.generated.schema.entity.services.storageService import StorageService
@@ -45,8 +46,8 @@ class EntityFetcher:
         global_profiler_config: Settings | None,
         status: Status,
         progress: ManualProgress,
-        checkpoint_batch=None,
-    ):
+        checkpoint_batch: Callable[[list[Table]], list[Table]] | None = None,
+    ) -> None:
         self.checkpoint_batch = checkpoint_batch
         self.config = config
         self.metadata = metadata
