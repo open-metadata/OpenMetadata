@@ -263,6 +263,47 @@ public class McpSdkUpgradeTest {
   }
 
   @Test
+  void createTestCaseAdvertisesEveryRestCreateFieldOrItsMcpEquivalent() {
+    JsonNode properties = inputSchemaFor(CREATE_TEST_CASE_TOOL).path("properties");
+    JsonNode rest =
+        JsonUtils.readTree(McpUtils.getJsonFromFile("json/schema/api/tests/createTestCase.json"));
+    rest.path("properties")
+        .fieldNames()
+        .forEachRemaining(
+            field -> {
+              String parameter =
+                  switch (field) {
+                    case "entityLink" -> "fqn";
+                    case "testDefinition" -> "testDefinitionName";
+                    default -> field;
+                  };
+              assertThat(properties.has(parameter)).as("REST test case field %s", field).isTrue();
+            });
+  }
+
+  @Test
+  void createLineageAdvertisesEveryRestLineageDetail() {
+    JsonNode properties =
+        inputSchemaFor("create_lineage").at("/properties/lineageDetails/properties");
+    JsonNode rest =
+        JsonUtils.readTree(McpUtils.getJsonFromFile("json/schema/type/entityLineage.json"));
+    rest.at("/definitions/lineageDetails/properties")
+        .fieldNames()
+        .forEachRemaining(
+            field ->
+                assertThat(properties.has(field)).as("REST lineage detail %s", field).isTrue());
+  }
+
+  private static JsonNode inputSchemaFor(String name) {
+    McpSchema.Tool tool =
+        McpUtils.getToolProperties("json/data/mcp/tools.json").stream()
+            .filter(candidate -> name.equals(candidate.name()))
+            .findFirst()
+            .orElseThrow();
+    return JsonUtils.getObjectMapper().valueToTree(tool.inputSchema());
+  }
+
+  @Test
   void toolSchemasLeaveOutOnlyTheDocOnlyKeys() {
     List<McpSchema.Tool> tools = McpUtils.getToolProperties("json/data/mcp/tools.json");
 

@@ -44,4 +44,11 @@ class LineageToolTest {
         message.contains("must be an object"),
         "a bare string endpoint must be explained, not cast-cast-crashed: " + message);
   }
+
+  @Test
+  void rejectsUnsupportedTopLevelArgumentsBeforeResolvingEndpoints() {
+    String message = rejects(Map.of("lineageDetail", Map.of("sqlQuery", "SELECT 1"))).getMessage();
+
+    assertTrue(message.contains("lineageDetail"), message);
+  }
 }
