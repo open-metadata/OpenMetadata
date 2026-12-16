@@ -95,14 +95,18 @@ const openPersonaSettings = async (
   await page.goto(`/my-data#personas/${personaName}${subPath}`);
   await personaResponse;
   await customProperties;
-  // Home page and entity customize links open full page, without the modal.
-  // The fullscreen view mounts beside the hidden modal page, so the `or` can
-  // match both; only the visible one counts.
+  // Home page and entity customize links open full page, without the modal
+  // (mirrors isFullscreenPersonaCategory). Wait for that one surface: the
+  // modal page stays visible for a moment after the fullscreen view mounts,
+  // so an `or` of the two can match both.
+  const category = subPath.replace(/^\/customize\//, '');
+  const opensFullscreen =
+    subPath.startsWith('/customize/') &&
+    (['homepage', 'LandingPage'].includes(category) || category.includes('/'));
   await expect(
-    page
-      .getByTestId('ai-profile-page')
-      .or(page.getByTestId('persona-fullscreen-view'))
-      .filter({ visible: true })
+    page.getByTestId(
+      opensFullscreen ? 'persona-fullscreen-view' : 'ai-profile-page'
+    )
   ).toBeVisible();
   await waitForAllLoadersToDisappear(page);
 };

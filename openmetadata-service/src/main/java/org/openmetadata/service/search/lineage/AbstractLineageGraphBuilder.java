@@ -1,7 +1,11 @@
 package org.openmetadata.service.search.lineage;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
 import static org.openmetadata.service.search.SearchClient.FQN_FIELD;
+import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_NODE_KEY;
+import static org.openmetadata.service.search.SearchUtils.PIPELINE_AS_EDGE_KEY;
+import static org.openmetadata.service.search.SearchUtils.buildDirectionToFqnSet;
 import static org.openmetadata.service.search.SearchUtils.getRelationshipRef;
 import static org.openmetadata.service.search.SearchUtils.getUpstreamLineageListIfExist;
 import static org.openmetadata.service.util.LineageUtil.getNodeInformation;
@@ -14,9 +18,12 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
@@ -27,6 +34,7 @@ import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
+import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.type.lineage.NodeInformation;
@@ -46,6 +54,13 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Slf4j
 public abstract class AbstractLineageGraphBuilder implements LineageGraphExecutor {
 
+  /** The field each traversal key matches when the hop starts from the root, by its id. */
+  private static final Map<String, String> ROOT_ID_KEYS =
+      Map.of(
+          FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD, "_id",
+          DOWNSTREAM_NODE_KEY, "upstreamLineage.fromEntity.id.keyword",
+          PIPELINE_AS_EDGE_KEY, "upstreamLineage.pipeline.id.keyword");
+
   protected final LineageGraphConfiguration config;
   protected final LineageStrategySelector strategySelector;
   protected final LineageGraphCache cache;
@@ -63,6 +78,43 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     } catch (final MissingLineageEntityException e) {
       throw EntityNotFoundException.byName(fqn, e);
     }
+  }
+
+  /**
+   * The terms one traversal hop searches. The hop from the root matches the root by id, so another
+   * entity sharing its FQN never joins the graph
+   * (ADR:2026-12-07-search-lineage-roots-resolve-by-type-and-id); later hops match FQN hashes.
+   */
+  public static Map<String, Set<String>> hopTerms(
+      Set<String> directionKeys, Set<String> frontierHashes, UUID rootId) {
+    return rootId == null
+        ? buildDirectionToFqnSet(directionKeys, frontierHashes)
+        : directionKeys.stream()
+            .collect(
+                Collectors.toMap(
+                    AbstractLineageGraphBuilder::rootIdKey, key -> Set.of(rootId.toString())));
+  }
+
+  private static String rootIdKey(String directionKey) {
+    return Optional.ofNullable(ROOT_ID_KEYS.get(directionKey))
+        .orElseThrow(
+            () ->
+                new IllegalStateException(
+                    "No root id field for lineage traversal key " + directionKey));
+  }
+
+  /** Whether an upstream edge starts in the frontier: at the root by its id, later by FQN hash. */
+  protected static boolean startsInFrontier(
+      RelationshipRef fromEntity, Set<String> frontierHashes, UUID rootId) {
+    return rootId == null
+        ? frontierHashes.contains(fromEntity.getFqnHash())
+        : rootId.equals(fromEntity.getId());
+  }
+
+  /** The id of a loaded root document, when it carries one. */
+  protected static UUID rootIdOf(Map<String, Object> rootDocument) {
+    String id = Objects.toString(rootDocument.get("id"), null);
+    return id == null ? null : UUID.fromString(id);
   }
 
   /**
@@ -109,6 +161,47 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     }
     int toIndex = Math.min(from + size, list.size());
     return list.subList(from, toIndex);
+  }
+
+  /**
+   * Orders a node's upstream edges the way the downstream search sorts hits (lower-cased name, then
+   * fqnHash) and the UI lays them out, so a next page continues where the last one ended
+   * (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
+   */
+  protected List<EsLineageData> sortUpstreamByName(List<EsLineageData> upstreamEntities) {
+    return upstreamEntities.stream()
+        .map(data -> Map.entry(childSortKey(fromFqn(data), fromFqnHash(data)), data))
+        .sorted(Map.Entry.comparingByKey())
+        .map(Map.Entry::getValue)
+        .toList();
+  }
+
+  /**
+   * The key a node's children are ordered by: lower-cased name, then fqnHash. The separator sorts
+   * below every character, so a name orders before any longer name it prefixes.
+   */
+  static String childSortKey(String fqn, String fqnHash) {
+    String hash = nullOrEmpty(fqnHash) ? FullyQualifiedName.buildHash(fqn) : fqnHash;
+    return entityNameOf(fqn) + '\u0000' + hash;
+  }
+
+  private static String fromFqn(EsLineageData data) {
+    String fqn = data.getFromEntity() == null ? null : data.getFromEntity().getFullyQualifiedName();
+    return fqn == null ? "" : fqn;
+  }
+
+  private static String fromFqnHash(EsLineageData data) {
+    return data.getFromEntity() == null ? null : data.getFromEntity().getFqnHash();
+  }
+
+  /** Lower-cased like the {@code name.keyword} normalizer the downstream search sorts on. */
+  static String entityNameOf(String fqn) {
+    String name = "";
+    if (!nullOrEmpty(fqn)) {
+      String[] parts = FullyQualifiedName.split(fqn);
+      name = FullyQualifiedName.unquoteName(parts[parts.length - 1]).toLowerCase(Locale.ROOT);
+    }
+    return name;
   }
 
   /**
@@ -400,6 +493,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   public static final List<String> LINEAGE_WALK_FIELDS =
       List.of(
           FQN_FIELD,
+          "upstreamLineage.fromEntity.id",
           "upstreamLineage.fromEntity.fqnHash",
           "upstreamLineage.fromEntity.fullyQualifiedName",
           "upstreamLineage.createdAt",
