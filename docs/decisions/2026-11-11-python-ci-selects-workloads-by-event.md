@@ -1,7 +1,7 @@
 # Python CI selects workloads by event and shares preparation across runners
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-20 (entrypoint ownership); v3 2026-11-23 (runner consolidation); v4 2026-11-25 (single PR Python job); v5 2026-11-26 (nightly selection and reporting); v6 2026-11-26 (native PR Python check); v7 2026-11-27 (nightly alerts go to the failing job's owner); v8 2026-11-27 (shared status gate); v9 2026-11-30 (nightly v2 connector E2E); v10 2026-12-02 (Java Sonar removed); v11 2026-12-07 (v2 is the nightly connector suite)
+- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-20 (entrypoint ownership); v3 2026-11-23 (runner consolidation); v4 2026-11-25 (single PR Python job); v5 2026-11-26 (nightly selection and reporting); v6 2026-11-26 (native PR Python check); v7 2026-11-27 (nightly alerts go to the failing job's owner); v8 2026-11-27 (shared status gate); v9 2026-11-30 (nightly v2 connector E2E); v10 2026-12-02 (Java Sonar removed); v11 2026-12-07 (v2 is the nightly connector suite); v12 2026-12-16 (Airflow API lock check)
 - **Deciders:** Pablo Takara
 - **Guard:** reviewer; `actionlint`; `ingestion/tests/cli_e2e_v2/meta/test_ci_workflow.py`
 - **Related:** ADR:2026-11-09-python-classification-models-use-explicit-profiles-and-caches; https://github.com/open-metadata/OpenMetadata/issues/35889; https://github.com/open-metadata/OpenMetadata/pull/37562; https://github.com/open-metadata/OpenMetadata/pull/38105
@@ -204,3 +204,29 @@ reporting through its own workflow status without coverage. Athena, QuickSight, 
 BigQuery multiple-project have no v2 suite yet, so v1 is the only nightly coverage they have; v1
 is removed once they move to v2. Snowflake and Tableau jobs stay serialized across the two
 workflows by the shared concurrency groups.
+
+## Amendment: Airflow API lock validation (2026-12-16)
+
+PR and merge-queue CI select `airflow-api-lock` when ingestion or Airflow API dependency
+metadata, the Airflow API lock, or its uv tooling changes. The path filter in
+`.github/ci/paths.yml` selects this check independently of `airflow-apis`, which retains
+its API-module and composite-action paths. The lock-check runners check out the workflow's
+`github.sha` and use the repository's pinned uv. Manual Python runs select both workloads.
+
+A failed lock check fails `py-tests-status` and skips the selected Airflow API suite.
+This is an exception to the suite independence described above. The API test command
+requires the same fresh lock, so the early check avoids starting a backend and generating
+models before hitting the same failure. Static checks and ingestion unit tests remain
+independent of the lock check.
+
+PR CI publishes the result as `airflow-api-lock-<run_id>-<run_attempt>` containing
+`airflow-api-lock.json`. Its fields are `status` (`current`, `stale`, or `error`),
+`changes` (up to 30 printable ASCII lines of 300 characters each), and `omitted`
+(the count of additional changes). The publisher accepts reports up to 16 KiB.
+
+The `workflow_run` publisher runs default-branch code and reads the report as data.
+It updates one comment per matching open PR, including forks, after checking the current
+head and the run ID and attempt on any existing comment. A stale report creates or
+updates the comment, a current report clears the stale result in place, and resolver
+errors stay in the CI diagnostics. The producer and publisher can run from different
+revisions, so changes to the report contract need to keep those revisions compatible.

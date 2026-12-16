@@ -228,6 +228,20 @@ def test_planner_uses_event_checkout_and_exports_every_workload(tmp_path):
         assert select["outputs"][name] == "${{ steps.workloads.outputs." + name + " }}"
 
 
+@pytest.mark.parametrize(
+    ("workflow", "job"),
+    [("ci-pr.yml", "py-tests-status"), ("ci-merge-queue.yml", "airflow-api-lock")],
+)
+def test_airflow_lock_check_uses_the_workflow_event_revision(workflow, job):
+    config = yaml.safe_load((WORKFLOWS / workflow).read_text())
+    [checkout] = [
+        step
+        for step in config["jobs"][job]["steps"]
+        if step.get("uses", "").startswith("actions/checkout@")
+    ]
+    assert checkout["with"]["ref"] == "${{ github.sha }}"
+
+
 @pytest.fixture(scope="module")
 def path_filters():
     planner = yaml.safe_load((WORKFLOWS / "reusable-ci-plan.yml").read_text())
