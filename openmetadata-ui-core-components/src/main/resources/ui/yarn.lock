@@ -5299,10 +5299,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"css-what@npm:^6.1.0":
-  version: 6.2.2
-  resolution: "css-what@npm:6.2.2"
-  checksum: 10c0/91e24c26fb977b4ccef30d7007d2668c1c10ac0154cc3f42f7304410e9594fb772aea4f30c832d2993b132ca8d99338050866476210316345ec2e7d47b248a56
+"css-what@npm:8.1.0":
+  version: 8.1.0
+  resolution: "css-what@npm:8.1.0"
+  checksum: 10c0/f80793a21b45e94df6f917b94d952d937b7a3d5ae1eabdf9d1bfaa3b0b41e3d0e4c1c2fd21e367bf96b955d5411eba6169c36cf12f63032b9b112e51f27cf20b
   languageName: node
   linkType: hard
 

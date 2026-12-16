@@ -1644,10 +1644,6 @@ export const pickSelectOption = async (
   }).toPass({ timeout: 15_000 });
 };
 
-export const dismissHoverPopovers = async (page: Page) => {
-  await page.mouse.move(0, 0);
-};
-
 export const dismissToasts = async (page: Page) => {
   // Re-query between passes: closing one toast re-lays out the stack, and the
   // handles collected before the click go stale.
