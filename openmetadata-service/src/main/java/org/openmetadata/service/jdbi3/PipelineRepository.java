@@ -1650,14 +1650,14 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       LOG.warn("Invalid timestamp filter value: {}", e.getMessage());
     }
 
-    // Calculate offset for pagination
+    // Both cursors encode the absolute offset where the requested page starts
     int offset = 0;
-    if (after != null && !after.isEmpty()) {
+    String cursor = nullOrEmpty(before) ? after : before;
+    if (!nullOrEmpty(cursor)) {
       try {
-        String decodedAfter = RestUtil.decodeCursor(after);
-        offset = Integer.parseInt(decodedAfter);
-      } catch (Exception e) {
-        LOG.warn("Invalid after cursor: {}", after);
+        offset = Math.max(0, Integer.parseInt(RestUtil.decodeCursor(cursor)));
+      } catch (IllegalArgumentException e) {
+        LOG.warn("Invalid pagination cursor: {}", cursor);
       }
     }
 
