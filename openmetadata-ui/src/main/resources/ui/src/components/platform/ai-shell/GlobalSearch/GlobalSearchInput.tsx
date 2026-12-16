@@ -18,7 +18,12 @@ import {
   Divider,
   Input,
 } from '@openmetadata/ui-core-components';
-import { Search, XClose } from '@openmetadata/ui-core-components/icons';
+import {
+  Search,
+  Suggestions02,
+  SuggestionsActive,
+  XClose,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { KeyboardEvent, RefObject, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -38,6 +43,10 @@ export interface GlobalSearchInputProps {
   listboxIds: string[];
   /** Id of the highlighted option, if any. */
   activeOptionId?: string;
+  /** Shows the natural-language search toggle before the field. */
+  showNlqToggle?: boolean;
+  isNlqActive?: boolean;
+  onNlqToggle?: () => void;
 }
 
 /**
@@ -61,6 +70,9 @@ const GlobalSearchInput = ({
   onClose,
   listboxIds,
   activeOptionId,
+  showNlqToggle,
+  isNlqActive,
+  onNlqToggle,
 }: GlobalSearchInputProps) => {
   const { t } = useTranslation();
 
@@ -78,6 +90,20 @@ const GlobalSearchInput = ({
   return (
     <>
       <Box align="center" className="tw:px-4 tw:py-2" gap={2}>
+        {showNlqToggle ? (
+          <ButtonUtility
+            color="tertiary"
+            data-testid="global-search-nlp-toggle"
+            icon={isNlqActive ? SuggestionsActive : Suggestions02}
+            size="sm"
+            tooltip={
+              isNlqActive
+                ? t('message.natural-language-search-active')
+                : t('label.use-natural-language-search')
+            }
+            onClick={onNlqToggle}
+          />
+        ) : null}
         <Input
           borderless
           aria-activedescendant={activeOptionId}

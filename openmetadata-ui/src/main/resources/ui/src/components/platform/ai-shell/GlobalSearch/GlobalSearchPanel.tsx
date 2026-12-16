@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Box, Divider } from '@openmetadata/ui-core-components';
+import { noop } from 'lodash';
 import {
   KeyboardEvent as ReactKeyboardEvent,
   useCallback,
@@ -29,6 +30,7 @@ import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { ExploreQuickFilterField } from '../../../../interface/quickFilter.interface';
 import { addToRecentSearched } from '../../../../utils/RecentActivityUtils';
 import { getExplorePath } from '../../../../utils/RouterUtils';
+import Suggestions from '../../../AppBar/Suggestions';
 import { PERSONAL_SPACE_ROUTES } from '../../../discovery/personal-space/personalSpace.constants';
 import ExploreSortDropdown from '../../../Explore/ExploreSortDropdown/ExploreSortDropdown';
 import {
@@ -77,6 +79,7 @@ import GlobalSearchResultList from './GlobalSearchResultList';
 import GlobalSearchTabBar from './GlobalSearchTabBar';
 import GlobalSearchTaskBar from './GlobalSearchTaskBar';
 import { useGlobalSearchItems } from './useGlobalSearchItems';
+import { useGlobalSearchNlq } from './useGlobalSearchNlq';
 import { useGlobalSearchResults } from './useGlobalSearchResults';
 import { useGlobalSearchStore } from './useGlobalSearchStore';
 import { useSourceRecents } from './useSourceRecents';
@@ -148,6 +151,12 @@ const GlobalSearchPanel = () => {
   );
 
   const { scopedCategory, isScoped, scopedSources } = getSearchScope(entry);
+  const {
+    isNlq,
+    isAvailable: canUseNlq,
+    isActive: isNlqActive,
+    toggle: toggleNlqStore,
+  } = useGlobalSearchNlq(isScoped);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<GlobalSearchFilter>(entry);
   const [facets, setFacets] = useState<GlobalSearchFacetSelection>({});
@@ -177,7 +186,7 @@ const GlobalSearchPanel = () => {
     isCounting,
     hasError,
   } = useGlobalSearchResults({
-    query,
+    query: isNlq ? '' : query,
     filter,
     scopedSources,
     facets,
@@ -189,6 +198,11 @@ const GlobalSearchPanel = () => {
     sources,
     retryKey,
   });
+
+  const toggleNlq = useCallback(() => {
+    toggleNlqStore();
+    inputRef.current?.focus();
+  }, [toggleNlqStore]);
 
   const labelFor = useCallback(
     (key: GlobalSearchCategory) => {
@@ -369,6 +383,7 @@ const GlobalSearchPanel = () => {
     rowCount: rows.length,
     isPreviewOpen: Boolean(previewRow),
     order,
+    isNlq,
   });
   const {
     index: active,
@@ -403,6 +418,7 @@ const GlobalSearchPanel = () => {
     'previous-tab': () =>
       changeFilter(getAdjacentFilter(view.tabOrder, filter, true)),
     'show-all': () => changeFilter('all'),
+    explore: openInExplore,
     close,
   };
 
@@ -439,6 +455,7 @@ const GlobalSearchPanel = () => {
       isScoped,
       isActionActive: isActionActive,
       tabCount: view.tabOrder.length,
+      isNlq,
     });
     if (action) {
       event.preventDefault();
@@ -465,13 +482,16 @@ const GlobalSearchPanel = () => {
         activeOptionId={activeOptionId}
         inputRef={inputRef}
         isLoading={isQueryLoading}
+        isNlqActive={isNlqActive}
         listboxIds={getListboxIds(items, view.showQueryAction)}
         placeholder={t(labelKeys.placeholder)}
+        showNlqToggle={canUseNlq}
         value={query}
         onChange={changeQuery}
         onClear={resetSearch}
         onClose={close}
         onKeyDown={handleKeyDown}
+        onNlqToggle={toggleNlq}
       />
       <GlobalSearchTabBar
         filter={filter}
@@ -525,31 +545,43 @@ const GlobalSearchPanel = () => {
           <Box
             className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:pb-19"
             direction="col">
-            <GlobalSearchResultList
-              activeKey={activeRow?.key}
-              emptyHintKey={labelKeys.emptyHint}
-              hasError={hasError}
-              isEmpty={view.isEmpty}
-              isFirstLoad={isListLoading || isCounting}
-              isScoped={isScoped}
-              items={items}
-              previewId={previewId}
-              query={trimmed}
-              scopeLabel={scopedCategory ? labelFor(scopedCategory) : ''}
-              sortControl={
-                <ExploreSortDropdown
-                  fieldList={sortFields}
-                  sortField={sort}
-                  sortOrder={sortOrder}
-                  onChange={changeSort}
+            {isNlq ? (
+              <Box className="tw:p-4" direction="col">
+                <Suggestions
+                  isNLPActive
+                  isOpen
+                  searchText={trimmed}
+                  setIsOpen={noop}
+                  onSearchTextUpdate={changeQuery}
                 />
-              }
-              onHover={(key) =>
-                setActiveIndex(rows.findIndex((item) => item.key === key))
-              }
-              onRetry={() => setRetryKey((key) => key + 1)}
-              onSearchEverywhere={searchEverything}
-            />
+              </Box>
+            ) : (
+              <GlobalSearchResultList
+                activeKey={activeRow?.key}
+                emptyHintKey={labelKeys.emptyHint}
+                hasError={hasError}
+                isEmpty={view.isEmpty}
+                isFirstLoad={isListLoading || isCounting}
+                isScoped={isScoped}
+                items={items}
+                previewId={previewId}
+                query={trimmed}
+                scopeLabel={scopedCategory ? labelFor(scopedCategory) : ''}
+                sortControl={
+                  <ExploreSortDropdown
+                    fieldList={sortFields}
+                    sortField={sort}
+                    sortOrder={sortOrder}
+                    onChange={changeSort}
+                  />
+                }
+                onHover={(key) =>
+                  setActiveIndex(rows.findIndex((item) => item.key === key))
+                }
+                onRetry={() => setRetryKey((key) => key + 1)}
+                onSearchEverywhere={searchEverything}
+              />
+            )}
           </Box>
           <GlobalSearchFooter
             action={getFooterAction({
