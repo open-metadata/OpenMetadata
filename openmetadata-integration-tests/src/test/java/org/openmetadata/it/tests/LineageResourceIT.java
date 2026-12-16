@@ -14,10 +14,12 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -508,6 +510,87 @@ public class LineageResourceIT {
     cleanupTable(client, root);
     cleanupTable(client, mid);
     cleanupTable(client, leaf);
+  }
+
+  @Test
+  void testDirectionalLineagePagesChildrenByName() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    TestNamespace namespace = new TestNamespace("LineageResourceIT");
+    Table root = createTable(client, namespace, "paged_root");
+    List<Table> downstream = new ArrayList<>();
+    List<Table> upstream = new ArrayList<>();
+    for (String suffix : List.of("e", "a", "d", "b", "c")) {
+      downstream.add(createTable(client, namespace, "paged_down_" + suffix));
+      upstream.add(createTable(client, namespace, "paged_up_" + suffix));
+    }
+    downstream.forEach(
+        child -> addLineage(client, root.getEntityReference(), child.getEntityReference()));
+    upstream.forEach(
+        parent -> addLineage(client, parent.getEntityReference(), root.getEntityReference()));
+
+    List<String> downstreamByName = sortedFqns(downstream);
+    List<String> upstreamByName = sortedFqns(upstream);
+    Awaitility.await("Lineage indexed for " + root.getFullyQualifiedName())
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () ->
+                lineagePage(client, root, "Downstream", 0, 10).size() == 5
+                    && lineagePage(client, root, "Upstream", 0, 10).size() == 5);
+
+    assertEquals(downstreamByName.subList(0, 2), lineagePage(client, root, "Downstream", 0, 2));
+    assertEquals(downstreamByName.subList(2, 4), lineagePage(client, root, "Downstream", 2, 2));
+    assertEquals(upstreamByName.subList(0, 2), lineagePage(client, root, "Upstream", 0, 2));
+    assertEquals(upstreamByName.subList(2, 4), lineagePage(client, root, "Upstream", 2, 2));
+
+    downstream.forEach(
+        child -> deleteLineage(client, root.getEntityReference(), child.getEntityReference()));
+    upstream.forEach(
+        parent -> deleteLineage(client, parent.getEntityReference(), root.getEntityReference()));
+  }
+
+  private static List<String> sortedFqns(List<Table> tables) {
+    return tables.stream()
+        .sorted(Comparator.comparing(Table::getName))
+        .map(Table::getFullyQualifiedName)
+        .toList();
+  }
+
+  /** The children on one page of a directional lineage request, in name order. */
+  private List<String> lineagePage(
+      OpenMetadataClient client, Table root, String direction, int from, int size)
+      throws Exception {
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("fqn", root.getFullyQualifiedName())
+            .queryParam("type", "table")
+            .queryParam("upstreamDepth", "Upstream".equals(direction) ? "1" : "0")
+            .queryParam("downstreamDepth", "Downstream".equals(direction) ? "1" : "0")
+            .queryParam("from", String.valueOf(from))
+            .queryParam("size", String.valueOf(size))
+            .build();
+    JsonNode nodes =
+        OBJECT_MAPPER
+            .readTree(
+                client
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET, "/v1/lineage/getLineage/" + direction, null, options))
+            .get("nodes");
+    List<String> children = new ArrayList<>();
+    nodes
+        .fieldNames()
+        .forEachRemaining(
+            fqn -> {
+              if (!fqn.equals(root.getFullyQualifiedName())) {
+                children.add(fqn);
+              }
+            });
+    children.sort(
+        Comparator.comparing(
+            fqn -> nodes.get(fqn).get("entity").get("name").asText().toLowerCase(Locale.ROOT)));
+    return children;
   }
 
   @Test

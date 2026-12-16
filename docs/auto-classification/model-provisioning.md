@@ -67,3 +67,16 @@ Provisioning downloads exact upstream wheel URLs. Build or install while connect
 At runtime, OpenMetadata still attempts spaCy's download when a model is missing locally. If a model cannot load, classification is disabled for the rest of that run. Sampling and configured sample writes continue, then the workflow reports failure. Tags already saved and existing manual tags remain; pending tags for the interrupted entity are discarded. The failure identifies the model and repair command. Repair or provision the model in the runner's Python environment, then rerun the workflow to retry classification.
 
 The status file and pipeline state report failure even when the CLI's explicit `workflowConfig.raiseOnError: false` setting suppresses the final exception.
+
+## Use a preinstalled custom spaCy model for a workflow
+
+To override the default spaCy NER model for a specific Auto Classification pipeline without changing other workflows, select a specific **Classification Language** (for example, `en` or `fr`, not `any`) and set the optional **spaCy Model** (`spacyModel`) field alongside it in the Auto Classification UI or pipeline YAML. For example, a French workflow handling uppercase names can set `classificationLanguage: fr` and `spacyModel: en_core_web_trf`.
+
+Leave `spacyModel` blank to keep the release-pinned default model for the selected language. When **Classification Language** is set to `any`, each recognizer language uses its own default model and `spacyModel` cannot be set: the UI keeps the field visible and disabled (warning before save if an existing override will be cleared), while the API and YAML parser reject non-null `spacyModel` values under `any`.
+
+Overrides affect runtime loading for that workflow only:
+
+- The value must be the package name of a spaCy model with an active named-entity component (for example, `en_core_web_trf` or `fr_core_news_lg` — not dependency-only models such as `fr_dep_news_trf`) already installed in the same Python environment and as the same user that runs ingestion (installed with `pip install` or packaged with `spacy package`). Custom entity components should declare `assigns=["doc.ents"]`. Filesystem paths and `blank:` shortcuts are not accepted.
+- `spacyModel` requires `tag-pii-processor` (the default Auto Classification processor); the deprecated `pii-processor` rejects `spacyModel` with migration guidance.
+- `metadata install-classification-models` and `AUTO_CLASSIFICATION_LANGUAGES` continue to provision the release-pinned OpenMetadata models, not custom overrides.
+- OpenMetadata never downloads a configured `spacyModel` override at runtime. If the package is missing, fails to load (including missing dependencies such as `spacy-transformers`), or has no active entity-producing component, classification follows the normal failure behavior (`configured_model_load`) after sampling completes and instructs operators to install a compatible package in the ingestion runner environment.
