@@ -42,6 +42,8 @@ Flip it with `gh variable set PLAYWRIGHT_SELECTION --body enforce` once the shad
 
 `python3 .github/scripts/replay_playwright_selection.py -n 60` replays the last 60 merges to main and prints each one's tier, areas and selected count, and the reasons for full; run it weekly to see where the map needs work.
 
+`python3 .github/scripts/report_playwright_selection.py --since <date>` reads what shadow mode actually recorded: for every completed `merge_group` run and main `push` run since the date, the plan's tier and size, the failed spec files and the escapes. It reads each failed run's shard results itself, so it does not depend on the in-run summary step. A run that failed before any test ran (an environment setup failure) shows 0 failed specs. Before flipping to `enforce`, check every escape it lists against the run's base: a spec already broken on main is not a selection miss.
+
 ## Local pre-merge runs
 
 PR checks run unit tests only; Playwright runs in the merge queue. Before requesting review, run the specs the PR impacts on your machine against a local stack (`./docker/run_local_docker.sh -m ui -d mysql`):
