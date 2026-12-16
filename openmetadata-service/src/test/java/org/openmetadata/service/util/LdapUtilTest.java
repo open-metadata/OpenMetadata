@@ -135,10 +135,13 @@ class LdapUtilTest {
   }
 
   @Test
-  void theHostNameIsVerifiedUnlessTheSettingTurnsItOff() {
-    assertInstanceOf(HostNameSSLSocketVerifier.class, socketVerifierFor(new JVMDefaultConfig()));
+  void theHostNameIsVerifiedOnlyWhenTheSettingTurnsItOn() {
     assertInstanceOf(
         HostNameSSLSocketVerifier.class,
+        socketVerifierFor(new JVMDefaultConfig().withVerifyHostname(true)));
+    assertInstanceOf(TrustAllSSLSocketVerifier.class, socketVerifierFor(new JVMDefaultConfig()));
+    assertInstanceOf(
+        TrustAllSSLSocketVerifier.class,
         socketVerifierFor(new JVMDefaultConfig().withVerifyHostname(null)));
     assertInstanceOf(
         TrustAllSSLSocketVerifier.class,

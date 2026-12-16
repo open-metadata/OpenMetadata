@@ -9,7 +9,7 @@
     "verifyHostname": {
       "description": "list of host names to verify",
       "type": "boolean",
-      "default": true
+      "default": false
     }
   },
   "additionalProperties": false

@@ -9,7 +9,7 @@
     "examineValidityDates": {
       "description": "Examine validity dates of certificate",
       "type": "boolean",
-      "default": true
+      "default": false
     }
   },
   "additionalProperties": false
