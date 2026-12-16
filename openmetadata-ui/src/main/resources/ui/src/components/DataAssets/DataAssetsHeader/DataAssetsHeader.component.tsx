@@ -136,6 +136,16 @@ import { FollowStarIcon } from './FollowStarIcon.component';
 import { StatItem } from './StatItem.component';
 import { TableUsageStrip } from './TableUsageStrip';
 
+/** A table's usage summary when its viewer may see usage; else none, so no strip. */
+const getShownTableUsage = (
+  entityType: EntityType,
+  dataAsset: DataAssetsHeaderProps['dataAsset'],
+  showsUsage: boolean
+) =>
+  entityType === EntityType.TABLE && showsUsage
+    ? (dataAsset as Table).usageSummary
+    : undefined;
+
 const resolveEntityHeader = (
   isCustomizedView: boolean,
   draftHeader?: EntityHeader,
@@ -1171,9 +1181,9 @@ export const DataAssetsHeader = ({
           onEntityHeaderChange={onEntityHeaderChange}
         />
 
-        {entityType === EntityType.TABLE && showsUsage && (
-          <TableUsageStrip usageSummary={(dataAsset as Table).usageSummary} />
-        )}
+        <TableUsageStrip
+          usageSummary={getShownTableUsage(entityType, dataAsset, showsUsage)}
+        />
       </div>
 
       {renderFooterOverlays()}
