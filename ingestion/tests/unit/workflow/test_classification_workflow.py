@@ -405,19 +405,21 @@ def test_failed_summary_falls_back_to_batches_without_double_counting():
     assert retry.source.progress_tracking.registry.assets_ingested() == 2
 
 
-def test_failed_lookup_replays_without_overwriting_unknown_counts_or_crediting_again():
-    tables = [sample_record().entity]
+def test_failed_lookup_still_saves_replayed_tables_without_crediting_again():
+    tables = [sample_record().entity for _ in range(2)]
     catalog = CheckpointCatalog()
     run_id = uuid4()
-    first = checkpoint_workflow(catalog, tables, run_id)
+    first = checkpoint_workflow(catalog, tables[:1], run_id)
+    first.steps[-1].warned = {tables[0].id.root}
     first.execute_internal()
-    previous = dict(catalog.rows)
     with patch.object(catalog, "lookup_checkpoints", side_effect=TimeoutError):
         retry = checkpoint_workflow(catalog, tables, run_id)
         retry.execute_internal()
-    assert len(retry.steps[0].received) == 1
+    assert retry.steps[0].received == [table.id.root for table in tables]
     assert retry.source.progress_tracking.registry.assets_ingested() == 1
-    assert catalog.rows == previous
+    assert retry.source.progress_tracking.registry.global_counters() == [("Table", 1, None)]
+    assert set(catalog.rows) == {table.id.root for table in tables}
+    assert all(row.warnings.model_dump() == {} for row in catalog.rows.values())
 
 
 @pytest.mark.parametrize("errors", [2, 25, 30])
@@ -475,6 +477,7 @@ def test_checkpoint_outage_does_not_hide_locally_completed_assets():
         workflow.execute_internal()
     assert workflow.source.progress_tracking.registry.assets_ingested() == 3
     assert len(workflow.steps[0].received) == 3
+    assert set(catalog.rows) == {table.id.root for table in tables}
 
 
 def test_restored_status_snapshot_separates_distinct_assets_from_emissions():
@@ -492,8 +495,10 @@ def test_restored_status_snapshot_separates_distinct_assets_from_emissions():
     assert snapshot[1].errors == 0
 
 
-@pytest.mark.parametrize("failed_attempts,saved_indices", [({1, 3}, [1, 3, 4]), ({1, 2}, [])])
-def test_checkpoint_writes_stop_after_consecutive_failures(failed_attempts, saved_indices):
+@pytest.mark.parametrize(
+    "failed_attempts,saved_indices", [({1, 3}, [1, 3, 4]), ({1, 2}, [2, 3, 4]), ({1, 2, 3, 4, 5}, [])]
+)
+def test_checkpoint_writes_continue_after_failures(failed_attempts, saved_indices):
     tables = [sample_record().entity for _ in range(5)]
     catalog = CheckpointCatalog()
     attempts = []
@@ -510,12 +515,12 @@ def test_checkpoint_writes_stop_after_consecutive_failures(failed_attempts, save
         workflow.execute_internal()
 
     assert set(catalog.rows) == {tables[index].id.root for index in saved_indices}
-    assert len(attempts) == (5 if saved_indices else 2)
+    assert len(attempts) == 5
     assert workflow.source.progress_tracking.registry.assets_ingested() == 5
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 404, 405])
-def test_permanent_checkpoint_error_stops_writes_but_preserves_processing(status):
+def test_permanent_checkpoint_error_preserves_future_write_attempts_and_processing(status):
     from requests import HTTPError, Response
 
     from metadata.ingestion.ometa.client import APIError
@@ -530,7 +535,7 @@ def test_permanent_checkpoint_error_stops_writes_but_preserves_processing(status
         workflow.execute_internal()
 
     assert catalog.rows == {}
-    assert save.call_count == 1
+    assert save.call_count == 3
     assert len(workflow.steps[0].received) == 3
     assert workflow.source.progress_tracking.registry.assets_ingested() == 3
 
@@ -557,3 +562,26 @@ def test_checkpoint_lookup_chunks_large_discovery_batch():
     assert replacement.steps[0].received == []
     assert replacement.source.status.counts()["records"] == 205
     assert replacement.source.progress_tracking.registry.assets_ingested() == 205
+
+
+def test_checkpoint_lookups_continue_after_consecutive_failures():
+    tables = [sample_record().entity for _ in range(205)]
+    catalog = CheckpointCatalog()
+    run_id = uuid4()
+    checkpoint_workflow(catalog, tables, run_id).execute_internal()
+    lookup = catalog.lookup_checkpoints
+    attempts = 0
+
+    def intermittent_lookup(*args):
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 2:
+            raise TimeoutError("checkpoint lookup timed out")
+        return lookup(*args)
+
+    with patch.object(catalog, "lookup_checkpoints", side_effect=intermittent_lookup):
+        replacement = checkpoint_workflow(catalog, tables, run_id)
+        replacement.execute_internal()
+
+    assert attempts == 3
+    assert replacement.steps[0].received == [table.id.root for table in tables[:200]]

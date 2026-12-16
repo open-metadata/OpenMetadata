@@ -174,26 +174,15 @@ class ClassificationRecovery:
         self.steps = steps
         self.summary_loaded = False
         self.restored_completed = 0
-        self.failures: dict[str, int] = {}
         self.progress = cast("OpenMetadataSource", workflow.source).progress_tracking.manual
         self.progress.set_total("Table", None)
 
     def call(self, operation: str, request: Callable[..., _Response], *args: Any) -> _Response | None:
-        if self.failures.get(operation, 0) >= 2:
-            return None
         try:
-            response = request(self.workflow.config.ingestionPipelineFQN, self.workflow.run_id, *args)
+            return request(self.workflow.config.ingestionPipelineFQN, self.workflow.run_id, *args)
         except Exception as exc:
-            failures = self.failures.get(operation, 0) + 1
-            self.failures[operation] = 2 if getattr(exc, "status_code", None) in (400, 401, 403, 404, 405) else failures
-            if failures == 1:
-                logger.info("Checkpoint %s unavailable; recovery coverage is reduced: %s", operation, exc)
-            if self.failures[operation] >= 2:
-                logger.info("Checkpoint %s disabled for the rest of this attempt", operation)
+            logger.info("Checkpoint %s unavailable; recovery coverage is reduced: %s", operation, exc)
             return None
-        else:
-            self.failures[operation] = 0
-            return response
 
     def add_counts(self, completed: int, warnings: dict[str, int]) -> None:
         for name, step in self.steps.items():
@@ -233,8 +222,6 @@ class ClassificationRecovery:
             self.progress.track_asset("Table")
         else:
             self.progress.mark_inventory_incomplete("Table")
-        if not self.lookup_available:
-            return
         try:
             checkpoint = IngestionPipelineCheckpoint.model_validate(
                 {
