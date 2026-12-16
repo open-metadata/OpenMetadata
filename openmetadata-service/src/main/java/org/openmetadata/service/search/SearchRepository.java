@@ -107,6 +107,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -2028,7 +2029,8 @@ public class SearchRepository {
           return;
         }
         List<EntityInterface<?>> indexed = new ArrayList<>(entities);
-        if (!loadFieldsOnWriteOrRetry(entityType, indexed, "createEntitiesIndex")) {
+        if (!loadFieldsOnWriteOrRetry(
+            entityType, indexed, "createEntitiesIndex", this::withFieldsLoadedOnWrite)) {
           return;
         }
         IndexMapping indexMapping = entityIndexMap.get(entityType);
@@ -2678,16 +2680,18 @@ public class SearchRepository {
    * @param entities List of entities to update in the search index
    */
   public void updateEntitiesIndex(List<? extends EntityInterface<?>> entities) {
-    updateEntitiesIndexInternal(entities, Map.of());
+    updateEntitiesIndexInternal(entities, Map.of(), this::withFieldsLoadedOnWrite);
   }
 
   public void updateEntitiesIndex(
       List<? extends EntityInterface<?>> entities, Map<UUID, Long> relationshipRevisions) {
-    updateEntitiesIndexInternal(entities, relationshipRevisions);
+    updateEntitiesIndexInternal(entities, relationshipRevisions, this::withFieldsLoadedOnWrite);
   }
 
   private void updateEntitiesIndexInternal(
-      List<? extends EntityInterface<?>> entities, Map<UUID, Long> suppliedRelationshipRevisions) {
+      List<? extends EntityInterface<?>> entities,
+      Map<UUID, Long> suppliedRelationshipRevisions,
+      BiFunction<String, List<EntityInterface<?>>, List<EntityInterface<?>>> fieldLoader) {
     if (entities == null || entities.isEmpty()) {
       return;
     }
@@ -2773,7 +2777,7 @@ public class SearchRepository {
         }
         continue;
       }
-      if (!loadFieldsOnWriteOrRetry(entityType, typeEntities, "updateEntitiesBulk")) {
+      if (!loadFieldsOnWriteOrRetry(entityType, typeEntities, "updateEntitiesBulk", fieldLoader)) {
         continue;
       }
 
@@ -3146,6 +3150,20 @@ public class SearchRepository {
     return result;
   }
 
+  /** Copies of {@code entities} carrying every field their index reads, as a reindex loads them. */
+  @SuppressWarnings("unchecked")
+  private List<EntityInterface<?>> withEveryIndexedField(
+      String entityType, List<EntityInterface<?>> entities) {
+    List<EntityInterface<?>> result = entities;
+    if (!searchIndexFactory.getReindexFieldsFor(entityType).isEmpty()) {
+      EntityRepository<EntityInterface<?>> repository =
+          (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(entityType);
+      result = entities.stream().<EntityInterface<?>>map(SearchRepository::copyOf).toList();
+      repository.hydrateForSearchIndex(result);
+    }
+    return result;
+  }
+
   private EntityInterface<?> withFieldsLoadedOnWrite(String entityType, EntityInterface<?> entity) {
     return withFieldsLoadedOnWrite(entityType, List.of(entity)).getFirst();
   }
@@ -3161,10 +3179,13 @@ public class SearchRepository {
    * written with zeros or not written at all.
    */
   private boolean loadFieldsOnWriteOrRetry(
-      String entityType, List<EntityInterface<?>> entities, String operation) {
+      String entityType,
+      List<EntityInterface<?>> entities,
+      String operation,
+      BiFunction<String, List<EntityInterface<?>>, List<EntityInterface<?>>> fieldLoader) {
     boolean loaded = true;
     try {
-      List<EntityInterface<?>> copies = withFieldsLoadedOnWrite(entityType, entities);
+      List<EntityInterface<?>> copies = fieldLoader.apply(entityType, entities);
       for (int i = 0; i < copies.size(); i++) {
         entities.set(i, copies.get(i));
       }
@@ -3181,8 +3202,12 @@ public class SearchRepository {
     return loaded;
   }
 
+  /**
+   * Indexes the entities a CSV import wrote. An import loads only the fields it can write, so every
+   * other indexed field (e.g. usage, a table's test suite) is loaded first instead of being blanked.
+   */
   public void updateEntitiesBulk(List<? extends EntityInterface<?>> entities) {
-    updateEntitiesIndex(entities);
+    updateEntitiesIndexInternal(entities, Map.of(), this::withEveryIndexedField);
   }
 
   /**
