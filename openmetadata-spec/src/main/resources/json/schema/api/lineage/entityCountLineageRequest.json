@@ -10,6 +10,14 @@
       "description": "Entity Fqn to search lineage",
       "type": "string"
     },
+    "entityType": {
+      "description": "Entity type of the lineage root. Another entity type may share its FQN.",
+      "type": "string"
+    },
+    "rootId": {
+      "description": "Id of the lineage root. When set, the root is loaded by this id rather than by its FQN and entity type.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
     "from": {
       "description": "Starting offset for pagination (0-based)",
       "type": "integer",

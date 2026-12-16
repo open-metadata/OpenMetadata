@@ -12,15 +12,11 @@
  */
 import { APIRequestContext } from '@playwright/test';
 import { LONG_ACTION_TIMEOUT } from '../../constant/common';
-import { expect, test } from '../../support/fixtures/base';
+import { migratedTo } from '../../constant/migration';
+import { expect, test } from '../../support/fixtures/isolatedUser';
 
 import { SERVICE_TYPE } from '../../constant/service';
-import {
-  createNewPage,
-  getApiContext,
-  redirectToHomePage,
-  uuid,
-} from '../../utils/common';
+import { getApiContext, redirectToHomePage, uuid } from '../../utils/common';
 import {
   fillDescriptionDetails,
   performBulkDownload,
@@ -28,13 +24,13 @@ import {
 } from '../../utils/importUtils';
 import { visitServiceDetailsPage } from '../../utils/service';
 
-// use the admin user to login
-test.use({
-  storageState: 'playwright/.auth/admin.json',
-  contextOptions: {
-    permissions: ['clipboard-read', 'clipboard-write'],
-  },
-});
+const BROWSER_TEST =
+  'src/test/browser/bulk-import/BulkImportDotInName.browser.test.tsx';
+
+// An admin of its own per worker: the server caps each user at 5 queued or
+// running import/export jobs, and the shared admin's slots are taken by every
+// other import/export spec running in parallel.
+test.use({ isolatedUserOptions: { isAdmin: true } });
 
 /**
  * Helper function to create a database service with a dot in the name
@@ -158,14 +154,12 @@ test.describe(
      * 3. The full hierarchy (database, schema, table, columns) is preserved
      */
     test('Database service with dot in name - export and reimport', async ({
-      browser,
+      isolatedUserPage: page,
     }) => {
       test.setTimeout(300_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       // Create a database service with a dot in the name (e.g., "local.mysql")
       const serviceNameWithDot = `pw.db.service.${uuid()}`;
@@ -286,17 +280,17 @@ test.describe(
     /**
      * Test that CSV with quoted FQN values can be loaded into the import grid.
      * This is the core test for issue #24401 - verifying that the CSV parsing
-     * doesn't fail when FQN values contain escaped quotes.
+     * doesn't fail when FQN values contain escaped quotes. It stays here: the
+     * browser test builds the CSV itself, and no IT checks that the server's
+     * service-level export escapes the quotes.
      */
     test('CSV with quoted FQN loads correctly in import grid', async ({
-      browser,
+      isolatedUserPage: page,
     }) => {
       test.setTimeout(180_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       const uid = uuid().substring(0, 6);
       const serviceNameWithDot = `org.project.${uid}`;
@@ -360,13 +354,13 @@ test.describe(
      * This tests that the CSV reconstruction from grid data properly escapes
      * quotes in FQN values.
      */
-    test('Full import cycle with dot in service name', async ({ browser }) => {
+    test('Full import cycle with dot in service name', async ({
+      isolatedUserPage: page,
+    }) => {
       test.setTimeout(300_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       const uid = uuid().substring(0, 6);
       const serviceNameWithDot = `test.mysql.${uid}`;
@@ -466,13 +460,13 @@ test.describe(
     /**
      * Test with multiple dots in service name (e.g., "org.team.mysql.prod")
      */
-    test('Service name with multiple dots', async ({ browser }) => {
+    test('Service name with multiple dots', async ({
+      isolatedUserPage: page,
+    }) => {
       test.setTimeout(180_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       const uid = uuid().substring(0, 6);
       // Multiple dots in service name
@@ -541,14 +535,12 @@ test.describe(
      * Column FQN: """service.name"".db.schema.table.""column.name"""
      */
     test('Column with dot in name under service with dot', async ({
-      browser,
+      isolatedUserPage: page,
     }) => {
       test.setTimeout(240_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       const uid = uuid().substring(0, 6);
       const serviceNameWithDot = `col.test.svc.${uid}`;
@@ -634,14 +626,12 @@ test.describe(
      * This tests that editing in the grid and reimporting works with quoted FQNs.
      */
     test('Bulk edit existing entity with dot in service name', async ({
-      browser,
+      isolatedUserPage: page,
     }) => {
       test.setTimeout(300_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       const uid = uuid().substring(0, 6);
       const serviceNameWithDot = `edit.test.${uid}`;
@@ -736,122 +726,123 @@ test.describe(
      * Test import at database level (not service level).
      * This ensures the fix works when importing from database page.
      */
-    test('Import at database level with dot in service name', async ({
-      browser,
-    }) => {
-      test.setTimeout(240_000);
+    test(
+      'Import at database level with dot in service name',
+      migratedTo.split(
+        BROWSER_TEST,
+        'DatabaseResourceIT#test_csvExportImportWithDotInServiceName_fullHierarchy'
+      ),
+      async ({ isolatedUserPage: page }) => {
+        test.setTimeout(240_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+        await redirectToHomePage(page);
+        const { apiContext, afterAction } = await getApiContext(page);
 
-      const uid = uuid().substring(0, 6);
-      const serviceNameWithDot = `db.level.${uid}`;
-      const service = await createDatabaseServiceWithDot(
-        apiContext,
-        serviceNameWithDot
-      );
-
-      const databaseName = `leveldb${uid}`;
-      const database = await createDatabase(
-        apiContext,
-        databaseName,
-        service.fullyQualifiedName
-      );
-      const schema = await createDatabaseSchema(
-        apiContext,
-        `levelschema${uid}`,
-        database.fullyQualifiedName
-      );
-      await createTable(
-        apiContext,
-        `leveltable${uid}`,
-        schema.fullyQualifiedName,
-        [
-          {
-            name: 'id',
-            dataType: 'INT',
-            dataTypeDisplay: 'int',
-          },
-        ]
-      );
-
-      await redirectToHomePage(page);
-
-      await test.step('Export and import at database level', async () => {
-        // Navigate to database page
-        await visitServiceDetailsPage(
-          page,
-          { name: serviceNameWithDot, type: SERVICE_TYPE.Database },
-          false
+        const uid = uuid().substring(0, 6);
+        const serviceNameWithDot = `db.level.${uid}`;
+        const service = await createDatabaseServiceWithDot(
+          apiContext,
+          serviceNameWithDot
         );
-        await page.getByTestId(databaseName).click();
 
-        // Export from database level
-        await performBulkDownload(page, databaseName);
+        const databaseName = `leveldb${uid}`;
+        const database = await createDatabase(
+          apiContext,
+          databaseName,
+          service.fullyQualifiedName
+        );
+        const schema = await createDatabaseSchema(
+          apiContext,
+          `levelschema${uid}`,
+          database.fullyQualifiedName
+        );
+        await createTable(
+          apiContext,
+          `leveltable${uid}`,
+          schema.fullyQualifiedName,
+          [
+            {
+              name: 'id',
+              dataType: 'INT',
+              dataTypeDisplay: 'int',
+            },
+          ]
+        );
 
-        // Import at database level
-        await page.click('[data-testid="manage-button"]');
-        await page.getByTestId('manage-dropdown-list-container').waitFor({
-          state: 'visible',
+        await redirectToHomePage(page);
+
+        await test.step('Export and import at database level', async () => {
+          // Navigate to database page
+          await visitServiceDetailsPage(
+            page,
+            { name: serviceNameWithDot, type: SERVICE_TYPE.Database },
+            false
+          );
+          await page.getByTestId(databaseName).click();
+
+          // Export from database level
+          await performBulkDownload(page, databaseName);
+
+          // Import at database level
+          await page.click('[data-testid="manage-button"]');
+          await page.getByTestId('manage-dropdown-list-container').waitFor({
+            state: 'visible',
+          });
+          await page.click('[data-testid="import-button-title"]');
+
+          const fileInput = page.getByTestId('upload-file-input');
+          await fileInput?.setInputFiles([`downloads/${databaseName}.csv`]);
+
+          await startCsvPreviewAndWaitForGrid(page);
+
+          // Verify CSV loaded
+          await expect(page.locator('.rdg-header-row')).toBeVisible();
+
+          // Validate
+          await page.getByRole('button', { name: 'Next' }).click();
+
+          await page.getByTestId('processed-row').waitFor({
+            timeout: LONG_ACTION_TIMEOUT,
+          });
+
+          await expect(page.locator('[data-testid="failed-row"]')).toHaveText(
+            '0'
+          );
+
+          // Update
+          const updateButtonResponse = page.waitForResponse(
+            (response) =>
+              response.url().includes('/importAsync') &&
+              response.url().includes('dryRun=false')
+          );
+
+          await page.getByRole('button', { name: 'Update' }).click();
+          await updateButtonResponse;
+
+          await page
+            .locator('.inovua-react-toolkit-load-mask__background-layer')
+            .waitFor({ state: 'detached', timeout: 60000 });
+
+          // eslint-disable-next-line playwright/no-wait-for-timeout -- wait for async import processing to complete
+          await page.waitForTimeout(2000);
         });
-        await page.click('[data-testid="import-button-title"]');
 
-        const fileInput = page.getByTestId('upload-file-input');
-        await fileInput?.setInputFiles([`downloads/${databaseName}.csv`]);
-
-        await startCsvPreviewAndWaitForGrid(page);
-
-        // Verify CSV loaded
-        await expect(page.locator('.rdg-header-row')).toBeVisible();
-
-        // Validate
-        await page.getByRole('button', { name: 'Next' }).click();
-
-        await page.getByTestId('processed-row').waitFor({
-          timeout: LONG_ACTION_TIMEOUT,
-        });
-
-        await expect(page.locator('[data-testid="failed-row"]')).toHaveText(
-          '0'
-        );
-
-        // Update
-        const updateButtonResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes('/importAsync') &&
-            response.url().includes('dryRun=false')
-        );
-
-        await page.getByRole('button', { name: 'Update' }).click();
-        await updateButtonResponse;
-
-        await page
-          .locator('.inovua-react-toolkit-load-mask__background-layer')
-          .waitFor({ state: 'detached', timeout: 60000 });
-
-        // eslint-disable-next-line playwright/no-wait-for-timeout -- wait for async import processing to complete
-        await page.waitForTimeout(2000);
-      });
-
-      // Cleanup
-      await deleteDatabaseService(apiContext, service.fullyQualifiedName);
-      await afterAction();
-    });
+        // Cleanup
+        await deleteDatabaseService(apiContext, service.fullyQualifiedName);
+        await afterAction();
+      }
+    );
 
     /**
      * Test import at schema level with dot in service name.
      */
     test('Import at schema level with dot in service name', async ({
-      browser,
+      isolatedUserPage: page,
     }) => {
       test.setTimeout(240_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       const uid = uuid().substring(0, 6);
       const serviceNameWithDot = `schema.level.${uid}`;
