@@ -4,6 +4,7 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -70,10 +71,11 @@ class IoThreadWatcherTest {
           .dontCatchUncaughtExceptions()
           .atMost(Duration.ofSeconds(10))
           .until(watcher::hasDeadThread);
-      // The client's own status cannot see it, which is why the thread itself is watched.
+      // The client's own status changes only once a new connection reaches the dead thread.
       assertEquals(IOReactorStatus.ACTIVE, client.getStatus());
       ExecutionException failure = assertThrows(ExecutionException.class, () -> get(client));
       assertInstanceOf(IOReactorShutdownException.class, failure.getCause());
+      assertNotEquals(IOReactorStatus.ACTIVE, client.getStatus());
     }
   }
 
@@ -98,8 +100,7 @@ class IoThreadWatcherTest {
     assertEquals("test-dispatch-1", thread.getName());
   }
 
-  // The error the test throws must end on the client's thread: a default handler (Awaitility
-  // installs
+  // The error the test throws must end on the client's thread: a default handler (Awaitility sets
   // one while waiting) would hand an OutOfMemoryError to JUnit, which aborts the whole test run.
   private static CloseableHttpAsyncClient singleIoThreadClient(IoThreadWatcher watcher) {
     return HttpAsyncClients.custom()
