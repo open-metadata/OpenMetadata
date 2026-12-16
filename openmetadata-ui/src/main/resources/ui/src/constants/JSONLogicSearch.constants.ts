@@ -35,6 +35,8 @@ export const COMMON_ENTITY_FIELDS_KEYS: EntityReferenceFields[] = [
   EntityReferenceFields.DESCRIPTION,
   EntityReferenceFields.TAG,
   EntityReferenceFields.TIER,
+  EntityReferenceFields.TAG_CLASSIFICATION,
+  EntityReferenceFields.TERM_GLOSSARY,
   EntityReferenceFields.DOMAIN,
   EntityReferenceFields.DATA_PRODUCTS,
   EntityReferenceFields.EXTENSION,

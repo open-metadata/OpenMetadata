@@ -16,12 +16,13 @@ import { isEmpty } from 'lodash';
 import { SearchOutputType } from '../../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import type { QueryFilterInterface } from '../../interface/queryFilter.interface';
 import {
-  elasticSearchFormat,
-  hasBlankRule,
-  hasUnfinishedRule,
+    elasticSearchFormat,
+    hasBlankRule,
+    hasUnfinishedRule
 } from '../QueryBuilderElasticsearchFormatUtils';
 import { expandColumnTagsVar } from './jsonLogicColumnTags';
 import { toEngineJsonLogic } from './jsonLogicNegation';
+import { rewriteTagParentVarsToTags } from './jsonLogicTagParentVar';
 import { rewriteTierVarToTags } from './jsonLogicTierVar';
 
 // What a formatted tree produces, for both output types.
@@ -61,7 +62,9 @@ export const toJsonLogicQuery = (
       value: JSON.stringify(
         jsonLogic.logic
           ? expandColumnTagsVar(
-              rewriteTierVarToTags(toEngineJsonLogic(jsonLogic.logic))
+              rewriteTagParentVarsToTags(
+                rewriteTierVarToTags(toEngineJsonLogic(jsonLogic.logic))
+              )
             )
           : ''
       ),

@@ -11,9 +11,9 @@
  *  limitations under the License.
  */
 import {
-  ImmutableTree,
-  OldJsonTree,
-  Utils as QbUtils,
+    ImmutableTree,
+    OldJsonTree,
+    Utils as QbUtils
 } from '@react-awesome-query-builder/ui';
 import { SearchOutputType } from '../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import { PAGE_SIZE_BASE } from '../constants/constants';
@@ -452,6 +452,8 @@ describe('JSONLogicSearchClassBase', () => {
           EntityReferenceFields.DESCRIPTION,
           EntityReferenceFields.TAG,
           EntityReferenceFields.TIER,
+          EntityReferenceFields.TAG_CLASSIFICATION,
+          EntityReferenceFields.TERM_GLOSSARY,
           EntityReferenceFields.DOMAIN,
           EntityReferenceFields.DATA_PRODUCTS,
           EntityReferenceFields.EXTENSION,
@@ -490,6 +492,8 @@ describe('JSONLogicSearchClassBase', () => {
           EntityReferenceFields.DESCRIPTION,
           EntityReferenceFields.TAG,
           EntityReferenceFields.TIER,
+          EntityReferenceFields.TAG_CLASSIFICATION,
+          EntityReferenceFields.TERM_GLOSSARY,
           EntityReferenceFields.DOMAIN,
           EntityReferenceFields.DATA_PRODUCTS,
           EntityReferenceFields.EXTENSION,
@@ -778,6 +782,57 @@ beforeEach(() => {
       },
     ],
   });
+});
+
+describe('Tags value options', () => {
+  const tagOptionsFor = (fieldKey: EntityReferenceFields) => {
+    // RAQB's `FieldOrGroup` union does not narrow to a group by key.
+    const field = new JSONLogicSearchClassBase().getMapFields()[
+      fieldKey
+    ] as unknown as {
+      subfields: {
+        tagFQN: { fieldSettings: { asyncFetch: (search: string) => unknown } };
+      };
+    };
+
+    return field.subfields.tagFQN.fieldSettings.asyncFetch(
+      'Sensitive'
+    ) as Promise<{
+      values: Array<{ title: string; value: string }>;
+    }>;
+  };
+
+  beforeEach(() => {
+    mockSearchQuery.mockReset();
+    mockSearchQuery.mockResolvedValue({
+      hits: {
+        total: { value: 2 },
+        hits: [
+          {
+            _source: { name: 'Sensitive', fullyQualifiedName: 'PII.Sensitive' },
+          },
+          {
+            _source: {
+              name: 'Sensitive',
+              fullyQualifiedName: 'Confidential.Sensitive',
+            },
+          },
+        ],
+      },
+    });
+  });
+
+  it.each([EntityReferenceFields.TAG, EntityReferenceFields.COLUMN_TAG])(
+    'labels same-named %s options by their FQN so they can be told apart',
+    async (fieldKey) => {
+      const { values } = await tagOptionsFor(fieldKey);
+
+      expect(values).toEqual([
+        { value: 'PII.Sensitive', title: 'PII.Sensitive' },
+        { value: 'Confidential.Sensitive', title: 'Confidential.Sensitive' },
+      ]);
+    }
+  );
 });
 
 describe('searchAutocomplete paging', () => {

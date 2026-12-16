@@ -11,29 +11,30 @@
  *  limitations under the License.
  */
 import type {
-  Config,
-  ImmutableTree,
-  JsonLogicTree,
-  OldJsonTree,
+    Config,
+    ImmutableTree,
+    JsonLogicTree,
+    OldJsonTree
 } from '@react-awesome-query-builder/ui';
 import { Utils as QbUtils } from '@react-awesome-query-builder/ui';
 import { isEmpty, isEqual } from 'lodash';
 import { SearchOutputType } from '../../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import {
-  EntityFields,
-  EntityReferenceFields,
+    EntityFields,
+    EntityReferenceFields
 } from '../../enums/AdvancedSearch.enum';
 import type { QueryFilterInterface } from '../../interface/queryFilter.interface';
 import { elasticSearchFormat } from '../QueryBuilderElasticsearchFormatUtils';
 import {
-  getExploreJsonTreeFromQueryFilter,
-  getJsonTreeFromQueryFilter,
-  migrateJsonLogic,
-  withoutSingleClauseMust,
+    getExploreJsonTreeFromQueryFilter,
+    getJsonTreeFromQueryFilter,
+    migrateJsonLogic,
+    withoutSingleClauseMust
 } from '../QueryBuilderPureUtils';
 import { generateUUID } from '../StringUtils';
 import { collapseColumnTagsVar } from './jsonLogicColumnTags';
 import { fromEngineJsonLogic } from './jsonLogicNegation';
+import { routeTagsToTagParents } from './jsonLogicTagParentVar';
 import { routeTagsGroupToTier } from './jsonLogicTierVar';
 import type { GroupMode } from './types';
 import { QUERY_BUILDER_CONJUNCTION, QUERY_BUILDER_GROUP_MODE } from './types';
@@ -267,7 +268,10 @@ export const loadQueryBuilderTree = ({
     // field is renamed or an entity type narrows its allow-list.
     const loaded = QbUtils.loadFromJsonLogic(
       routeTagsGroupToTier(
-        fromEngineJsonLogic(collapseColumnTagsVar(migrateJsonLogic(parsed)))
+        fromEngineJsonLogic(
+          // Before `fromEngineJsonLogic`, so a "Not in" `!some(tags, ...)` is folded back to `!in(...)` first.
+          routeTagsToTagParents(collapseColumnTagsVar(migrateJsonLogic(parsed)))
+        )
       ) as JsonLogicTree,
       config
     );

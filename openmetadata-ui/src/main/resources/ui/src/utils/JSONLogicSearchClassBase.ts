@@ -11,40 +11,41 @@
  *  limitations under the License.
  */
 import {
-  AsyncFetchListValuesResult,
-  Config,
-  FieldOrGroup,
-  Fields,
-  ListItem,
-  Operators,
-  SelectFieldSettings,
+    AsyncFetchListValuesResult,
+    Config,
+    FieldOrGroup,
+    Fields,
+    ListItem,
+    Operators,
+    SelectFieldSettings
 } from '@react-awesome-query-builder/ui';
 import { get, sortBy } from 'lodash';
 import {
-  LIST_VALUE_OPERATORS,
-  MULTISELECT_FIELD_OPERATORS,
-  NULL_CHECK_OPERATORS,
-  RANGE_FIELD_OPERATORS,
-  SEARCH_INDICES_WITH_COLUMNS_FIELD,
-  TEXT_FIELD_DESCRIPTION_OPERATORS,
+    LIST_VALUE_OPERATORS,
+    MULTISELECT_FIELD_OPERATORS,
+    NULL_CHECK_OPERATORS,
+    RANGE_FIELD_OPERATORS,
+    SEARCH_INDICES_WITH_COLUMNS_FIELD,
+    TEXT_FIELD_DESCRIPTION_OPERATORS
 } from '../constants/AdvancedSearch.constants';
-import { PAGE_SIZE_BASE } from '../constants/constants';
+import { CERTIFICATION_CATEGORY, PAGE_SIZE_BASE } from '../constants/constants';
 import { SEMANTIC_TAG_OPERATORS } from '../constants/DataContract.constants';
 import {
-  COMMON_ENTITY_FIELDS_KEYS,
-  DATA_PRODUCT_ENTITY_FIELDS_KEYS,
-  GLOSSARY_ENTITY_FIELDS_KEYS,
-  KNOWLEDGE_PAGE_ENTITY_FIELDS_KEYS,
-  TABLE_ENTITY_FIELDS_KEYS,
+    COMMON_ENTITY_FIELDS_KEYS,
+    DATA_PRODUCT_ENTITY_FIELDS_KEYS,
+    GLOSSARY_ENTITY_FIELDS_KEYS,
+    KNOWLEDGE_PAGE_ENTITY_FIELDS_KEYS,
+    TABLE_ENTITY_FIELDS_KEYS
 } from '../constants/JSONLogicSearch.constants';
 import {
-  EntityFields,
-  EntityReferenceFields,
+    EntityFields,
+    EntityReferenceFields
 } from '../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { ProviderType } from '../generated/entity/data/glossaryTerm';
+import { getGlossariesList } from '../rest/glossaryAPI';
 import { searchQuery } from '../rest/searchAPI';
-import { getTags } from '../rest/tagAPI';
+import { getAllClassifications, getTags } from '../rest/tagAPI';
 import advancedSearchClassBase from './AdvancedSearchClassBase';
 import { lifecycleStatusAutocomplete } from './governance/lifecycle/LifecycleStatus.utils';
 import { t } from './i18next/LocalUtil';
@@ -53,6 +54,9 @@ import { OMConfig } from './QueryBuilderOMConfig';
 import { getFieldsByKeys } from './QueryBuilderPureUtils';
 import { withGlossaryTermField } from './queryBuilderWidgets/glossaryTermQueryField';
 import { matchesTagSelectOption, toTagSelectOptions } from './SearchPureUtils';
+
+const TAG_PARENT_FETCH_LIMIT = 1000;
+const TAG_PARENT_OPERATORS = ['select_any_in', 'select_not_any_in'];
 
 // The value format RAQB's `date` widget stores and the native `<input type="date">` renders.
 const DATE_WIDGET_VALUE_FORMAT = 'YYYY-MM-DD';
@@ -329,7 +333,9 @@ class JSONLogicSearchClassBase {
               asyncFetch: this.searchAutocomplete({
                 searchIndex: SearchIndex.TAG,
                 fieldName: 'fullyQualifiedName',
-                fieldLabel: 'name',
+                // Labelled by FQN: the same tag name in two classifications (PII.Sensitive,
+                // Confidential.Sensitive) would otherwise show as identical options.
+                fieldLabel: 'fullyQualifiedName',
               }),
               useAsyncSearch: true,
             },
@@ -351,7 +357,9 @@ class JSONLogicSearchClassBase {
               asyncFetch: this.searchAutocomplete({
                 searchIndex: [SearchIndex.TAG, SearchIndex.GLOSSARY_TERM],
                 fieldName: 'fullyQualifiedName',
-                fieldLabel: 'name',
+                // Labelled by FQN: the same tag name in two classifications (PII.Sensitive,
+                // Confidential.Sensitive) would otherwise show as identical options.
+                fieldLabel: 'fullyQualifiedName',
               }),
               useAsyncSearch: true,
             },
@@ -383,6 +391,30 @@ class JSONLogicSearchClassBase {
               useAsyncSearch: true,
             },
           },
+        },
+      },
+      // Neither field is an entity property: utils/queryBuilder/jsonLogicTagParentVar saves the rule as a
+      // condition on the asset's tag labels, so "Classification Any in PII" means "has a tag from PII".
+      [EntityReferenceFields.TAG_CLASSIFICATION]: {
+        label: t('label.classification'),
+        type: 'select',
+        defaultOperator: TAG_PARENT_OPERATORS[0],
+        mainWidgetProps: this.mainWidgetProps,
+        operators: TAG_PARENT_OPERATORS,
+        fieldSettings: {
+          asyncFetch: this.autoCompleteClassification,
+          useAsyncSearch: true,
+        },
+      },
+      [EntityReferenceFields.TERM_GLOSSARY]: {
+        label: t('label.glossary'),
+        type: 'select',
+        defaultOperator: TAG_PARENT_OPERATORS[0],
+        mainWidgetProps: this.mainWidgetProps,
+        operators: TAG_PARENT_OPERATORS,
+        fieldSettings: {
+          asyncFetch: this.autoCompleteGlossary,
+          useAsyncSearch: true,
         },
       },
       [EntityReferenceFields.DOMAIN]: {
@@ -714,6 +746,26 @@ class JSONLogicSearchClassBase {
     valueLabel: t('label.value'),
   };
 
+  // Tier and Classification options are short, complete lists, so they are fetched whole and
+  // filtered here: the title and the FQN value are both things a user types.
+  private filterTagOptions = (
+    options: ListItem[],
+    searchOrValues: string | (string | number)[] | null
+  ): AsyncFetchListValuesResult => {
+    const search = Array.isArray(searchOrValues)
+      ? searchOrValues.join(',')
+      : searchOrValues;
+
+    return {
+      values: !search
+        ? options
+        : options.filter((option: ListItem) =>
+            matchesTagSelectOption(option, search)
+          ),
+      hasMore: false,
+    } as AsyncFetchListValuesResult;
+  };
+
   public autoCompleteTier: SelectFieldSettings['asyncFetch'] = async (
     searchOrValues: string | (string | number)[] | null
   ) => {
@@ -726,22 +778,56 @@ class JSONLogicSearchClassBase {
       });
 
       resolvedTierOptions = toTagSelectOptions(tiers) as ListItem[];
-    } catch (error) {
+    } catch {
+      // A failed fetch leaves the picker empty rather than breaking the whole rule editor.
       resolvedTierOptions = [];
     }
 
-    const search = Array.isArray(searchOrValues)
-      ? searchOrValues.join(',')
-      : searchOrValues;
+    return this.filterTagOptions(resolvedTierOptions, searchOrValues);
+  };
 
-    return {
-      values: !search
-        ? resolvedTierOptions
-        : resolvedTierOptions.filter((tier: ListItem) =>
-            matchesTagSelectOption(tier, search)
-          ),
-      hasMore: false,
-    } as AsyncFetchListValuesResult;
+  public autoCompleteClassification: SelectFieldSettings['asyncFetch'] = async (
+    searchOrValues: string | (string | number)[] | null
+  ) => {
+    let options: ListItem[] = [];
+
+    try {
+      const { data: classifications } = await getAllClassifications({
+        limit: TAG_PARENT_FETCH_LIMIT,
+      });
+
+      // Certification tags are served in the asset's `certification`, never in its `tags`, so a rule on that
+      // classification could never match.
+      options = toTagSelectOptions(
+        classifications.filter(
+          (classification) => classification.name !== CERTIFICATION_CATEGORY
+        )
+      ) as ListItem[];
+    } catch {
+      // A failed fetch leaves the picker empty rather than breaking the whole rule editor.
+      options = [];
+    }
+
+    return this.filterTagOptions(options, searchOrValues);
+  };
+
+  public autoCompleteGlossary: SelectFieldSettings['asyncFetch'] = async (
+    searchOrValues: string | (string | number)[] | null
+  ) => {
+    let options: ListItem[] = [];
+
+    try {
+      const { data: glossaries } = await getGlossariesList({
+        limit: TAG_PARENT_FETCH_LIMIT,
+      });
+
+      options = toTagSelectOptions(glossaries) as ListItem[];
+    } catch {
+      // A failed fetch leaves the picker empty rather than breaking the whole rule editor.
+      options = [];
+    }
+
+    return this.filterTagOptions(options, searchOrValues);
   };
 
   public getCommonConfig = (
