@@ -290,6 +290,12 @@ describe('getKeyAction', () => {
       '⌘Enter with NLQ',
       key('Enter', { metaKey: true }),
       { ...typed, isNlq: true },
+      'run-action',
+    ],
+    [
+      'Enter with NLQ on the query action',
+      key('Enter'),
+      { ...typed, isNlq: true, isActionActive: true },
       'explore',
     ],
     [

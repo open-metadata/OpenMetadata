@@ -17,15 +17,16 @@ When the server reports NLQ enabled and the user has it on (the persisted `isNLP
 Explore also reads), the modal, outside a scoped source search:
 
 - sends no search, count or task request while the user types;
-- hides the type tabs and counts, the facet and task filter bars and the plugin query action, and turning NLQ on or off drops the tab, filters and sort they held so none ride along unseen into Explore;
+- hides the type tabs and counts and the facet and task filter bars, and turning NLQ on or off
+  drops the tab, filters and sort they held so none ride along unseen into Explore;
 - lists Classic's pre-filled AI query suggestions instead of recent searches, and offers no
   keyboard rows of its own;
-- on Enter (also ⌘/Ctrl+Enter) with a non-empty query, closes and opens Explore with `search=<query>`, where Explore
-  runs the NLQ search. Enter on an empty query does nothing.
+- on a plain Enter with a non-empty query, closes and opens Explore with `search=<query>`,
+  where Explore runs the NLQ search. Enter on an empty query does nothing.
+- keeps the query action a plugin contributes, unchanged: its row shows once the user types and
+  ⌘/Ctrl+Enter runs it (ADR:2026-11-24-global-search-sources-and-query-action-extension-points).
 
 ## Consequences
 NLQ costs one request per submitted question, not per keystroke, and the modal shows no preview of
 NLQ results. Previewing them in the modal would need a cheap NLQ path (or an explicit "search"
 action that is not typing) and a result shape the modal can list; revisit then.
-While NLQ is on, the query action a plugin contributes (ADR:2026-11-24-global-search-sources-and-query-action-extension-points)
-is not offered and ⌘Enter goes to Explore; turning NLQ off restores it.

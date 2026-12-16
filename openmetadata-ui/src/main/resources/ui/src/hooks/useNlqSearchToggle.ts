@@ -15,9 +15,8 @@ import { useCurrentUserPreferences } from './currentUserStore/useCurrentUserStor
 import { useSearchStore } from './useSearchStore';
 
 /**
- * Natural-language search on/off, shared by every search that offers it. The
- * choice is the user's persisted preference, so Explore and the AI-mode search
- * modal always agree on it.
+ * Natural-language search on/off as the user's persisted preference, applied
+ * on mount, so Explore's search card and the AI-mode search modal agree on it.
  */
 export const useNlqSearchToggle = () => {
   const { isNLPEnabled, isNLPActive, setNLPActive, initNLP } = useSearchStore();

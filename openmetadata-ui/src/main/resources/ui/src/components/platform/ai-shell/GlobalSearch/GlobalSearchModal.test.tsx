@@ -641,7 +641,6 @@ describe('GlobalSearchModal', () => {
       expect(
         screen.queryByTestId('global-search-tab-all')
       ).not.toBeInTheDocument();
-      expect(screen.queryByTestId('query-action')).not.toBeInTheDocument();
 
       press('Enter');
 
@@ -685,6 +684,33 @@ describe('GlobalSearchModal', () => {
 
       expect(url).toContain('search=tables owned by marketing');
       expect(url).not.toContain('owners.displayName');
+    });
+
+    it('keeps the plugin query action on ⌘↵', async () => {
+      renderModal();
+      await type('tables owned by marketing');
+
+      expect(screen.getByTestId('query-action')).toBeInTheDocument();
+
+      press('Enter', { metaKey: true });
+
+      expect(mockNavigate).toHaveBeenCalledWith(
+        '/?prompt=tables owned by marketing'
+      );
+    });
+
+    it('is not offered in a scoped search', async () => {
+      useGlobalSearchStore.setState({ isOpen: true, entry: 'chats' });
+      renderModal();
+      await type('orders');
+
+      expect(
+        screen.queryByTestId('global-search-nlp-toggle')
+      ).not.toBeInTheDocument();
+      expect(chatsSource.search).toHaveBeenCalledWith(
+        'orders',
+        expect.anything()
+      );
     });
 
     it('does nothing on Enter with an empty query', async () => {

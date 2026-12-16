@@ -198,12 +198,13 @@ interface KeyInput {
 
 // Only ⌘↵ / Ctrl+↵ runs the query action; a plain Enter opens the highlighted
 // result and does nothing on the action row, so it never starts a chat by accident.
+// With NLQ on there are no results: a plain Enter hands the question to Explore.
 const getEnterAction = (event: KeyInput, context: GlobalSearchKeyContext) => {
-  if (context.isNlq) {
-    return context.query.trim() ? 'explore' : undefined;
-  }
   if (event.metaKey || event.ctrlKey) {
     return 'run-action';
+  }
+  if (context.isNlq) {
+    return context.query.trim() ? 'explore' : undefined;
   }
 
   return context.isActionActive ? undefined : 'select';
@@ -310,7 +311,8 @@ const getFilterBarCategory = (hasQuery: boolean, filter: GlobalSearchFilter) =>
 export const getPanelView = (input: GlobalSearchViewInput) => {
   const { query, filter, isScoped, hasQueryAction, hasError, isPreviewOpen } =
     input;
-  const hasQuery = !input.isNlq && query.trim().length > 0;
+  const isTyped = query.trim().length > 0;
+  const hasQuery = !input.isNlq && isTyped;
   const tabOrder = getTabOrder(isScoped, filter, input.order);
 
   return {
@@ -318,7 +320,7 @@ export const getPanelView = (input: GlobalSearchViewInput) => {
     showTabBar: hasQuery || isScoped,
     showTaskBar: hasQuery && filter === 'tasks',
     filterBarCategory: getFilterBarCategory(hasQuery, filter),
-    showQueryAction: hasQueryAction && hasQuery && !hasError,
+    showQueryAction: hasQueryAction && isTyped && !hasError,
     showTabHint: hasQuery && !isPreviewOpen && tabOrder.length > 1,
     isEmpty: hasQuery && isEmptyResult(input),
   };
