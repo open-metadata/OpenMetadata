@@ -47,6 +47,7 @@ export const TextFilterDropdown = ({
       onSubmit={handleSubmit}>
       <Input
         aria-label={t('label.contains')}
+        autoComplete="off"
         inputDataTestId="text-filter-input"
         placeholder={t('label.contains')}
         size="sm"

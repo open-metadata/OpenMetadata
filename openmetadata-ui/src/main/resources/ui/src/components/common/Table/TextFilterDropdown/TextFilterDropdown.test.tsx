@@ -56,6 +56,15 @@ describe('TextFilterDropdown', () => {
     expect(screen.getByTestId('text-filter-input')).toHaveValue('order');
   });
 
+  it('keeps browser autofill off the filter input', () => {
+    renderDropdown();
+
+    expect(screen.getByTestId('text-filter-input')).toHaveAttribute(
+      'autocomplete',
+      'off'
+    );
+  });
+
   it('applies the trimmed text and confirms', () => {
     const props = renderDropdown();
 
