@@ -448,6 +448,11 @@ class AIRegistryApprovalIT {
     assertEquals(
         reviewerDecides ? TaskEntityStatus.Approved : TaskEntityStatus.Cancelled,
         SdkClients.adminClient().tasks().get(prior.getId().toString()).getStatus());
+    ChangeRequestITSupport.awaitWorkflowInstanceOf(
+        prior,
+        reviewerDecides
+            ? WorkflowInstance.WorkflowStatus.FINISHED
+            : WorkflowInstance.WorkflowStatus.SUPERSEDED);
     assertEquals(
         TaskEntityStatus.Open,
         SdkClients.adminClient().tasks().get(prompt.getId().toString()).getStatus());
