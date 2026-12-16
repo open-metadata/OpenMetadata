@@ -1413,16 +1413,19 @@ public class IngestionPipelineResource
   @Operation(
       operationId = "getCheckpointSummary",
       summary = "Get table checkpoint totals",
+      description = "Get cumulative outcomes for tables visible to the caller in an ingestion run.",
       responses =
           @ApiResponse(
               responseCode = "200",
+              description = "Cumulative table checkpoint totals",
               content =
                   @Content(
                       schema = @Schema(implementation = IngestionPipelineCheckpointSummary.class))))
   public IngestionPipelineCheckpointSummary getCheckpointSummary(
       @Context SecurityContext securityContext,
-      @PathParam("fqn") String fqn,
-      @PathParam("runId") UUID runId) {
+      @Parameter(description = "Fully qualified name of the ingestion pipeline") @PathParam("fqn")
+          String fqn,
+      @Parameter(description = "Id of the ingestion run") @PathParam("runId") UUID runId) {
     authorizeCheckpointPipeline(securityContext, fqn, MetadataOperation.VIEW_ALL);
     IngestionPipeline pipeline = repository.getCheckpointPipeline(fqn, Entity.TABLE);
     return repository.getCheckpointSummary(
@@ -1434,24 +1437,20 @@ public class IngestionPipelineResource
   @Operation(
       operationId = "lookupCheckpoints",
       summary = "Look up table checkpoints",
+      description =
+          "Get saved outcomes for up to 100 tables, keyed by table ID and filtered by visibility.",
       responses =
           @ApiResponse(
               responseCode = "200",
-              content =
-                  @Content(
-                      schema =
-                          @Schema(
-                              type = "object",
-                              additionalProperties = Schema.AdditionalPropertiesValue.TRUE))))
+              description = "Table checkpoints keyed by table ID",
+              useReturnTypeSchema = true))
   public Map<UUID, IngestionPipelineCheckpoint> lookupCheckpoints(
       @Context SecurityContext securityContext,
-      @PathParam("fqn") String fqn,
-      @PathParam("runId") UUID runId,
-      @Schema(implementation = LookupIngestionPipelineCheckpoints.class) JsonNode body) {
+      @Parameter(description = "Fully qualified name of the ingestion pipeline") @PathParam("fqn")
+          String fqn,
+      @Parameter(description = "Id of the ingestion run") @PathParam("runId") UUID runId,
+      @NotNull @Valid LookupIngestionPipelineCheckpoints request) {
     authorizeCheckpointPipeline(securityContext, fqn, MetadataOperation.VIEW_ALL);
-    JsonUtils.validateJsonSchema(body, LookupIngestionPipelineCheckpoints.class);
-    LookupIngestionPipelineCheckpoints request =
-        JsonUtils.convertValue(body, LookupIngestionPipelineCheckpoints.class);
     IngestionPipeline pipeline =
         repository.getCheckpointPipeline(fqn, request.getEntityType().toString());
     List<UUID> visible =
@@ -1467,17 +1466,25 @@ public class IngestionPipelineResource
   @Operation(
       operationId = "putCheckpoint",
       summary = "Save a cumulative table checkpoint",
+      description =
+          "Replace the saved outcome for a table with cumulative counts for this ingestion run.",
       responses =
           @ApiResponse(
               responseCode = "200",
+              description = "Saved table checkpoint",
               content =
                   @Content(schema = @Schema(implementation = IngestionPipelineCheckpoint.class))))
   public IngestionPipelineCheckpoint putCheckpoint(
       @Context SecurityContext securityContext,
-      @PathParam("fqn") String fqn,
-      @PathParam("runId") UUID runId,
-      @PathParam("entityType") String targetType,
-      @PathParam("entityId") UUID entityId,
+      @Parameter(description = "Fully qualified name of the ingestion pipeline") @PathParam("fqn")
+          String fqn,
+      @Parameter(description = "Id of the ingestion run") @PathParam("runId") UUID runId,
+      @Parameter(
+              description = "Checkpoint target type",
+              schema = @Schema(allowableValues = "table"))
+          @PathParam("entityType")
+          String targetType,
+      @Parameter(description = "Id of the table") @PathParam("entityId") UUID entityId,
       @Schema(implementation = IngestionPipelineCheckpoint.class) JsonNode body) {
     authorizeCheckpointPipeline(
         securityContext, fqn, MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS);

@@ -70,9 +70,20 @@ public class IngestionPipelineCheckpointIT {
     assertEquals(1L, summary.getCompletedCount());
     assertEquals(1L, summary.getSteps().get("sampler").getErrors());
     assertEquals(1L, summary.getSteps().get("sampler").getRecords());
-    assertTrue(
-        lookup(SdkClients.adminClient(), fixture, fixture.table())
-            .containsKey(fixture.table().getId().toString()));
+    Map<?, ?> expected = lookup(SdkClients.adminClient(), fixture, fixture.table());
+    assertTrue(expected.containsKey(fixture.table().getId().toString()));
+    Map<?, ?> outcomes =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                fixture.path() + "/lookup",
+                Map.of(
+                    "entityType", "table",
+                    "entityIds", List.of(fixture.table().getId()),
+                    "extra", "ignored"),
+                Map.class);
+    assertEquals(expected, outcomes);
   }
 
   @Test
