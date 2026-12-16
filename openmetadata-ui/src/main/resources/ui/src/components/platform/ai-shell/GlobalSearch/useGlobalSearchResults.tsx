@@ -289,7 +289,9 @@ const getAssetEntityTypes = () => {
     }).then((response) => new Set(getBuckets(response).map(({ key }) => key)));
     // A failed load is retried by the next search rather than cached.
     types.catch(() => {
-      assetEntityTypes = undefined;
+      if (assetEntityTypes?.types === types) {
+        assetEntityTypes = undefined;
+      }
     });
     assetEntityTypes = { user, types };
   }

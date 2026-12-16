@@ -384,6 +384,37 @@ describe('useGlobalSearchResults', () => {
     expect(assetTypeLoads).toHaveLength(2);
   });
 
+  it('keeps the new user’s data-asset types when the previous user’s load fails late', async () => {
+    const counts = searchEntityTypeCounts as jest.Mock;
+    const original = counts.getMockImplementation();
+    let rejectAlice: ((error: Error) => void) | undefined;
+    counts.mockImplementation((request) =>
+      request.query === '*' && !rejectAlice
+        ? new Promise((_, reject) => {
+            rejectAlice = reject;
+          })
+        : original?.(request)
+    );
+    useApplicationStore.setState({ currentUser: { name: 'alice' } as User });
+    const { rerender } = renderHook(
+      (props: GlobalSearchQuery) => useGlobalSearchResults(props),
+      { initialProps: baseParams }
+    );
+    await flushDebounce();
+    useApplicationStore.setState({ currentUser: { name: 'bob' } as User });
+    rerender({ ...baseParams, query: 'orders' });
+    await flushDebounce();
+    await act(async () => rejectAlice?.(new Error('500')));
+    rerender({ ...baseParams, query: 'customers' });
+    await flushDebounce();
+
+    const assetTypeLoads = counts.mock.calls.filter(
+      ([request]) => request.query === '*'
+    );
+
+    expect(assetTypeLoads).toHaveLength(2);
+  });
+
   it('retries loading which types are data assets after a failure', async () => {
     (searchEntityTypeCounts as jest.Mock).mockRejectedValueOnce(
       new Error('500')
