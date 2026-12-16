@@ -1290,10 +1290,48 @@ public class ListFilter extends Filter<ListFilter> {
       return orSystemProvided(domainAccessCondition(entityIdColumn, domainInClause), tableName);
     }
 
-    return String.format(
-        "(%s in (SELECT entity_relationship.toId FROM entity_relationship WHERE entity_relationship.fromEntity='domain'%s AND entity_relationship.fromId IN (%s) AND "
-            + "relation=10))",
-        entityIdColumn, domainEntityTypeCondition("entity_relationship"), domainInClause);
+    String storedDomain =
+        String.format(
+            "(%s in (SELECT entity_relationship.toId FROM entity_relationship WHERE entity_relationship.fromEntity='domain'%s AND entity_relationship.fromId IN (%s) AND "
+                + "relation=10))",
+            entityIdColumn, domainEntityTypeCondition("entity_relationship"), domainInClause);
+    return orInheritedFromFolder(storedDomain, entityIdColumn, domainInClause);
+  }
+
+  // Types that take their folder's domain, which is not stored on them
+  // (ADR:2026-12-08-documents-inherit-their-folders-domain).
+  private static final Set<String> IN_FOLDERS = Set.of(Entity.FOLDER, Entity.CONTEXT_FILE);
+
+  // domain_folder is every folder in the listed domains, its own or inherited; a child with its own
+  // domain is left out, which also ends that branch.
+  private static final String INHERITED_FROM_FOLDER =
+      """
+      %1$s IN (WITH RECURSIVE domain_folder(id) AS (\
+      SELECT er.toId FROM entity_relationship er WHERE er.fromEntity = 'domain' \
+      AND er.toEntity = 'folder' AND er.relation = 10 AND er.fromId IN (%2$s) \
+      UNION %3$s) %4$s)""";
+
+  private static final String FOLDER_CHILDREN_WITHOUT_DOMAIN =
+      """
+      SELECT child.toId FROM domain_folder JOIN entity_relationship child \
+      ON child.fromId = domain_folder.id AND child.fromEntity = 'folder' \
+      AND child.toEntity = '%s' AND child.relation = 0 \
+      WHERE NOT EXISTS (SELECT 1 FROM entity_relationship own WHERE own.toId = child.toId \
+      AND own.fromEntity = 'domain' AND own.relation = 10)""";
+
+  private String orInheritedFromFolder(
+      String condition, String entityIdColumn, String domainInClause) {
+    String entityType = getQueryParam("domainEntityType");
+    if (entityType == null || !IN_FOLDERS.contains(entityType)) {
+      return condition;
+    }
+    String inherited =
+        INHERITED_FROM_FOLDER.formatted(
+            entityIdColumn,
+            domainInClause,
+            FOLDER_CHILDREN_WITHOUT_DOMAIN.formatted(Entity.FOLDER),
+            FOLDER_CHILDREN_WITHOUT_DOMAIN.formatted(entityType));
+    return String.format("(%s OR %s)", condition, inherited);
   }
 
   // Keeps system-provided rows too when the list asks (e.g. Tier and PII under any pick).

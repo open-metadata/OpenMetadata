@@ -1,16 +1,19 @@
 # Documents and sub-folders inherit their folder's domain, and nothing else
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial); v2 2026-12-15 (sub-folders inherit their parent folder's domain)
+- **Revisions:** v1 2026-12-08 (initial); v2 2026-12-15 (sub-folders inherit their parent folder's domain);
+  v3 2026-12-16 (the navbar domain filter lists what a folder passes down)
 - **Deciders:** Karan Hotchandani
 - **Guard:** `ContextFileIT` (`testAFileInheritsItsFoldersDomainButNotItsOwners`,
   `testAFilesOwnDomainWinsOverItsFolders`, `testAFoldersNewDomainReachesItsFiles`,
   `testMovingAFileSwitchesTheDomainItInherits`,
   `testADomainRuleLetsTheDomainSeeDocumentsInItsFolders`,
   `testASubFolderAndItsDocumentsTakeTheTopFoldersDomain`,
-  `testASubFolderWithItsOwnDomainKeepsItForItsBranch`), `ContextFileRepositoryTest`
+  `testASubFolderWithItsOwnDomainKeepsItForItsBranch`,
+  `testAPickedDomainListsWhatItsFoldersPassDown`), `ContextFileRepositoryTest`
   (`aFileTakesOnlyItsFoldersDomain`, `aFilesOwnDomainWinsOverItsFolders`,
-  `onlyADomainsReadLoadsTheFolder`, `aFoldersOwnersDoNotReachItsFilesSearchEntries`)
+  `onlyADomainsReadLoadsTheFolder`, `aFoldersOwnersDoNotReachItsFilesSearchEntries`),
+  `ListFilterTest.getDomainCondition_alsoMatchesWhatInheritsTheDomainFromAFolder`
 - **Related:** ADR:2026-12-07-documents-link-data-assets-through-related-entities
 
 ## Context
@@ -52,9 +55,11 @@ table takes its schema's), so a document should take its folder's.
   the documents carry no domain themselves, and loses them when the folder leaves the domain. The
   document's own sharing (Private, Shared) is checked separately and is unchanged: a Private document
   stays visible only to its owners and admins whatever its domain.
-- The domain's Assets tab and the domain search filter show the inherited documents. The REST
-  listing's `domainId` filter matches stored domain relationships only, as it does for tables, so it
-  does not return documents that only inherit the domain.
+- The domain's Assets tab and the domain search filter show the inherited documents.
+- With a domain picked in the navbar, the document and folder listings also return what inherits it
+  from a folder, in their pages and totals. `ListFilter.getDomainCondition` finds it with one
+  recursive query over the folder tree, which runs only for these two types and only under a pick.
+  Other types match stored domain relationships only, as before.
 - A read that asks for `domains` resolves the documents' folders in one batched relationship query
   and loads those folders in bulk, so a listing costs a fixed number of extra queries, not one per
   document. A read that does not ask for `domains` loads no folder.
