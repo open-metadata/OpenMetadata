@@ -1,5 +1,6 @@
 package org.openmetadata.service.jdbi3;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -12,21 +13,32 @@ import org.openmetadata.service.exception.BadRequestException;
 
 class IngestionPipelineCheckpointTest {
   @Test
-  void omittedCountersAreZeroAndHistoricalErrorsSurvive() {
+  void ordinarySuccessNeedsOnlyRunAndEmptyWarnings() {
+    assertDoesNotThrow(
+        () -> IngestionPipelineRepository.parseCheckpoint(JsonUtils.readTree(snapshot("{}"))));
+  }
+
+  @Test
+  void completedTablePreservesWarningCounts() {
     var checkpoint =
-        IngestionPipelineRepository.parseCheckpoint(JsonUtils.readTree(snapshot("{\"errors\":2}")));
-    assertEquals(2L, checkpoint.getSteps().get("sampler").getErrors());
-    assertEquals(0L, checkpoint.getSteps().get("sampler").getRecords());
+        IngestionPipelineRepository.parseCheckpoint(
+            JsonUtils.readTree(snapshot("{\"sampler\":2}")));
+    assertEquals(
+        2L,
+        JsonUtils.readTree(JsonUtils.pojoToJson(checkpoint))
+            .get("warnings")
+            .get("sampler")
+            .longValue());
   }
 
   @ParameterizedTest
   @ValueSource(strings = {"-1", "1.5", "9223372036854775808", "null", "\"1\"", "true"})
-  void invalidCountersCannotGrantCompletion(String value) {
+  void invalidWarningCountsAreRejected(String value) {
     assertThrows(
         BadRequestException.class,
         () ->
             IngestionPipelineRepository.parseCheckpoint(
-                JsonUtils.readTree(snapshot("{\"records\":" + value + "}"))));
+                JsonUtils.readTree(snapshot("{\"sampler\":" + value + "}"))));
   }
 
   @Test
@@ -35,22 +47,25 @@ class IngestionPipelineCheckpointTest {
         BadRequestException.class,
         () ->
             IngestionPipelineRepository.parseCheckpoint(
-                JsonUtils.readTree(snapshot("{\"sample\":1}"))));
+                JsonUtils.readTree(snapshot("{}").replace("\"warnings\"", "\"rawError\""))));
     assertThrows(
         BadRequestException.class,
         () ->
             IngestionPipelineRepository.parseCheckpoint(
                 JsonUtils.readTree(
-                    snapshot("{}")
-                        .replace(
-                            "\"completed\":true", "\"completed\":true,\"rawError\":\"secret\""))));
+                    snapshot("{}").replace("\"warnings\"", "\"completed\":true,\"warnings\""))));
   }
 
-  private String snapshot(String counts) {
-    return "{\"runId\":\""
-        + UUID.randomUUID()
-        + "\",\"completed\":true,\"steps\":{\"sampler\":"
-        + counts
-        + "}}";
+  @Test
+  void missingWarningsAreRejected() {
+    assertThrows(
+        BadRequestException.class,
+        () ->
+            IngestionPipelineRepository.parseCheckpoint(
+                JsonUtils.readTree("{\"runId\":\"" + UUID.randomUUID() + "\"}")));
+  }
+
+  private String snapshot(String warnings) {
+    return "{\"runId\":\"" + UUID.randomUUID() + "\",\"warnings\":" + warnings + "}";
   }
 }

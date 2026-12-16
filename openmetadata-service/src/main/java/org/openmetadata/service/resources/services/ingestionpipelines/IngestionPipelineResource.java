@@ -1408,11 +1408,11 @@ public class IngestionPipelineResource
   @Operation(
       operationId = "getCheckpointSummary",
       summary = "Get table checkpoint totals",
-      description = "Get cumulative table outcomes for an ingestion run.",
+      description = "Get completed table and warning totals for an ingestion run.",
       responses =
           @ApiResponse(
               responseCode = "200",
-              description = "Cumulative table checkpoint totals",
+              description = "Completed table checkpoint totals",
               content =
                   @Content(
                       schema = @Schema(implementation = IngestionPipelineCheckpointSummary.class))))
@@ -1434,7 +1434,7 @@ public class IngestionPipelineResource
       operationId = "lookupCheckpoints",
       summary = "Look up table checkpoints",
       description =
-          "Get saved outcomes for up to 100 tables in the pipeline service, keyed by table ID.",
+          "Get completed checkpoints for up to 100 tables in the pipeline service, keyed by table ID.",
       responses =
           @ApiResponse(
               responseCode = "200",
@@ -1458,9 +1458,8 @@ public class IngestionPipelineResource
   @Path("/{fqn}/checkpoints/{runId}/{entityType}/{entityId}")
   @Operation(
       operationId = "putCheckpoint",
-      summary = "Save a cumulative table checkpoint",
-      description =
-          "Replace the saved outcome for a table with cumulative counts for this ingestion run.",
+      summary = "Save a completed table checkpoint",
+      description = "Mark a table completed and save its warning counts for this ingestion run.",
       responses =
           @ApiResponse(
               responseCode = "200",

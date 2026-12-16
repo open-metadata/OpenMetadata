@@ -10,21 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+
 /**
  * IngestionPipelineCheckpointSummary for database Auto Classification restart recovery.
  */
 export interface IngestionPipelineCheckpointSummary {
     completedCount: number;
-    steps:          { [key: string]: CheckpointStepCounts };
-}
-
-/**
- * Cumulative numeric outcomes for one ingestion step.
- */
-export interface CheckpointStepCounts {
-    errors?:          number;
-    filtered?:        number;
-    records?:         number;
-    updated_records?: number;
-    warnings?:        number;
+    warnings:       { [key: string]: number };
 }

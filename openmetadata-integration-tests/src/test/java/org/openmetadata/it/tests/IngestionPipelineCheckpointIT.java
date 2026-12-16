@@ -38,7 +38,6 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
-import org.openmetadata.schema.entity.services.ingestionPipelines.CheckpointStepCounts;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpointSummary;
@@ -55,21 +54,15 @@ import org.openmetadata.service.Entity;
 @ExtendWith(TestNamespaceExtension.class)
 public class IngestionPipelineCheckpointIT {
   @Test
-  void replacesSnapshotsAndPreservesHistoricalErrors(TestNamespace ns) {
+  void repeatedCompletedMarkerPreservesOneTableAndWarnings(TestNamespace ns) {
     Fixture fixture = fixture(ns);
     assertEquals(0L, summary(fixture).getCompletedCount());
-    IngestionPipelineCheckpoint incomplete = checkpoint(fixture, false, 0, 1);
-    assertEquals(incomplete, put(SdkClients.adminClient(), fixture, incomplete));
-    assertEquals(0L, summary(fixture).getCompletedCount());
-    assertEquals(1L, summary(fixture).getSteps().get("sampler").getErrors());
-
-    IngestionPipelineCheckpoint complete = checkpoint(fixture, true, 1, 1);
-    put(SdkClients.adminClient(), fixture, complete);
+    IngestionPipelineCheckpoint complete = checkpoint(fixture, 2);
+    assertEquals(complete, put(SdkClients.adminClient(), fixture, complete));
     put(SdkClients.adminClient(), fixture, complete);
     IngestionPipelineCheckpointSummary summary = summary(fixture);
     assertEquals(1L, summary.getCompletedCount());
-    assertEquals(1L, summary.getSteps().get("sampler").getErrors());
-    assertEquals(1L, summary.getSteps().get("sampler").getRecords());
+    assertEquals(2L, summary.getWarnings().get("sampler"));
     Map<?, ?> expected = lookup(SdkClients.adminClient(), fixture, fixture.table());
     assertTrue(expected.containsKey(fixture.table().getId().toString()));
     Map<?, ?> outcomes =
@@ -87,20 +80,34 @@ public class IngestionPipelineCheckpointIT {
   }
 
   @Test
+  void summaryAddsCompletedTablesAndWarnings(TestNamespace ns) {
+    Fixture first = fixture(ns);
+    Table secondTable =
+        TableTestFactory.createSimple(
+            ns, first.table().getDatabaseSchema().getFullyQualifiedName());
+    Fixture second = new Fixture(first.service(), secondTable, first.pipeline(), first.runId());
+    put(SdkClients.adminClient(), first, checkpoint(first, 2));
+    put(SdkClients.adminClient(), second, checkpoint(second, 3));
+    IngestionPipelineCheckpointSummary summary = summary(first);
+    assertEquals(2L, summary.getCompletedCount());
+    assertEquals(Map.of("sampler", 5L), summary.getWarnings());
+  }
+
+  @Test
   void freshRunDoesNotRecoverEarlierRun(TestNamespace ns) {
     Fixture fixture = fixture(ns);
-    put(SdkClients.adminClient(), fixture, checkpoint(fixture, true, 1, 1));
+    put(SdkClients.adminClient(), fixture, checkpoint(fixture, 1));
     Fixture fresh =
         new Fixture(fixture.service(), fixture.table(), fixture.pipeline(), UUID.randomUUID());
     assertEquals(0L, summary(fresh).getCompletedCount());
-    assertTrue(summary(fresh).getSteps().isEmpty());
+    assertTrue(summary(fresh).getWarnings().isEmpty());
     assertTrue(lookup(SdkClients.adminClient(), fresh, fresh.table()).isEmpty());
   }
 
   @Test
   void statusWritePermissionIsIndependentOfPipelineReadAndTablePermissions(TestNamespace ns) {
     Fixture fixture = fixture(ns);
-    IngestionPipelineCheckpoint checkpoint = checkpoint(fixture, true, 1, 0);
+    IngestionPipelineCheckpoint checkpoint = checkpoint(fixture, 0);
     assertEquals(
         403,
         assertThrows(
@@ -133,11 +140,10 @@ public class IngestionPipelineCheckpointIT {
   @Test
   void pipelineReadersCanRecoverOutcomesDespiteDeniedTablePermissions(TestNamespace ns) {
     Fixture fixture = fixture(ns);
-    put(SdkClients.adminClient(), fixture, checkpoint(fixture, true, 3, 2));
+    put(SdkClients.adminClient(), fixture, checkpoint(fixture, 2));
     IngestionPipelineCheckpointSummary saved = summary(fixture);
     assertEquals(1L, saved.getCompletedCount());
-    assertEquals(3L, saved.getSteps().get("sampler").getRecords());
-    assertEquals(2L, saved.getSteps().get("sampler").getErrors());
+    assertEquals(2L, saved.getWarnings().get("sampler"));
     OpenMetadataClient restricted =
         policyClient(
             ns,
@@ -181,8 +187,7 @@ public class IngestionPipelineCheckpointIT {
     assertEquals(
         403,
         assertThrows(
-                OpenMetadataException.class,
-                () -> put(restricted, fixture, checkpoint(fixture, true, 1, 0)))
+                OpenMetadataException.class, () -> put(restricted, fixture, checkpoint(fixture, 0)))
             .getStatusCode());
     assertEquals(saved, summary(fixture));
   }
@@ -190,7 +195,7 @@ public class IngestionPipelineCheckpointIT {
   @Test
   void ingestionBotCanCheckpoint(TestNamespace ns) {
     Fixture fixture = fixture(ns);
-    IngestionPipelineCheckpoint checkpoint = checkpoint(fixture, true, 1, 0);
+    IngestionPipelineCheckpoint checkpoint = checkpoint(fixture, 0);
     assertEquals(checkpoint, put(SdkClients.ingestionBotClient(), fixture, checkpoint));
     assertEquals(1L, summary(fixture).getCompletedCount());
   }
@@ -198,7 +203,7 @@ public class IngestionPipelineCheckpointIT {
   @Test
   void agentsHaveIndependentCheckpointsForTheSameTable(TestNamespace ns) {
     Fixture first = fixture(ns);
-    put(SdkClients.adminClient(), first, checkpoint(first, true, 1, 1));
+    put(SdkClients.adminClient(), first, checkpoint(first, 1));
     Fixture second =
         new Fixture(
             first.service(),
@@ -206,11 +211,11 @@ public class IngestionPipelineCheckpointIT {
             createPipeline(ns, first.service(), "second"),
             first.runId());
     assertEquals(0L, summary(second).getCompletedCount());
-    put(SdkClients.adminClient(), second, checkpoint(second, false, 0, 2));
-    assertEquals(0L, summary(second).getCompletedCount());
-    assertEquals(2L, summary(second).getSteps().get("sampler").getErrors());
+    put(SdkClients.adminClient(), second, checkpoint(second, 2));
+    assertEquals(1L, summary(second).getCompletedCount());
+    assertEquals(2L, summary(second).getWarnings().get("sampler"));
     assertEquals(1L, summary(first).getCompletedCount());
-    assertEquals(1L, summary(first).getSteps().get("sampler").getErrors());
+    assertEquals(1L, summary(first).getWarnings().get("sampler"));
   }
 
   @Test
@@ -218,7 +223,7 @@ public class IngestionPipelineCheckpointIT {
     Fixture fixture = fixture(ns);
     DatabaseSchema otherSchema = DatabaseSchemaTestFactory.createSimple(ns);
     Table otherTable = TableTestFactory.createSimple(ns, otherSchema.getFullyQualifiedName());
-    IngestionPipelineCheckpoint checkpoint = checkpoint(fixture, true, 1, 0);
+    IngestionPipelineCheckpoint checkpoint = checkpoint(fixture, 0);
     OpenMetadataClient writer = statusOnlyClient(ns);
     assertEquals(
         400,
@@ -263,13 +268,10 @@ public class IngestionPipelineCheckpointIT {
                         .withConfig(new DatabaseServiceAutoClassificationPipeline())));
   }
 
-  private IngestionPipelineCheckpoint checkpoint(
-      Fixture fixture, boolean completed, long records, long errors) {
+  private IngestionPipelineCheckpoint checkpoint(Fixture fixture, long warnings) {
     return new IngestionPipelineCheckpoint()
         .withRunId(fixture.runId())
-        .withCompleted(completed)
-        .withSteps(
-            Map.of("sampler", new CheckpointStepCounts().withRecords(records).withErrors(errors)));
+        .withWarnings(warnings == 0 ? Map.of() : Map.of("sampler", warnings));
   }
 
   private IngestionPipelineCheckpoint put(

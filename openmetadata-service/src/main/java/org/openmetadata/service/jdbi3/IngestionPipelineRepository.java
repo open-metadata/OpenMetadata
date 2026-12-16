@@ -59,7 +59,6 @@ import org.openmetadata.schema.api.configuration.pipelineServiceClient.PipelineS
 import org.openmetadata.schema.entity.applications.configuration.ApplicationConfig;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
-import org.openmetadata.schema.entity.services.ingestionPipelines.CheckpointStepCounts;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpointSummary;
@@ -1306,18 +1305,22 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   }
 
   public static IngestionPipelineCheckpoint parseCheckpoint(JsonNode body) {
-    requireCheckpointObject(body, Set.of("runId", "completed", "steps"));
+    requireCheckpointObject(body, Set.of("runId", "warnings"));
     if (!body.hasNonNull("runId")
         || !body.get("runId").isTextual()
-        || !body.hasNonNull("completed")
-        || !body.get("completed").isBoolean()
-        || !body.hasNonNull("steps")
-        || !body.get("steps").isObject()) {
-      throw new BadRequestException("Checkpoint requires runId, completed and steps");
+        || !body.hasNonNull("warnings")
+        || !body.get("warnings").isObject()) {
+      throw new BadRequestException("Checkpoint requires runId and warnings");
     }
-    body.get("steps")
+    body.get("warnings")
         .elements()
-        .forEachRemaining(IngestionPipelineRepository::validateCheckpointCounts);
+        .forEachRemaining(
+            value -> {
+              if (!value.isIntegralNumber() || !value.canConvertToLong() || value.longValue() < 0) {
+                throw new BadRequestException(
+                    "Checkpoint warnings must be nonnegative 64-bit integers");
+              }
+            });
     return JsonUtils.convertValue(body, IngestionPipelineCheckpoint.class);
   }
 
@@ -1335,20 +1338,6 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
             });
   }
 
-  private static void validateCheckpointCounts(JsonNode counts) {
-    requireCheckpointObject(
-        counts, Set.of("records", "updated_records", "errors", "warnings", "filtered"));
-    counts
-        .elements()
-        .forEachRemaining(
-            value -> {
-              if (!value.isIntegralNumber() || !value.canConvertToLong() || value.longValue() < 0) {
-                throw new BadRequestException(
-                    "Checkpoint counts must be nonnegative 64-bit integers");
-              }
-            });
-  }
-
   private void validateCheckpoint(
       IngestionPipeline pipeline, UUID runId, IngestionPipelineCheckpoint checkpoint) {
     if (!runId.equals(checkpoint.getRunId())) {
@@ -1358,7 +1347,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
         Boolean.TRUE.equals(getCheckpointConfig(pipeline).getEnableAutoClassification())
             ? Set.of("source", "sampler", "classifier", "sink")
             : Set.of("source", "sampler", "sink");
-    if (!allowed.containsAll(checkpoint.getSteps().keySet())) {
+    if (!allowed.containsAll(checkpoint.getWarnings().keySet())) {
       throw new BadRequestException("Unsupported checkpoint step");
     }
   }
@@ -1415,7 +1404,9 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   public IngestionPipelineCheckpointSummary getCheckpointSummary(
       IngestionPipeline pipeline, UUID runId) {
     IngestionPipelineCheckpointSummary summary =
-        new IngestionPipelineCheckpointSummary().withCompletedCount(0L).withSteps(new HashMap<>());
+        new IngestionPipelineCheckpointSummary()
+            .withCompletedCount(0L)
+            .withWarnings(new HashMap<>());
     List<ExtensionRecord> page;
     int offset = 0;
     do {
@@ -1442,29 +1433,13 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       IngestionPipelineCheckpointSummary summary) {
     try {
       validateCheckpointTable(pipeline, checkpointEntityId(row));
-      if (Boolean.TRUE.equals(checkpoint.getCompleted())) {
-        summary.setCompletedCount(Math.addExact(summary.getCompletedCount(), 1L));
-      }
+      summary.setCompletedCount(Math.addExact(summary.getCompletedCount(), 1L));
       checkpoint
-          .getSteps()
-          .forEach(
-              (name, counts) ->
-                  addCheckpointCounts(
-                      summary
-                          .getSteps()
-                          .computeIfAbsent(name, ignored -> new CheckpointStepCounts()),
-                      counts));
+          .getWarnings()
+          .forEach((name, count) -> summary.getWarnings().merge(name, count, Math::addExact));
     } catch (EntityNotFoundException ignored) {
       // Deleted tables no longer contribute to recoverable work.
     }
-  }
-
-  private void addCheckpointCounts(CheckpointStepCounts total, CheckpointStepCounts counts) {
-    total.setRecords(Math.addExact(total.getRecords(), counts.getRecords()));
-    total.setUpdatedRecords(Math.addExact(total.getUpdatedRecords(), counts.getUpdatedRecords()));
-    total.setErrors(Math.addExact(total.getErrors(), counts.getErrors()));
-    total.setWarnings(Math.addExact(total.getWarnings(), counts.getWarnings()));
-    total.setFiltered(Math.addExact(total.getFiltered(), counts.getFiltered()));
   }
 
   public RestUtil.PutResponse<?> addPipelineStatus(
