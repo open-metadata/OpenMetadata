@@ -36,8 +36,10 @@ import lombok.extern.slf4j.Slf4j;
  * it runs, so it writes their values as of that read, and its script leaves a document whose own
  * {@code updatedAt} is newer alone. An ancestor change that commits between a page's read and its
  * write queues its own reconcile behind this one on the same server, which rewrites those
- * descendants from a later read. A change of a nearer ancestor handled by another server keeps that
- * window until that server's reconcile writes, which it does after its own commit.
+ * descendants from a later read. That holds for a change at every level that can hold an owner or a
+ * domain for its children, such as a table, an API collection or a spreadsheet, as it does for a
+ * service. A change of a nearer ancestor handled by another server keeps that window until that
+ * server's reconcile writes, which it does after its own commit.
  *
  * <p>A change that cannot be queued, whose reconcile fails at any page, or that a server stop ends
  * goes to the search retry queue through its {@code requeue}, and is counted in {@value

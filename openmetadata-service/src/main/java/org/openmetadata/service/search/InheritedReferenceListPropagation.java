@@ -41,35 +41,40 @@ final class InheritedReferenceListPropagation {
       List.of(Entity.TABLE, Entity.STORED_PROCEDURE, Entity.TEST_SUITE, Entity.TEST_CASE);
   private static final List<String> DRIVE_DESCENDANTS =
       List.of(Entity.DIRECTORY, Entity.FILE, Entity.SPREADSHEET, Entity.WORKSHEET);
+  // Every level that can hold an owner or a domain its children inherit before a level above it
+  // does. A change at such a level is reconciled on the same queue as the changes above it, so that
+  // it runs after a reconcile that already read its children, and that reconcile's page cannot
+  // leave a child with the value from before the change. A level left out is ordered against
+  // nothing: its change is written at once, and a page that read the children earlier writes the
+  // old value back.
   private static final Map<String, List<String>> DESCENDANTS =
-      Map.of(
-          Entity.DATABASE_SERVICE,
-          List.of(
+      Map.ofEntries(
+          Map.entry(
+              Entity.DATABASE_SERVICE,
+              List.of(
+                  Entity.DATABASE,
+                  Entity.DATABASE_SCHEMA,
+                  Entity.TABLE,
+                  Entity.STORED_PROCEDURE,
+                  Entity.TEST_SUITE,
+                  Entity.TEST_CASE)),
+          Map.entry(
               Entity.DATABASE,
-              Entity.DATABASE_SCHEMA,
-              Entity.TABLE,
-              Entity.STORED_PROCEDURE,
-              Entity.TEST_SUITE,
-              Entity.TEST_CASE),
-          Entity.DATABASE,
-          List.of(
-              Entity.DATABASE_SCHEMA,
-              Entity.TABLE,
-              Entity.STORED_PROCEDURE,
-              Entity.TEST_SUITE,
-              Entity.TEST_CASE),
-          Entity.DATABASE_SCHEMA,
-          SCHEMA_DESCENDANTS,
-          Entity.API_SERVICE,
-          List.of(Entity.API_COLLECTION, Entity.API_ENDPOINT),
-          Entity.GLOSSARY,
-          List.of(Entity.GLOSSARY_TERM),
-          Entity.GLOSSARY_TERM,
-          List.of(Entity.GLOSSARY_TERM),
-          Entity.DRIVE_SERVICE,
-          DRIVE_DESCENDANTS,
-          Entity.DIRECTORY,
-          DRIVE_DESCENDANTS);
+              List.of(
+                  Entity.DATABASE_SCHEMA,
+                  Entity.TABLE,
+                  Entity.STORED_PROCEDURE,
+                  Entity.TEST_SUITE,
+                  Entity.TEST_CASE)),
+          Map.entry(Entity.DATABASE_SCHEMA, SCHEMA_DESCENDANTS),
+          Map.entry(Entity.TABLE, List.of(Entity.TEST_SUITE, Entity.TEST_CASE)),
+          Map.entry(Entity.API_SERVICE, List.of(Entity.API_COLLECTION, Entity.API_ENDPOINT)),
+          Map.entry(Entity.API_COLLECTION, List.of(Entity.API_ENDPOINT)),
+          Map.entry(Entity.GLOSSARY, List.of(Entity.GLOSSARY_TERM)),
+          Map.entry(Entity.GLOSSARY_TERM, List.of(Entity.GLOSSARY_TERM)),
+          Map.entry(Entity.DRIVE_SERVICE, DRIVE_DESCENDANTS),
+          Map.entry(Entity.DIRECTORY, DRIVE_DESCENDANTS),
+          Map.entry(Entity.SPREADSHEET, List.of(Entity.WORKSHEET)));
 
   private static final String UPDATE_REFERENCES =
       """

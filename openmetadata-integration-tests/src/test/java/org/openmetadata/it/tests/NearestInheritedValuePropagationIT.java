@@ -170,6 +170,139 @@ public class NearestInheritedValuePropagationIT {
     assertEntryStays(Entity.API_COLLECTION, open.getId(), OWNERS, List.of());
   }
 
+  @Test
+  void aCollectionDomainSetRightAfterAServiceDomainIsTheOneEndpointsKeepInSearch(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    ApiService service = APIServiceTestFactory.createRest(ns);
+    Domain serviceDomain = createDomain(client, ns, "api_race_domain");
+    Domain collectionDomain = createDomain(client, ns, "collection_race_domain");
+    APICollection collection = createCollection(client, ns, service, "race_collection", List.of());
+    List<APIEndpoint> endpoints =
+        IntStream.range(0, 6)
+            .mapToObj(index -> createEndpoint(client, ns, collection, "endpoint" + index))
+            .toList();
+
+    String serviceId = service.getId().toString();
+    client
+        .apiServices()
+        .update(
+            serviceId,
+            client
+                .apiServices()
+                .get(serviceId, DOMAINS)
+                .withDomains(List.of(serviceDomain.getEntityReference())));
+    String collectionId = collection.getId().toString();
+    client
+        .apiCollections()
+        .update(
+            collectionId,
+            client
+                .apiCollections()
+                .get(collectionId, DOMAINS)
+                .withDomains(List.of(collectionDomain.getEntityReference())));
+
+    for (APIEndpoint endpoint : endpoints) {
+      assertEquals(
+          ids(collectionDomain),
+          refIds(client.apiEndpoints().get(endpoint.getId().toString(), DOMAINS).getDomains()));
+      awaitEntry(Entity.API_ENDPOINT, endpoint.getId(), DOMAINS, ids(collectionDomain));
+    }
+    for (APIEndpoint endpoint : endpoints) {
+      assertEntryStays(Entity.API_ENDPOINT, endpoint.getId(), DOMAINS, ids(collectionDomain));
+    }
+
+    client
+        .apiCollections()
+        .update(
+            collectionId,
+            client.apiCollections().get(collectionId, DOMAINS).withDomains(List.of()));
+    for (APIEndpoint endpoint : endpoints) {
+      awaitEntry(Entity.API_ENDPOINT, endpoint.getId(), DOMAINS, ids(serviceDomain));
+    }
+  }
+
+  @Test
+  void aTableOwnerSetRightAfterADatabaseOwnerIsTheOneItsTestCasesKeepInSearch(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    EntityReference databaseOwner = SharedEntities.get().USER1_REF;
+    EntityReference tableOwner = SharedEntities.get().USER3_REF;
+    DatabaseService service =
+        DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
+    Database database = createDatabase(client, ns, service, "race_db", List.of());
+    DatabaseSchema schema = createSchema(client, ns, database, "race_schema", null, List.of());
+    Table table = createTable(client, ns, schema, "race_table");
+    TestCase testCase = createTestCase(client, ns, table, "race_case");
+
+    String databaseId = database.getId().toString();
+    client
+        .databases()
+        .update(
+            databaseId,
+            client.databases().get(databaseId, OWNERS).withOwners(List.of(databaseOwner)));
+    String tableId = table.getId().toString();
+    client
+        .tables()
+        .update(tableId, client.tables().get(tableId, OWNERS).withOwners(List.of(tableOwner)));
+
+    assertEquals(ids(tableOwner), apiTestCaseOwners(client, testCase));
+    awaitEntry(Entity.TEST_CASE, testCase.getId(), OWNERS, ids(tableOwner));
+    assertEntryStays(Entity.TEST_CASE, testCase.getId(), OWNERS, ids(tableOwner));
+    awaitColumnOwners(table.getId(), ids(tableOwner));
+
+    client.tables().update(tableId, client.tables().get(tableId, OWNERS).withOwners(List.of()));
+    assertEquals(ids(databaseOwner), apiTestCaseOwners(client, testCase));
+    awaitEntry(Entity.TEST_CASE, testCase.getId(), OWNERS, ids(databaseOwner));
+  }
+
+  @Test
+  void aSpreadsheetDomainSetRightAfterAServiceDomainIsTheOneItsWorksheetsKeepInSearch(
+      TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DriveService service =
+        ns.trackRoot(Entity.DRIVE_SERVICE, DriveServiceTestFactory.createGoogleDrive(ns, "drive"));
+    Domain serviceDomain = createDomain(client, ns, "drive_race_domain");
+    Domain spreadsheetDomain = createDomain(client, ns, "spreadsheet_race_domain");
+    Spreadsheet spreadsheet =
+        client
+            .spreadsheets()
+            .create(
+                new CreateSpreadsheet()
+                    .withName("race")
+                    .withService(service.getFullyQualifiedName()));
+    Worksheet worksheet =
+        client
+            .worksheets()
+            .create(
+                new CreateWorksheet()
+                    .withName("worksheet")
+                    .withSpreadsheet(spreadsheet.getFullyQualifiedName()));
+
+    String serviceId = service.getId().toString();
+    client
+        .driveServices()
+        .update(
+            serviceId,
+            client
+                .driveServices()
+                .get(serviceId, DOMAINS)
+                .withDomains(List.of(serviceDomain.getEntityReference())));
+    String spreadsheetId = spreadsheet.getId().toString();
+    client
+        .spreadsheets()
+        .update(
+            spreadsheetId,
+            client
+                .spreadsheets()
+                .get(spreadsheetId, DOMAINS)
+                .withDomains(List.of(spreadsheetDomain.getEntityReference())));
+
+    assertEquals(ids(spreadsheetDomain), apiWorksheetDomains(client, worksheet));
+    awaitEntry(Entity.WORKSHEET, worksheet.getId(), DOMAINS, ids(spreadsheetDomain));
+    assertEntryStays(Entity.WORKSHEET, worksheet.getId(), DOMAINS, ids(spreadsheetDomain));
+  }
+
   private static APICollection createCollection(
       OpenMetadataClient client,
       TestNamespace ns,
@@ -188,11 +321,16 @@ public class NearestInheritedValuePropagationIT {
 
   private static APIEndpoint createEndpoint(
       OpenMetadataClient client, TestNamespace ns, APICollection collection) {
+    return createEndpoint(client, ns, collection, "endpoint");
+  }
+
+  private static APIEndpoint createEndpoint(
+      OpenMetadataClient client, TestNamespace ns, APICollection collection, String name) {
     return client
         .apiEndpoints()
         .create(
             new CreateAPIEndpoint()
-                .withName(ns.shortPrefix("endpoint"))
+                .withName(ns.shortPrefix(name))
                 .withApiCollection(collection.getFullyQualifiedName())
                 .withEndpointURL(URI.create("https://example.test/api/data"))
                 .withRequestMethod(APIRequestMethod.GET));

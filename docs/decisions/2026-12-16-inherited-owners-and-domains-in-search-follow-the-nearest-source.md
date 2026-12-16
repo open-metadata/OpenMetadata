@@ -1,9 +1,9 @@
 # Inherited owners and domains in search follow the nearest ancestor that holds one
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels)
 - **Deciders:** Felipe Maciel Cardoso
-- **Guard:** `NearestInheritedValuePropagationIT`, `InheritedReferenceReconcilerTest`, `SearchRepositoryBehaviorTest`
+- **Guard:** `NearestInheritedValuePropagationIT`, `InheritedReferenceReconcilerTest`, `InheritedReferenceListPropagationTest`, `SearchRepositoryBehaviorTest`
 - **Related:** #40779, ADR:2026-11-03-a-failed-background-propagation-is-replayed, ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity
 
 ## Context
@@ -27,10 +27,15 @@ domains then disagreed with what the API returns.
   database service, database, schema (databases, schemas, tables, stored procedures, basic test
   suites, test cases, and the column documents of the tables); API service (collections,
   endpoints); glossary and glossary term (nested terms); drive service and directory (directories,
-  files, spreadsheets, worksheets; a directory's owner is not inherited by its files). Other parents
-  keep the single update-by-query that replaces inherited values, because their children have no
-  nearer source: a classification's tags, a storage service's containers and a dashboard service's
-  dashboards and charts inherit from the classification or the service directly.
+  files, spreadsheets, worksheets; a directory's owner is not inherited by its files). The levels
+  that sit between a service and the entries that inherit from them are in the list too, each with
+  the children that inherit from it: a table (test suites and test cases), an API collection
+  (endpoints) and a spreadsheet (worksheets). Their children have no nearer source, but a change
+  at such a level must be ordered against a reconcile of a level above it, as described under
+  "Off the request thread". Other parents keep the single update-by-query that replaces inherited
+  values, because their children have no nearer source: a classification's tags, a storage
+  service's containers and a dashboard service's dashboards and charts inherit from the
+  classification or the service directly.
 - **Services.** A service's owners are not inherited by its assets, for every service type.
   Owner inheritance starts at the first asset level (database, dashboard, API collection,
   directory, ...), and search does not carry a service's owners to its children. Domains still flow
@@ -49,10 +54,13 @@ domains then disagreed with what the API returns.
   call, not a measured optimum.
 - **Off the request thread.** The reconcile runs on one background thread per server, one change at
   a time in the order the changes were queued (`InheritedReferenceReconciler`), with room for 1,000
-  changes. A change that cannot be queued, fails at any page or is stopped by a server stop goes to
-  the search retry queue with its parent and change, and is counted in
-  `search.propagation.reconcile.missed`. The retry worker replays the parent's propagation, which
-  queues the reconcile again from the first page.
+  changes. A change at any level that can hold a source for its children goes through the same
+  queue, so that it always runs after a reconcile that had already read those children; if it were
+  written at once, a page that read the children before the change could write the previous value
+  back, because the change leaves the children's own `updatedAt` alone. A change that cannot be
+  queued, fails at any page or is stopped by a server stop goes to the search retry queue with its
+  parent and change, and is counted in `search.propagation.reconcile.missed`. The retry worker
+  replays the parent's propagation, which queues the reconcile again from the first page.
 - **Nested glossary term chunks.** A glossary term's owner or domain change also refreshes the
   vector chunks of its nested terms, from the pages the reconcile writes: the chunk refresh of
   ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity lists only the
@@ -68,7 +76,14 @@ returns before its descendants are rewritten: on a large service the rewrite tak
 catalog reads and search requests, during which the descendants still show the previous values.
 On one server an ancestor change that commits during a page queues its own reconcile behind it,
 which rewrites those descendants; across servers that window stays until the other server's
-reconcile writes. Documents written before this rule keep their old inherited values until a
-reindex, so a release that takes it runs a search reindex of the affected indices. Adding a
-hierarchy means adding it to `InheritedReferenceListPropagation.DESCENDANTS`, and its child aliases
-then skip the owners and domains of the plain update-by-query.
+reconcile writes; this holds at every level in the list above, so a level's change is never lost to
+a page of a higher level. A table's owner or domain reaches its test suites and test cases through
+this queue, behind any reconcile already waiting, rather than at once; its column documents are
+still written at once, with the table's own document. Documents written before this rule keep their
+old inherited values until a reindex, so a release that takes it runs a search reindex of the
+affected indices. Adding a
+hierarchy, or a level between a service and its leaves that holds a source for its children, means
+adding it to `InheritedReferenceListPropagation.DESCENDANTS`, and its child aliases then skip the
+owners and domains of the plain update-by-query. `InheritedReferenceListPropagationTest` reads the
+child aliases of the index mapping and fails for a level that has inheriting children and is
+missing from the list.

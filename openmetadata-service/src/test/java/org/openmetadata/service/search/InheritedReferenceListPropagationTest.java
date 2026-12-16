@@ -1,0 +1,113 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.search;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.service.Entity;
+
+class InheritedReferenceListPropagationTest {
+  // Children that carry no owners or domains of their own to inherit: time-series records.
+  private static final Set<String> TIME_SERIES =
+      Set.of(Entity.TEST_CASE_RESULT, Entity.TEST_CASE_RESOLUTION_STATUS, Entity.MCP_EXECUTION);
+
+  // Levels with children that are not a source of their owners or domains: the API reads a chart
+  // from its service and a test case from its table, whatever their dashboard or test suite hold.
+  private static final Set<String> NOT_A_SOURCE = Set.of(Entity.DASHBOARD, Entity.TEST_SUITE);
+
+  /**
+   * A level between a service and its leaves can hold an owner or a domain its children inherit
+   * before the service's. Its change must be ordered behind a reconcile that is already reading the
+   * levels above it, which only a reconcile of its own is. A level that is missing leaves a page
+   * that read the children before the change free to write them back with the old value.
+   */
+  @Test
+  void everyLevelThatHoldsASourceForItsChildrenIsReconciled() throws IOException {
+    Map<String, List<String>> children = childAliases();
+    Set<String> levels = new TreeSet<>();
+    for (List<String> aliases : children.values()) {
+      for (String alias : aliases) {
+        if (hasInheritingChildren(children.get(alias))) {
+          levels.add(alias);
+        }
+      }
+    }
+    levels.removeAll(NOT_A_SOURCE);
+
+    List<String> unreconciled = new ArrayList<>();
+    for (String level : levels) {
+      if (!InheritedReferenceListPropagation.hasDescendants(level)) {
+        unreconciled.add(level);
+      }
+    }
+
+    assertTrue(
+        levels.containsAll(
+            Set.of(
+                Entity.DATABASE_SCHEMA,
+                Entity.TABLE,
+                Entity.DIRECTORY,
+                Entity.SPREADSHEET,
+                Entity.API_COLLECTION)),
+        "the index mapping no longer shows the levels this test relies on: " + levels);
+    assertEquals(
+        List.of(), unreconciled, "levels whose children inherit from them, not reconciled");
+  }
+
+  @Test
+  void aReconciledLevelTakesOverTheOwnersAndDomainsOfItsChildren() {
+    assertTrue(
+        InheritedReferenceListPropagation.replacesCascade(
+            Entity.API_COLLECTION, Entity.API_ENDPOINT, Entity.FIELD_DOMAINS));
+    assertTrue(
+        InheritedReferenceListPropagation.replacesCascade(
+            Entity.TABLE, Entity.TEST_CASE, Entity.FIELD_OWNERS));
+    assertTrue(
+        InheritedReferenceListPropagation.replacesCascade(
+            Entity.SPREADSHEET, Entity.WORKSHEET, Entity.FIELD_OWNERS));
+  }
+
+  private static boolean hasInheritingChildren(List<String> aliases) {
+    return aliases != null && aliases.stream().anyMatch(alias -> !TIME_SERIES.contains(alias));
+  }
+
+  private static Map<String, List<String>> childAliases() throws IOException {
+    try (InputStream in =
+        InheritedReferenceListPropagationTest.class.getResourceAsStream(
+            "/elasticsearch/indexMapping.json")) {
+      JsonNode mapping = new ObjectMapper().readTree(in);
+      Map<String, List<String>> children = new java.util.HashMap<>();
+      Iterator<Map.Entry<String, JsonNode>> entries = mapping.fields();
+      while (entries.hasNext()) {
+        Map.Entry<String, JsonNode> entry = entries.next();
+        List<String> aliases = new ArrayList<>();
+        entry.getValue().path("childAliases").forEach(alias -> aliases.add(alias.asText()));
+        children.put(entry.getValue().path("alias").asText(entry.getKey()), aliases);
+      }
+      return children;
+    }
+  }
+}

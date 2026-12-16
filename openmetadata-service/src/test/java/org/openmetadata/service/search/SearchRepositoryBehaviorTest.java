@@ -58,8 +58,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -95,6 +97,7 @@ import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
+import org.openmetadata.schema.entity.data.APIEndpoint;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
@@ -259,6 +262,30 @@ class SearchRepositoryBehaviorTest {
           .indexMappingFile("/elasticsearch/%s/test_case_index_mapping.json")
           .build();
 
+  private static final IndexMapping API_SERVICE_MAPPING =
+      IndexMapping.builder()
+          .indexName("api_service_search_index")
+          .alias("apiService")
+          .childAliases(List.of(Entity.API_COLLECTION, Entity.API_ENDPOINT))
+          .indexMappingFile("/elasticsearch/%s/api_service_index_mapping.json")
+          .build();
+
+  private static final IndexMapping API_COLLECTION_MAPPING =
+      IndexMapping.builder()
+          .indexName("api_collection_search_index")
+          .alias("apiCollection")
+          .childAliases(List.of(Entity.API_ENDPOINT))
+          .indexMappingFile("/elasticsearch/%s/api_collection_index_mapping.json")
+          .build();
+
+  private static final IndexMapping API_ENDPOINT_MAPPING =
+      IndexMapping.builder()
+          .indexName("api_endpoint_search_index")
+          .alias("apiEndpoint")
+          .childAliases(List.of())
+          .indexMappingFile("/elasticsearch/%s/api_endpoint_index_mapping.json")
+          .build();
+
   private static final List<String> MOCK_TIME_SERIES_ENTITY_TYPES =
       List.of(Entity.TEST_CASE_RESOLUTION_STATUS, Entity.TEST_CASE_RESULT);
 
@@ -277,6 +304,9 @@ class SearchRepositoryBehaviorTest {
           Entity.TEST_CASE,
           Entity.GLOSSARY,
           Entity.CLASSIFICATION,
+          Entity.API_SERVICE,
+          Entity.API_COLLECTION,
+          Entity.API_ENDPOINT,
           Entity.QUERY);
 
   private SearchClient searchClient;
@@ -2019,7 +2049,9 @@ class SearchRepositoryBehaviorTest {
     Map<String, Object> testCaseParams = paramsByTargets.get(List.of("cluster_testCase"));
     Map<String, Object> columnParams = paramsByTargets.get(List.of("cluster_tableColumn"));
     assertTrue(testCaseParams.containsKey("tagAdded"));
-    assertTrue(testCaseParams.containsKey("updatedOwners"));
+    // The test cases' owners are written by the table's reconcile, ordered behind any reconcile of
+    // a level above that is reading them; the column documents take the owners at once.
+    assertFalse(testCaseParams.containsKey("updatedOwners"));
     assertFalse(columnParams.containsKey("tagAdded"));
     assertTrue(columnParams.containsKey("updatedOwners"));
   }
@@ -3152,6 +3184,116 @@ class SearchRepositoryBehaviorTest {
         Entity.GLOSSARY_TERM, parentId.toString(), ownerAdded, DATABASE_SCHEMA_MAPPING, parent);
 
     assertEquals(List.of(nested.getId()), refreshed);
+  }
+
+  @Test
+  void aCollectionDomainChangeDuringAServiceReconcileIsNotUndoneByThePageItHolds()
+      throws Exception {
+    SearchRepository repo =
+        newRepository(
+            Map.of(
+                Entity.API_SERVICE, API_SERVICE_MAPPING,
+                Entity.API_COLLECTION, API_COLLECTION_MAPPING,
+                Entity.API_ENDPOINT, API_ENDPOINT_MAPPING),
+            "cluster");
+    ThreadPoolExecutor queue =
+        new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10));
+    setPrivateField(
+        repo,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(repo::reconcileInheritedReferences, queue, Duration.ZERO));
+    EntityInterface<?> service = mockEntity(Entity.API_SERVICE, UUID.randomUUID(), "service");
+    EntityInterface<?> collection = mockEntity(Entity.API_COLLECTION, UUID.randomUUID(), "orders");
+    EntityReference serviceDomain =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN).withName("api");
+    EntityReference collectionDomain =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN).withName("orders");
+    when(collection.getDomains()).thenReturn(List.of(collectionDomain));
+    APIEndpoint endpoint =
+        new APIEndpoint()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName(collection.getFullyQualifiedName() + ".get");
+    EntityRepository<?> endpoints = Entity.getEntityRepository(Entity.API_ENDPOINT);
+    EntityDAO.EntityIdFqnPair row =
+        new EntityDAO.EntityIdFqnPair(endpoint.getId(), endpoint.getFullyQualifiedName(), "h.get");
+    when(endpoints
+            .getDao()
+            .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(List.of(row));
+    CountDownLatch pageRead = new CountDownLatch(1);
+    CountDownLatch collectionChanged = new CountDownLatch(1);
+    AtomicInteger reads = new AtomicInteger();
+    // The service's page reads the domain the endpoint inherits from the service, then waits for
+    // the collection's change; the page of the next read sees the collection's domain.
+    doAnswer(
+            invocation -> {
+              if (reads.getAndIncrement() == 0) {
+                APIEndpoint stale =
+                    JsonUtils.deepCopy(endpoint, APIEndpoint.class)
+                        .withDomains(List.of(serviceDomain.withInherited(true)));
+                pageRead.countDown();
+                assertTrue(collectionChanged.await(10, TimeUnit.SECONDS));
+                return List.of(stale);
+              }
+              return List.of(
+                  JsonUtils.deepCopy(endpoint, APIEndpoint.class)
+                      .withDomains(List.of(collectionDomain.withInherited(true))));
+            })
+        .when(endpoints)
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    ChangeDescription domainAdded =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_DOMAINS).withNewValue("[]")),
+            List.of(),
+            List.of());
+
+    repo.propagateInheritedFieldsToChildren(
+        Entity.API_SERVICE, service.getId().toString(), domainAdded, API_SERVICE_MAPPING, service);
+    assertTrue(pageRead.await(10, TimeUnit.SECONDS));
+    repo.propagateInheritedFieldsToChildren(
+        Entity.API_COLLECTION,
+        collection.getId().toString(),
+        domainAdded,
+        API_COLLECTION_MAPPING,
+        collection);
+    collectionChanged.countDown();
+    queue.shutdown();
+    assertTrue(queue.awaitTermination(10, TimeUnit.SECONDS));
+
+    assertEquals(
+        List.of(collectionDomain.getId().toString()),
+        searchDomainsOf(endpoint.getId()),
+        "the endpoint's search document after every write");
+  }
+
+  // The domain ids a document ends with, applying the child writes in the order they were made:
+  // an update-by-query on the parent's id sets the parent's domains, a page writes its own read.
+  @SuppressWarnings("unchecked")
+  private List<String> searchDomainsOf(UUID childId) {
+    List<String> domains = List.of();
+    for (var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
+      String method = invocation.getMethod().getName();
+      Object[] args = invocation.getArguments();
+      if (method.equals("updateChildrenInBackground")) {
+        Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[2]).getRight();
+        if (params.get("updatedDomains") instanceof List<?> updated) {
+          domains =
+              updated.stream().map(ref -> ((EntityReference) ref).getId().toString()).toList();
+        }
+      } else if (method.equals("updateChildren") && args.length == 4 && "_id".equals(args[1])) {
+        Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[3]).getRight();
+        JsonNode child = JsonUtils.valueToTree(params.get("children")).path(childId.toString());
+        if (child.has("fields")) {
+          List<String> written = new ArrayList<>();
+          child
+              .path("fields")
+              .path(Entity.FIELD_DOMAINS)
+              .forEach(ref -> written.add(ref.path("id").asText()));
+          domains = written;
+        }
+      }
+    }
+    return domains;
   }
 
   private void runReconcilesInline() throws Exception {
