@@ -3,7 +3,10 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `LineageEdgeFilterTest`, `McpIntegrationIT.lineageFiltersEdgesByTheAssetTheyLeadTo`
+- **Guard:** `LineageEdgeFilterTest`,
+  `McpIntegrationIT.lineageServicesFilterKeepsTheEdgeIntoTheServicePastADroppedHop`,
+  `McpIntegrationIT.lineageFilterKeepsTheEdgePastADroppedHopForANonAdmin`,
+  `McpIntegrationIT.columnLineageCountsUnmappedEdgesBeforeTheFilters`
 - **Related:** #32487, #34375, ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request,
   ADR:2026-12-10-lineage-graph-filters-apply-before-the-page-is-cut
 
