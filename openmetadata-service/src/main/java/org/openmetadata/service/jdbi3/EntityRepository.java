@@ -654,6 +654,13 @@ public abstract class EntityRepository<T extends EntityInterface> {
     lockManager = manager;
   }
 
+  /** Rejects a write to an entity while a parent's cascade deletion holds its lock. */
+  public static void checkModificationAllowedByLock(EntityInterface entity) {
+    if (lockManager != null) {
+      lockManager.checkModificationAllowed(entity);
+    }
+  }
+
   public boolean isSupportsOwners() {
     return supportsOwners;
   }
@@ -4417,7 +4424,12 @@ public abstract class EntityRepository<T extends EntityInterface> {
 
   public final PutResponse<T> updateIfCurrent(
       UriInfo uriInfo, T original, T updated, String updatedBy) {
-    return updateInternal(uriInfo, original, updated, updatedBy, null, true);
+    return updateIfCurrent(uriInfo, original, updated, updatedBy, null);
+  }
+
+  public final PutResponse<T> updateIfCurrent(
+      UriInfo uriInfo, T original, T updated, String updatedBy, String impersonatedBy) {
+    return updateInternal(uriInfo, original, updated, updatedBy, impersonatedBy, true);
   }
 
   private PutResponse<T> updateInternal(
