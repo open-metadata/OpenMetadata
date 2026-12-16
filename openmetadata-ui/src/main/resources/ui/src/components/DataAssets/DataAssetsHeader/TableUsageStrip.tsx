@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Badge, FeaturedIcon } from '@openmetadata/ui-core-components';
+import { Badge, Box, FeaturedIcon } from '@openmetadata/ui-core-components';
 import { BarChart01 } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { UsageDetails } from '../../../generated/entity/data/table';
@@ -59,10 +59,14 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
   ];
 
   return (
-    <div
-      className="tw:-mx-5 tw:-mb-5 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-4 tw:border-t tw:border-secondary tw:px-5 tw:py-3"
-      data-testid="table-usage-strip">
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+    <Box
+      align="center"
+      className="tw:-mx-5 tw:-mb-5 tw:border-t tw:border-secondary tw:px-5 tw:py-3"
+      data-testid="table-usage-strip"
+      gap={4}
+      justify="between"
+      wrap="wrap">
+      <Box align="center" gap={3} wrap="wrap">
         <FeaturedIcon
           color="brand"
           icon={BarChart01}
@@ -75,19 +79,22 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
         </span>
         <dl className="tw:m-0 tw:flex tw:flex-wrap tw:items-center">
           {counts.map(({ key, count, label }) => (
-            <div
-              className="tw:flex tw:flex-row-reverse tw:items-baseline tw:gap-2 tw:border-secondary tw:px-4 tw:first:pl-0 tw:not-first:border-l"
+            <Box
+              align="baseline"
+              className="tw:border-secondary tw:px-4 tw:first:pl-0 tw:not-first:border-l"
               data-testid={`usage-${key}`}
+              direction="row-reverse"
+              gap={2}
               key={key}>
               <dt className="tw:text-sm tw:text-tertiary">{label}</dt>
               <dd className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary">
                 {formatNumberWithComma(count ?? 0)}
               </dd>
-            </div>
+            </Box>
           ))}
         </dl>
-      </div>
-      <div className="tw:flex tw:items-center tw:gap-2">
+      </Box>
+      <Box align="center" gap={2}>
         <span className="tw:text-sm tw:text-tertiary" data-testid="usage-as-of">
           {t('label.as-of-date', { date: asOf })}
         </span>
@@ -105,7 +112,7 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
             ordinal: ordinalize(percentile),
           })}
         </Badge>
-      </div>
-    </div>
+      </Box>
+    </Box>
   );
 };
