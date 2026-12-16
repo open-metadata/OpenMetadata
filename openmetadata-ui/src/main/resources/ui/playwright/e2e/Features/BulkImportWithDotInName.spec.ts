@@ -13,15 +13,10 @@
 import { APIRequestContext } from '@playwright/test';
 import { LONG_ACTION_TIMEOUT } from '../../constant/common';
 import { migratedTo } from '../../constant/migration';
-import { expect, test } from '../../support/fixtures/base';
+import { expect, test } from '../../support/fixtures/isolatedUser';
 
 import { SERVICE_TYPE } from '../../constant/service';
-import {
-  createNewPage,
-  getApiContext,
-  redirectToHomePage,
-  uuid,
-} from '../../utils/common';
+import { getApiContext, redirectToHomePage, uuid } from '../../utils/common';
 import {
   fillDescriptionDetails,
   performBulkDownload,
@@ -32,13 +27,10 @@ import { visitServiceDetailsPage } from '../../utils/service';
 const BROWSER_TEST =
   'src/test/browser/bulk-import/BulkImportDotInName.browser.test.tsx';
 
-// use the admin user to login
-test.use({
-  storageState: 'playwright/.auth/admin.json',
-  contextOptions: {
-    permissions: ['clipboard-read', 'clipboard-write'],
-  },
-});
+// An admin of its own per worker: the server caps each user at 5 queued or
+// running import/export jobs, and the shared admin's slots are taken by every
+// other import/export spec running in parallel.
+test.use({ isolatedUserOptions: { isAdmin: true } });
 
 /**
  * Helper function to create a database service with a dot in the name
@@ -162,14 +154,12 @@ test.describe(
      * 3. The full hierarchy (database, schema, table, columns) is preserved
      */
     test('Database service with dot in name - export and reimport', async ({
-      browser,
+      isolatedUserPage: page,
     }) => {
       test.setTimeout(300_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       // Create a database service with a dot in the name (e.g., "local.mysql")
       const serviceNameWithDot = `pw.db.service.${uuid()}`;
@@ -295,14 +285,12 @@ test.describe(
      * service-level export escapes the quotes.
      */
     test('CSV with quoted FQN loads correctly in import grid', async ({
-      browser,
+      isolatedUserPage: page,
     }) => {
       test.setTimeout(180_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       const uid = uuid().substring(0, 6);
       const serviceNameWithDot = `org.project.${uid}`;
@@ -366,13 +354,13 @@ test.describe(
      * This tests that the CSV reconstruction from grid data properly escapes
      * quotes in FQN values.
      */
-    test('Full import cycle with dot in service name', async ({ browser }) => {
+    test('Full import cycle with dot in service name', async ({
+      isolatedUserPage: page,
+    }) => {
       test.setTimeout(300_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       const uid = uuid().substring(0, 6);
       const serviceNameWithDot = `test.mysql.${uid}`;
@@ -472,13 +460,13 @@ test.describe(
     /**
      * Test with multiple dots in service name (e.g., "org.team.mysql.prod")
      */
-    test('Service name with multiple dots', async ({ browser }) => {
+    test('Service name with multiple dots', async ({
+      isolatedUserPage: page,
+    }) => {
       test.setTimeout(180_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       const uid = uuid().substring(0, 6);
       // Multiple dots in service name
@@ -547,14 +535,12 @@ test.describe(
      * Column FQN: """service.name"".db.schema.table.""column.name"""
      */
     test('Column with dot in name under service with dot', async ({
-      browser,
+      isolatedUserPage: page,
     }) => {
       test.setTimeout(240_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       const uid = uuid().substring(0, 6);
       const serviceNameWithDot = `col.test.svc.${uid}`;
@@ -640,14 +626,12 @@ test.describe(
      * This tests that editing in the grid and reimporting works with quoted FQNs.
      */
     test('Bulk edit existing entity with dot in service name', async ({
-      browser,
+      isolatedUserPage: page,
     }) => {
       test.setTimeout(300_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       const uid = uuid().substring(0, 6);
       const serviceNameWithDot = `edit.test.${uid}`;
@@ -748,13 +732,11 @@ test.describe(
         BROWSER_TEST,
         'DatabaseResourceIT#test_csvExportImportWithDotInServiceName_fullHierarchy'
       ),
-      async ({ browser }) => {
+      async ({ isolatedUserPage: page }) => {
         test.setTimeout(240_000);
 
-        const { page, afterAction } = await createNewPage(browser, {
-          navigate: true,
-        });
-        const { apiContext } = await getApiContext(page);
+        await redirectToHomePage(page);
+        const { apiContext, afterAction } = await getApiContext(page);
 
         const uid = uuid().substring(0, 6);
         const serviceNameWithDot = `db.level.${uid}`;
@@ -855,14 +837,12 @@ test.describe(
      * Test import at schema level with dot in service name.
      */
     test('Import at schema level with dot in service name', async ({
-      browser,
+      isolatedUserPage: page,
     }) => {
       test.setTimeout(240_000);
 
-      const { page, afterAction } = await createNewPage(browser, {
-        navigate: true,
-      });
-      const { apiContext } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
       const uid = uuid().substring(0, 6);
       const serviceNameWithDot = `schema.level.${uid}`;
