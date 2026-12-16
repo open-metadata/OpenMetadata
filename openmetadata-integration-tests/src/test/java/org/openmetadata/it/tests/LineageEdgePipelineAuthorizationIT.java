@@ -3,7 +3,9 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -11,6 +13,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +25,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.tests.mcp.McpTestBase;
+import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -61,7 +66,7 @@ import org.openmetadata.service.Entity;
  */
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
-public class LineageEdgePipelineAuthorizationIT {
+public class LineageEdgePipelineAuthorizationIT extends McpTestBase {
 
   private static final String LINEAGE_PATH = "/v1/lineage";
   private static final String OPEN_LINEAGE_BATCH_PATH = "/v1/openlineage/lineage/batch";
@@ -130,6 +135,30 @@ public class LineageEdgePipelineAuthorizationIT {
     assertThrows(
         ForbiddenException.class,
         () -> putEdge(caller, edge, new LineageDetails().withPipeline(ref(hidden))));
+    assertEdgeAbsent(edge);
+  }
+
+  @Test
+  void mcpCannotLinkAPipelineTheCallerCannotView(TestNamespace ns) throws Exception {
+    EdgeTables edge = createEdgeTables(ns);
+    Pipeline hidden = createPipeline(ns, "mcpHidden");
+    String label = "mcpcaller";
+    clientForPrincipalWithRules(
+        ns, label, List.of(allowEditLineageOnTables(ns), denyViewingPipelines(ns)));
+    String userName = (ns.shortPrefix() + label).toLowerCase(Locale.ROOT) + "_u";
+    Map<String, Object> arguments =
+        Map.of(
+            "fromEntity", edge.from().getEntityReference(),
+            "toEntity", edge.to().getEntityReference(),
+            "lineageDetails", new LineageDetails().withPipeline(ref(hidden)));
+
+    JsonNode result =
+        executeMcpRequest(
+                McpTestUtils.createToolCallRequest("create_lineage", arguments),
+                "Bearer " + tokenFor(userName))
+            .path("result");
+    assertTrue(result.path("isError").asBoolean(), result::toString);
+    assertEquals(403, result.path("structuredContent").path("statusCode").asInt());
     assertEdgeAbsent(edge);
   }
 

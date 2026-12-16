@@ -160,32 +160,11 @@ public class LineageResource {
       SecurityContext securityContext,
       EntityReference entityReference,
       MetadataOperation operation) {
-    authorizer.authorize(
-        securityContext,
-        new OperationContext(entityReference.getType(), operation),
-        new ResourceContext<>(
-            entityReference.getType(), entityReference.getId(), entityReference.getName()));
-  }
-
-  /**
-   * A lineage write names a third entity besides the two ends: the pipeline, which the edge copies
-   * into the downstream entity's search document for every user to read. So linking one needs
-   * ViewBasic on it, on top of EditLineage on the ends. Only a pipeline the stored edge does not
-   * already carry is checked: ingestion re-sends the stored one on every write, and it may have
-   * been deleted since. Any type other than a pipeline or stored procedure is refused by the
-   * repository with a 400, so it is not authorized here. Every write runs this from inside the
-   * repository, against the row it is about to replace: a PUT before it looks the pipeline up, a
-   * PATCH once it has resolved it.
-   */
-  private void authorizeNewlyLinkedEdgePipeline(
-      SecurityContext securityContext, EntityReference pipeline) {
-    if (pipeline != null) {
-      authorizeLineageReference(securityContext, pipeline, MetadataOperation.VIEW_BASIC);
-    }
+    LineageEdgeAccess.authorizeReference(authorizer, securityContext, entityReference, operation);
   }
 
   private Consumer<EntityReference> pipelineCheck(SecurityContext securityContext) {
-    return pipeline -> authorizeNewlyLinkedEdgePipeline(securityContext, pipeline);
+    return LineageEdgeAccess.pipelineCheck(authorizer, securityContext);
   }
 
   /** Authorizes the scene's focus and returns its id, or null for an unfocused scene. */
