@@ -126,9 +126,6 @@ public class ColumnSearchIndex implements SearchIndex {
     if (parentTable.getDomains() != null) {
       doc.put("domains", getEntitiesWithDisplayName(parentTable.getDomains()));
     }
-    if (parentTable.getFollowers() != null) {
-      doc.put("followers", SearchIndexUtils.parseFollowers(parentTable.getFollowers()));
-    }
     int totalVotes =
         nullOrEmpty(parentTable.getVotes())
             ? 0

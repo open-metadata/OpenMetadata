@@ -285,9 +285,10 @@ export const getTermQuery = (
 };
 
 /**
- * The assets a user follows. A column document copies its table's followers,
- * but a column cannot be followed on its own: without the exclusion a
- * followed table brings every one of its columns along.
+ * The assets a user follows. A column cannot be followed on its own, but
+ * column documents written before columns stopped copying their table's
+ * followers keep them until a reindex: without the exclusion a followed table
+ * brings those columns along.
  */
 export const getFollowedAssetsQuery = (userId: string) =>
   getTermQuery({ followers: userId }, 'should', 1, {

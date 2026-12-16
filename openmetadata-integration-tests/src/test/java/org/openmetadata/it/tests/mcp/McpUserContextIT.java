@@ -206,13 +206,6 @@ public class McpUserContextIT extends McpTestBase {
         adminUser.getId().toString(),
         JsonNode.class);
 
-    // The table's column copies its followers into its own search document. Waiting for that first
-    // makes the summary's leaving the column out a check, not a race with the column's update.
-    Awaitility.await("the followed table's column should carry its follower in search")
-        .atMost(INDEX_WAIT)
-        .pollInterval(Duration.ofSeconds(2))
-        .untilAsserted(() -> assertThat(followedColumnHits()).isPositive());
-
     String columnPrefix = ownedTable.getFullyQualifiedName() + ".";
     Awaitility.await("followed table, not its columns, should appear in the followed summary")
         .atMost(INDEX_WAIT)
@@ -227,6 +220,9 @@ public class McpUserContextIT extends McpTestBase {
                   .contains(ownedTable.getFullyQualifiedName())
                   .noneMatch(fqn -> fqn.startsWith(columnPrefix));
             });
+    // A column cannot be followed, so its search document does not take the table's follower. The
+    // summary still leaves columns out for documents written before that, until a reindex.
+    assertThat(followedColumnHits()).isZero();
   }
 
   private static int followedColumnHits() throws Exception {
