@@ -174,7 +174,7 @@ public class SubResourceAuthorizationIT {
     OpenMetadataClient noProfile =
         DenyPolicyPrincipals.clientDenied(
             ns.shortPrefix("sortprofile"), "table", MetadataOperation.VIEW_DATA_PROFILE);
-    String sort = "sortBy=valuesCount&sortOrder=desc";
+    String sort = "sortBy=valuesCount&sortOrder=asc";
     String fqn = encodeURIComponent(table.getFullyQualifiedName());
     List<String> paths =
         List.of(
