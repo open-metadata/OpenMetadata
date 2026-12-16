@@ -87,6 +87,7 @@ def test_every_invocation_scopes_to_exact_owned_database(instance, options):
         "type": "Athena",
         "awsConfig": {"awsRegion": "${E2E_ATHENA_REGION}"},
         "s3StagingDir": "${E2E_ATHENA_S3STAGINGDIR}",
+        "workgroup": "${E2E_ATHENA_WORKGROUP}",
         "databaseName": OM_DATABASE,
     }
 

@@ -26,7 +26,7 @@ from ..features.database.entities import table_query
 from ..features.database.profiles import profile_query
 from ..runtime.expect import Query
 from ..server import Env
-from .source import REGION_ENV, STAGING_DIR_ENV
+from .source import REGION_ENV, STAGING_DIR_ENV, WORKGROUP_ENV
 
 if TYPE_CHECKING:
     from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -42,12 +42,11 @@ _FILTERS = {"schemaFilterPattern", "tableFilterPattern"}
 
 
 def _connection() -> dict[str, Any]:
-    # No workgroup: with one set, pyathena sends it on ListDatabases and IAM then checks the catalog
-    # reads against the workgroup too. Unset, queries run in the default workgroup.
     return {
         "type": "Athena",
         "awsConfig": {"awsRegion": Env(REGION_ENV).ref()},
         "s3StagingDir": Env(STAGING_DIR_ENV).ref(),
+        "workgroup": Env(WORKGROUP_ENV).ref(),
         "databaseName": OM_DATABASE,
     }
 
