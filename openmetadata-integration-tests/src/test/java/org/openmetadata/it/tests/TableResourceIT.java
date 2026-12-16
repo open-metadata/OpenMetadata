@@ -2338,9 +2338,20 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
         columnNames(listColumns(SdkClients.adminClient(), table, query)));
     OpenMetadataClient nonOwnerClient =
         SdkClients.createClient(nonOwner.getEmail(), nonOwner.getEmail(), new String[] {});
+    assertNull(
+        listColumns(nonOwnerClient, table, "fields=profile&limit=10").getData().stream()
+            .filter(column -> column.getName().startsWith("secret"))
+            .findFirst()
+            .orElseThrow()
+            .getProfile(),
+        "the non-owner must see the PII.Sensitive column's profile masked");
     assertEquals(
         List.of("plain", "secret", "unprofiled"),
         columnNames(listColumns(nonOwnerClient, table, query)));
+    String encodedFqn = URLEncoder.encode(table.getFullyQualifiedName(), StandardCharsets.UTF_8);
+    assertEquals(
+        List.of("plain", "secret", "unprofiled"),
+        columnNames(searchColumns(nonOwnerClient, encodedFqn, query)));
   }
 
   /**
@@ -2356,7 +2367,14 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     columns.add(ColumnBuilder.of("unprofiled", "STRING").build());
     columns.stream()
         .filter(column -> owner != null && "secret".equals(column.getName()))
-        .forEach(column -> column.setTags(List.of(piiSensitiveTagLabel())));
+        .forEach(
+            column ->
+                column.setTags(
+                    List.of(
+                        new TagLabel()
+                            .withTagFQN("PII.Sensitive")
+                            .withSource(TagSource.CLASSIFICATION)
+                            .withLabelType(TagLabel.LabelType.MANUAL))));
     CreateTable createRequest = createRequest(ns.prefix(name), ns);
     createRequest.setColumns(columns);
     if (owner != null) {

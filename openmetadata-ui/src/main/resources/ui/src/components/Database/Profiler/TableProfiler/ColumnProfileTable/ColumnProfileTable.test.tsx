@@ -214,6 +214,16 @@ describe('Test ColumnProfileTable component', () => {
     cleanup();
   });
 
+  afterEach(() => {
+    const { useFqn } = jest.requireMock('../../../../../hooks/useFqn');
+    const { getTableColumnsByFQN } = jest.requireMock(
+      '../../../../../rest/tableAPI'
+    );
+    useFqn.mockReturnValue({ fqn: '' });
+    getTableColumnsByFQN.mockReset();
+    getTableColumnsByFQN.mockResolvedValue({ data: [], paging: { total: 0 } });
+  });
+
   it('should render without crashing', async () => {
     await act(async () => {
       render(<ColumnProfileTable />, { wrapper: MemoryRouter });
@@ -465,9 +475,52 @@ describe('Test ColumnProfileTable component', () => {
       sortBy: 'nullProportion',
       sortOrder: 'desc',
     });
+  });
 
-    useFqn.mockReturnValue({ fqn: '' });
-    getTableColumnsByFQN.mockResolvedValue({ data: [], paging: { total: 0 } });
+  it('should ignore a superseded response that arrives after a newer one', async () => {
+    const { getTableColumnsByFQN } = jest.requireMock(
+      '../../../../../rest/tableAPI'
+    );
+    const { Table } = jest.requireMock('@openmetadata/ui-core-components');
+    const { useFqn } = jest.requireMock('../../../../../hooks/useFqn');
+    useFqn.mockReturnValue({ fqn: 'test.table' });
+    let resolveAscending: (value: unknown) => void = jest.fn();
+    getTableColumnsByFQN
+      .mockResolvedValueOnce({ data: [], paging: { total: 0 } })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveAscending = resolve;
+        })
+      )
+      .mockResolvedValueOnce({
+        data: [{ name: 'newest', fullyQualifiedName: 'test.table.newest' }],
+        paging: { total: 1 },
+      });
+
+    await act(async () => {
+      render(<ColumnProfileTable />, { wrapper: MemoryRouter });
+    });
+    await act(async () => {
+      Table.mock.calls.at(-1)[0].onSortChange({
+        column: 'nullProportion',
+        direction: 'ascending',
+      });
+    });
+    await act(async () => {
+      Table.mock.calls.at(-1)[0].onSortChange({
+        column: 'nullProportion',
+        direction: 'descending',
+      });
+    });
+    await act(async () => {
+      resolveAscending({
+        data: [{ name: 'stale', fullyQualifiedName: 'test.table.stale' }],
+        paging: { total: 1 },
+      });
+    });
+
+    expect(await screen.findByText('newest')).toBeInTheDocument();
+    expect(screen.queryByText('stale')).not.toBeInTheDocument();
   });
 });
 

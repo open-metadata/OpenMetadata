@@ -23,7 +23,14 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, isNil, isUndefined } from 'lodash';
 import Qs from 'qs';
-import { MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  MouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { SortDescriptor } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router-dom';
@@ -94,6 +101,7 @@ const ColumnProfileTable = () => {
   const [data, setData] = useState<ModifiedColumn[]>([]);
   const [isColumnsLoading, setIsColumnsLoading] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
+  const latestRequestRef = useRef(0);
   const [sortDescriptor, setSortDescriptor] = useState<
     SortDescriptor | undefined
   >(undefined);
@@ -206,6 +214,9 @@ const ColumnProfileTable = () => {
         return;
       }
 
+      // A slower, superseded request (an earlier sort, page or search) must not overwrite a newer one.
+      const requestId = ++latestRequestRef.current;
+      const isLatest = () => requestId === latestRequestRef.current;
       setIsColumnsLoading(true);
       try {
         const params = {
@@ -224,16 +235,22 @@ const ColumnProfileTable = () => {
           ? await searchTableColumnsByFQN(tableFqn, { ...params, q: search })
           : await getTableColumnsByFQN(tableFqn, params);
 
-        setData(pruneEmptyChildren(response.data) || []);
-        handlePagingChange(response.paging);
+        if (isLatest()) {
+          setData(pruneEmptyChildren(response.data) || []);
+          handlePagingChange(response.paging);
+        }
       } catch {
-        setData([]);
-        handlePagingChange({
-          offset: 1,
-          total: 0,
-        });
+        if (isLatest()) {
+          setData([]);
+          handlePagingChange({
+            offset: 1,
+            total: 0,
+          });
+        }
       } finally {
-        setIsColumnsLoading(false);
+        if (isLatest()) {
+          setIsColumnsLoading(false);
+        }
       }
     },
     [tableFqn, pageSize, sortDescriptor]
