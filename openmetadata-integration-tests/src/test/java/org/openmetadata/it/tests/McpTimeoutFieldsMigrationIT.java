@@ -2,17 +2,20 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.exception.JsonParsingException;
@@ -29,7 +32,9 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  * until the migration strips them. Its deployment snapshot holds copies too: {@code values}, and
  * {@code meta.previousStored}, which is written back when the setting leaves ENV mode.
  *
- * <p>Isolated: the test parks the stored setting in its pre-upgrade shape, which no server reads.
+ * <p>Isolated: the test parks the stored setting in its pre-upgrade shape, which no server can
+ * read. The running server may notice the change and reload its MCP settings in between; each case
+ * restores the original row, which it then reloads.
  */
 @Isolated
 public class McpTimeoutFieldsMigrationIT {
@@ -42,50 +47,73 @@ public class McpTimeoutFieldsMigrationIT {
   private static final String META = "meta";
   private static final String PREVIOUS_STORED = "previousStored";
   private static final String APPLIED_JSON_HASH = "appliedJsonHash";
+  private static final String STALE_HASH_VALUE = "hash-of-an-earlier-value";
 
-  @Test
-  void migrationStripsTheTimeoutsFromTheSettingAndItsSnapshot() {
+  /**
+   * The snapshot shapes a stored MCP setting can carry. Most rows hold the seed shape: the
+   * reconciliation that first stored the setting writes a null hash and no previousStored.
+   */
+  enum Snapshot {
+    /** Written by a later reconciliation: the hash marks the stored value as its own. */
+    RECONCILED,
+    /** Written by the first start: no hash and no previousStored yet. */
+    SEED,
+    /** The stored value changed through the API after the reconciliation that hashed it. */
+    STALE_HASH,
+    /** A row no reconciliation has touched. */
+    NONE
+  }
+
+  @ParameterizedTest
+  @EnumSource(Snapshot.class)
+  void migrationStripsTheTimeoutsFromTheSettingAndItsSnapshot(Snapshot shape) {
     StoredRow original = readRow();
     assertNotNull(original, "precondition: the server stored an MCP setting");
     ObjectNode legacy = withTimeouts(JsonUtils.readTree(original.json()));
     try {
-      writeLegacyRow(legacy);
+      writeLegacyRow(legacy, shape);
       assertThrows(
           JsonParsingException.class,
           () -> JsonUtils.readValue(readRow().json(), MCPConfiguration.class),
           "precondition: the stored setting no longer loads before the migration");
 
       runMigration();
-      assertRepaired(original);
+      assertRepaired(original, shape);
 
       runMigration();
-      assertRepaired(original);
+      assertRepaired(original, shape);
     } finally {
       restore(original);
     }
   }
 
   /** The timeouts are gone from the setting and its snapshot, and nothing else is. */
-  private void assertRepaired(StoredRow original) {
+  private void assertRepaired(StoredRow original, Snapshot shape) {
     StoredRow row = readRow();
-    assertEquals(JsonUtils.readTree(original.json()), JsonUtils.readTree(row.json()));
+    JsonNode expected = JsonUtils.readTree(original.json());
+    assertEquals(expected, JsonUtils.readTree(row.json()));
     assertDoesNotThrow(() -> JsonUtils.readValue(row.json(), MCPConfiguration.class));
-    JsonNode snapshot = JsonUtils.readTree(row.snapshot());
-    assertNoTimeouts(snapshot.get(VALUES), "the snapshot's applied values");
-    assertNoTimeouts(snapshot.get(META).get(PREVIOUS_STORED), "the value kept for leaving ENV");
-    assertEquals(
-        JsonUtils.readTree(original.json()),
-        snapshot.get(META).get(PREVIOUS_STORED),
-        "previousStored keeps its other fields");
-    assertEquals(
-        storedJsonHash(),
-        snapshot.get(META).get(APPLIED_JSON_HASH).asText(),
-        "the snapshot still marks the stored value as the reconciliation's");
+    if (shape == Snapshot.NONE) {
+      assertNull(row.snapshot(), "a row with no snapshot keeps none");
+    } else {
+      JsonNode snapshot = JsonUtils.readTree(row.snapshot());
+      assertEquals(expected, snapshot.get(VALUES), "the applied values lose only the timeouts");
+      assertEquals(
+          shape == Snapshot.SEED ? NullNode.getInstance() : expected,
+          snapshot.get(META).get(PREVIOUS_STORED),
+          "the value kept for leaving ENV loses only the timeouts");
+      assertEquals(
+          expectedHash(shape), snapshot.get(META).get(APPLIED_JSON_HASH), "appliedJsonHash");
+    }
   }
 
-  private static void assertNoTimeouts(JsonNode node, String where) {
-    assertFalse(node.has(CONNECT_TIMEOUT), where + " still has connectTimeout");
-    assertFalse(node.has(READ_TIMEOUT), where + " still has readTimeout");
+  /** Only a hash that marked the old stored value follows it to the new one. */
+  private static JsonNode expectedHash(Snapshot shape) {
+    return switch (shape) {
+      case RECONCILED -> TextNode.valueOf(storedJsonHash());
+      case STALE_HASH -> TextNode.valueOf(STALE_HASH_VALUE);
+      case SEED, NONE -> NullNode.getInstance();
+    };
   }
 
   private static ObjectNode withTimeouts(JsonNode setting) {
@@ -95,14 +123,17 @@ public class McpTimeoutFieldsMigrationIT {
     return legacy;
   }
 
-  /** The snapshot the reconciliation wrote, its hash filled in by the database as it would be. */
-  private static ObjectNode legacySnapshot(ObjectNode legacy) {
+  /** A snapshot of {@code shape} over the legacy value; RECONCILED gets its hash in SQL. */
+  private static String legacySnapshot(ObjectNode legacy, Snapshot shape) {
     ObjectNode snapshot = JsonUtils.getObjectNode();
     snapshot.set(VALUES, legacy.deepCopy());
     ObjectNode meta = snapshot.putObject(META);
     meta.put("mode", "ENV");
-    meta.set(PREVIOUS_STORED, legacy.deepCopy());
-    return snapshot;
+    meta.set(PREVIOUS_STORED, shape == Snapshot.SEED ? NullNode.getInstance() : legacy.deepCopy());
+    meta.set(
+        APPLIED_JSON_HASH,
+        shape == Snapshot.STALE_HASH ? TextNode.valueOf(STALE_HASH_VALUE) : NullNode.getInstance());
+    return shape == Snapshot.NONE ? null : snapshot.toString();
   }
 
   private static boolean isPostgres() {
@@ -117,26 +148,38 @@ public class McpTimeoutFieldsMigrationIT {
    * Written as a row, because the API would refuse the removed fields: that is how these rows came
    * to exist, written before the schema lost them.
    */
-  private static void writeLegacyRow(ObjectNode legacy) {
-    String sql =
-        isPostgres()
-            ? "UPDATE openmetadata_settings SET json = CAST(:json AS JSONB), "
-                + "deployment_snapshot = jsonb_set(CAST(:snapshot AS JSONB), "
-                + "'{meta,appliedJsonHash}', to_jsonb(md5(CAST(CAST(:json AS JSONB) AS TEXT)))) "
-                + "WHERE configType = :configType"
-            : "UPDATE openmetadata_settings SET json = :json, "
-                + "deployment_snapshot = JSON_SET(CAST(:snapshot AS JSON), "
-                + "'$.meta.appliedJsonHash', SHA2(CAST(json AS CHAR), 256)) "
-                + "WHERE configType = :configType";
+  private static void writeLegacyRow(ObjectNode legacy, Snapshot shape) {
+    String json = isPostgres() ? "CAST(:json AS JSONB)" : ":json";
+    String snapshot = isPostgres() ? "CAST(:snapshot AS JSONB)" : "CAST(:snapshot AS JSON)";
     TestSuiteBootstrap.getJdbi()
         .useHandle(
-            handle ->
-                handle
-                    .createUpdate(sql)
-                    .bind("json", legacy.toString())
-                    .bind("snapshot", legacySnapshot(legacy).toString())
-                    .bind("configType", CONFIG_TYPE)
-                    .execute());
+            handle -> {
+              handle
+                  .createUpdate(
+                      "UPDATE openmetadata_settings SET json = "
+                          + json
+                          + ", deployment_snapshot = "
+                          + snapshot
+                          + " WHERE configType = :configType")
+                  .bind("json", legacy.toString())
+                  .bind("snapshot", legacySnapshot(legacy, shape))
+                  .bind("configType", CONFIG_TYPE)
+                  .execute();
+              if (shape == Snapshot.RECONCILED) {
+                handle.createUpdate(markReconciledSql()).bind("configType", CONFIG_TYPE).execute();
+              }
+            });
+  }
+
+  /** Sets appliedJsonHash to the stored value's hash, as the reconciliation's write does. */
+  private static String markReconciledSql() {
+    return isPostgres()
+        ? "UPDATE openmetadata_settings SET deployment_snapshot = jsonb_set(deployment_snapshot, "
+            + "'{meta,appliedJsonHash}', to_jsonb(md5(CAST(json AS TEXT)))) "
+            + "WHERE configType = :configType"
+        : "UPDATE openmetadata_settings SET deployment_snapshot = JSON_SET(deployment_snapshot, "
+            + "'$.meta.appliedJsonHash', SHA2(CAST(json AS CHAR), 256)) "
+            + "WHERE configType = :configType";
   }
 
   private static void restore(StoredRow original) {

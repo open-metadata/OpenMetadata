@@ -55,8 +55,8 @@ import org.openmetadata.service.security.session.SessionStatus;
  *
  * <p>The world it relies on: the server gives up on the provider's answer after pac4j's {@code
  * HttpConstants.DEFAULT_READ_TIMEOUT} (5 s)
- * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). RN-04 waits a held refresh out; RN-08 must answer its second refresh before the held first
- * one times out.
+ * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). RN-04 waits a held refresh out;
+ * RN-08 must answer its second refresh before the held first one times out.
  */
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)

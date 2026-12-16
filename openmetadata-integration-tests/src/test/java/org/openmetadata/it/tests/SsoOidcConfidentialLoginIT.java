@@ -70,8 +70,8 @@ import org.pac4j.core.context.HttpConstants;
  *
  * <p>The world it relies on: the server gives up on the provider's answer after pac4j's {@code
  * HttpConstants.DEFAULT_READ_TIMEOUT} (5 s)
- * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). OC-17 waits a held token exchange out; OC-24 releases two held exchanges before the first
- * one times out.
+ * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). OC-17 waits a held token exchange
+ * out; OC-24 releases two held exchanges before the first one times out.
  */
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)

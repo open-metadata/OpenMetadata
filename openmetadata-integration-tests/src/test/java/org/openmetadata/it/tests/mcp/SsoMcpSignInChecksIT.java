@@ -58,8 +58,9 @@ import org.openmetadata.service.security.jwt.JWTTokenGenerator;
  *
  * <p>The world it relies on: the server gives up on the provider's answer after pac4j's {@code
  * HttpConstants.DEFAULT_READ_TIMEOUT} (5 s)
- * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). {@code publicCallbackUsesItsProvidersKeysDuringConfigurationReload} holds the token
- * exchange while the configuration reloads, so the reload must finish sooner.
+ * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). {@code
+ * publicCallbackUsesItsProvidersKeysDuringConfigurationReload} holds the token exchange while the
+ * configuration reloads, so the reload must finish sooner.
  */
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
