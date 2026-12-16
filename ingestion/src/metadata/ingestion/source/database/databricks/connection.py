@@ -15,7 +15,6 @@ Source connection handler
 
 from __future__ import annotations
 
-from copy import deepcopy
 from typing import TYPE_CHECKING
 
 from sqlalchemy import text
@@ -52,7 +51,8 @@ from metadata.ingestion.connections.builders import (
     get_connection_args_common,
     init_empty_connection_arguments,
 )
-from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.connections.connection import IsolatedConnection
+from metadata.ingestion.connections.secrets import resolve_connection_values
 from metadata.ingestion.connections.test_connections import SourceConnectionException
 from metadata.ingestion.source.database.databricks.auth import (
     catalog_url,
@@ -264,6 +264,7 @@ def get_connection(connection: DatabricksConnectionConfig) -> Engine:
     Create connection
     """
 
+    connection = resolve_connection_values(connection)
     if not connection.connectionArguments:
         connection.connectionArguments = init_empty_connection_arguments()
     connection_arguments = connection.connectionArguments.root
@@ -278,18 +279,13 @@ def get_connection(connection: DatabricksConnectionConfig) -> Engine:
 
     auth_args = get_auth_config(connection)
 
-    original_connection_arguments = connection.connectionArguments
-    connection.connectionArguments = deepcopy(original_connection_arguments)
     connection.connectionArguments.root.update(auth_args)
 
-    engine = create_generic_db_connection(
+    return create_generic_db_connection(
         connection=connection,
         get_connection_url_fn=get_connection_url,
         get_connection_args_fn=get_connection_args_common,
     )
-
-    connection.connectionArguments = original_connection_arguments
-    return engine
 
 
 class DatabricksChecks:
@@ -394,18 +390,18 @@ class DatabricksChecks:
 
 
 class DatabricksApiConnection(
-    BaseConnection[DatabricksConnectionConfig | UnityCatalogConnectionConfig, DatabricksClient]
+    IsolatedConnection[DatabricksConnectionConfig | UnityCatalogConnectionConfig, DatabricksClient]
 ):
     """Owns the Databricks REST client (Jobs, query-history, and lineage APIs):
     a separate lifetime from the SQL engine, shared by the databricks and Unity
     Catalog sources."""
 
-    def _get_client(self) -> DatabricksClient:
+    def _get_client_from_settings(self, connection) -> DatabricksClient:
         # No pooled resource to close: uses the ``requests`` module, not a Session.
-        return DatabricksClient(self.service_connection)
+        return DatabricksClient(connection)
 
 
-class DatabricksConnection(BaseConnection[DatabricksConnectionConfig, Engine]):
+class DatabricksConnection(IsolatedConnection[DatabricksConnectionConfig, Engine]):
     def __init__(self, service_connection: DatabricksConnectionConfig) -> None:
         super().__init__(service_connection)
         # Honor the user-facing connectionTimeout (default 120s) as the per-step
@@ -414,8 +410,8 @@ class DatabricksConnection(BaseConnection[DatabricksConnectionConfig, Engine]):
         # A sub-owner, not a client: constructing it opens nothing.
         self.api = DatabricksApiConnection(service_connection)
 
-    def _get_client(self) -> Engine:
-        engine = get_connection(self.service_connection)
+    def _get_client_from_settings(self, connection) -> Engine:
+        engine = get_connection(connection)
         self._on_close(engine.dispose)
         return engine
 

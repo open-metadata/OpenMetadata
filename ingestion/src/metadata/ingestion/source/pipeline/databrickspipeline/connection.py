@@ -13,8 +13,6 @@
 Source connection handler
 """
 
-from copy import deepcopy
-
 from metadata.generated.schema.entity.automations.workflow import (
     Workflow as AutomationWorkflow,
 )
@@ -29,7 +27,7 @@ from metadata.ingestion.connections.builders import (
     get_connection_args_common,
     init_empty_connection_arguments,
 )
-from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.connections.connection import IsolatedConnection
 from metadata.ingestion.connections.test_connections import test_connection_steps
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.databricks.auth import get_auth_config
@@ -47,9 +45,8 @@ def get_connection_url(connection: DatabricksPipelineConnectionConfig) -> str:
     return url  # noqa: RET504
 
 
-class DatabricksPipelineConnection(BaseConnection[DatabricksPipelineConnectionConfig, DatabricksClient]):
-    def _get_client(self) -> DatabricksClient:
-        connection = self.service_connection
+class DatabricksPipelineConnection(IsolatedConnection[DatabricksPipelineConnectionConfig, DatabricksClient]):
+    def _get_client_from_settings(self, connection) -> DatabricksClient:
         if not connection.connectionArguments:
             connection.connectionArguments = init_empty_connection_arguments()
         if connection.connectionArguments.root is None:
@@ -59,8 +56,6 @@ class DatabricksPipelineConnection(BaseConnection[DatabricksPipelineConnectionCo
 
         auth_args = get_auth_config(connection)
 
-        original_connection_arguments = connection.connectionArguments
-        connection.connectionArguments = deepcopy(original_connection_arguments)
         connection.connectionArguments.root.update(auth_args)  # pyright: ignore[reportOptionalMemberAccess]
 
         engine = create_generic_db_connection(
@@ -70,7 +65,6 @@ class DatabricksPipelineConnection(BaseConnection[DatabricksPipelineConnectionCo
         )
         self._on_close(engine.dispose)
 
-        connection.connectionArguments = original_connection_arguments
         return DatabricksClient(connection, engine)
 
     def test_connection(

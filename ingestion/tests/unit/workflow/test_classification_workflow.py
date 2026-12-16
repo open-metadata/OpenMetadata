@@ -202,7 +202,7 @@ class HealthyClassificationProcessor(AutoClassificationProcessor):
 
 class WiredWorkflow(AutoClassificationWorkflow):
     def test_connection(self):
-        pass
+        return self.config
 
     def _get_source_class(self):
         return SampleSource
@@ -210,10 +210,10 @@ class WiredWorkflow(AutoClassificationWorkflow):
     def _get_sink(self):
         return RecordingSink()
 
-    def _get_sampler_processor(self):
+    def _get_sampler_processor(self, config=None):
         return RecordingSink()
 
-    def _get_pii_processor(self):
+    def _get_pii_processor(self, config=None):
         assert self.config.source.sourceConfig.config.enableAutoClassification
         return HealthyClassificationProcessor(self.config, self.metadata)
 

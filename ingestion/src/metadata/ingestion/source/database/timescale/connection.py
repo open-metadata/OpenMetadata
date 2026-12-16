@@ -29,7 +29,7 @@ from metadata.generated.schema.entity.services.connections.database.timescaleCon
 from metadata.generated.schema.entity.services.connections.testConnectionResult import (
     TestConnectionResult,
 )
-from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.connections.connection import IsolatedConnection
 from metadata.ingestion.connections.strategies import AzureAdStrategy, BasicAuthStrategy
 from metadata.ingestion.connections.test_connections import test_connection_db_common
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -41,17 +41,19 @@ from metadata.ingestion.source.database.postgres.queries import (
 from metadata.utils.constants import THREE_MIN
 
 
-class TimescaleConnection(BaseConnection[TimescaleConnectionConfig, Engine]):
-    def _get_client(self) -> Engine:
+class TimescaleConnection(IsolatedConnection[TimescaleConnectionConfig, Engine]):
+    def _get_client_from_settings(self, connection) -> Engine:
         """
         Return the SQLAlchemy Engine for TimescaleDB.
         TimescaleDB is a PostgreSQL extension, so we use the same connection logic.
         """
-        match self.service_connection.authType:
+        match connection.authType:
             case AzureConfigurationSource() as azure_auth:
-                return AzureAdStrategy(self.service_connection, azure_auth).build()
+                engine = AzureAdStrategy(connection, azure_auth).build()
             case _:
-                return BasicAuthStrategy(self.service_connection).build()
+                engine = BasicAuthStrategy(connection).build()
+        self._on_close(engine.dispose)
+        return engine
 
     def test_connection(
         self,

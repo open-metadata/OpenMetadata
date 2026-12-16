@@ -12,13 +12,15 @@
 Workflow definition for the profiler
 """
 
-import traceback
+from typing import Any, cast
 
-from metadata.ingestion.api.steps import Processor, Sink
+from metadata.generated.schema.metadataIngestion.workflow import OpenMetadataWorkflowConfig
+from metadata.ingestion.api.steps import Processor, Sink, Source
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.ingestion.source.connections import test_connection_common
 from metadata.profiler.processor.processor import ProfilerProcessor
 from metadata.profiler.source.metadata import OpenMetadataSource
-from metadata.utils.helpers import retry_with_docker_host
+from metadata.utils.helpers import with_docker_host, with_service_connection
 from metadata.utils.importer import import_sink_class
 from metadata.utils.logger import profiler_logger
 from metadata.utils.ssl_manager import SSLManager, check_ssl_and_init
@@ -44,40 +46,41 @@ class ProfilerWorkflow(IngestionWorkflow):
         return OpenMetadataSource
 
     def set_steps(self):
-        # TODO: Clean after https://github.com/open-metadata/OpenMetadata/issues/21259
-        # We are forcing the secret evaluation to "ignore" null secrets down the line
-        # Remove this when the issue above is fixed and empty secrets migrated
-        source_config_class = type(self.config.source.serviceConnection.root.config)
-        dumped_config = self.config.source.serviceConnection.root.config.model_dump(exclude_unset=True)
-        self.config.source.serviceConnection.root.config = source_config_class.model_validate(dumped_config)
-
-        # NOTE: Call test_connection to update host value before creating the source class
-        self.test_connection()
-
+        working_config = self.test_connection()
         source_class = self._get_source_class()
-        self.source = source_class.create(self.config.model_dump(exclude_unset=True), self.metadata)
+        self.source = cast("Source", source_class.create(working_config.model_dump(exclude_unset=True), self.metadata))
+        profiler_processor = self._get_profiler_processor(config=working_config)
+        self.steps = (profiler_processor, self._get_sink())
 
-        profiler_processor = self._get_profiler_processor()
-        sink = self._get_sink()
+    def test_connection(self) -> OpenMetadataWorkflowConfig:
+        """Return effective settings, never temporary test certificate paths."""
+        working_config = copy_connection_settings(self.config)
+        assert working_config.source.serviceConnection is not None
+        configured = working_config.source.serviceConnection.root.config
+        assert configured is not None
+        source_config_class = type(configured)
+        configured = source_config_class.model_validate(configured.model_dump(exclude_unset=True))
+        try:
+            self._test_connection_settings(configured)
+        except Exception:
+            host = getattr(configured, "hostPort", None)
+            if host is None or "localhost" not in str(host):
+                raise
+            configured = with_docker_host(configured)
+            self._test_connection_settings(configured)
+        working_config.source = with_service_connection(working_config.source, configured)
+        return working_config
 
-        self.steps = (profiler_processor, sink)
-
-    def test_connection(self) -> None:
-        @retry_with_docker_host(config=self.config.source)
-        def main(self):
-            service_config = self.config.source.serviceConnection.root.config
-            try:
-                # To be cleaned up as part of https://github.com/open-metadata/OpenMetadata/issues/15913
-                ssl_manager = check_ssl_and_init(service_config)
-                if isinstance(ssl_manager, SSLManager):
-                    service_config = ssl_manager.setup_ssl(service_config)
-            except Exception:
-                logger.debug("Failed to setup SSL for the connection")
-                logger.debug(traceback.format_exc())
-
-            test_connection_common(self.metadata, None, service_config)
-
-        return main(self)
+    def _test_connection_settings(self, configured: Any) -> None:
+        working = copy_connection_settings(configured)
+        manager = check_ssl_and_init(working)
+        try:
+            if isinstance(manager, SSLManager):
+                working = manager.setup_ssl(working)
+            test_connection_common(self.metadata, None, working)
+        finally:
+            if isinstance(manager, SSLManager):
+                manager.cleanup_temp_files()
 
     def _get_sink(self) -> Sink:
         sink_type = self.config.sink.type
@@ -88,5 +91,6 @@ class ProfilerWorkflow(IngestionWorkflow):
 
         return sink
 
-    def _get_profiler_processor(self) -> Processor:
-        return ProfilerProcessor.create(self.config.model_dump(exclude_unset=True), self.metadata)
+    def _get_profiler_processor(self, config: OpenMetadataWorkflowConfig | None = None) -> Processor:
+        config = config or self.config
+        return cast("Processor", ProfilerProcessor.create(config.model_dump(exclude_unset=True), self.metadata))

@@ -158,7 +158,13 @@ class TestInlineQueryHeader:
         ]
 
         assert len(taggers) == 1
-        assert taggers[0].args[0] is connection
+        prepared_connection = taggers[0].args[0]
+        assert prepared_connection is not connection
+        assert prepared_connection == connection
+        connection.supportsQueryComment = False
+        statement, _ = taggers[0](None, None, "SELECT 1 AS a", None, None, False)
+        assert statement.startswith("SELECT " + HEADER_START)
+        engine.dispose()
 
 
 class TestQueryStoreFilter:

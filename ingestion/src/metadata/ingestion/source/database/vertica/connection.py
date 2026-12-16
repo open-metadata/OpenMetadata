@@ -24,7 +24,7 @@ from metadata.generated.schema.entity.services.connections.database.verticaConne
 from metadata.generated.schema.entity.services.connections.testConnectionResult import (
     TestConnectionResult,
 )
-from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.connections.connection import IsolatedConnection
 from metadata.ingestion.connections.strategies import BasicAuthStrategy
 from metadata.ingestion.connections.test_connections import test_connection_db_common
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -35,12 +35,14 @@ from metadata.ingestion.source.database.vertica.queries import (
 from metadata.utils.constants import THREE_MIN
 
 
-class VerticaConnection(BaseConnection[VerticaConnectionConfig, Engine]):
-    def _get_client(self) -> Engine:
+class VerticaConnection(IsolatedConnection[VerticaConnectionConfig, Engine]):
+    def _get_client_from_settings(self, connection) -> Engine:
         """
         Return the SQLAlchemy Engine for Vertica.
         """
-        return BasicAuthStrategy(self.service_connection).build()
+        engine = BasicAuthStrategy(connection).build()
+        self._on_close(engine.dispose)
+        return engine
 
     def test_connection(
         self,

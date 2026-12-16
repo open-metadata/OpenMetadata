@@ -118,7 +118,7 @@ def build_source():
     def build(source_class, client, workgroup="workgroup_a", result_limit=1000):
         with (
             patch.object(AWSClient, "get_athena_client", return_value=client),
-            patch("metadata.ingestion.source.database.query_parser_source.get_ssl_connection"),
+            patch("metadata.ingestion.source.database.query_parser_source.get_connection"),
             patch.object(QueryParserSource, "test_connection"),
         ):
             return source_class.create(_workflow_source(source_class, workgroup, result_limit), MagicMock())

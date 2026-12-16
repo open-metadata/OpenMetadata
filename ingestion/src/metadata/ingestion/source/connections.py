@@ -17,11 +17,14 @@ for any source.
 import traceback
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import wraps
+from inspect import signature
 from typing import Any
 
 from pydantic import BaseModel
 
 from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.ingestion.connections.test_connections import (
     raise_test_connection_exception,
 )
@@ -68,7 +71,7 @@ def create_connection(connection: BaseModel) -> BaseConnection | None:
     """Return the ServiceSpec ``BaseConnection`` owner, or ``None`` if the
     connection has no ``connection_class``."""
     connection_class = _get_connection_class_from_spec(connection)
-    return connection_class(connection) if connection_class else None
+    return connection_class(copy_connection_settings(connection)) if connection_class else None
 
 
 def run_test_connection(metadata: OpenMetadata, connection: BaseConnection) -> None:
@@ -104,11 +107,22 @@ def get_test_connection_fn(connection: BaseModel) -> Callable:
         def _test(metadata: OpenMetadata, *args, **kwargs):
             # BaseConnection.test_connection does not self-close; close the
             # temporary owner via the context manager once the test is done.
-            with connection_class(connection) as owned:
+            with connection_class(copy_connection_settings(connection)) as owned:
                 return owned.test_connection(metadata, *args, **kwargs)
 
         return _test
-    return import_connection_fn(connection=connection, function_name=TEST_CONNECTION_FN_NAME)
+    legacy = import_connection_fn(connection=connection, function_name=TEST_CONNECTION_FN_NAME)
+    legacy_signature = signature(legacy)
+
+    @wraps(legacy)
+    def isolated_test(*args, **kwargs):
+        bound = legacy_signature.bind(*args, **kwargs)
+        for name in ("service_connection", "connection"):
+            if name in bound.arguments and isinstance(bound.arguments[name], BaseModel):
+                bound.arguments[name] = copy_connection_settings(bound.arguments[name])
+        return legacy(*bound.args, **bound.kwargs)
+
+    return isolated_test
 
 
 def get_connection(connection: BaseModel) -> Any:
@@ -119,7 +133,9 @@ def get_connection(connection: BaseModel) -> Any:
     owned = create_connection(connection)
     if owned is not None:
         return owned.client
-    return import_connection_fn(connection=connection, function_name=GET_CONNECTION_FN_NAME)(connection)
+    return import_connection_fn(connection=connection, function_name=GET_CONNECTION_FN_NAME)(
+        copy_connection_settings(connection)
+    )
 
 
 def test_connection_common(metadata: OpenMetadata, connection_obj, service_connection):

@@ -28,15 +28,16 @@ from metadata.generated.schema.entity.services.connections.testConnectionResult 
     TestConnectionResult,
 )
 from metadata.ingestion.connections.builders import get_connection_url_common
-from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.connections.connection import IsolatedConnection
+from metadata.ingestion.connections.secrets import resolve_connection_values
 from metadata.ingestion.connections.test_connections import test_connection_steps
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.utils.constants import THREE_MIN
 
 
-class MongoDBConnection(BaseConnection[MongoDBConnectionConfig, MongoClient]):
-    def _get_client(self) -> MongoClient:
-        connection = self.service_connection
+class MongoDBConnection(IsolatedConnection[MongoDBConnectionConfig, MongoClient]):
+    def _get_client_from_settings(self, connection) -> MongoClient:
+        connection = resolve_connection_values(connection)
         mongo_url = get_connection_url_common(connection)
         args = {}
 

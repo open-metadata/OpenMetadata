@@ -37,7 +37,7 @@ from metadata.ingestion.connections.builders import (
     get_connection_args_common,
     init_empty_connection_arguments,
 )
-from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.connections.connection import IsolatedConnection
 from metadata.ingestion.connections.test_connections import (
     execute_inspector_func,
     test_connection_engine_step,
@@ -49,25 +49,27 @@ from metadata.ingestion.source.database.presto.queries import PRESTO_SHOW_CATALO
 from metadata.utils.constants import THREE_MIN
 
 
-class PrestoConnection(BaseConnection[PrestoConnectionConfig, Engine]):
-    def _get_client(self) -> Engine:
+class PrestoConnection(IsolatedConnection[PrestoConnectionConfig, Engine]):
+    def _get_client_from_settings(self, connection) -> Engine:
         """
         Return the SQLAlchemy Engine for Presto.
         """
-        connection = self.service_connection
         arguments = connection.connectionArguments or init_empty_connection_arguments()
         connection.connectionArguments = arguments
         root = arguments.root if arguments.root is not None else {}
         arguments.root = root
         if connection.protocol:
             root["protocol"] = connection.protocol
+        # verify is a string; an empty value must not reach requests, which reads a falsy verify as "skip TLS checks".
         if connection.verify:
-            root["requests_kwargs"] = {"verify": connection.verify}
-        return create_generic_db_connection(
+            root.setdefault("requests_kwargs", {})["verify"] = connection.verify
+        engine = create_generic_db_connection(
             connection=connection,
             get_connection_url_fn=self.get_connection_url,
             get_connection_args_fn=get_connection_args_common,
         )
+        self._on_close(engine.dispose)
+        return engine
 
     @staticmethod
     def get_connection_url(connection: PrestoConnectionConfig) -> str:

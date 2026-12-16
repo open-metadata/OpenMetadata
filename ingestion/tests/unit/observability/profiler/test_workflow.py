@@ -118,7 +118,7 @@ class User(Base):
 
 @patch.object(
     ProfilerWorkflow,
-    "test_connection",
+    "_test_connection_settings",
 )
 @patch.object(
     SQAProfilerInterface,
@@ -136,6 +136,9 @@ def test_init_workflow(mocked_method, *_):  # pylint: disable=unused-argument
     """
     workflow = ProfilerWorkflow.create(config)
     mocked_method.assert_called()
+    assert isinstance(workflow.source.config, OpenMetadataWorkflowConfig)
+    assert workflow.source.config is not workflow.config
+    assert workflow.source.config.source.serviceConnection == workflow.config.source.serviceConnection
 
     assert isinstance(workflow.source.source_config, DatabaseServiceProfilerPipeline)
     assert isinstance(workflow.workflow_config, WorkflowConfig)
@@ -415,7 +418,7 @@ def test_filter_classifications():
     assert len(filtered) == 1
 
 
-@patch.object(ProfilerWorkflow, "test_connection")
+@patch.object(ProfilerWorkflow, "_test_connection_settings")
 @patch.object(
     base,
     "get_orm_database",
@@ -453,6 +456,8 @@ def test_profile_def(mock_context_entities, mocked_method, *_):  # pylint: disab
 
     profile_workflow = ProfilerWorkflow.create(profile_config)
     mocked_method.assert_called()
+    assert isinstance(profile_workflow.source.config, OpenMetadataWorkflowConfig)
+    assert profile_workflow.source.config is not profile_workflow.config
 
     profiler_processor_step = profile_workflow.steps[0]
 
@@ -475,7 +480,7 @@ def test_profile_def(mock_context_entities, mocked_method, *_):  # pylint: disab
     assert config_metrics_label == profiler_obj_metrics
 
 
-@patch.object(ProfilerWorkflow, "test_connection")
+@patch.object(ProfilerWorkflow, "_test_connection_settings")
 @patch.object(
     OpenMetadataSource,
     "_validate_service_name",
