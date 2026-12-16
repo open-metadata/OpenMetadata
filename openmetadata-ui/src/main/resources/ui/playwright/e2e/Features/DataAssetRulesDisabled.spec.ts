@@ -40,9 +40,9 @@ import { StorageServiceClass } from '../../support/entity/service/StorageService
 import { SpreadsheetClass } from '../../support/entity/SpreadsheetClass';
 import { StoredProcedureClass } from '../../support/entity/StoredProcedureClass';
 import { TableClass } from '../../support/entity/TableClass';
-import { test as isolatedUserTest } from '../../support/fixtures/isolatedUser';
 import { TopicClass } from '../../support/entity/TopicClass';
 import { WorksheetClass } from '../../support/entity/WorksheetClass';
+import { test as isolatedUserTest } from '../../support/fixtures/isolatedUser';
 import { Glossary } from '../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../support/glossary/GlossaryTerm';
 import { TeamClass } from '../../support/team/TeamClass';
