@@ -3726,70 +3726,11 @@ def test_merge_group_runs_the_plan_when_enforced_and_the_full_suite_in_shadow(tm
     assert shadow_plan["delegatedSpecs"], "recorded for the escape check"
 
 
-def test_schedule_stays_full_in_either_mode(tmp_path):
+@pytest.mark.parametrize("event", ["schedule", "push"])
+def test_schedule_and_the_cache_warm_push_stay_full_in_either_mode(tmp_path, event):
     for mode in ("shadow", "enforce"):
-        selection, plan = _select_real(tmp_path, "docs/x.md", event="schedule", mode=mode)
+        selection, plan = _select_real(tmp_path, "docs/x.md", event=event, mode=mode)
         assert selection["mode"] == plan["mode"] == "full"
-
-
-def _git(cwd, *args):
-    return subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-
-@pytest.mark.parametrize("before", ["first", "0" * 40, "f" * 40, ""])
-@pytest.mark.parametrize("mode", ["shadow", "enforce"])
-def test_push_runs_the_full_suite_and_records_the_plan_for_the_pushed_range(
-    tmp_path, before, mode
-):
-    repo = tmp_path / "repo"
-    (repo / "ingestion").mkdir(parents=True)
-    _git(repo, "init", "-q")
-    _git(repo, "config", "user.email", "ci@example.com")
-    _git(repo, "config", "user.name", "ci")
-    (repo / "README").write_text("x\n")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-qm", "first")
-    first = _git(repo, "rev-parse", "HEAD")
-    (repo / "ingestion/source.py").write_text("x = 1\n")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-qm", "second")
-    impact_map = json.loads(IMPACT_MAP_PATH.read_text())
-    (repo / "impact-map.json").write_text(json.dumps(impact_map))
-
-    subprocess.run(
-        [
-            sys.executable,
-            str(SCRIPTS / "select_playwright_tests.py"),
-            "--event-name",
-            "push",
-            "--push-before",
-            first if before == "first" else before,
-            "--full-suite",
-            "true",
-            "--selection-mode",
-            mode,
-            "--impact-map",
-            "impact-map.json",
-            "--output",
-            "selection.json",
-            "--plan-output",
-            "plan.json",
-        ],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        env={key: value for key, value in os.environ.items() if key != "GITHUB_OUTPUT"},
-    )
-
-    selection = json.loads((repo / "selection.json").read_text())
-    plan = json.loads((repo / "plan.json").read_text())
-    assert selection["mode"] == "full" and selection["selectors"] == []
-    assert plan["changedFiles"] == ["ingestion/source.py"]
-    assert plan["mode"] == "targeted", plan["reason"]
-    assert plan["areas"] == {"services-ingestion-agents": ["ingestion/source.py"]}
-    assert plan["entityMatrix"] == "full"
 
 
 def test_test_mock_and_docs_files_never_escalate(tmp_path):
@@ -4102,8 +4043,8 @@ def test_selection_report_reads_escapes_only_from_failed_runs(tmp_path, monkeypa
 
 def test_selection_report_refuses_a_run_list_cut_off_before_the_date(monkeypatch):
     report = load_script("report_playwright_selection")
-    runs = [{"createdAt": "2026-12-15T00:00:00Z", "headBranch": "main"}] * 2
+    runs = [{"createdAt": "2026-12-15T00:00:00Z"}] * 2
     monkeypatch.setattr(report, "gh", lambda *args: json.dumps(runs))
     with pytest.raises(SystemExit, match="raise --limit"):
-        report.list_runs("r", "push", "2026-12-09", limit=2)
-    assert len(report.list_runs("r", "push", "2026-12-09", limit=3)) == 2
+        report.list_runs("r", "2026-12-09", limit=2)
+    assert len(report.list_runs("r", "2026-12-09", limit=3)) == 2

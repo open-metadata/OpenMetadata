@@ -57,8 +57,7 @@ on:
       selection_mode:
         description: >-
           `shadow` runs the complete suite on merge_group and records the
-          computed plan beside it; `enforce` runs the plan. push always runs
-          the complete suite and records the plan; other events are
+          computed plan beside it; `enforce` runs the plan. Other events are
           unaffected (ADR:2026-12-04-playwright-specs-are-selected-by-product-area-and-the-queue-runs-the-plan).
         required: false
         type: string
@@ -168,8 +167,8 @@ concurrency:
   # Include event_name AND database in the group so a postgres run and a mysql
   # run for the same ref don't fight — the caller workflows drive different
   # events/schedules and share this reusable.
-  # The cache warmer gets its own group: it also runs on every push to main, and
-  # sharing one would make it and the full run on that push cancel each other.
+  # The cache warmer gets its own group, so a warm and a full run started by the same
+  # event on main never cancel each other.
   group: playwright-${{ inputs.warm_caches_only && 'warm' || 'ci' }}-${{ inputs.database }}-${{ github.event_name }}-${{ github.ref_name }}
   cancel-in-progress: true
 
@@ -538,11 +537,7 @@ jobs:
         env:
           ALL_FILES: ${{ steps.all-changes.outputs.all_changed_files }}
           SELECTION_MODE: ${{ inputs.selection_mode }}
-          # push plans before..HEAD (the selector falls back to HEAD~1..HEAD) and
-          # always runs the full suite: `enforce` is not wired to push until the
-          # shadow record from push runs supports it.
-          PUSH_BEFORE: ${{ github.event.before }}
-          FULL_SUITE: ${{ github.event_name == 'push' || inputs.full_suite }}
+          FULL_SUITE: ${{ inputs.full_suite }}
         run: |
           out="$RUNNER_TEMP/playwright-selection"
           mkdir -p "$out"
@@ -556,7 +551,6 @@ jobs:
             --impact-map .github/playwright/impact-map.json \
             --generated-impact-map "$out/impact-map.generated.json" \
             --full-suite "$FULL_SUITE" \
-            --push-before "$PUSH_BEFORE" \
             --selection-mode "$SELECTION_MODE" \
             --output "$out/selection.json" \
             --plan-output "$out/plan.json" \
@@ -566,8 +560,7 @@ jobs:
           jq '{mode, reason, selected: (.selectors | length)}' "$out/selection.json"
 
       # selection.json is what runs; plan.json is the computed plan (they differ
-      # for push, and for merge_group in shadow mode); the generated map is kept
-      # for audit.
+      # for merge_group in shadow mode); the generated map is kept for audit.
       - name: Upload Playwright selection
         uses: actions/upload-artifact@v7
         with:
@@ -685,11 +678,16 @@ jobs:
           # workflow's run history the API's status filter returns runs days to
           # months old, in a different set per call, so the planner would get
           # stale timings or none at all depending on when it ran.
-          gh run list \
-            --workflow ${{ inputs.workflow_filename }} \
-            --limit 100 \
-            --json databaseId,createdAt,conclusion \
-            --jq '[.[] | select(.conclusion == "success")] | sort_by(.createdAt) | reverse | .[].databaseId' | while read -r run_id; do
+          # List by event: only scheduled and manual runs upload full-suite timings,
+          # and PR and queue runs would fill any list of recent runs.
+          for event in schedule workflow_dispatch; do
+            gh run list \
+              --workflow ${{ inputs.workflow_filename }} \
+              --event "$event" \
+              --limit 20 \
+              --json databaseId,createdAt,conclusion \
+              --jq '.[] | select(.conclusion == "success") | "\(.createdAt) \(.databaseId)"'
+          done | sort -r | while read -r _ run_id; do
               full_count=$(find "$RUNNER_TEMP/playwright-history" -name 'playwright-timing-history.json' -type f -print0 2>/dev/null | xargs -0 -I{} jq -r 'select(.mode == "full") | .sourceSha' {} | wc -l | tr -d ' ')
               [[ "$full_count" -ge 3 ]] && break
               run_dir="$RUNNER_TEMP/playwright-history/$run_id"

@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Report what shadow selection recorded across real Playwright runs.
+"""Report what selection recorded across real merge-queue runs.
 
-For every completed `merge_group` run, and every `push` run on main, since a
-date, reads the run's `playwright-selection` plan and, for a failed run, its
+For every completed `merge_group` run since a date, reads the run's `playwright-selection` plan and, for a failed run, its
 shard results, and prints one row per run: plan tier, selected specs, failed
-spec files, and escapes (failed spec files outside a targeted plan). The
-evidence for switching `PLAYWRIGHT_SELECTION` to `enforce`
+spec files, and escapes (failed spec files outside a targeted plan). Escapes
+need `PLAYWRIGHT_SELECTION=shadow`: under `enforce` the queue runs only the plan
 (ADR:2026-12-04-playwright-specs-are-selected-by-product-area-and-the-queue-runs-the-plan).
 
     python3 .github/scripts/report_playwright_selection.py --since 2026-12-09
@@ -42,20 +41,16 @@ def gh(*args: str) -> str:
     ).stdout
 
 
-def list_runs(repo: str, event: str, since: str, limit: int) -> list[dict[str, Any]]:
+def list_runs(repo: str, since: str, limit: int) -> list[dict[str, Any]]:
     runs = json.loads(
         gh(
-            "run", "list", "-R", repo, "-w", WORKFLOW, "-e", event, "-L", str(limit),
-            "--json", "databaseId,attempt,conclusion,createdAt,headBranch,headSha",
+            "run", "list", "-R", repo, "-w", WORKFLOW, "-e", "merge_group", "-L", str(limit),
+            "--json", "databaseId,attempt,conclusion,createdAt,headSha",
         )
     )
     if len(runs) == limit and runs[-1]["createdAt"] >= since:
-        sys.exit(f"{limit} {event} runs do not reach back to {since}; raise --limit.")
-    return [
-        run
-        for run in runs
-        if run["createdAt"] >= since and (event != "push" or run["headBranch"] == "main")
-    ]
+        sys.exit(f"{limit} merge_group runs do not reach back to {since}; raise --limit.")
+    return [run for run in runs if run["createdAt"] >= since]
 
 
 def download(repo: str, run: dict[str, Any], target: Path, *pattern: str) -> bool:
@@ -84,8 +79,7 @@ def read_run(repo: str, run: dict[str, Any], workdir: Path) -> dict[str, Any]:
         # The latest attempt only: a re-run re-uploads just the shards it re-ran.
         pattern = f"playwright-results-json-*-a{run['attempt']}*"
         results = run_dir / "results"
-        # Results expire long before plans (1 day on push, 3 in the queue), and a
-        # run that failed in setup uploads none. Either way the escapes are
+        # Results expire before plans (3 days against 7), and a run that failed in setup uploads none. Either way the escapes are
         # unknown, not clean.
         if not download(repo, run, results, "-p", pattern) or not any(
             results.rglob("results.json")
@@ -103,36 +97,35 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--since", required=True, help="ISO date, e.g. 2026-12-09")
     parser.add_argument("--repo", default="open-metadata/OpenMetadata")
-    parser.add_argument("--limit", type=int, default=300, help="runs listed per event")
+    parser.add_argument("--limit", type=int, default=300, help="runs listed")
     args = parser.parse_args()
 
     rows = []
-    cancelled: Counter[str] = Counter()
+    cancelled = 0
     with tempfile.TemporaryDirectory() as tmp:
-        for event in ("merge_group", "push"):
-            for run in list_runs(args.repo, event, args.since, args.limit):
-                if run["conclusion"] not in ("success", "failure"):
-                    cancelled[event] += 1
-                    continue
-                rows.append((event, run, read_run(args.repo, run, Path(tmp))))
+        for run in list_runs(args.repo, args.since, args.limit):
+            if run["conclusion"] not in ("success", "failure"):
+                cancelled += 1
+                continue
+            rows.append((run, read_run(args.repo, run, Path(tmp))))
 
-    print("| run | event | sha | result | plan | selected | failed specs | escapes |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
-    for event, run, row in rows:
+    print("| run | sha | result | plan | selected | failed specs | escapes |")
+    print("| --- | --- | --- | --- | --- | --- | --- |")
+    for run, row in rows:
         print(
-            f"| {run['databaseId']} | {event} | {run['headSha'][:10]} | {run['conclusion']} "
+            f"| {run['databaseId']} | {run['headSha'][:10]} | {run['conclusion']} "
             f"| {row['tier']} | {row['selected']} "
             f"| {'no results' if row['failed'] is None else len(row['failed'])} "
             f"| {'?' if row['escapes'] is None else ', '.join(row['escapes']) or '-'} |"
         )
-    tiers = Counter(row["tier"] for _, _, row in rows)
-    failed_runs = [row for _, run, row in rows if run["conclusion"] == "failure"]
+    tiers = Counter(row["tier"] for _, row in rows)
+    failed_runs = [row for run, row in rows if run["conclusion"] == "failure"]
     escaped_runs = [row for row in failed_runs if row["escapes"]]
     unread_runs = [row for row in failed_runs if row["failed"] is None]
     print(
         f"\n{len(rows)} completed runs since {args.since} "
         f"({', '.join(f'{count} {tier}' for tier, count in tiers.most_common())}); "
-        f"cancelled or unfinished: {dict(cancelled) or 0}"
+        f"cancelled or unfinished: {cancelled}"
     )
     print(
         f"{len(failed_runs)} failed runs, "
