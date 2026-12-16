@@ -53,6 +53,38 @@ public class McpGrantTransaction {
             });
   }
 
+  /**
+   * Ends every MCP grant of a user. Their clients, and those with a sign-in not yet tied to a user,
+   * are locked in client ID order first, as issuance locks its client, so a sign-in or refresh in
+   * flight either completes before the revoke and is ended, or finds its grant gone. A sign-in that
+   * starts after the revoke is a new grant.
+   */
+  public void revokeUser(final String userName) {
+    collections
+        .get()
+        .useTransaction(
+            dao -> {
+              dao.mcpConnectionDAO().listClientIdsOfUser(userName).stream()
+                  .sorted()
+                  .forEach(clientId -> dao.oauthClientDAO().lockClient(clientId));
+              dao.oauthRefreshTokenDAO().revokeAllGrantsOfUser(userName);
+            });
+  }
+
+  /**
+   * Ends one user's grant on one client under the lock issuance takes on that client.
+   *
+   * @throws IllegalStateException when the client does not exist
+   */
+  public void revokeUserOnClient(final String userName, final String clientId) {
+    execute(
+        clientId,
+        () -> {
+          CURRENT.get().mcpConnectionDAO().revokeUserOnClient(clientId, userName);
+          return null;
+        });
+  }
+
   public static <T> T resolve(Function<OAuthDAOs, T> accessor, T fallback) {
     final OAuthDAOs current = CURRENT.get();
     return current == null ? fallback : accessor.apply(current);
