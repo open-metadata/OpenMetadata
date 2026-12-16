@@ -3,6 +3,7 @@ package org.openmetadata.service.governance.workflows;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.TaskService;
 import org.openmetadata.schema.entity.tasks.Task;
@@ -32,12 +33,39 @@ public class WorkflowTaskCloser {
     this.taskRepository = taskRepository;
   }
 
-  /** The OpenMetadata task ids of the user tasks open in {@code processInstanceIds}. */
+  /**
+   * The OpenMetadata task ids of the user tasks open in {@code processInstanceIds}, with the other
+   * tasks their runs still have open: parallel branches of one process overwrite each other's
+   * {@code customTaskId}, so only the run identifies the task of every branch.
+   */
   public List<UUID> findTaskIds(List<String> processInstanceIds) {
-    return processInstanceIds.stream()
-        .flatMap(processInstanceId -> findTaskIds(processInstanceId).stream())
+    List<UUID> flowableTaskIds =
+        processInstanceIds.stream()
+            .flatMap(processInstanceId -> findTaskIds(processInstanceId).stream())
+            .distinct()
+            .toList();
+    return Stream.concat(
+            flowableTaskIds.stream(), flowableTaskIds.stream().flatMap(this::otherOpenTaskIds))
         .distinct()
         .toList();
+  }
+
+  private Stream<UUID> otherOpenTaskIds(UUID taskId) {
+    Stream<UUID> others = Stream.empty();
+    try {
+      Task task = taskRepository.findCommittedTask(taskId);
+      others =
+          task == null
+              ? Stream.empty()
+              : taskRepository
+                  .listOtherOpenTasksOfRun(taskRepository.hydrateStoredTask(task))
+                  .stream()
+                  .map(Task::getId);
+    } catch (RuntimeException e) {
+      // Best effort by contract: the branch tasks Flowable reports are still held and closed.
+      LOG.warn("[WorkflowTerminate] Could not look up the other open tasks of task {}", taskId, e);
+    }
+    return others;
   }
 
   /** Cancels each of {@code taskIds} that is not already resolved. */

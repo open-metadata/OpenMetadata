@@ -1420,19 +1420,34 @@ public class TaskRepository extends EntityRepository<Task> {
 
   /**
    * Closes the tasks the ended run still had open about the same entity, such as an approval in a
-   * parallel branch. Flowable keeps each task's id as a process-wide variable, so parallel branches
-   * of one process overwrite each other's and only the run identifies its other tasks.
+   * parallel branch. Each is held and closed only while still open, so a reviewer's decision on it
+   * stands.
    */
   private void closeOtherOpenTasksOfRun(Task closed, String user) {
-    if (closed.getAbout() != null && closed.getCategory() != null) {
-      String comment = "Task %s was closed by %s".formatted(closed.getId(), user);
-      listNonTerminalTasksByEntityAndCategory(
-              closed.getAbout().getFullyQualifiedName(), closed.getCategory())
-          .stream()
-          .filter(task -> closed.getWorkflowInstanceId().equals(task.getWorkflowInstanceId()))
-          .filter(task -> !closed.getId().equals(task.getId()))
-          .forEach(task -> closeTask(task, user, comment));
+    String comment = "Task %s was closed by %s".formatted(closed.getId(), user);
+    listOtherOpenTasksOfRun(closed).forEach(task -> closeIfStillOpen(task.getId(), user, comment));
+  }
+
+  /**
+   * The tasks of {@code task}'s run still open about the same entity, other than {@code task}.
+   * Flowable keeps each task's id as a process-wide variable, so parallel branches of one process
+   * overwrite each other's and only the run identifies its other tasks.
+   */
+  public List<Task> listOtherOpenTasksOfRun(Task task) {
+    List<Task> others = List.of();
+    if (task.getAbout() != null
+        && task.getCategory() != null
+        && task.getWorkflowInstanceId() != null) {
+      others =
+          listNonTerminalTasksByEntityAndCategory(
+                  task.getAbout().getFullyQualifiedName(), task.getCategory())
+              .stream()
+              .filter(other -> task.getWorkflowInstanceId().equals(other.getWorkflowInstanceId()))
+              .filter(other -> !task.getId().equals(other.getId()))
+              .filter(other -> OPEN_TASK_STATUSES.contains(other.getStatus()))
+              .toList();
     }
+    return others;
   }
 
   /**

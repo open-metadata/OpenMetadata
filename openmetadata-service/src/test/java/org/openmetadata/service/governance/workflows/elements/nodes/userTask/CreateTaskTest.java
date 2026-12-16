@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -36,11 +37,13 @@ import java.time.Instant;
 import java.time.Period;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -1177,6 +1180,63 @@ class CreateTaskTest {
       verify(asyncService)
           .submitDatabaseTask(any(), eq(prior.getWorkflowInstanceId().toString()), any());
     }
+  }
+
+  @Test
+  void aSupersededRunWithATaskStillOpenInAnotherBranchKeepsItsProcess() throws Exception {
+    Task sibling = openApprovalOf(UUID.randomUUID());
+
+    WorkflowHandler workflows = runSupersededRunTermination(List.of(sibling));
+
+    verify(workflows, never()).terminateWorkflowInstance(any(), any(), any());
+  }
+
+  @Test
+  void aSupersededRunWithNoOtherOpenTaskIsEnded() throws Exception {
+    WorkflowHandler workflows = runSupersededRunTermination(List.of());
+
+    verify(workflows).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
+  }
+
+  // Supersedes an open prior, then runs the async termination the supersede dispatches, with the
+  // prior Cancelled and its run still holding otherOpenTasks.
+  private static WorkflowHandler runSupersededRunTermination(List<Task> otherOpenTasks)
+      throws Exception {
+    UUID workflowDefinitionId = UUID.randomUUID();
+    Task prior = openApprovalOf(workflowDefinitionId);
+    Task cancelled = openApprovalOf(workflowDefinitionId).withId(prior.getId());
+    cancelled.setStatus(TaskEntityStatus.Cancelled);
+    TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
+    when(taskRepository.listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval))
+        .thenReturn(List.of(prior));
+    when(taskRepository.closeIfStillOpen(prior.getId(), "karan", SUPERSEDED_BY_NEWER_RUN))
+        .thenReturn(true);
+    when(taskRepository.findCommittedTask(prior.getId())).thenReturn(cancelled);
+    when(taskRepository.hydrateStoredTask(cancelled)).thenReturn(cancelled);
+    when(taskRepository.listOtherOpenTasksOfRun(cancelled)).thenReturn(otherOpenTasks);
+    AsyncService asyncService = Mockito.mock(AsyncService.class);
+    List<Callable<?>> dispatched = new ArrayList<>();
+    when(asyncService.submitDatabaseTask(any(), anyString(), any()))
+        .thenAnswer(
+            invocation -> {
+              dispatched.add(invocation.getArgument(2));
+              return CompletableFuture.completedFuture(null);
+            });
+    WorkflowHandler workflows = Mockito.mock(WorkflowHandler.class);
+    try (MockedStatic<AsyncService> async = mockStatic(AsyncService.class);
+        MockedStatic<Entity> entity = mockStatic(Entity.class);
+        MockedStatic<WorkflowHandler> handler = mockStatic(WorkflowHandler.class)) {
+      async.when(AsyncService::getInstance).thenReturn(asyncService);
+      entity.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
+      handler.when(WorkflowHandler::getInstance).thenReturn(workflows);
+
+      supersede(taskRepository, workflowDefinitionId);
+      for (Callable<?> termination : dispatched) {
+        termination.call();
+      }
+    }
+    assertEquals(1, dispatched.size());
+    return workflows;
   }
 
   @Test

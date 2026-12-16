@@ -164,13 +164,15 @@ public final class ChangeRequestTasks {
       UUID taskId, String reason, WorkflowInstance.WorkflowStatus endedAs) {
     TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     Task task = tasks.findCommittedTask(taskId);
-    if (task != null && !isDecided(task)) {
+    boolean isDecided = isDecided(task);
+    // Approved is not terminal, so a decided task is left alone here rather than by its status.
+    if (task != null && !isDecided) {
       recordRunEnd(task, reason, endedAs);
     }
-    if (task != null && !TaskRepository.isTerminalStatus(task.getStatus())) {
+    if (task != null && !isDecided && !TaskRepository.isTerminalStatus(task.getStatus())) {
       tasks.closeTask(task, GOVERNANCE_BOT, reason);
     }
-    if (!isDecided(task)) {
+    if (!isDecided) {
       WorkflowHandler.getInstance().terminateTaskProcessInstance(taskId, reason);
     }
   }

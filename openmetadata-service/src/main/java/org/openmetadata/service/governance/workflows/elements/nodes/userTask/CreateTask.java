@@ -1047,7 +1047,9 @@ public class CreateTask implements TaskListener {
       String mainWorkflowName, UUID priorTaskId, UUID priorInstanceId) {
     TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     Task prior = taskRepository.findCommittedTask(priorTaskId);
-    if (prior != null && prior.getStatus() == TaskEntityStatus.Cancelled) {
+    if (prior != null
+        && prior.getStatus() == TaskEntityStatus.Cancelled
+        && !hasOtherOpenTaskOfRun(taskRepository, prior)) {
       WorkflowHandler.getInstance()
           .terminateWorkflowInstance(priorInstanceId, mainWorkflowName, SUPERSEDED_BY_NEWER_RUN);
     } else {
@@ -1057,6 +1059,15 @@ public class CreateTask implements TaskListener {
           priorTaskId,
           prior == null ? null : prior.getStatus());
     }
+  }
+
+  // A run with a task still open in a parallel branch keeps its process: a reviewer may be
+  // resolving that task. The newer run supersedes it too, and the close that leaves the run with no
+  // open task ends it.
+  private static boolean hasOtherOpenTaskOfRun(TaskRepository taskRepository, Task prior) {
+    return !taskRepository
+        .listOtherOpenTasksOfRun(taskRepository.hydrateStoredTask(prior))
+        .isEmpty();
   }
 
   /**

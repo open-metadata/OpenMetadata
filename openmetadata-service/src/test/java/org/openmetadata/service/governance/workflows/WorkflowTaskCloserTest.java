@@ -62,6 +62,21 @@ class WorkflowTaskCloserTest {
   }
 
   @Test
+  void theTaskOfAParallelBranchWhoseIdFlowableOverwroteIsClosedToo() {
+    Task reported = storedTask(TaskEntityStatus.Open);
+    Task otherBranch = storedTask(TaskEntityStatus.Open);
+    givenUserTasks(Map.of("approve-1", reported.getId(), "approve-2", reported.getId()));
+    when(taskRepository.hydrateStoredTask(reported)).thenReturn(reported);
+    when(taskRepository.listOtherOpenTasksOfRun(reported)).thenReturn(List.of(otherBranch));
+
+    List<UUID> found = closer.findTaskIds(List.of(PROCESS_ID));
+    closer.closeTasks(found, CLOSED_BY, COMMENT);
+
+    assertEquals(List.of(reported.getId(), otherBranch.getId()), found);
+    verify(taskRepository).closeTask(otherBranch, CLOSED_BY, COMMENT);
+  }
+
+  @Test
   void aTaskAlreadyResolvedOrGoneIsLeftAlone() {
     Task completed = storedTask(TaskEntityStatus.Completed);
     UUID missingTaskId = UUID.randomUUID();
