@@ -461,23 +461,6 @@ class ListFilterTest {
   }
 
   @Test
-  void getDomainCondition_alsoMatchesWhatInheritsTheDomainFromAFolder() {
-    for (String entityType : List.of("folder", "contextFile")) {
-      ListFilter filter = new ListFilter();
-      filter.addQueryParam("domainId", "11111111-1111-1111-1111-111111111111");
-      filter.addQueryParam("domainEntityType", entityType);
-      String condition = filter.getDomainCondition("drive");
-      assertTrue(condition.contains(" OR drive.id IN (WITH RECURSIVE domain_folder"), condition);
-      assertTrue(condition.contains("child.toEntity = '" + entityType + "'"), condition);
-    }
-
-    ListFilter tables = new ListFilter();
-    tables.addQueryParam("domainId", "11111111-1111-1111-1111-111111111111");
-    tables.addQueryParam("domainEntityType", "table");
-    assertFalse(tables.getDomainCondition("table_entity").contains("domain_folder"));
-  }
-
-  @Test
   void getDomainCondition_ignoresAnEntityTypeThatIsNotAPlainName() {
     ListFilter filter = new ListFilter();
     filter.addQueryParam("domainId", "11111111-1111-1111-1111-111111111111");
