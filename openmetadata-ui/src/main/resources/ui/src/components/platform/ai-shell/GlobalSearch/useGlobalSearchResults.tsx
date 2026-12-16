@@ -533,6 +533,9 @@ export const useGlobalSearchResults = (params: GlobalSearchQuery) => {
       if (!controller.signal.aborted && leadCategory in partial) {
         loadedListKey.current = listKey;
         setResults(partial);
+        // A previous query's error would hide these rows; the final result
+        // decides the error again once every request settles.
+        setHasError(false);
       }
     };
     const timer = setTimeout(async () => {

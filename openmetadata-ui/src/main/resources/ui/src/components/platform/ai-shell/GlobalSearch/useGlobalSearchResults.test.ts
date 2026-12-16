@@ -415,6 +415,29 @@ describe('useGlobalSearchResults', () => {
     expect(assetTypeLoads).toHaveLength(2);
   });
 
+  it('clears a previous error as soon as the new query’s data assets land', async () => {
+    (searchQuery as jest.Mock).mockRejectedValue(new Error('500'));
+    (searchEntityTypeCounts as jest.Mock).mockRejectedValue(new Error('500'));
+    (listTasks as jest.Mock).mockRejectedValue(new Error('500'));
+    const { result, rerender } = renderHook(
+      (props: GlobalSearchQuery) => useGlobalSearchResults(props),
+      { initialProps: baseParams }
+    );
+    await flushDebounce();
+
+    expect(result.current.hasError).toBe(true);
+
+    (searchQuery as jest.Mock).mockResolvedValue(hits(1, [hit('o1', 'table')]));
+    (searchEntityTypeCounts as jest.Mock).mockReturnValue(
+      new Promise(() => undefined)
+    );
+    rerender({ ...baseParams, query: 'orders' });
+    await flushDebounce();
+
+    expect(result.current.results.assets.rows[0].id).toBe('o1');
+    expect(result.current.hasError).toBe(false);
+  });
+
   it('retries loading which types are data assets after a failure', async () => {
     (searchEntityTypeCounts as jest.Mock).mockRejectedValueOnce(
       new Error('500')
