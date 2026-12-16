@@ -43,7 +43,7 @@ import org.openmetadata.service.Entity;
  */
 class McpConnectionIT extends McpTestBase {
   private static final String OAUTH = "OAuth";
-  private static final String UNKNOWN = "Unknown";
+  private static final String PERSONAL_ACCESS_TOKEN = "PersonalAccessToken";
   private static final String FORWARDED_FOR = "X-Forwarded-For";
   private static final AtomicInteger FORWARDED_ADDRESSES = new AtomicInteger();
 
@@ -96,11 +96,17 @@ class McpConnectionIT extends McpTestBase {
           final String onFirst = signIn(fixture.first(), person);
           final String onSecond = signIn(fixture.second(), person);
           final String bystanderOnFirst = signIn(fixture.first(), fixture.bystander().getName());
+          callTool(onFirst);
           assertThat(revoke(person + "/clients/" + fixture.first().id()).statusCode())
               .isEqualTo(204);
           assertThat(mcpStatus(onFirst)).isEqualTo(401);
           assertThat(mcpStatus(onSecond)).isEqualTo(200);
           assertThat(mcpStatus(bystanderOnFirst)).isEqualTo(200);
+          // The ended sign-in keeps its call, with no refresh left to revoke.
+          final JsonNode ended =
+              find(listConnections(), person, OAUTH, fixture.first().id()).orElseThrow();
+          assertThat(ended.get("calls").asInt()).isEqualTo(1);
+          assertThat(ended.has("lastRefreshedAt")).isFalse();
           assertThat(revoke(person + "/clients/missing-" + fixture.suffix()).statusCode())
               .isEqualTo(404);
         });
@@ -231,13 +237,25 @@ class McpConnectionIT extends McpTestBase {
     assertThat(viaFirst.get("clientName").asText()).isEqualTo(fixture.first().name());
     assertThat(viaFirst.get("lastRefreshedAt").asLong())
         .isGreaterThanOrEqualTo(viaFirst.get("connectedSince").asLong());
-    // Calls do not name their grant yet, so an OAuth row carries none.
-    assertThat(viaFirst.has("calls")).isFalse();
+    // The tool call made with the first client's token counts on that sign-in, nowhere else.
+    assertThat(viaFirst.get("calls").asInt()).isEqualTo(1);
+    assertThat(viaFirst.has("lastUsed")).isTrue();
+    assertThat(
+            find(listed, fixture.person().getName(), OAUTH, fixture.second().id())
+                .orElseThrow()
+                .has("calls"))
+        .isFalse();
+    assertThat(
+            StreamSupport.stream(listed.spliterator(), false)
+                .filter(row -> fixture.person().getName().equals(row.get("userName").asText()))
+                .map(row -> row.get("kind").asText()))
+        .containsOnly(OAUTH);
   }
 
   private static void assertTokenCallRow(
       final JsonNode listed, final User tokenOwner, final boolean holdsTokens) {
-    final JsonNode tokenCalls = find(listed, tokenOwner.getName(), UNKNOWN, null).orElseThrow();
+    final JsonNode tokenCalls =
+        find(listed, tokenOwner.getName(), PERSONAL_ACCESS_TOKEN, null).orElseThrow();
     assertThat(tokenCalls.get("calls").asInt()).isPositive();
     assertThat(tokenCalls.get("hasPersonalAccessTokens").asBoolean()).isEqualTo(holdsTokens);
   }
