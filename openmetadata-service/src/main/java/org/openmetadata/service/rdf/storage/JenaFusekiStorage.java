@@ -298,9 +298,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   @Override
   public void ensureStorageReady() {
-    final FusekiWriteCapabilities ready = verifyDataset(endpoint);
-    writeCapabilities.set(probed(ready));
-    warnAboutMissingPolicyFilter(ready);
+    writeCapabilities.set(probed(verifyDataset(endpoint)));
     if (!testConnection()) {
       throw new IllegalStateException("RDF dataset is not accessible at " + maskUserInfo(endpoint));
     }
@@ -343,11 +341,17 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     return new ProbedCapabilities(capabilities, nanoClock.getAsLong());
   }
 
-  private void warnAboutMissingPolicyFilter(final FusekiWriteCapabilities capabilities) {
+  /**
+   * Logged when the capabilities are first loaded and on every readiness check, not on the
+   * periodic re-probe, so a missing filter is reported without repeating on every refresh.
+   */
+  private static void warnAboutMissingPolicyFilter(
+      final String datasetEndpoint, final FusekiWriteCapabilities capabilities) {
     if (!capabilities.policyAstSupported()) {
       LOG.warn(
-          "RDF dataset {}: {}",
-          maskUserInfo(endpoint),
+          "RDF dataset {}: {} Knowledge graph reads by users who are not administrators fail"
+              + " while Knowledge Graph enforcement is on.",
+          maskUserInfo(datasetEndpoint),
           RdfPolicyFilterUnavailableException.FUSEKI_MESSAGE);
     }
   }
@@ -447,6 +451,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   private FusekiWriteCapabilities verifyDataset(final String datasetEndpoint) {
     final FusekiWriteCapabilities capabilities = probeDataset(datasetEndpoint);
     warnAboutMissingGuarantees(datasetEndpoint, capabilities);
+    warnAboutMissingPolicyFilter(datasetEndpoint, capabilities);
     return capabilities;
   }
 
@@ -1784,8 +1789,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     String header = null;
     if (KnowledgeGraphAccess.filtersFor(scope)) {
       if (!supportsPolicyAst()) {
-        throw new RdfPolicyFilterUnavailableException(
-            RdfPolicyFilterUnavailableException.FUSEKI_MESSAGE);
+        throw new RdfPolicyFilterUnavailableException();
       }
       PushdownPlan<String> plan =
           ListAccess.forFuseki(

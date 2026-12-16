@@ -12,12 +12,29 @@
  */
 package org.openmetadata.service.rdf.storage;
 
-/** A scoped RDF query requires a filter that this store cannot apply. */
+/**
+ * A scoped RDF query requires a filter that this store cannot apply. The caller reads {@link
+ * #CALLER_MESSAGE}; what the deployment lacks goes to the log, the RDF status and the
+ * administrator who switches Knowledge Graph enforcement on.
+ */
 public final class RdfPolicyFilterUnavailableException extends RdfStorageUnsupportedException {
+  public static final String CALLER_MESSAGE =
+      "Knowledge Graph access control is not available on this deployment. Contact your"
+          + " administrator.";
+
+  /** For administrators and the log: what the connected Fuseki lacks and what to install. */
   public static final String FUSEKI_MESSAGE =
       "The connected Fuseki dataset does not advertise "
           + FusekiWriteCapabilities.POLICY_AST
           + ". Install an openmetadata/fuseki image with the policy filter enabled.";
+
+  /** For administrators and the log, when the connected store is not Fuseki. */
+  public static final String STORE_MESSAGE =
+      "The connected RDF store does not support the Knowledge Graph policy filter.";
+
+  public RdfPolicyFilterUnavailableException() {
+    super(CALLER_MESSAGE);
+  }
 
   public RdfPolicyFilterUnavailableException(final String message) {
     super(message);

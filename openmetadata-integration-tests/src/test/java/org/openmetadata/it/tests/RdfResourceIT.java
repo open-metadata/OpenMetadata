@@ -53,6 +53,8 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.Tables;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 
 /**
@@ -417,6 +419,19 @@ public class RdfResourceIT {
             .path("policyAstSupported")
             .asBoolean(false),
         response.body());
+  }
+
+  /** The status is for any signed-in caller; it says whether the filter is there, not why. */
+  @Test
+  void rdfStatusShowsThePolicyFilterCapabilityToAnOrdinaryUser() throws Exception {
+    String body =
+        SdkClients.user1Client()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET, "/v1/rdf/status", null, RequestOptions.builder().build());
+
+    assertTrue(
+        JsonUtils.getObjectMapper().readTree(body).path("policyAstSupported").isBoolean(), body);
   }
 
   @Test

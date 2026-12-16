@@ -197,8 +197,7 @@ public interface RdfStorageInterface extends AutoCloseable {
   default String executeSparqlQuery(String sparqlQuery, String format, AccessScope scope) {
     Objects.requireNonNull(scope, "scope");
     if (KnowledgeGraphAccess.filtersFor(scope)) {
-      throw new RdfPolicyFilterUnavailableException(
-          "The connected RDF store does not support the Knowledge Graph policy filter.");
+      throw new RdfPolicyFilterUnavailableException();
     }
     return executeSparqlQuery(sparqlQuery, format);
   }

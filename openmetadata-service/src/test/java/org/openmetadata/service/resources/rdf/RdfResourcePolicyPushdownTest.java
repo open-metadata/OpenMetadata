@@ -93,6 +93,7 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.agent.AgentSparqlException;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.rdf.storage.RdfStorageFactory;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
 import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
@@ -330,7 +331,10 @@ class RdfResourcePolicyPushdownTest {
         assertEquals(503, response.getStatus());
         AgentSparqlError error = (AgentSparqlError) response.getEntity();
         assertEquals(AgentSparqlErrorCode.POLICY_FILTER_UNAVAILABLE, error.getCode());
-        assertTrue(error.getMessage().contains(POLICY_AST_HEADER), error.getMessage());
+        assertTrue(
+            error.getMessage().contains(RdfPolicyFilterUnavailableException.CALLER_MESSAGE),
+            error.getMessage());
+        assertFalse(error.getMessage().contains(POLICY_AST_HEADER), error.getMessage());
 
       } finally {
         SubjectCache.invalidateUser(aliceUser.getName());

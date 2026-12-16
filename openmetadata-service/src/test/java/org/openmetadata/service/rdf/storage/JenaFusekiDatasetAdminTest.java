@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -46,9 +47,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.service.exception.CatalogGenericExceptionMapper;
 import org.openmetadata.service.rdf.RdfWriteMode;
 import org.openmetadata.service.rdf.inference.InferenceDirtyMarker;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -332,6 +340,77 @@ class JenaFusekiDatasetAdminTest {
       logger.detachAppender(appender);
       appender.stop();
     }
+  }
+
+  @Test
+  void theFirstCapabilityProbeReportsAMissingPolicyFilterOnce() {
+    final Logger logger = (Logger) LoggerFactory.getLogger(JenaFusekiStorage.class);
+    final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try (JenaFusekiStorage storage = storage()) {
+      assertFalse(storage.supportsPolicyAst());
+      assertFalse(storage.supportsPolicyAst());
+      assertEquals(
+          1,
+          appender.list.stream()
+              .filter(event -> event.getLevel() == Level.WARN)
+              .map(ILoggingEvent::getFormattedMessage)
+              .filter(message -> message.contains(FusekiWriteCapabilities.POLICY_AST))
+              .count());
+    } finally {
+      logger.detachAppender(appender);
+      appender.stop();
+    }
+  }
+
+  /**
+   * With Knowledge Graph enforcement on and no policy filter, every non-admin caller is refused
+   * before a query reaches the store, with a message that does not describe the deployment; an
+   * administrator's reads are not filtered and still run.
+   */
+  @Test
+  void scopedReadsFailClosedWithoutThePolicyFilterForUsersBotsAndImpersonatedUsers() {
+    final Map<String, SubjectContext> callers =
+        Map.of(
+            "ordinary user", subject("alice", false, false, null),
+            "bot", subject("ingestion-bot", false, true, null),
+            "impersonated user", subject("alice", false, false, "ingestion-bot"));
+    try (JenaFusekiStorage storage = storage();
+        MockedStatic<PolicyEnforcement> enforcement =
+            PolicyEnforcementStubs.enforcing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH)) {
+      callers.forEach(
+          (name, caller) -> {
+            requests.clear();
+            final RdfPolicyFilterUnavailableException refusal =
+                assertThrows(
+                    RdfPolicyFilterUnavailableException.class,
+                    () ->
+                        storage.executeSparqlQuery(SELECT_ALL, "json", AccessScope.forUser(caller)),
+                    name);
+            assertEquals(RdfPolicyFilterUnavailableException.CALLER_MESSAGE, refusal.getMessage());
+            assertFalse(refusal.getMessage().contains(FusekiWriteCapabilities.POLICY_AST), name);
+            assertFalse(refusal.getMessage().contains("openmetadata/fuseki"), name);
+            assertEquals(
+                503, new CatalogGenericExceptionMapper().toResponse(refusal).getStatus(), name);
+            assertTrue(
+                requests.stream().allMatch(request -> request.startsWith("OPTIONS ")),
+                name + " sent " + requests);
+          });
+
+      assertDoesNotThrow(
+          () ->
+              storage.executeSparqlQuery(
+                  SELECT_ALL, "json", AccessScope.forUser(subject("admin", true, false, null))));
+    }
+  }
+
+  private static final String SELECT_ALL = "SELECT * WHERE { ?s ?p ?o }";
+
+  private static SubjectContext subject(
+      final String name, final boolean admin, final boolean bot, final String impersonatedBy) {
+    return new SubjectContext(
+        new User().withName(name).withIsAdmin(admin).withIsBot(bot), impersonatedBy);
   }
 
   @Test

@@ -786,14 +786,20 @@ public class SystemRepository implements DeploymentSettingPreparer {
     }
   }
 
-  public void updateSetting(Settings setting) {
-    updateSetting(setting, storedValueOf(setting.getConfigType()));
+  /**
+   * Stores {@code setting} whatever the row holds.
+   *
+   * @return warnings for the administrator about the stored value; empty when there are none
+   */
+  public List<String> updateSetting(Settings setting) {
+    return updateSetting(setting, storedValueOf(setting.getConfigType()));
   }
 
-  private void updateSetting(final Settings setting, final JsonNode stored) {
+  private List<String> updateSetting(final Settings setting, final JsonNode stored) {
     assertDeploymentFieldsUnchanged(setting);
+    final String updatedJson;
     try {
-      final String updatedJson = prepareSettingForUpdate(setting, stored);
+      updatedJson = prepareSettingForUpdate(setting, stored);
       dao.insertSettings(setting.getConfigType().toString(), updatedJson);
       settingUpdated(setting.getConfigType());
     } catch (BadRequestException | WebApplicationException ex) {
@@ -805,13 +811,15 @@ public class SystemRepository implements DeploymentSettingPreparer {
           "FAILED_TO_UPDATE_SLACK_OR_EMAIL",
           ex.getMessage());
     }
+    return warningsAfterWrite(setting.getConfigType(), stored, updatedJson);
   }
 
-  private void updateSettingIfCurrent(Settings setting, String expectedJson) {
+  private List<String> updateSettingIfCurrent(Settings setting, String expectedJson) {
     assertDeploymentFieldsUnchanged(setting);
+    final JsonNode stored = valueOf(setting.getConfigType(), expectedJson);
+    final String updatedJson;
     try {
-      final String updatedJson =
-          prepareSettingForUpdate(setting, valueOf(setting.getConfigType(), expectedJson));
+      updatedJson = prepareSettingForUpdate(setting, stored);
       int updated =
           dao.updateSettingsIfCurrent(
               setting.getConfigType().toString(), expectedJson, updatedJson);
@@ -831,19 +839,22 @@ public class SystemRepository implements DeploymentSettingPreparer {
           "FAILED_TO_UPDATE_SLACK_OR_EMAIL",
           ex.getMessage());
     }
+    return warningsAfterWrite(setting.getConfigType(), stored, updatedJson);
   }
 
   /**
    * Replaces a setting only while it still holds {@code expectedJson}, the stored JSON the caller
    * read: a write made in between fails with a 412 instead of being overwritten. Write failures are
    * thrown too, so a caller never reports a value that was not stored.
+   *
+   * @return warnings for the administrator about the stored value; empty when there are none
    */
-  public void replaceSettingIfCurrent(Settings setting, String expectedJson) {
+  public List<String> replaceSettingIfCurrent(Settings setting, String expectedJson) {
     Settings stored =
         CollectionDAO.SettingsRowMapper.getSettings(setting.getConfigType(), expectedJson);
     preserveEmailSettings(setting, stored);
     OpenMetadataBaseUrlValidator.validate(setting);
-    updateSettingIfCurrent(setting, expectedJson);
+    return updateSettingIfCurrent(setting, expectedJson);
   }
 
   /**
@@ -910,13 +921,21 @@ public class SystemRepository implements DeploymentSettingPreparer {
       JsonUtils.validateJsonSchema(authorizerConfig, AuthorizerConfiguration.class);
       setting.setConfigValue(authorizerConfig);
     }
-    final String updatedJson = readableStorageJsonOf(setting);
-    if (setting.getConfigType() == SettingsType.RBAC_PREFERENCES) {
-      KnowledgeGraphAccess.validateEnablement(
-          JsonUtils.convertValue(stored, RbacPreferences.class),
-          JsonUtils.readValue(updatedJson, RbacPreferences.class));
-    }
-    return updatedJson;
+    return readableStorageJsonOf(setting);
+  }
+
+  /**
+   * What the administrator should know about a value just stored, such as Knowledge Graph
+   * enforcement switched on against a store that cannot apply it yet. Also logged, for the write
+   * paths that do not return it.
+   */
+  private static List<String> warningsAfterWrite(
+      final SettingsType type, final JsonNode stored, final String updatedJson) {
+    return type == SettingsType.RBAC_PREFERENCES
+        ? KnowledgeGraphAccess.enablementWarnings(
+            JsonUtils.convertValue(stored, RbacPreferences.class),
+            JsonUtils.readValue(updatedJson, RbacPreferences.class))
+        : List.of();
   }
 
   /**
