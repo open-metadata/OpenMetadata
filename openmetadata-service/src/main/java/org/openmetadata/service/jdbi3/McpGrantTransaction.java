@@ -54,11 +54,12 @@ public class McpGrantTransaction {
   }
 
   /**
-   * Ends every MCP grant of a user. Their clients are locked in client ID order first, as issuance
-   * locks its client, so a sign-in or refresh in flight either completes before the revoke or finds
-   * its grant gone.
+   * Ends every MCP grant of a user. Their clients, and those with a sign-in not yet tied to a user,
+   * are locked in client ID order first, as issuance locks its client, so a sign-in or refresh in
+   * flight either completes before the revoke and is ended, or finds its grant gone. A sign-in that
+   * starts after the revoke is a new grant.
    */
-  public void revokeUser(String userName) {
+  public void revokeUser(final String userName) {
     collections
         .get()
         .useTransaction(
@@ -75,7 +76,7 @@ public class McpGrantTransaction {
    *
    * @throws IllegalStateException when the client does not exist
    */
-  public void revokeUserOnClient(String userName, String clientId) {
+  public void revokeUserOnClient(final String userName, final String clientId) {
     execute(
         clientId,
         () -> {

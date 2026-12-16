@@ -52,74 +52,84 @@ class McpConnectionIT extends McpTestBase {
   }
 
   @Test
-  void adminSeesWhoIsConnectedAndRevokesOneClientThenTheWholeUser() throws Exception {
-    final String suffix = UUID.randomUUID().toString().substring(0, 8);
-    final User person = createUser("mcp_conn_" + suffix);
-    final User tokenOwner = createUser("mcp_pat_" + suffix);
-    final User bystander = createUser("mcp_other_" + suffix);
-    final Client first = register("Connections IT first " + suffix);
-    final Client second = register("Connections IT second " + suffix);
-    try {
-      final String onFirst = signIn(first, person.getName());
-      final String onSecond = signIn(second, person.getName());
-      final String bystanderOnFirst = signIn(first, bystander.getName());
-      final PersonalAccessToken pat = CredentialFixtures.createPat(tokenOwner, "mcp-" + suffix);
-      callTool(onFirst);
-      callTool(pat.getJwtToken());
+  void listsSignInsPerClientAndTokenCallsWithoutTokens() throws Exception {
+    withFixture(
+        fixture -> {
+          final String onFirst = signIn(fixture.first(), fixture.person().getName());
+          signIn(fixture.second(), fixture.person().getName());
+          final PersonalAccessToken pat = callWithPersonalAccessToken(fixture);
+          callTool(onFirst);
+          final JsonNode listed = listConnections();
+          assertSignInRow(listed, fixture);
+          assertThat(find(listed, fixture.person().getName(), OAUTH, fixture.second().id()))
+              .isPresent();
+          assertTokenCallRow(listed, fixture.tokenOwner(), true);
+          assertThat(listed.toString()).doesNotContain(onFirst, pat.getJwtToken());
+        });
+  }
 
-      final JsonNode listed = listConnections();
-      final JsonNode viaFirst = find(listed, person.getName(), OAUTH, first.id()).orElseThrow();
-      assertThat(viaFirst.get("clientName").asText()).isEqualTo(first.name());
-      assertThat(viaFirst.get("lastRefreshedAt").asLong())
-          .isGreaterThanOrEqualTo(viaFirst.get("connectedSince").asLong());
-      // Calls do not name their grant yet, so an OAuth row carries none.
-      assertThat(viaFirst.has("calls")).isFalse();
-      assertThat(find(listed, person.getName(), OAUTH, second.id())).isPresent();
-      final JsonNode tokenCalls = find(listed, tokenOwner.getName(), UNKNOWN, null).orElseThrow();
-      assertThat(tokenCalls.get("calls").asInt()).isPositive();
-      assertThat(tokenCalls.get("hasPersonalAccessTokens").asBoolean()).isTrue();
-      assertThat(listed.toString()).doesNotContain(onFirst, pat.getJwtToken());
-      final JsonNode secondRow =
-          OBJECT_MAPPER.readTree(getResponse("mcp/connections?limit=1&offset=1", authToken).body());
-      // Other tests add rows meanwhile, so only the page's shape is stable.
-      assertThat(secondRow.get("data")).hasSize(1);
-      assertThat(secondRow.at("/paging/offset").asInt()).isEqualTo(1);
-      assertThat(secondRow.at("/paging/total").asInt()).isGreaterThanOrEqualTo(3);
+  @Test
+  void pagesConnectionsByOffset() throws Exception {
+    withFixture(
+        fixture -> {
+          signIn(fixture.first(), fixture.person().getName());
+          signIn(fixture.second(), fixture.person().getName());
+          signIn(fixture.first(), fixture.bystander().getName());
+          final JsonNode secondRow =
+              OBJECT_MAPPER.readTree(
+                  getResponse("mcp/connections?limit=1&offset=1", authToken).body());
+          // Other tests add rows meanwhile, so only the page's shape is stable.
+          assertThat(secondRow.get("data")).hasSize(1);
+          assertThat(secondRow.at("/paging/offset").asInt()).isEqualTo(1);
+          assertThat(secondRow.at("/paging/total").asInt()).isGreaterThanOrEqualTo(3);
+        });
+  }
 
-      assertThat(revoke(person.getName() + "/clients/" + first.id()).statusCode()).isEqualTo(204);
-      assertThat(mcpStatus(onFirst)).isEqualTo(401);
-      assertThat(mcpStatus(onSecond)).isEqualTo(200);
-      assertThat(mcpStatus(bystanderOnFirst)).isEqualTo(200);
-      assertThat(revoke(person.getName() + "/clients/missing-" + suffix).statusCode())
-          .isEqualTo(404);
+  @Test
+  void revokingOneClientEndsOnlyThatSignIn() throws Exception {
+    withFixture(
+        fixture -> {
+          final String person = fixture.person().getName();
+          final String onFirst = signIn(fixture.first(), person);
+          final String onSecond = signIn(fixture.second(), person);
+          final String bystanderOnFirst = signIn(fixture.first(), fixture.bystander().getName());
+          assertThat(revoke(person + "/clients/" + fixture.first().id()).statusCode())
+              .isEqualTo(204);
+          assertThat(mcpStatus(onFirst)).isEqualTo(401);
+          assertThat(mcpStatus(onSecond)).isEqualTo(200);
+          assertThat(mcpStatus(bystanderOnFirst)).isEqualTo(200);
+          assertThat(revoke(person + "/clients/missing-" + fixture.suffix()).statusCode())
+              .isEqualTo(404);
+        });
+  }
 
-      assertThat(revoke(person.getName()).statusCode()).isEqualTo(204);
-      assertThat(mcpStatus(onSecond)).isEqualTo(401);
-      assertThat(mcpStatus(bystanderOnFirst)).isEqualTo(200);
-      final JsonNode afterRevoke = listConnections();
-      assertThat(find(afterRevoke, person.getName(), OAUTH, first.id())).isEmpty();
-      assertThat(find(afterRevoke, person.getName(), OAUTH, second.id())).isEmpty();
-      assertThat(find(afterRevoke, bystander.getName(), OAUTH, first.id())).isPresent();
+  @Test
+  void revokingTheUserEndsEverySignInOfThatUserOnly() throws Exception {
+    withFixture(
+        fixture -> {
+          final String person = fixture.person().getName();
+          final String onFirst = signIn(fixture.first(), person);
+          final String onSecond = signIn(fixture.second(), person);
+          final String bystanderOnFirst = signIn(fixture.first(), fixture.bystander().getName());
+          assertThat(revoke(person).statusCode()).isEqualTo(204);
+          assertThat(List.of(mcpStatus(onFirst), mcpStatus(onSecond))).containsOnly(401);
+          assertThat(mcpStatus(bystanderOnFirst)).isEqualTo(200);
+          assertOnlyTheBystanderIsSignedIn(listConnections(), fixture);
+        });
+  }
 
-      assertThat(
-              putResponse(
-                      "users/security/token/revoke?removeAll=true&username=" + tokenOwner.getName(),
-                      Map.of(),
-                      authToken)
-                  .statusCode())
-          .isEqualTo(200);
-      assertThat(
-              find(listConnections(), tokenOwner.getName(), UNKNOWN, null)
-                  .orElseThrow()
-                  .get("hasPersonalAccessTokens")
-                  .asBoolean())
-          .isFalse();
-    } finally {
-      Entity.getCollectionDAO().oauthClientDAO().deleteWithGrants(first.id());
-      Entity.getCollectionDAO().oauthClientDAO().deleteWithGrants(second.id());
-      List.of(person, tokenOwner, bystander)
-          .forEach(user -> SdkClients.adminClient().users().delete(user.getId().toString()));
-    }
+  @Test
+  void revokingPersonalAccessTokensClearsTheFlag() throws Exception {
+    withFixture(
+        fixture -> {
+          callWithPersonalAccessToken(fixture);
+          assertTokenCallRow(listConnections(), fixture.tokenOwner(), true);
+          final String revokeTokens =
+              "users/security/token/revoke?removeAll=true&username="
+                  + fixture.tokenOwner().getName();
+          assertThat(putResponse(revokeTokens, Map.of(), authToken).statusCode()).isEqualTo(200);
+          assertTokenCallRow(listConnections(), fixture.tokenOwner(), false);
+        });
   }
 
   @Test
@@ -138,6 +148,72 @@ class McpConnectionIT extends McpTestBase {
     } finally {
       SdkClients.adminClient().users().delete(reader.getId().toString());
     }
+  }
+
+  /** A person, a token owner and a bystander, and two registered MCP clients; removed after. */
+  private record Fixture(
+      User person, User tokenOwner, User bystander, Client first, Client second, String suffix) {}
+
+  @FunctionalInterface
+  private interface FixtureTest {
+    void run(Fixture fixture) throws Exception;
+  }
+
+  private void withFixture(final FixtureTest test) throws Exception {
+    final String suffix = UUID.randomUUID().toString().substring(0, 8);
+    final Fixture fixture =
+        new Fixture(
+            createUser("mcp_conn_" + suffix),
+            createUser("mcp_pat_" + suffix),
+            createUser("mcp_other_" + suffix),
+            register("Connections IT first " + suffix),
+            register("Connections IT second " + suffix),
+            suffix);
+    try {
+      test.run(fixture);
+    } finally {
+      cleanUp(fixture);
+    }
+  }
+
+  private static void cleanUp(final Fixture fixture) {
+    Entity.getCollectionDAO().oauthClientDAO().deleteWithGrants(fixture.first().id());
+    Entity.getCollectionDAO().oauthClientDAO().deleteWithGrants(fixture.second().id());
+    List.of(fixture.person(), fixture.tokenOwner(), fixture.bystander())
+        .forEach(user -> SdkClients.adminClient().users().delete(user.getId().toString()));
+  }
+
+  private PersonalAccessToken callWithPersonalAccessToken(final Fixture fixture) throws Exception {
+    final PersonalAccessToken pat =
+        CredentialFixtures.createPat(fixture.tokenOwner(), "mcp-" + fixture.suffix());
+    callTool(pat.getJwtToken());
+    return pat;
+  }
+
+  private static void assertSignInRow(final JsonNode listed, final Fixture fixture) {
+    final JsonNode viaFirst =
+        find(listed, fixture.person().getName(), OAUTH, fixture.first().id()).orElseThrow();
+    assertThat(viaFirst.get("clientName").asText()).isEqualTo(fixture.first().name());
+    assertThat(viaFirst.get("lastRefreshedAt").asLong())
+        .isGreaterThanOrEqualTo(viaFirst.get("connectedSince").asLong());
+    // Calls do not name their grant yet, so an OAuth row carries none.
+    assertThat(viaFirst.has("calls")).isFalse();
+  }
+
+  private static void assertTokenCallRow(
+      final JsonNode listed, final User tokenOwner, final boolean holdsTokens) {
+    final JsonNode tokenCalls = find(listed, tokenOwner.getName(), UNKNOWN, null).orElseThrow();
+    assertThat(tokenCalls.get("calls").asInt()).isPositive();
+    assertThat(tokenCalls.get("hasPersonalAccessTokens").asBoolean()).isEqualTo(holdsTokens);
+  }
+
+  private static void assertOnlyTheBystanderIsSignedIn(
+      final JsonNode listed, final Fixture fixture) {
+    final String person = fixture.person().getName();
+    assertThat(find(listed, person, OAUTH, fixture.first().id())).isEmpty();
+    assertThat(find(listed, person, OAUTH, fixture.second().id())).isEmpty();
+    assertThat(find(listed, fixture.bystander().getName(), OAUTH, fixture.first().id()))
+        .isPresent();
   }
 
   private static User createUser(final String name) {
@@ -233,7 +309,7 @@ class McpConnectionIT extends McpTestBase {
   }
 
   private static Optional<JsonNode> find(
-      JsonNode rows, String userName, String kind, String clientId) {
+      final JsonNode rows, final String userName, final String kind, final String clientId) {
     return StreamSupport.stream(rows.spliterator(), false)
         .filter(row -> userName.equals(row.get("userName").asText()))
         .filter(row -> kind.equals(row.get("kind").asText()))

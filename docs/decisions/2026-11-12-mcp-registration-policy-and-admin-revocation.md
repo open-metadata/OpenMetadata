@@ -98,7 +98,10 @@ waiting consents on one client inside the client lock issuance takes; an unknown
 User names compare as `revokeAllGrantsOfUser` compares them: plainly on MySQL, `LOWER()` on
 PostgreSQL. `DELETE /api/v1/mcp/connections/{userName}` ends every grant of the user: it locks the
 user's clients in client ID order, then runs the same revoke as deleting the user, in one
-transaction. Both return 204 and end sessions only; the user can sign in again.
+transaction. The lock also covers every client with a pending request not yet tied to a user: a
+first Basic Auth sign-in writes its code under the client lock before any saved row names the user,
+so the revoke waits for it and ends that code too. Both return 204 and end sessions only; the user
+can sign in again.
 
 An `Unknown` row offers revoking the user's personal access tokens through the existing user token
 endpoint while the user holds any, with a warning that this also stops their other API use with

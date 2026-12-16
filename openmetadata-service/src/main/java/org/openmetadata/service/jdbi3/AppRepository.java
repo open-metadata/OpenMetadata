@@ -497,7 +497,7 @@ public class AppRepository extends EntityRepository<App> {
    * billing and telemetry readers. Other extensions keep the strict read.
    * ADR:2026-11-12-mcp-registration-policy-and-admin-revocation
    */
-  static <T> T readWindowedExtension(String json, Class<T> clazz) {
+  static <T> T readWindowedExtension(final String json, final Class<T> clazz) {
     return LENIENT_EXTENSIONS.contains(clazz)
         ? JsonUtils.readValueLenient(json, clazz)
         : JsonUtils.readValue(json, clazz);

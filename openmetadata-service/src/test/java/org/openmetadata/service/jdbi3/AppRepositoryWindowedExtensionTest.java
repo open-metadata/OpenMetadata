@@ -41,7 +41,7 @@ class AppRepositoryWindowedExtensionTest {
 
   @Test
   void anMcpUsageRowWithAFieldThisReleaseDoesNotKnowStillReads() throws Exception {
-    List<McpToolCallUsage> rows =
+    final List<McpToolCallUsage> rows =
         repositoryReturning(ROW_FROM_A_LATER_RELEASE)
             .listAppExtensionInWindowByName(
                 new App().withName("McpApplication"),
@@ -65,15 +65,16 @@ class AppRepositoryWindowedExtensionTest {
         .isInstanceOf(JsonParsingException.class);
   }
 
-  private static AppRepository repositoryReturning(String row) throws Exception {
-    TimeSeriesDAOs.AppExtensionTimeSeries rows = mock(TimeSeriesDAOs.AppExtensionTimeSeries.class);
+  private static AppRepository repositoryReturning(final String row) throws Exception {
+    final TimeSeriesDAOs.AppExtensionTimeSeries rows =
+        mock(TimeSeriesDAOs.AppExtensionTimeSeries.class);
     when(rows.listAppExtensionInWindowByName(
             anyString(), anyInt(), anyInt(), anyLong(), anyLong(), anyString()))
         .thenReturn(List.of(row));
-    CollectionDAO collections = mock(CollectionDAO.class);
+    final CollectionDAO collections = mock(CollectionDAO.class);
     when(collections.appExtensionTimeSeriesDao()).thenReturn(rows);
-    AppRepository repository = RealMethodRepositories.of(AppRepository.class, App.class);
-    Field daoCollection = EntityRepository.class.getDeclaredField("daoCollection");
+    final AppRepository repository = RealMethodRepositories.of(AppRepository.class, App.class);
+    final Field daoCollection = EntityRepository.class.getDeclaredField("daoCollection");
     daoCollection.setAccessible(true);
     daoCollection.set(repository, collections);
     return repository;

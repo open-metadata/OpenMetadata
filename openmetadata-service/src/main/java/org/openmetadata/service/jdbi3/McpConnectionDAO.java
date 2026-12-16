@@ -125,7 +125,9 @@ public interface McpConnectionDAO {
 
   /**
    * The clients a user holds or is about to hold a grant on, so a revoke can lock them before it
-   * deletes.
+   * deletes. A Basic Auth sign-in names no user until it writes its first code, in the transaction
+   * that also deletes its pending request, so every client with a pending request not yet tied to
+   * a user is included too.
    */
   @ConnectionAwareSqlQuery(
       value =
@@ -133,7 +135,7 @@ public interface McpConnectionDAO {
               + "UNION SELECT client_id FROM oauth_access_tokens WHERE user_name = :userName "
               + "UNION SELECT client_id FROM oauth_authorization_codes WHERE user_name = :userName "
               + "UNION SELECT client_id FROM mcp_pending_auth_requests "
-              + "WHERE LOWER(consent_user_name) = LOWER(:userName)",
+              + "WHERE consent_user_name IS NULL OR LOWER(consent_user_name) = LOWER(:userName)",
       connectionType = MYSQL)
   @ConnectionAwareSqlQuery(
       value =
@@ -144,7 +146,7 @@ public interface McpConnectionDAO {
               + "UNION SELECT client_id FROM oauth_authorization_codes "
               + "WHERE LOWER(user_name) = LOWER(:userName) "
               + "UNION SELECT client_id FROM mcp_pending_auth_requests "
-              + "WHERE LOWER(consent_user_name) = LOWER(:userName)",
+              + "WHERE consent_user_name IS NULL OR LOWER(consent_user_name) = LOWER(:userName)",
       connectionType = POSTGRES)
   List<String> listClientIdsOfUser(@Bind("userName") String userName);
 
@@ -152,7 +154,7 @@ public interface McpConnectionDAO {
    * Ends a user's grant on one client: waiting consents and codes first, so neither can start a new
    * grant, then the tokens. Run it under the client's lock (McpGrantTransaction.revokeUserOnClient).
    */
-  default void revokeUserOnClient(String clientId, String userName) {
+  default void revokeUserOnClient(final String clientId, final String userName) {
     deletePendingConsentsOnClient(clientId, userName);
     deleteAuthorizationCodesOnClient(clientId, userName);
     revokeRefreshTokensOnClient(clientId, userName);
