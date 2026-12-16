@@ -35,6 +35,7 @@ import {
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
 import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import {
   countFor,
   fetchDimensionList,
@@ -54,7 +55,8 @@ const DataQualitySettings = ({
   onSetHeaderActions,
 }: PlatformSettingsPageProps) => {
   const { t } = useTranslation();
-  const { data, isLoading, reload } = useSettingsFetch(fetchDimensionList);
+  const { data, isLoading, isFetchFailed, reload } =
+    useSettingsFetch(fetchDimensionList);
   const [searchTerm, setSearchTerm] = useState('');
 
   const dimensions = useMemo(
@@ -156,6 +158,14 @@ const DataQualitySettings = ({
         );
     }
   };
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading && !data) {
     return <SettingsSkeleton rows={6} />;

@@ -434,6 +434,58 @@ class ContextFileIT {
     }
   }
 
+  /** Soft-deleting a folder archives its files: out of search, listed in the archive. */
+  @Test
+  void testSoftDeletingAFolderArchivesItsFilesAndDropsThemFromSearch(TestNamespace ns)
+      throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    Folder folder = createFolder(rest, new CreateFolder().withName(ns.prefix("archived-folder")));
+    // Letters only: query_string reads '-' in a free-text query as NOT.
+    String displayName = "ArchivedFolderChild" + UUID.randomUUID().toString().replace("-", "");
+    ContextFile file =
+        createFile(
+            rest,
+            new CreateContextFile()
+                .withName(ns.prefix("archived-folder-child"))
+                .withDisplayName(displayName)
+                .withFolder(folder.getFullyQualifiedName())
+                .withProcessingStatus(ProcessingStatus.Uploaded));
+    String fileId = file.getId().toString();
+    awaitLiveSearchHit(rest, displayName, fileId, true);
+
+    rest.delete(FOLDER_PATH, folder.getId());
+
+    HttpResponseException live =
+        assertThrows(HttpResponseException.class, () -> getFile(rest, file.getId(), ""));
+    assertEquals(404, live.getStatusCode());
+    assertTrue(
+        listFileIds(rest, FILE_PATH + "?include=deleted&limit=1000").contains(fileId),
+        "the archive lists a file whose folder was deleted");
+    awaitLiveSearchHit(rest, displayName, fileId, false);
+  }
+
+  private void awaitLiveSearchHit(
+      RestClient rest, String displayName, String fileId, boolean expected) {
+    await()
+        .pollInterval(Duration.ofSeconds(1))
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () -> {
+              try (Response response =
+                  rest.rawGet(
+                      "v1/search/query?index=contextFile&deleted=false&size=100&q="
+                          + encode(displayName))) {
+                String body = response.readEntity(String.class);
+                assertEquals(200, response.getStatus(), body);
+                boolean found = false;
+                for (JsonNode hit : JsonUtils.readTree(body).path("hits").path("hits")) {
+                  found |= fileId.equals(hit.path("_source").path("id").asText());
+                }
+                assertEquals(expected, found, body);
+              }
+            });
+  }
+
   @Test
   void testListArchivedFilesFilteredByUpdatedBy(TestNamespace ns) throws HttpResponseException {
     RestClient adminRest = RestClient.admin();

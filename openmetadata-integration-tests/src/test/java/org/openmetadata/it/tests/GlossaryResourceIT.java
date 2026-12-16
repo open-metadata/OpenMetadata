@@ -69,6 +69,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.glossary.GlossaryResource;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Integration tests for Glossary entity operations.
@@ -1721,6 +1722,55 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
       row[i] = value == null ? "" : "\"" + value + "\"";
     }
     return String.join(",", row) + "\n";
+  }
+
+  /**
+   * Values holding commas and double quotes survive import, export and re-import: the export
+   * doubles each quote inside a quoted field, and importing that export into another glossary
+   * recreates the same terms.
+   */
+  @Test
+  void importExportCsv_roundTripsQuotesAndCommas(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary source = createEntity(createMinimalRequest(ns));
+    Glossary target = createEntity(createRequest(ns.prefix("quotesTarget"), ns));
+    String header = client.glossaries().exportCsv(source.getName()).lines().findFirst().orElse("");
+    String csv =
+        header
+            + "\n"
+            + csvRow(
+                header,
+                Map.of(
+                    "name", "TermWithComma,AndQuote",
+                    "displayName", "Display name with \"\"quoted\"\" text, and comma",
+                    "description", "<p>Description with \"\"quotes\"\" and, commas</p>",
+                    "glossaryStatus", "Approved"))
+            + csvRow(
+                header,
+                Map.of(
+                    "name", "Term1",
+                    "description", "<p>Most recent \"\"login\"\" of this user, for PINs.</p>",
+                    "glossaryStatus", "Approved"));
+
+    assertImportedRows(client.glossaries().importCsv(source.getName(), csv, false), 2);
+    String exported = client.glossaries().exportCsv(source.getName());
+    assertTrue(exported.contains("\"TermWithComma,AndQuote\""), exported);
+    assertTrue(exported.contains("\"\"quoted\"\""), exported);
+    assertTrue(exported.contains("\"\"login\"\""), exported);
+
+    assertImportedRows(client.glossaries().importCsv(target.getName(), exported, false), 2);
+    GlossaryTerm reimported =
+        client
+            .glossaryTerms()
+            .getByName(FullyQualifiedName.add(target.getName(), "TermWithComma,AndQuote"));
+    assertEquals("Display name with \"quoted\" text, and comma", reimported.getDisplayName());
+    assertEquals("<p>Description with \"quotes\" and, commas</p>", reimported.getDescription());
+  }
+
+  private static void assertImportedRows(String resultJson, int rows) {
+    CsvImportResult result = JsonUtils.readValue(resultJson, CsvImportResult.class);
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    assertEquals(rows, result.getNumberOfRowsPassed(), result.getImportResultsCsv());
   }
 
   /** Invalid glossaryStatus values must still surface as a clear validation failure. */

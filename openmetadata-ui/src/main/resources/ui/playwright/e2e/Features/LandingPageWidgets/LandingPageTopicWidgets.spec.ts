@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { expect, test } from '../../../support/fixtures/landingPageUser';
 import { redirectToHomePage } from '../../../utils/common';
 import {
@@ -43,100 +44,118 @@ test.describe(
       await expect(page.getByTestId(LANDING_PAGE_ROOT)).toBeVisible();
     });
 
-    test('renders the Topics section and its cards', async ({ page }) => {
-      await expect(page.getByTestId('topics-to-catch-up-on')).toBeVisible();
+    test(
+      'renders the Topics section and its cards',
+      migratedTo.browser(
+        'src/test/browser/landing-page/LandingPageTopicWidgets.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await expect(page.getByTestId('topics-to-catch-up-on')).toBeVisible();
 
-      await waitForLandingPageWidget(page, TEAM_ACTIVITY.layoutKey);
+        await waitForLandingPageWidget(page, TEAM_ACTIVITY.layoutKey);
 
-      await expect(
-        page.getByTestId(`topic-card-${TEAM_ACTIVITY.topicKey}`)
-      ).toBeVisible();
-    });
+        await expect(
+          page.getByTestId(`topic-card-${TEAM_ACTIVITY.topicKey}`)
+        ).toBeVisible();
+      }
+    );
 
     // The whole header strip is the control, not just the chevron -- a card is
     // otherwise inert and the header is what a reader aims at.
-    test('collapsing a card from its header hides the body and keeps the title', async ({
-      page,
-    }) => {
-      await waitForLandingPageWidget(page, TEAM_ACTIVITY.layoutKey);
+    test(
+      'collapsing a card from its header hides the body and keeps the title',
+      migratedTo.browser(
+        'src/test/browser/landing-page/LandingPageTopicWidgets.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await waitForLandingPageWidget(page, TEAM_ACTIVITY.layoutKey);
 
-      const card = page.getByTestId(`topic-card-${TEAM_ACTIVITY.topicKey}`);
-      const toggle = card.getByTestId(
-        `toggle-widget-${TEAM_ACTIVITY.layoutKey}`
-      );
-      // The body, not the footer link: an empty card drops its footer for the
-      // empty state, and this worker's user may well have no activity yet.
-      const body = card.getByTestId(`topic-body-${TEAM_ACTIVITY.topicKey}`);
+        const card = page.getByTestId(`topic-card-${TEAM_ACTIVITY.topicKey}`);
+        const toggle = card.getByTestId(
+          `toggle-widget-${TEAM_ACTIVITY.layoutKey}`
+        );
+        // The body, not the footer link: an empty card drops its footer for the
+        // empty state, and this worker's user may well have no activity yet.
+        const body = card.getByTestId(`topic-body-${TEAM_ACTIVITY.topicKey}`);
 
-      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      await expect(body).toBeVisible();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(body).toBeVisible();
 
-      await toggle.click();
+        await toggle.click();
 
-      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      await expect(body).toBeHidden();
-      // The header survives so the collapsed card is still identifiable.
-      await expect(toggle).toBeVisible();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(body).toBeHidden();
+        // The header survives so the collapsed card is still identifiable.
+        await expect(toggle).toBeVisible();
 
-      await toggle.click();
+        await toggle.click();
 
-      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      await expect(body).toBeVisible();
-    });
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(body).toBeVisible();
+      }
+    );
 
-    test('Collapse all closes every card and flips to Expand all', async ({
-      page,
-    }) => {
-      await waitForLandingPageWidget(page, TEAM_ACTIVITY.layoutKey);
-      await waitForLandingPageWidget(page, DATA_ESTATE.layoutKey);
+    test(
+      'Collapse all closes every card and flips to Expand all',
+      migratedTo.browser(
+        'src/test/browser/landing-page/LandingPageTopicWidgets.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await waitForLandingPageWidget(page, TEAM_ACTIVITY.layoutKey);
+        await waitForLandingPageWidget(page, DATA_ESTATE.layoutKey);
 
-      const toggleAll = page.getByTestId('toggle-all-widgets');
-      const activityToggle = page.getByTestId(
-        `toggle-widget-${TEAM_ACTIVITY.layoutKey}`
-      );
-      const estateToggle = page.getByTestId(
-        `toggle-widget-${DATA_ESTATE.layoutKey}`
-      );
+        const toggleAll = page.getByTestId('toggle-all-widgets');
+        const activityToggle = page.getByTestId(
+          `toggle-widget-${TEAM_ACTIVITY.layoutKey}`
+        );
+        const estateToggle = page.getByTestId(
+          `toggle-widget-${DATA_ESTATE.layoutKey}`
+        );
 
-      await toggleAll.click();
+        await toggleAll.click();
 
-      await expect(activityToggle).toHaveAttribute('aria-expanded', 'false');
-      await expect(estateToggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(activityToggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(estateToggle).toHaveAttribute('aria-expanded', 'false');
 
-      await toggleAll.click();
+        await toggleAll.click();
 
-      await expect(activityToggle).toHaveAttribute('aria-expanded', 'true');
-      await expect(estateToggle).toHaveAttribute('aria-expanded', 'true');
-    });
+        await expect(activityToggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(estateToggle).toHaveAttribute('aria-expanded', 'true');
+      }
+    );
 
-    test('list view stacks the cards into a single column', async ({
-      page,
-    }) => {
-      await waitForLandingPageWidget(page, PLATFORM_HEALTH.layoutKey);
-      await waitForLandingPageWidget(page, DATA_ESTATE.layoutKey);
+    test(
+      'list view stacks the cards into a single column',
+      migratedTo.browser(
+        'src/test/browser/landing-page/LandingPageTopicWidgets.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await waitForLandingPageWidget(page, PLATFORM_HEALTH.layoutKey);
+        await waitForLandingPageWidget(page, DATA_ESTATE.layoutKey);
 
-      const healthCell = page.getByTestId(PLATFORM_HEALTH.layoutKey);
-      const estateCell = page.getByTestId(DATA_ESTATE.layoutKey);
-      const leftEdgesMatch = async () => {
-        const health = await healthCell.boundingBox();
-        const estate = await estateCell.boundingBox();
+        const healthCell = page.getByTestId(PLATFORM_HEALTH.layoutKey);
+        const estateCell = page.getByTestId(DATA_ESTATE.layoutKey);
+        const leftEdgesMatch = async () => {
+          const health = await healthCell.boundingBox();
+          const estate = await estateCell.boundingBox();
 
-        return health && estate
-          ? Math.round(health.x) === Math.round(estate.x)
-          : undefined;
-      };
+          return health && estate
+            ? Math.round(health.x) === Math.round(estate.x)
+            : undefined;
+        };
 
-      // Grid: the default layout opens on Platform Health and Data Estate side
-      // by side (x 0 and x 1 of the first row), so their left edges differ.
-      await expect.poll(leftEdgesMatch).toBe(false);
+        // Grid: the default layout opens on Platform Health and Data Estate side
+        // by side (x 0 and x 1 of the first row), so their left edges differ.
+        await expect.poll(leftEdgesMatch).toBe(false);
 
-      await page.getByTestId('topics-list-view').click();
+        await page.getByTestId('topics-list-view').click();
 
-      await expect.poll(leftEdgesMatch).toBe(true);
+        await expect.poll(leftEdgesMatch).toBe(true);
 
-      await page.getByTestId('topics-grid-view').click();
+        await page.getByTestId('topics-grid-view').click();
 
-      await expect.poll(leftEdgesMatch).toBe(false);
-    });
+        await expect.poll(leftEdgesMatch).toBe(false);
+      }
+    );
   }
 );
