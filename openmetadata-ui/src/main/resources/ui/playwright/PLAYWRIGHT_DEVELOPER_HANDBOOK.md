@@ -1146,7 +1146,6 @@ root-caused to the problem it solves. Paths are relative to `playwright/`.
 | `pickSelectOption(trigger, option, selected)` | `utils/common.ts` | Select picks whose option list jumps after opening, so a mouse pick lands on the wrong row or nothing |
 | `clickIgnoringToasts(locator)` | `utils/common.ts` | Clicking anything the bottom-center toast strip can cover (pagination, dialog footers) |
 | `waitForToastToDisappear` / `expectNoErrorToast` / `dismissToasts` | `utils/common.ts` | Toasts under cross-worker notifications |
-| `dismissHoverPopovers(page)` | `utils/common.ts` | Lingering Ant hover popovers covering the next target |
 | `fillDescriptionBox` / `getDescriptionBox` | `utils/common.ts` | The description editor, preferring the one inside an open dialog |
 | `scrollHierarchyToNode` | `utils/ContextCenterUtil.ts` | Infinite-scroll trees |
 | `setupWebSocketMock` / `emitWebSocketEvent` / `cleanupWebSocketMock` | `utils/websocket.ts` | Websocket-driven UI isolated from other workers' events |

@@ -45,6 +45,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.cache.CacheValueCodec;
 import org.openmetadata.service.fernet.KeyRing;
 import org.openmetadata.service.fernet.Opening;
 import org.openmetadata.service.fernet.rotation.FernetKeyRotation.Refused;
@@ -790,6 +791,78 @@ class FernetRotationStoresIT {
             redis.del(prefix + ":s", prefix + ":h", prefix + ":l");
           }
         });
+  }
+
+  @Test
+  void compressedRedisCacheValuesAreReadDecodedAndRewrittenCompressedKeepingTheirTtl() {
+    assumeTrue(TestSuiteBootstrap.isRedisEnabled(), "the lane runs without Redis");
+    String keyspace =
+        TestSuiteBootstrap.createApplicationConfigCopy().getCacheConfig().redis.keyspace;
+    String prefix = keyspace + ":fernet-it-gz:" + suffix();
+    String hashKey = prefix + ":h";
+    String stringKey = prefix + ":s";
+    withRedis(
+        redis -> {
+          try {
+            redis.hset(hashKey, "base", compressedEntity(OLD.seal("connection-password")));
+            redis.pexpire(hashKey, TTL_MILLIS);
+            redis.psetex(stringKey, TTL_MILLIS, compressedEntity(OLD.seal("bundle-secret")));
+
+            Pass before = RotationStoresTestSupport.checkRedis(redis, prefix, RING);
+            assertEquals(2, before.count("OLDER_KEY"), "a compressed value is not skipped");
+
+            Pass rewrite = RotationStoresTestSupport.rewriteRedis(redis, prefix, RING);
+
+            assertEquals(2, rewrite.count("REKEYED"));
+            String hashField = redis.hget(hashKey, "base");
+            String string = redis.get(stringKey);
+            assertTrue(CacheValueCodec.isCompressed(hashField), "the hash field stays compressed");
+            assertTrue(CacheValueCodec.isCompressed(string), "the string stays compressed");
+            assertEquals(
+                new Opening.Primary("connection-password"),
+                NEW.open(passwordOf(CacheValueCodec.decode(hashField))));
+            assertEquals(
+                new Opening.Primary("bundle-secret"),
+                NEW.open(passwordOf(CacheValueCodec.decode(string))));
+            long hashTtl = redis.pttl(hashKey);
+            assertTrue(hashTtl > 0 && hashTtl <= TTL_MILLIS, "the hash keeps its TTL: " + hashTtl);
+            long stringTtl = redis.pttl(stringKey);
+            assertTrue(
+                stringTtl > 0 && stringTtl <= TTL_MILLIS, "the string keeps its TTL: " + stringTtl);
+
+            Pass check = RotationStoresTestSupport.checkRedis(redis, prefix, RING);
+            assertEquals(2, check.count("PRIMARY"));
+            assertEquals(List.of(), check.problems());
+
+            String decoded = CacheValueCodec.decode(hashField);
+            redis.hset(hashKey, "base", compressedEntity(NEW.seal("changed-meanwhile")));
+            assertFalse(
+                RotationStoresTestSupport.compareAndSetRedis(
+                    redis, hashKey, "base", decoded, decoded),
+                "a compressed value that changed after the read loses the race");
+          } finally {
+            redis.del(hashKey, stringKey);
+          }
+        });
+  }
+
+  /** An entity large enough that the servers' default 2048-byte threshold compresses it. */
+  private static String compressedEntity(String token) {
+    String json =
+        "{\"id\":\""
+            + UUID.randomUUID()
+            + "\",\"description\":\""
+            + "a long description ".repeat(200)
+            + "\",\"connection\":{\"config\":{\"password\":\""
+            + token
+            + "\"}}}";
+    String compressed = CacheValueCodec.encode(json, 2048);
+    assertTrue(CacheValueCodec.isCompressed(compressed), "the fixture is compressed");
+    return compressed;
+  }
+
+  private static String passwordOf(String json) {
+    return JsonUtils.readTree(json).at("/connection/config/password").textValue();
   }
 
   @Test

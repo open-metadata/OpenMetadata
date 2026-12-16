@@ -60,6 +60,10 @@ runs:
         if [ -z "${AUTHENTICATION_MAX_ACTIVE_SESSIONS_PER_USER:-}" ]; then
           echo "AUTHENTICATION_MAX_ACTIVE_SESSIONS_PER_USER=10000" >> "$GITHUB_ENV"
         fi
+        # Every E2E test runs as admin, so admin's import/export jobs share one per-user limit.
+        if [ -z "${BACKGROUND_JOB_MAX_ACTIVE_PER_USER:-}" ]; then
+          echo "BACKGROUND_JOB_MAX_ACTIVE_PER_USER=10000" >> "$GITHUB_ENV"
+        fi
       shell: bash
 
     - name: Start Server and Ingest Sample Data

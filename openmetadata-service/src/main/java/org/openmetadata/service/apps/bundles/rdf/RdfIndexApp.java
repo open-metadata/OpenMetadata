@@ -179,8 +179,7 @@ public class RdfIndexApp extends AbstractNativeApplication {
 
     RdfRepository repository = rdfOrNull();
     if (repository == null || !repository.isEnabled()) {
-      // RDF is optional, so a server without it completes the run with nothing indexed, as
-      // RdfInferenceApp does. Set directly: no rebuild ran, so no rebuild metrics are recorded.
+      // Skip reporting rebuild metrics when RDF is disabled.
       LOG.info("RDF is not configured on this server, skipping RDF indexing");
       projectionUnchanged = true;
       jobData.setStatus(EventPublisherJob.Status.COMPLETED);

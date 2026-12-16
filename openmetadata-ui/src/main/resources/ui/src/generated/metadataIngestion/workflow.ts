@@ -430,6 +430,8 @@ export interface ServiceConnection {
  * Custom Search Service connection to build a source that is not supported by OpenMetadata
  * yet.
  *
+ * Apache Solr Connection.
+ *
  * Apache Ranger Connection Config
  *
  * Google Drive Connection Config
@@ -527,6 +529,8 @@ export interface AirflowConnectionObject {
      * OpenSearch Type
      *
      * Custom search service type
+     *
+     * Solr Type
      */
     type?: AirflowConnectionType;
     /**
@@ -770,6 +774,9 @@ export interface AirflowConnectionObject {
      *
      * Host and port of the OpenSearch service.
      *
+     * Base URL of the Solr instance, e.g. `http://localhost:8983/solr`. For SolrCloud, point at
+     * any node of the cluster.
+     *
      * Apache Ranger Admin URL.
      */
     hostPort?: string;
@@ -877,6 +884,8 @@ export interface AirflowConnectionObject {
      * password to connect  to the Atlas.
      *
      * Password to connect to the Collibra.
+     *
+     * Password to connect to Solr.
      */
     password?: string;
     /**
@@ -1021,6 +1030,9 @@ export interface AirflowConnectionObject {
      *
      * Username to connect to the Collibra. This user should have privileges to read all the
      * metadata in Collibra.
+     *
+     * Username to connect to Solr. This user should have privileges to read all the metadata in
+     * Solr.
      */
     username?: string;
     /**
@@ -1294,6 +1306,9 @@ export interface AirflowConnectionObject {
      * Whether to import Hex project categories as OpenMetadata tags
      *
      * Include Tags for Indexing
+     *
+     * Migrate Purview classifications and labels as tags under the classification set in
+     * classificationName.
      */
     includeTags?: boolean;
     /**
@@ -1389,6 +1404,17 @@ export interface AirflowConnectionObject {
      */
     supportsUsageExtraction?: boolean;
     /**
+     * Additional projects to query for BigQuery DML job history when collecting profiler system
+     * metrics. The billing project, or the profiled table's project when no billing project is
+     * configured, is always included.
+     */
+    systemMetricsJobProjectIds?: string[];
+    /**
+     * Number of UTC calendar dates of BigQuery DML job history to collect for profiler system
+     * metrics, including the date the profiler run starts.
+     */
+    systemMetricsLookbackDays?: number;
+    /**
      * Regex to only include/exclude tables that matches the pattern.
      *
      * Regex to only include or exclude matching tables.
@@ -1414,9 +1440,8 @@ export interface AirflowConnectionObject {
      */
     taxonomyProjectID?: string[];
     /**
-     * Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can
-     * pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia
-     * multi-regions are not yet in GA.
+     * BigQuery location used for usage and profiler system metrics. Enter a multi-region such
+     * as `us` or `eu`, or the name of a single region.
      */
     usageLocation?: string;
     /**
@@ -1583,6 +1608,10 @@ export interface AirflowConnectionObject {
      * schema_name, start_time, end_time, duration, aborted, and cost columns.
      *
      * Table name to fetch the query history.
+     *
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
      *
      * Table name to fetch the query history. When set, this overrides the default
      * 'mysql.general_log' (or 'mysql.slow_log' when 'useSlowLogs' is enabled). The custom table
@@ -2391,7 +2420,12 @@ export interface AirflowConnectionObject {
      */
     glossaryFilterPattern?: FilterPattern;
     accountName?:           string;
-    assetMappings?:         AssetMapping[];
+    /**
+     * Optional. Regular-expression rules for Purview asset types the connector does not match
+     * on its own, or to override how it matches one. A rule for a Purview type replaces the
+     * built-in matching for that type.
+     */
+    assetMappings?: AssetMapping[];
     /**
      * Azure Active Directory authority URI. Defaults to https://login.microsoftonline.com/
      */
@@ -2411,17 +2445,49 @@ export interface AirflowConnectionObject {
      */
     identityLimit?: number;
     /**
+     * Migrate Purview custom attributes as custom properties on assets, glossaries, glossary
+     * terms, domains and data products.
+     */
+    includeCustomProperties?: boolean;
+    /**
+     * Migrate Purview descriptions onto existing assets and their columns. Glossary terms,
+     * domains and data products always keep their description, which OpenMetadata requires.
+     */
+    includeDescriptions?: boolean;
+    /**
+     * Migrate Purview glossaries and terms. When disabled, term assignments on assets are
+     * skipped as well.
+     */
+    includeGlossaries?: boolean;
+    /**
      * Use classic description when userDescription is absent. Disabled by default because scans
      * can populate description.
      */
     includeLegacyDescriptions?: boolean;
-    maxRetries?:                number;
+    /**
+     * Migrate lineage curated in Purview, including column lineage, between existing assets.
+     */
+    includeLineage?: boolean;
+    /**
+     * Migrate Purview owner and expert contacts, matched to existing OpenMetadata users and
+     * teams.
+     */
+    includeOwners?: boolean;
+    maxRetries?:    number;
     /**
      * Replace existing curated descriptions when true. Existing owners and labels are retained
      * and merged.
      */
-    overwriteMetadata?:      boolean;
-    requestTimeoutSeconds?:  number;
+    overwriteMetadata?:     boolean;
+    requestTimeoutSeconds?: number;
+    /**
+     * Optional. The OpenMetadata services holding the assets Purview describes, for example the
+     * Azure SQL and Snowflake services. Each Purview asset is matched to the listed service its
+     * source belongs to, read from the service's connection (host, account or workspace). Leave
+     * empty to consider every service; assets whose source fits none, or several, are reported
+     * and skipped.
+     */
+    targetServices?:         TargetService[];
     unifiedCatalogEndpoint?: string;
     /**
      * Pipeline Service Number Of Status
@@ -2655,6 +2721,8 @@ export interface AirflowConnectionObject {
     containerName?: string;
     /**
      * Connection Timeout in Seconds
+     *
+     * Connection timeout in seconds when talking to the Solr instance.
      */
     connectionTimeoutSecs?: number;
     /**
@@ -4820,6 +4888,12 @@ export interface DatabaseConnectionClass {
      */
     password?: string;
     /**
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
+     */
+    queryHistoryTable?: string;
+    /**
      * Regex to only include/exclude schemas that matches the pattern.
      */
     schemaFilterPattern?: FilterPattern;
@@ -5637,6 +5711,22 @@ export interface SSLCertificates {
 }
 
 /**
+ * An OpenMetadata service whose assets Purview describes.
+ */
+export interface TargetService {
+    /**
+     * Only when Purview names this source differently from the service's connection, for
+     * example through a private endpoint or an alias. Copy it from the start of one of its
+     * assets' fully qualified names in Purview, for example myserver.database.windows.net.
+     */
+    purviewServer?: string;
+    /**
+     * Name of the OpenMetadata service.
+     */
+    service: string;
+}
+
+/**
  * Client SSL/TLS settings.
  */
 export enum SSLTLSSettings {
@@ -5748,6 +5838,10 @@ export enum TokenType {
  * OpenSearch service type
  *
  * Custom search service type
+ *
+ * Solr Type
+ *
+ * Solr service type
  *
  * Apache Ranger service type
  *
@@ -5889,6 +5983,7 @@ export enum AirflowConnectionType {
     Sklearn = "Sklearn",
     Snowflake = "Snowflake",
     Snowplow = "Snowplow",
+    Solr = "Solr",
     Spark = "Spark",
     Spline = "Spline",
     Ssas = "SSAS",
@@ -6307,11 +6402,15 @@ export interface Pipeline {
      */
     classificationFilterPattern?: FilterPattern;
     /**
-     * Language used for classification. Supported languages include: en (English).
+     * Language used for auto classification recognizers. Use 'any' to run all recognizers
+     * regardless of their configured language, using each language's default model. For
+     * specific languages, only recognizers that support that language will be used, and an
+     * optional spaCy model override may be configured.
      *
      * Language to use for auto classification recognizers. Use 'any' to run all recognizers
-     * regardless of their configured language. For specific languages, only recognizers that
-     * support that language will be used.
+     * regardless of their configured language, using each language's default model. For
+     * specific languages, only recognizers that support that language will be used, and an
+     * optional spaCy model override may be configured.
      */
     classificationLanguage?: ClassificationLanguage;
     /**
@@ -6332,6 +6431,13 @@ export interface Pipeline {
      * information
      */
     enableAutoClassification?: boolean;
+    /**
+     * Optional installed spaCy model package name to use instead of the default model for the
+     * selected classification language (for example, en_core_web_trf). Leave blank to use the
+     * language default. The model must already be installed in the ingestion environment. Not
+     * supported when classificationLanguage is 'any'.
+     */
+    spacyModel?: string;
     /**
      * Option to turn on/off storing sample data. If enabled, we will ingest sample data for
      * each topic.
@@ -6702,8 +6808,6 @@ export interface Pipeline {
  *
  * RDF indexing application configuration.
  *
- * Scheduled RDF inference materialization configuration.
- *
  * Configuration for the AutoPilot Application.
  */
 export interface CollateAIAppConfig {
@@ -6879,8 +6983,6 @@ export interface CollateAIAppConfig {
     enableDistributedClaim?: boolean;
     /**
      * Force cache warmup even if another instance is detected (use with caution).
-     *
-     * Recompute every rule even when no rule is dirty.
      */
     force?: boolean;
     /**
@@ -6917,11 +7019,6 @@ export interface CollateAIAppConfig {
      * request retries.
      */
     relationshipIsolationMaxFailures?: number;
-    /**
-     * Optional rule that must exist. The run still computes every rule, because rules read each
-     * other's conclusions.
-     */
-    ruleName?: string;
     /**
      * Enter the retention period for comments on Activity Events in days. Use 0 to retain
      * activity comments forever.
@@ -7985,14 +8082,18 @@ export interface AppLimitsConfig {
 }
 
 /**
- * Language used for classification. Supported languages include: en (English).
+ * Language used for auto classification recognizers. Use 'any' to run all recognizers
+ * regardless of their configured language, using each language's default model. For
+ * specific languages, only recognizers that support that language will be used, and an
+ * optional spaCy model override may be configured.
  *
  * Supported languages for auto classification recognizers (ISO 639-1 codes). Use 'any' to
  * apply all recognizers regardless of their configured language.
  *
  * Language to use for auto classification recognizers. Use 'any' to run all recognizers
- * regardless of their configured language. For specific languages, only recognizers that
- * support that language will be used.
+ * regardless of their configured language, using each language's default model. For
+ * specific languages, only recognizers that support that language will be used, and an
+ * optional spaCy model override may be configured.
  */
 export enum ClassificationLanguage {
     AF = "af",

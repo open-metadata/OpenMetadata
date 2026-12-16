@@ -17,8 +17,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.sql.SQLException;
+import java.time.temporal.ChronoUnit;
+import java.util.concurrent.TimeUnit;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -80,5 +83,30 @@ class OMSqlLoggerTest {
     } finally {
       Metrics.removeRegistry(meters);
     }
+  }
+
+  @Test
+  void recordsSubSecondQueriesOnLegacyJdbiTimers() {
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    Metrics.addRegistry(meters);
+    try {
+      StatementContext statement = mock(StatementContext.class);
+      when(statement.getRenderedSql()).thenReturn("SELECT 1");
+      when(statement.getElapsedTime(ChronoUnit.MILLIS)).thenReturn(250L);
+      double requestsBefore = totalMillis(meters, "jdbi_requests_seconds");
+      double latencyBefore = totalMillis(meters, "jdbi_latency_requests_seconds");
+
+      new OMSqlLogger().logAfterExecution(statement);
+
+      assertEquals(250.0, totalMillis(meters, "jdbi_requests_seconds") - requestsBefore);
+      assertEquals(250.0, totalMillis(meters, "jdbi_latency_requests_seconds") - latencyBefore);
+    } finally {
+      Metrics.removeRegistry(meters);
+    }
+  }
+
+  private static double totalMillis(SimpleMeterRegistry meters, String name) {
+    Timer timer = meters.find(name).timer();
+    return timer == null ? 0 : timer.totalTime(TimeUnit.MILLISECONDS);
   }
 }

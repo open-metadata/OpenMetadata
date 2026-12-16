@@ -78,6 +78,7 @@ export enum ResourceEntity {
   DATA_CONTRACT = 'dataContract',
   TASK = 'task',
   CONTEXT_MEMORY = 'contextMemory',
+  CONTEXT_FILE = 'contextFile',
   ONTOLOGY_CHANGE_SET = 'ontologyChangeSet',
   ONTOLOGY = 'ontology',
   ONTOLOGY_CONCEPT = 'ontologyConcept',

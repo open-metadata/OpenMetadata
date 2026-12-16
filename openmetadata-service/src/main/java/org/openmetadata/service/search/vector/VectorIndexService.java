@@ -6,7 +6,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchAccessDecision;
@@ -113,6 +116,48 @@ public interface VectorIndexService {
   record DeletedEntityChunksRemoved(String index, int parents) {}
 
   /**
+   * Writes the access fields of each entity, as it is now, over its stored chunks without
+   * re-embedding them, so a parent's owner, domain or tag change reaches the chunks of its children.
+   * Chunks whose access fingerprint is already current are left alone. Their text and vectors keep
+   * the old values until the entity's next update or a reindex re-embeds them.
+   */
+  default ChunkAccessRefresh refreshChunkAccess(List<? extends EntityInterface<?>> entities) {
+    return refreshChunkAccess(
+        entities.stream().<UUID>map(EntityInterface::getId).toList(), ids -> entities);
+  }
+
+  /**
+   * As {@link #refreshChunkAccess(List)} for the entities {@code ids}, which {@code read} reads only
+   * after their chunk headers were read, so a write that lands between the two reads is either in
+   * the entity read or changes the header version and is detected.
+   */
+  default ChunkAccessRefresh refreshChunkAccess(
+      List<UUID> ids, Function<List<UUID>, List<? extends EntityInterface<?>>> read) {
+    return ChunkAccessRefresh.NONE;
+  }
+
+  /**
+   * Of the entities given, how many had stored chunks and how many of those were rewritten, and the
+   * entities whose chunk 0 another writer changed after it was read: their headers were left as that
+   * writer wrote them but with no access fingerprint, so they are written again in full when read
+   * anew and compared, whoever does it.
+   */
+  record ChunkAccessRefresh(int stored, int rewritten, List<UUID> changedMeanwhile) {
+    public static final ChunkAccessRefresh NONE = new ChunkAccessRefresh(0, 0);
+
+    public ChunkAccessRefresh(int stored, int rewritten) {
+      this(stored, rewritten, List.of());
+    }
+
+    /** The same counts, with {@code others} reported as changed meanwhile too. */
+    public ChunkAccessRefresh withAlsoChanged(List<UUID> others) {
+      List<UUID> changed =
+          Stream.concat(changedMeanwhile.stream(), others.stream()).distinct().toList();
+      return new ChunkAccessRefresh(stored, rewritten, changed);
+    }
+  }
+
+  /**
    * Strip the embedding fields from an entity document. Entity-doc embedding writes are partial
    * merges, so an entity whose repository stops considering it embeddable would otherwise keep a
    * stale {@code embedding} and stay matchable by kNN.
@@ -176,11 +221,11 @@ public interface VectorIndexService {
   List<ChunkHit> searchChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext);
 
-  /** Ranked chunks of one parent, propagating embedding and search failures. */
+  /** Ranked chunks of one parent, propagating embedding, search, and memory lookup failures. */
   List<ChunkHit> requireChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext) throws IOException;
 
-  /** Ranked passages under the Search decision captured by the server caller. */
+  /** Ranked passages under the captured Search decision, propagating lookup failures. */
   List<ChunkHit> requireChunkHitsByParent(
       String parentId,
       String query,

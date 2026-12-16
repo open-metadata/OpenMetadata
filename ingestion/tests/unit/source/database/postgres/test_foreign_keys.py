@@ -58,6 +58,7 @@ def test_foreign_key_lookup_quotes_dotted_table_and_schema_names():
     source = Mock()
     source.context.get.return_value = SimpleNamespace(database_service="svc", database="catalog")
     source.metadata.get_by_name.return_value = None
+    source.metadata.list_all_entities.return_value = []
 
     CommonDbSourceService._prepare_foreign_constraints(
         source,
@@ -71,3 +72,4 @@ def test_foreign_key_lookup_quotes_dotted_table_and_schema_names():
     )
 
     assert source.metadata.get_by_name.call_args.kwargs["fqn"] == 'svc.catalog."sales.eu"."customer.accounts"'
+    assert source.metadata.list_all_entities.call_args.kwargs["params"] == {"databaseSchema": 'svc.catalog."sales.eu"'}

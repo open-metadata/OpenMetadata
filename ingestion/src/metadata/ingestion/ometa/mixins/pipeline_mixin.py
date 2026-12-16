@@ -34,6 +34,8 @@ logger = ometa_logger()
 # The largest page of statuses the server returns
 # (ADR:2026-11-05-pipeline-entity-status-reads-hold-at-most-one-page).
 MAX_PIPELINE_STATUS_PAGE_SIZE = 1000
+# The largest start time the server accepts: a key lookup reads runs whatever they started.
+MAX_EPOCH_MILLIS = 2**63 - 1
 
 
 class OMetaPipelineMixin:
@@ -93,12 +95,33 @@ class OMetaPipelineMixin:
         limit: int | None = None,
     ) -> list[PipelineStatus]:
         """
-        List PipelineStatus records for a Pipeline within a time range, newest first.
+        List the runs of a Pipeline that started between `start_ts` and `end_ts`, newest first.
 
         Return at most `limit` records, or every record in the range without one.
         The server returns at most one page per request, so this follows the
         paging cursor until it has them.
         """
+        return self._list_pipeline_statuses(fqn, f"startTs={start_ts}&endTs={end_ts}", limit)
+
+    def list_pipeline_statuses_by_key(
+        self,
+        fqn: str,
+        min_timestamp: int,
+        max_timestamp: int,
+    ) -> list[PipelineStatus]:
+        """
+        List the runs of a Pipeline whose key (`timestamp`) is between `min_timestamp` and
+        `max_timestamp`, whenever they ran. A run's key is chosen by its connector and is not
+        the time it ran, so a client that finds a run by its key uses this instead of
+        `list_pipeline_statuses`.
+        """
+        return self._list_pipeline_statuses(
+            fqn,
+            f"startTs=0&endTs={MAX_EPOCH_MILLIS}&minTimestamp={min_timestamp}&maxTimestamp={max_timestamp}",
+            None,
+        )
+
+    def _list_pipeline_statuses(self, fqn: str, range_params: str, limit: int | None) -> list[PipelineStatus]:
         try:
             parts = fqn_utils.split(fqn)
             normalized_fqn = fqn_utils._build(*parts, quote=True)
@@ -111,7 +134,7 @@ class OMetaPipelineMixin:
             page_size = MAX_PIPELINE_STATUS_PAGE_SIZE
             if limit is not None:
                 page_size = min(limit - len(statuses), MAX_PIPELINE_STATUS_PAGE_SIZE)
-            params = f"startTs={start_ts}&endTs={end_ts}&limit={page_size}"
+            params = f"{range_params}&limit={page_size}"
             if after:
                 params += f"&after={after}"
             resp = cast(
