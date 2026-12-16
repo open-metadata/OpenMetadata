@@ -1,0 +1,67 @@
+# Inherited owners and domains in search follow the nearest ancestor that holds one
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-16 (initial)
+- **Deciders:** Felipe Maciel Cardoso
+- **Guard:** `NearestInheritedValuePropagationIT`, `InheritedReferenceReconcilerTest`, `SearchRepositoryBehaviorTest`
+- **Related:** #40779, ADR:2026-11-03-a-failed-background-propagation-is-replayed
+
+## Context
+
+An entity with no owner or domain of its own takes the one of its nearest ancestor that has one,
+and only where its type inherits that field. Search applied a parent's change to every document
+that matched the parent's id, at any depth, and replaced any value marked inherited. Under a
+database, a schema with its own owner therefore lost that owner on its tables in search when the
+database owner changed, while the API kept it. A service's owner was also written onto the
+documents of its assets, which do not inherit it in the API. Search-time filters on owners and
+domains then disagreed with what the API returns.
+
+## Decision
+
+- **Nearest source.** After an owner or domain change of a parent, each descendant document gets the
+  value the API reads for that descendant: its own value, else that of its nearest ancestor that
+  holds one, through the chain its type inherits along. Only active values count: an owner that is
+  soft-deleted is not a value, and the next ancestor's applies, as in the API read. Descendants that
+  are themselves soft-deleted are reconciled too.
+- **Where it applies.** The hierarchies in which a descendant can sit below a nearer source:
+  database service, database, schema (databases, schemas, tables, stored procedures, basic test
+  suites, test cases, and the column documents of the tables); API service (collections,
+  endpoints); glossary and glossary term (nested terms); drive service and directory (directories,
+  files, spreadsheets, worksheets; a directory's owner is not inherited by its files). Other parents
+  keep the single update-by-query that replaces inherited values, because their children have no
+  nearer source: a classification's tags, a storage service's containers and a dashboard service's
+  dashboards and charts inherit from the classification or the service directly.
+- **Services.** A service's owners are not inherited by its assets, for every service type.
+  Owner inheritance starts at the first asset level (database, dashboard, API collection,
+  directory, ...), and search does not carry a service's owners to its children. Domains still flow
+  from the service. Ingestion pipelines resolve their service's owners in the catalog and are not
+  a service child alias.
+- **Neither dashboards nor test suites are sources.** A dashboard's owners and domains do
+  not reach its charts, and a test suite's do not reach its test cases: charts inherit from the
+  service and test cases from their table.
+- **How.** The values are read from the catalog, not computed in the script: the descendants are
+  listed by `fqnHash` prefix, 128 at a time (`InheritedReferenceListPropagation.PAGE_SIZE`), read
+  with their inherited fields resolved, and written by one `_id` update-by-query per index that
+  carries each child's lists. A document whose own `updatedAt` is newer than the read is left
+  alone. 128 keeps each request's script parameters near 66 KB for children with one owner and one
+  domain, so a page stays far below the engines' request limits even when children carry many
+  owners, and a version conflict retried by the engine client redoes little; it was a judgment
+  call, not a measured optimum.
+- **Off the request thread.** The reconcile runs on one background thread per server, one change at
+  a time in the order the changes were queued (`InheritedReferenceReconciler`), with room for 1,000
+  changes. A change that cannot be queued, fails at any page or is stopped by a server stop goes to
+  the search retry queue with its parent and change, and is counted in
+  `search.propagation.reconcile.missed`. The retry worker replays the parent's propagation, which
+  queues the reconcile again from the first page.
+
+## Consequences
+
+Search filters on owners and domains agree with the API in these hierarchies. The parent's update
+returns before its descendants are rewritten: on a large service the rewrite takes minutes of
+catalog reads and search requests, during which the descendants still show the previous values.
+On one server an ancestor change that commits during a page queues its own reconcile behind it,
+which rewrites those descendants; across servers that window stays until the other server's
+reconcile writes. Documents written before this rule keep their old inherited values until a
+reindex, so a release that takes it runs a search reindex of the affected indices. Adding a
+hierarchy means adding it to `InheritedReferenceListPropagation.DESCENDANTS`, and its child aliases
+then skip the owners and domains of the plain update-by-query.
