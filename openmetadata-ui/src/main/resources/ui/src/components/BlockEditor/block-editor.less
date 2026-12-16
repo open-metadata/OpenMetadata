@@ -396,10 +396,11 @@
     transition: background-color var(--om-duration-200);
   }
 
+  // display: none, not opacity: 0 — a fixed handle inside a transformed or
+  // backdrop-filtered ancestor (a modal) still adds to its scroll height.
   &.hide,
   &.hidden {
-    opacity: 0;
-    pointer-events: none;
+    display: none;
   }
 
   @media screen and (max-width: 600px) {
