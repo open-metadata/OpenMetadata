@@ -66,10 +66,9 @@ A row is an OAuth client registration, not a user or a connection. DCR is unauth
 is no verified user to attach at registration time. One client ID can later receive grants for
 multiple users; repeated names such as “Claude” do not identify the same client or its owner.
 Use the client ID, callback URLs and registration time to distinguish rows, and correlate grant
-and usage records when investigating who authorized one. The current inventory does not show
-per-user grants. A future grant inventory should list users under each client, with per-user
-revocation, rather than assign a misleading single owner to the registration. Until then both
-admin revocation actions affect **every user of the selected client ID**.
+and usage records when investigating who authorized one. The client inventory does not show
+per-user grants, and both client revocation actions affect **every user of the selected client
+ID**. To see or end one user's access, use the connections endpoints below.
 
 ## Inventory and remove a client
 
@@ -90,6 +89,20 @@ Use an authenticated OpenMetadata administrator credential with:
 Removal takes effect on the next authenticated request on every server; already-running requests
 cannot be undone. The removed ID cannot authorize or refresh again. A new registration is still
 possible while DCR is open, so restrict registration first when containing a suspected incident.
+
+## See and end one user's access
+
+- `GET /api/v1/mcp/connections?limit=25&offset=0`: over the last 30 days (`startTs`/`endTs` change
+  the window), live OAuth sign-ins with their sign-in and last refresh, and tool calls per user and
+  client label with first and last use and call counts. No tokens. Calls do not yet record the
+  token or OAuth client they used, so they are not attributed to a sign-in; a later release adds
+  that.
+- `DELETE /api/v1/mcp/connections/{userName}/clients/{clientId}`: end that user's grant on one
+  client. Returns 204; an unknown client returns 404. Other users and clients are unaffected.
+- `DELETE /api/v1/mcp/connections/{userName}`: end every MCP OAuth grant of that user. Returns 204.
+
+Both revokes end sessions only; the user can sign in again. Personal access tokens are revoked from
+the user's token endpoint, which also stops their other API use; bot tokens are managed on the bot.
 
 Inventory alone cannot establish exploitation: correlate suspicious clients with authorization,
 token-issuance and usage logs. Legitimate hosted integrations may have external redirect domains.

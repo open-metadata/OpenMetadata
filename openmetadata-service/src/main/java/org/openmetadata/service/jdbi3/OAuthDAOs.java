@@ -70,6 +70,9 @@ public interface OAuthDAOs {
   @CreateSqlObject
   SsoTestLoginSessionDAO ssoTestLoginSessionDAO();
 
+  @CreateSqlObject
+  McpConnectionDAO mcpConnectionDAO();
+
   interface OAuthClientDAO {
     @SqlQuery("SELECT client_id FROM oauth_clients WHERE client_id = :clientId FOR UPDATE")
     String lockClient(@Bind("clientId") String clientId);

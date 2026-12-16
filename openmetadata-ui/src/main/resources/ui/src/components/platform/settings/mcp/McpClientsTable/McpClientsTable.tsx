@@ -38,8 +38,16 @@ import {
   showSuccessToast,
 } from '../../../../../utils/ToastUtils';
 import Loader from '../../../../common/Loader/Loader';
+import {
+  McpTableVariant,
+  MCP_TABLE_CARD_CLASS_NAME,
+} from '../mcpTables.constants';
 
-const McpClientsTable = () => {
+interface McpClientsTableProps {
+  variant?: McpTableVariant;
+}
+
+const McpClientsTable = ({ variant = 'outlined' }: McpClientsTableProps) => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [cursors, setCursors] = useState<string[]>(['']);
@@ -94,7 +102,10 @@ const McpClientsTable = () => {
         };
 
   return (
-    <Card className="tw:mt-6" data-testid="mcp-clients" variant="outlined">
+    <Card
+      className={MCP_TABLE_CARD_CLASS_NAME[variant]}
+      data-testid="mcp-clients"
+      variant={variant}>
       <Card.Header
         extra={
           <Button

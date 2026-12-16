@@ -1,0 +1,230 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.jdbi3;
+
+import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
+import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.List;
+import org.jdbi.v3.core.mapper.RowMapper;
+import org.jdbi.v3.core.statement.StatementContext;
+import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
+import org.jdbi.v3.sqlobject.customizer.Bind;
+import org.jdbi.v3.sqlobject.customizer.BindList;
+import org.jdbi.v3.sqlobject.statement.SqlQuery;
+import org.jdbi.v3.sqlobject.statement.SqlUpdate;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
+
+/**
+ * Reads behind the administrator MCP connections view and the statements of a per-client revoke.
+ * No token value, hash or credential is selected.
+ * ADR:2026-11-12-mcp-registration-policy-and-admin-revocation
+ *
+ * <p>User names follow OAuthRefreshTokenDAO.revokeAllGrantsOfUser: plain on MySQL, whose grant
+ * tables already ignore case and keep their user-name indexes usable, LOWER() on PostgreSQL.
+ */
+public interface McpConnectionDAO {
+  /** A live grant of one user on one client, from its first sign-in to its last refresh. */
+  record LiveGrant(
+      String userName, String clientId, String clientName, long signedInAt, long refreshedAt) {}
+
+  /** Recorded tool calls of one user through one client label in the window. */
+  record CallGroup(String userName, String clientName, long firstCall, long lastCall, int calls) {}
+
+  /** What the view shows about a user: bot or person, the bot owning it, and token holding. */
+  record UserFacts(
+      String userName, boolean isBot, String botName, boolean holdsPersonalAccessTokens) {}
+
+  /**
+   * Every grant with an unrevoked, unexpired refresh token. A refresh stores a new row and keeps the
+   * grant's expires_at, so the rows sharing it are one grant: the earliest is the sign-in and the
+   * latest the last refresh, revoked rows included. Rows written before grants used the account's
+   * own name may spell it differently, so spellings of one name group together.
+   */
+  @SqlQuery(
+      "SELECT MIN(r.user_name) AS user_name, r.client_id, c.client_name, "
+          + "MIN(r.created_at) AS signed_in_at, MAX(r.created_at) AS refreshed_at "
+          + "FROM oauth_refresh_tokens r "
+          + "JOIN (SELECT DISTINCT client_id, user_name, expires_at FROM oauth_refresh_tokens "
+          + "WHERE revoked = FALSE AND expires_at > :now) live ON live.client_id = r.client_id "
+          + "AND live.user_name = r.user_name AND live.expires_at = r.expires_at "
+          + "JOIN oauth_clients c ON c.client_id = r.client_id "
+          + "GROUP BY LOWER(r.user_name), r.client_id, c.client_name")
+  @RegisterRowMapper(LiveGrantMapper.class)
+  List<LiveGrant> listLiveGrants(@Bind("now") long now);
+
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT json->>'$.userName' AS user_name, json->>'$.clientName' AS client_name, "
+              + "MIN(timestamp) AS first_call, MAX(timestamp) AS last_call, COUNT(*) AS calls "
+              + "FROM apps_extension_time_series WHERE appName = :appName "
+              + "AND extension = :extension AND timestamp >= :startTs AND timestamp < :endTs "
+              + "GROUP BY json->>'$.userName', json->>'$.clientName'",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT json->>'userName' AS user_name, json->>'clientName' AS client_name, "
+              + "MIN(timestamp) AS first_call, MAX(timestamp) AS last_call, COUNT(*) AS calls "
+              + "FROM apps_extension_time_series WHERE appName = :appName "
+              + "AND extension = :extension AND timestamp >= :startTs AND timestamp < :endTs "
+              + "GROUP BY json->>'userName', json->>'clientName'",
+      connectionType = POSTGRES)
+  @RegisterRowMapper(CallGroupMapper.class)
+  List<CallGroup> listCallGroups(
+      @Bind("appName") String appName,
+      @Bind("extension") String extension,
+      @Bind("startTs") long startTs,
+      @Bind("endTs") long endTs);
+
+  /**
+   * For the given users: whether each is a bot, the bot owning it (a bot's name need not match its
+   * user's), and whether it still holds a token of the type.
+   */
+  @SqlQuery(
+      "SELECT u.name AS user_name, u.isBot AS is_bot, b.name AS bot_name, EXISTS ("
+          + "SELECT 1 FROM user_tokens t WHERE t.userId = u.id AND t.tokenType = :tokenType) "
+          + "AS holds_tokens FROM user_entity u "
+          + "LEFT JOIN entity_relationship r ON r.toId = u.id AND r.toEntity = :userEntity "
+          + "AND r.fromEntity = :botEntity AND r.relation = :relation "
+          + "LEFT JOIN bot_entity b ON b.id = r.fromId WHERE u.name IN (<userNames>)")
+  @RegisterRowMapper(UserFactsMapper.class)
+  List<UserFacts> listUserFacts(
+      @BindList(value = "userNames", onEmpty = BindList.EmptyHandling.NULL_STRING)
+          List<String> userNames,
+      @Bind("tokenType") String tokenType,
+      @Bind("userEntity") String userEntity,
+      @Bind("botEntity") String botEntity,
+      @Bind("relation") int relation);
+
+  /**
+   * The clients a user holds or is about to hold a grant on, so a revoke can lock them before it
+   * deletes.
+   */
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT client_id FROM oauth_refresh_tokens WHERE user_name = :userName AND revoked = FALSE "
+              + "UNION SELECT client_id FROM oauth_access_tokens WHERE user_name = :userName "
+              + "UNION SELECT client_id FROM oauth_authorization_codes WHERE user_name = :userName "
+              + "UNION SELECT client_id FROM mcp_pending_auth_requests "
+              + "WHERE LOWER(consent_user_name) = LOWER(:userName)",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT client_id FROM oauth_refresh_tokens "
+              + "WHERE LOWER(user_name) = LOWER(:userName) AND revoked = FALSE "
+              + "UNION SELECT client_id FROM oauth_access_tokens "
+              + "WHERE LOWER(user_name) = LOWER(:userName) "
+              + "UNION SELECT client_id FROM oauth_authorization_codes "
+              + "WHERE LOWER(user_name) = LOWER(:userName) "
+              + "UNION SELECT client_id FROM mcp_pending_auth_requests "
+              + "WHERE LOWER(consent_user_name) = LOWER(:userName)",
+      connectionType = POSTGRES)
+  List<String> listClientIdsOfUser(@Bind("userName") String userName);
+
+  /**
+   * Ends a user's grant on one client: waiting consents and codes first, so neither can start a new
+   * grant, then the tokens. Run it under the client's lock (McpGrantTransaction.revokeUserOnClient).
+   */
+  default void revokeUserOnClient(String clientId, String userName) {
+    deletePendingConsentsOnClient(clientId, userName);
+    deleteAuthorizationCodesOnClient(clientId, userName);
+    revokeRefreshTokensOnClient(clientId, userName);
+    deleteAccessTokensOnClient(clientId, userName);
+  }
+
+  @SqlUpdate(
+      "DELETE FROM mcp_pending_auth_requests WHERE client_id = :clientId "
+          + "AND LOWER(consent_user_name) = LOWER(:userName)")
+  void deletePendingConsentsOnClient(
+      @Bind("clientId") String clientId, @Bind("userName") String userName);
+
+  @ConnectionAwareSqlUpdate(
+      value =
+          "DELETE FROM oauth_authorization_codes WHERE client_id = :clientId "
+              + "AND user_name = :userName",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(
+      value =
+          "DELETE FROM oauth_authorization_codes WHERE client_id = :clientId "
+              + "AND LOWER(user_name) = LOWER(:userName)",
+      connectionType = POSTGRES)
+  void deleteAuthorizationCodesOnClient(
+      @Bind("clientId") String clientId, @Bind("userName") String userName);
+
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE oauth_refresh_tokens SET revoked = TRUE WHERE client_id = :clientId "
+              + "AND user_name = :userName AND revoked = FALSE",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE oauth_refresh_tokens SET revoked = TRUE WHERE client_id = :clientId "
+              + "AND LOWER(user_name) = LOWER(:userName) AND revoked = FALSE",
+      connectionType = POSTGRES)
+  void revokeRefreshTokensOnClient(
+      @Bind("clientId") String clientId, @Bind("userName") String userName);
+
+  @ConnectionAwareSqlUpdate(
+      value =
+          "DELETE FROM oauth_access_tokens WHERE client_id = :clientId AND user_name = :userName",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(
+      value =
+          "DELETE FROM oauth_access_tokens WHERE client_id = :clientId "
+              + "AND LOWER(user_name) = LOWER(:userName)",
+      connectionType = POSTGRES)
+  void deleteAccessTokensOnClient(
+      @Bind("clientId") String clientId, @Bind("userName") String userName);
+
+  class LiveGrantMapper implements RowMapper<LiveGrant> {
+    @Override
+    public LiveGrant map(final ResultSet result, final StatementContext context)
+        throws SQLException {
+      return new LiveGrant(
+          result.getString("user_name"),
+          result.getString("client_id"),
+          result.getString("client_name"),
+          result.getTimestamp("signed_in_at").getTime(),
+          result.getTimestamp("refreshed_at").getTime());
+    }
+  }
+
+  class CallGroupMapper implements RowMapper<CallGroup> {
+    @Override
+    public CallGroup map(final ResultSet result, final StatementContext context)
+        throws SQLException {
+      return new CallGroup(
+          result.getString("user_name"),
+          result.getString("client_name"),
+          result.getLong("first_call"),
+          result.getLong("last_call"),
+          result.getInt("calls"));
+    }
+  }
+
+  class UserFactsMapper implements RowMapper<UserFacts> {
+    @Override
+    public UserFacts map(final ResultSet result, final StatementContext context)
+        throws SQLException {
+      return new UserFacts(
+          result.getString("user_name"),
+          result.getBoolean("is_bot"),
+          result.getString("bot_name"),
+          result.getBoolean("holds_tokens"));
+    }
+  }
+}

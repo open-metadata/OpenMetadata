@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { MCPConnectionList } from '../generated/api/mcp/mcpConnectionList';
 import { OauthClient } from '../generated/api/mcp/oauthClient';
 import { MCPConfiguration } from '../generated/configuration/mcpConfiguration';
 import axiosClient from './axiosClient';
@@ -59,5 +60,32 @@ export const revokeMcpClient = async (clientId: string) => {
 export const revokeMcpClientTokens = async (clientId: string) => {
   await axiosClient.delete(
     `/mcp/clients/${encodeURIComponent(clientId)}/tokens`
+  );
+};
+
+export const getMcpConnections = async (params: {
+  limit: number;
+  offset: number;
+}) => {
+  const response = await axiosClient.get<MCPConnectionList>(
+    '/mcp/connections',
+    { params }
+  );
+
+  return response.data;
+};
+
+export const revokeMcpUserGrants = async (userName: string) => {
+  await axiosClient.delete(`/mcp/connections/${encodeURIComponent(userName)}`);
+};
+
+export const revokeMcpUserClientGrant = async (
+  userName: string,
+  clientId: string
+) => {
+  await axiosClient.delete(
+    `/mcp/connections/${encodeURIComponent(
+      userName
+    )}/clients/${encodeURIComponent(clientId)}`
   );
 };

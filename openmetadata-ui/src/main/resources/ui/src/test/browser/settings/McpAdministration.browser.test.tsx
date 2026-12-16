@@ -22,6 +22,10 @@ import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
+import {
+  ConnectionKind,
+  MCPConnection,
+} from '../../../generated/api/mcp/mcpConnection';
 import { OauthClient } from '../../../generated/api/mcp/oauthClient';
 import { MCPConfiguration } from '../../../generated/configuration/mcpConfiguration';
 import { App, ScheduleType } from '../../../generated/entity/applications/app';
@@ -31,6 +35,9 @@ import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import { dataRetentionApp, serveApps } from './applications';
 import { serveNoSettingsSource } from './platformSettings';
+import { renderSettings, resetSettingsModalAfterEach } from './settingsModal';
+
+resetSettingsModalAfterEach();
 
 const ROUTE = '/settings/apps/McpApplication';
 
@@ -110,6 +117,68 @@ const serveClients = (count: number) => {
 
       return new HttpResponse(null, { status: 204 });
     })
+  );
+
+  return state;
+};
+
+/**
+ * `/mcp/connections` offset-paged, and the per-client revoke, which ends that
+ * OAuth grant so the row leaves the next listing.
+ */
+const serveConnections = (extraCallers = 0) => {
+  let connections: MCPConnection[] = [
+    {
+      userName: 'alice',
+      kind: ConnectionKind.OAuth,
+      clientId: 'client-001',
+      clientName: 'Claude',
+      connectedSince: 1_700_000_000_000,
+      lastRefreshedAt: 1_700_000_100_000,
+    },
+    {
+      userName: 'bob',
+      kind: ConnectionKind.Unknown,
+      clientName: 'Cursor',
+      connectedSince: 1_700_000_000_000,
+      lastUsed: 1_700_000_050_000,
+      calls: 1,
+      hasPersonalAccessTokens: true,
+    },
+    ...Array.from({ length: extraCallers }, (_, index) => ({
+      userName: `caller-${String(index).padStart(3, '0')}`,
+      kind: ConnectionKind.Unknown,
+      clientName: 'Cursor',
+      connectedSince: 1_700_000_000_000,
+      lastUsed: 1_700_000_050_000,
+      calls: 1,
+      hasPersonalAccessTokens: false,
+    })),
+  ];
+  const state = { deletes: [] as string[], offsets: [] as number[] };
+  worker.use(
+    http.get('/api/v1/mcp/connections', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      const offset = Number(params.get('offset'));
+      state.offsets.push(offset);
+
+      return HttpResponse.json({
+        data: connections.slice(offset, offset + Number(params.get('limit'))),
+        paging: { total: connections.length },
+      });
+    }),
+    http.delete(
+      '/api/v1/mcp/connections/:user/clients/:client',
+      ({ request, params }) => {
+        state.deletes.push(new URL(request.url).pathname);
+        connections = connections.filter(
+          ({ userName, clientId }) =>
+            userName !== params.user || clientId !== params.client
+        );
+
+        return new HttpResponse(null, { status: 204 });
+      }
+    )
   );
 
   return state;
@@ -202,6 +271,132 @@ describe('MCP administration', suiteTimeout(180_000), () => {
     await expect
       .element(mcpSwitch('Allow Dynamic Client Registration'))
       .not.toBeChecked();
+  });
+
+  test('the AI-mode settings dialog shows Connections, and revoking one user on one client removes the row', async () => {
+    serveMcpConfig(STORED);
+    const connections = serveConnections();
+    await renderSettings('applications/McpApplication');
+    const tab = page.getByRole('tab', { name: 'Connections', exact: true });
+
+    await expect.element(tab, { timeout: scaled(60_000) }).toBeVisible();
+    await expect
+      .element(page.getByRole('tab', { name: 'Registered MCP clients' }))
+      .toBeVisible();
+
+    await userEvent.click(tab);
+    const alice = page
+      .getByRole('grid', { name: 'Connections' })
+      .getByRole('row')
+      .filter({ hasText: 'alice' });
+
+    await expect.element(alice).toHaveTextContent('Claude');
+
+    await userEvent.click(alice.getByTestId('connection-actions'));
+    await userEvent.click(
+      page.getByRole('menuitem', { name: 'Revoke access', exact: true })
+    );
+    await userEvent.click(
+      page
+        .getByRole('dialog')
+        .filter({ hasText: 'Revoke the access of alice through Claude?' })
+        .getByRole('button', { name: 'Revoke', exact: true })
+    );
+
+    await expect.poll(() => connections.deletes).toHaveLength(1);
+    expect(connections.deletes[0]).toBe(
+      '/api/v1/mcp/connections/alice/clients/client-001'
+    );
+    await expect.element(alice).not.toBeInTheDocument();
+  });
+
+  test('pages through Connections on the app page', async () => {
+    serveMcpConfig(STORED);
+    const connections = serveConnections(60);
+    await openMcpApp();
+    await userEvent.click(
+      page.getByRole('tab', { name: 'Connections', exact: true })
+    );
+    const grid = page.getByRole('grid', { name: 'Connections' });
+
+    await expect.element(grid.getByText('alice')).toBeVisible();
+
+    await userEvent.click(
+      page.getByRole('button', { name: 'Next', exact: true })
+    );
+
+    await expect
+      .poll(() => connections.offsets.some((offset) => offset > 0))
+      .toBe(true);
+    await expect.element(grid.getByText('alice')).not.toBeInTheDocument();
+  });
+
+  test('pages through Connections in the settings dialog', async () => {
+    serveMcpConfig(STORED);
+    const connections = serveConnections(60);
+    await renderSettings('applications/McpApplication');
+    const tab = page.getByRole('tab', { name: 'Connections', exact: true });
+
+    await expect.element(tab, { timeout: scaled(60_000) }).toBeVisible();
+
+    await userEvent.click(tab);
+    const grid = page.getByRole('grid', { name: 'Connections' });
+
+    await expect.element(grid.getByText('alice')).toBeVisible();
+
+    await userEvent.click(
+      page.getByRole('button', { name: 'Next', exact: true })
+    );
+
+    await expect
+      .poll(() => connections.offsets.some((offset) => offset > 0))
+      .toBe(true);
+    await expect.element(grid.getByText('alice')).not.toBeInTheDocument();
+  });
+
+  test('revokes one user on one client from the Connections tab, and the row leaves', async () => {
+    serveMcpConfig(STORED);
+    const connections = serveConnections();
+    await openMcpApp();
+    await userEvent.click(
+      page.getByRole('tab', { name: 'Connections', exact: true })
+    );
+    const table = page.getByRole('grid', { name: 'Connections' });
+    const alice = table.getByRole('row').filter({ hasText: 'alice' });
+
+    await expect.element(alice).toHaveTextContent('Claude');
+    await expect
+      .element(
+        table
+          .getByRole('row')
+          .filter({ hasText: 'bob' })
+          .getByTestId('connection-actions')
+      )
+      .toBeVisible();
+    await expect.element(alice).toHaveTextContent('Last token refresh');
+
+    await userEvent.click(alice.getByTestId('connection-actions'));
+    await userEvent.click(
+      page.getByRole('menuitem', { name: 'Revoke access', exact: true })
+    );
+
+    await expect
+      .element(page.getByRole('dialog'))
+      .toHaveTextContent('Revoke the access of alice through Claude?');
+
+    await userEvent.click(
+      page
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Revoke', exact: true })
+    );
+
+    await expect.poll(() => connections.deletes).toHaveLength(1);
+    expect(connections.deletes[0]).toBe(
+      '/api/v1/mcp/connections/alice/clients/client-001'
+    );
+    await expect.element(alice).not.toBeInTheDocument();
+    // Every load, the reload after the revoke included, starts from the first page.
+    expect(new Set(connections.offsets)).toEqual(new Set([0]));
   });
 
   test('pages to a client, revokes its tokens, then removes it after a cancelled first try', async () => {

@@ -1,9 +1,9 @@
 # MCP registration is operator-controlled and administrators can revoke a whole client
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-12 (error callbacks and proxy attribution) · v3 2026-11-12 (administrator controls) · v4 2026-11-13 (token inventory and revocation)
+- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-12 (error callbacks and proxy attribution) · v3 2026-11-12 (administrator controls) · v4 2026-11-13 (token inventory and revocation) · v5 2026-12-16 (connections view and per-user revocation)
 - **Deciders:** Mohit Yadav
-- **Guard:** `McpClientPolicyTest`, `McpOAuthClientResourceTest`, `McpGrantRevocationSqlTest`, `McpOAuthClientIT`, `AuthorizationHandlerTest`, `UserSSOOAuthProviderTest`, `OAuthHttpStatelessServerTransportProviderTest`
+- **Guard:** `McpClientPolicyTest`, `McpOAuthClientResourceTest`, `McpGrantRevocationSqlIT`, `McpOAuthClientIT`, `AuthorizationHandlerTest`, `UserSSOOAuthProviderTest`, `OAuthHttpStatelessServerTransportProviderTest`, `McpConnectionServiceTest`, `McpConnectionResourceTest`, `McpGrantRevocationSqlIT`, `McpConnectionIT`, `AppRepositoryWindowedExtensionTest`
 - **Related:** ADR:2026-10-23-mcp-sso-asks-consent-after-the-idp-round-trip, ADR:2026-10-29-mcp-access-tokens-are-stored-so-revoke-reaches-every-server
 
 ## Context
@@ -80,3 +80,33 @@ Password verification and LDAP calls finish before acquiring the client lock. Lo
 responses are written only after the grant transaction commits, so slow external services or
 browser sockets cannot hold the shared client lock. The pending request is re-read under the lock
 to reject revocation during authentication; a client removed before locking produces a 400 response.
+
+## Amendment v5 — connections view and per-user revocation
+
+Admin-only `GET /api/v1/mcp/connections` lists, over a window (`startTs`/`endTs`, default the last
+30 days; `limit` 1–1000, default 25; `offset`), one row per user and OAuth client and one per user
+and client label, with no new table. OAuth rows come from live grants: a grant is the refresh-token
+rows that share one `expires_at` with at least one unrevoked, unexpired row; its earliest row is
+the sign-in and its latest the last refresh. Spellings of one name on one client are one row.
+Usage rows do not record the token or OAuth client yet, so OAuth rows show the last refresh, not
+calls. Other rows group recorded calls by user and User-Agent label: `Bot` when the user is a bot,
+linked to the bot that owns the user (a bot's name need not equal its user's), otherwise `Unknown`.
+No token values or hashes are selected.
+
+`DELETE /api/v1/mcp/connections/{userName}/clients/{clientId}` ends one user's grant, codes and
+waiting consents on one client inside the client lock issuance takes; an unknown client is 404.
+User names compare as `revokeAllGrantsOfUser` compares them: plainly on MySQL, `LOWER()` on
+PostgreSQL. `DELETE /api/v1/mcp/connections/{userName}` ends every grant of the user: it locks the
+user's clients in client ID order, then runs the same revoke as deleting the user, in one
+transaction. Both return 204 and end sessions only; the user can sign in again.
+
+An `Unknown` row offers revoking the user's personal access tokens through the existing user token
+endpoint while the user holds any, with a warning that this also stops their other API use with
+those tokens. With none left it shows no action and no "revoked" state: the view cannot tell a
+revoked token from one that never existed, so it does not claim either.
+
+Recording the token kind, OAuth client and acting bot per call takes two releases, because servers
+of a release read usage rows strictly and Collate's billing and telemetry read them too, so a new
+field would fail those reads during a rolling upgrade or after a rollback. This release writes no
+new field and reads MCP usage rows leniently (`AppRepository.listAppExtensionInWindowByName`); the
+next release writes the fields, and the view can then attribute calls to grants and kinds.
