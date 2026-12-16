@@ -107,23 +107,36 @@ public class LineageTool implements McpTool {
   private static LineageDetails parseDetails(final Map<String, Object> params) {
     final JsonNode fields =
         JsonUtils.readOrConvertValue(params.get(LINEAGE_DETAILS), JsonNode.class);
+    final LineageDetails details = readDetailsObject(fields);
+    validateSource(details.getSource());
+    validateColumnMappings(fields, details);
+    mergeDescription(details, CommonUtils.optString(params, DESCRIPTION));
+    return details;
+  }
+
+  private static LineageDetails readDetailsObject(final JsonNode fields) {
     if (fields != null && !fields.isNull() && !fields.isObject()) {
       throw new IllegalArgumentException("Parameter 'lineageDetails' must be an object");
     }
     if (fields != null && fields.isObject()) {
       CommonUtils.rejectUnsupportedParameters(JsonUtils.getMap(fields), SUPPORTED_DETAILS);
     }
-    final LineageDetails details =
-        fields == null || fields.isNull()
-            ? new LineageDetails()
-            : JsonUtils.convertValue(fields, LineageDetails.class);
-    if (details.getSource() == null) {
+    return fields == null || fields.isNull()
+        ? new LineageDetails()
+        : JsonUtils.convertValue(fields, LineageDetails.class);
+  }
+
+  private static void validateSource(final LineageDetails.Source source) {
+    if (source == null) {
       throw new IllegalArgumentException(
           "Parameter 'lineageDetails.source' must be a lineage source");
     }
-    if (details.getSource() == LineageDetails.Source.CHILD_ASSETS) {
+    if (source == LineageDetails.Source.CHILD_ASSETS) {
       throw new IllegalArgumentException("Lineage source 'ChildAssets' is reserved for rollups");
     }
+  }
+
+  private static void validateColumnMappings(final JsonNode fields, final LineageDetails details) {
     // The repository retains existing mappings when columnsLineage is null and clears them for [].
     if (fields == null || !fields.has(COLUMNS_LINEAGE)) {
       details.setColumnsLineage(null);
@@ -133,7 +146,9 @@ public class LineageTool implements McpTool {
       throw new IllegalArgumentException(
           "Each columnsLineage entry needs fromColumns and toColumn");
     }
-    final String description = CommonUtils.optString(params, DESCRIPTION);
+  }
+
+  private static void mergeDescription(final LineageDetails details, final String description) {
     if (description != null) {
       if (details.getDescription() != null && !description.equals(details.getDescription())) {
         throw new IllegalArgumentException(
@@ -141,10 +156,9 @@ public class LineageTool implements McpTool {
       }
       details.setDescription(description);
     }
-    return details;
   }
 
-  private static boolean invalidColumnMapping(ColumnLineage mapping) {
+  private static boolean invalidColumnMapping(final ColumnLineage mapping) {
     return mapping == null
         || nullOrEmpty(mapping.getToColumn())
         || mapping.getToColumn().isBlank()

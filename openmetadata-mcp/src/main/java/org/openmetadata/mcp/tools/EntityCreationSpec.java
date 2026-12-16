@@ -123,8 +123,8 @@ record EntityCreationSpec(
         || (DERIVE_SERVICE_FROM_PARENT.contains(entityType) && "service".equals(field));
   }
 
-  boolean requiresCreateField(String field) {
-    return Entity.API_ENDPOINT.equals(entityType) && "apiCollection".equals(field);
+  boolean requiresCreateField(final String field) {
+    return Entity.API_ENDPOINT.equals(entityType) && Entity.API_COLLECTION.equals(field);
   }
 
   boolean isMcpOwned(String field) {

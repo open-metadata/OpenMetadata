@@ -4448,12 +4448,42 @@ public abstract class EntityRepository<T extends EntityInterface> {
     // Always set impersonatedBy to clear it when null (regular user operations)
     updated.setImpersonatedBy(impersonatedBy);
     evaluatePutRulesDeferredUntilInherited(original, updated);
-    // If the entity state is soft-deleted, recursively undelete the entity and it's children
-    if (Boolean.TRUE.equals(original.getDeleted())) {
-      try (var ignored = phase("putRestoreEntity")) {
-        restoreEntity(updated.getUpdatedBy(), original.getId());
-      }
+    return requireCurrentVersion && Boolean.TRUE.equals(original.getDeleted())
+        ? putRestoringIfCurrent(uriInfo, original, updated)
+        : applyPut(uriInfo, original, updated, requireCurrentVersion);
+  }
+
+  private PutResponse<T> putRestoringIfCurrent(
+      final UriInfo uriInfo, final T original, final T updated) {
+    return computeInWriteTransaction(
+        () -> {
+          lockAndValidateRestoreVersion(original);
+          try (var ignored = FreshReadScope.enter()) {
+            // A retry starts from the version that was authorized, before restoration.
+            return applyPut(
+                uriInfo,
+                JsonUtils.deepCopy(original, entityClass),
+                JsonUtils.deepCopy(updated, entityClass),
+                true);
+          }
+        });
+  }
+
+  private void lockAndValidateRestoreVersion(final T original) {
+    final String json = dao.findJsonByIdForUpdate(original.getId(), DELETED);
+    final T current = json == null ? null : JsonUtils.readValue(json, entityClass);
+    if (current == null || !Objects.equals(original.getVersion(), current.getVersion())) {
+      throw new PreconditionFailedException(
+          "The entity has been modified by another user. Please refresh and retry.");
     }
+  }
+
+  private PutResponse<T> applyPut(
+      final UriInfo uriInfo,
+      final T original,
+      final T updated,
+      final boolean requireCurrentVersion) {
+    final boolean restoredBeforeUpdate = restoreBeforePut(original, updated, requireCurrentVersion);
 
     // Update the attributes and relationships of an entity
     EntityUpdater entityUpdater =
@@ -4468,6 +4498,9 @@ public abstract class EntityRepository<T extends EntityInterface> {
       }
     }
     EventType change = entityUpdater.getChangeType();
+    if (restoredBeforeUpdate && change == ENTITY_NO_CHANGE) {
+      change = ENTITY_RESTORED;
+    }
     try (var ignored = phase("putSetInheritedFields")) {
       setInheritedFields(updated, new Fields(allowedFields));
     }
@@ -4475,6 +4508,32 @@ public abstract class EntityRepository<T extends EntityInterface> {
       updated.setChangeDescription(entityUpdater.getIncrementalChangeDescription());
     }
     return new PutResponse<>(Status.OK, withHref(uriInfo, updated), change);
+  }
+
+  private boolean restoreBeforePut(
+      final T original, final T updated, final boolean requireCurrentVersion) {
+    boolean restoredBeforeUpdate = false;
+    if (Boolean.TRUE.equals(original.getDeleted())) {
+      try (var ignored = phase("putRestoreEntity")) {
+        final PutResponse<T> restored = restoreEntity(updated.getUpdatedBy(), original.getId());
+        if (requireCurrentVersion) {
+          rebaseOnRestoredVersion(original, restored);
+          restoredBeforeUpdate = true;
+        }
+      }
+    }
+    return restoredBeforeUpdate;
+  }
+
+  private void rebaseOnRestoredVersion(final T original, final PutResponse<T> response) {
+    if (response == null || response.getEntity() == null) {
+      throw new PreconditionFailedException(
+          "The entity has been modified by another user. Please refresh and retry.");
+    }
+    final T restored = response.getEntity();
+    original.setVersion(restored.getVersion());
+    original.setUpdatedAt(restored.getUpdatedAt());
+    original.setDeleted(false);
   }
 
   public final PutResponse<T> updateForImport(
@@ -5495,17 +5554,13 @@ public abstract class EntityRepository<T extends EntityInterface> {
    * drains an empty closure list today. Left in place rather than torn out here — see the PR
    * description for the follow-up to remove it along with {@code ownsRdf}/{@code rdfCheckpoint}.
    */
-  private void runInTransactionWithRetry(Runnable flushBody) {
-    DeadlockRetry.execute(
-        () ->
-            Entity.getJdbi()
-                .inTransaction(
-                    handle ->
-                        TransactionRollbackTracker.runAttempt(
-                            () -> {
-                              flushBody.run();
-                              return null;
-                            })));
+  private <R> R runInTransactionWithRetry(final Supplier<R> work) {
+    return TransactionRollbackTracker.isActive()
+        ? work.get()
+        : DeadlockRetry.execute(
+            () ->
+                Entity.getJdbi()
+                    .inTransaction(handle -> TransactionRollbackTracker.runAttempt(work)));
   }
 
   protected T createNewEntity(T entity) {
@@ -5652,15 +5707,25 @@ public abstract class EntityRepository<T extends EntityInterface> {
    * The collectors are (re-)opened inside the transactional runnable so each replay starts empty.
    */
   protected void flushInOneTransaction(Runnable flushBody) {
-    DeferralScope scope = new DeferralScope();
+    computeInWriteTransaction(
+        () -> {
+          flushBody.run();
+          return null;
+        });
+  }
+
+  private <R> R computeInWriteTransaction(final Supplier<R> work) {
+    final DeferralScope scope = new DeferralScope();
     boolean committed = false;
     try {
-      runInTransactionWithRetry(
-          () -> {
-            scope.reopenForAttempt();
-            flushBody.run();
-          });
+      final R result =
+          runInTransactionWithRetry(
+              () -> {
+                scope.reopenForAttempt();
+                return work.get();
+              });
       committed = true;
+      return result;
     } finally {
       scope.finish(committed);
     }

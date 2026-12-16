@@ -85,6 +85,13 @@ public class CreateTestCaseTool implements McpTool {
     fields.put("testDefinition", requiredArgument(params, TEST_DEFINITION_NAME));
     fields.put("entityLink", buildEntityLink(params, requiredArgument(params, FQN)));
     fields.keySet().removeAll(Set.of(TEST_DEFINITION_NAME, FQN, ENTITY_TYPE, COLUMN_NAME));
+    applyTextDefaults(fields, params);
+    convertRestCollections(fields);
+    return fields;
+  }
+
+  private static void applyTextDefaults(
+      final Map<String, Object> fields, final Map<String, Object> params) {
     final String name =
         params.containsKey(NAME)
             ? CommonUtils.optString(params, NAME)
@@ -98,6 +105,9 @@ public class CreateTestCaseTool implements McpTool {
         params.containsKey(DESCRIPTION)
             ? CommonUtils.optString(params, DESCRIPTION)
             : "Test case created by MCP tool");
+  }
+
+  private static void convertRestCollections(final Map<String, Object> fields) {
     fields.computeIfPresent(
         PARAMETER_VALUES,
         (key, value) -> JsonUtils.readOrConvertValues(value, TestCaseParameterValue.class));
@@ -106,7 +116,6 @@ public class CreateTestCaseTool implements McpTool {
         OWNERS, (key, value) -> CommonUtils.readUserOrTeamReferences(value, key));
     fields.computeIfPresent(
         REVIEWERS, (key, value) -> CommonUtils.readUserOrTeamReferences(value, key));
-    return fields;
   }
 
   private static String requiredArgument(final Map<String, Object> params, final String key) {
