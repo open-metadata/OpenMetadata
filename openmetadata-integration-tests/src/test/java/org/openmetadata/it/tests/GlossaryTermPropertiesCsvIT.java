@@ -226,6 +226,24 @@ class GlossaryTermPropertiesCsvIT {
   }
 
   @Test
+  void anEmptyCellKeepsTheValuesAnEarlierRowOfTheSameTermSet(final TestNamespace ns) {
+    final Glossary glossary = glossary(ns, "csvrepeat", region());
+    final GlossaryTerm term = term(glossary, null, "Twice", null, Map.of("region", List.of("US")));
+    final List<List<String>> rows = rowsOf(exportOf(admin, glossary));
+    final List<String> first = rowFor(rows, "Twice");
+    final List<String> second = new ArrayList<>(first);
+    first.set(PROPERTIES_COLUMN, "region:EU");
+    second.set(PROPERTIES_COLUMN, "");
+    second.set(DESCRIPTION_COLUMN, "second row");
+    rows.add(second);
+
+    final String result = importOf(admin, glossary, csvOf(rows), false);
+
+    assertFalse(result.contains("failure"), result);
+    assertEquals(List.of("EU"), withStored(term).getPropertyValues().get("region"));
+  }
+
+  @Test
   void anOldFileWithoutTheColumnImportsAndKeepsTheStoredValues(TestNamespace ns) {
     Glossary glossary = glossary(ns, "csvold", region());
     GlossaryTerm term = term(glossary, null, "Old", null, Map.of("region", List.of("EU")));

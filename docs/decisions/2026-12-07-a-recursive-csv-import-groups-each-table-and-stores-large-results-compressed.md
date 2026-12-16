@@ -88,10 +88,13 @@ server logs the failure and returns the row results for the edits already commit
 
 ### v3 2026-12-16 — what counts as an unchanged row
 
-- **Custom properties** are compared as stored, as "Unchanged rows" above now says.
+- **Custom properties** are compared as stored, as "Unchanged rows" above now says. A blank table
+  cell equals a missing one, and whole numbers are compared by value.
 - **Inherited domains** are the one inherited value an export leaves blank. A domain in a row is
   therefore always an edit, even when it names the domain the entity inherits: it is stored as the
   entity's own and no longer follows the parent.
 - **Repeated rows.** When a file holds several rows for one entity, each is compared with what the
   row before it stored, and the last one wins. The rows queued so far are written first, so a
   repeated row ends that write batch early.
+  A blank cell that keeps the stored value (a tag's style, a term's properties) keeps what the
+  earlier row stored.

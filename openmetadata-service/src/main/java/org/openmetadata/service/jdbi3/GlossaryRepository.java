@@ -517,6 +517,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
             withoutProperties = false;
           }
           if (!isWithoutProperties(repository)) {
+            flushQueuedRowOf(glossaryTermFqn);
             repository.applyPropertiesForImport(
                 glossaryTerm,
                 cell,
