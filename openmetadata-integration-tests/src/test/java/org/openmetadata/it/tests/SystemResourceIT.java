@@ -53,6 +53,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -553,12 +554,14 @@ public class SystemResourceIT {
         .put("op", "replace")
         .put("path", "/upstreamDepth")
         .put("value", REFUSED_DEPTH);
+    int originalDepth = original.get("upstreamDepth").asInt();
+    int acceptedDepth = originalDepth % 5 + 1;
     ArrayNode acceptedPatch = MAPPER.createArrayNode();
     acceptedPatch
         .addObject()
         .put("op", "replace")
         .put("path", "/upstreamDepth")
-        .set("value", original.get("upstreamDepth"));
+        .put("value", acceptedDepth);
     RefusingHook hook =
         new RefusingHook(
             settings ->
@@ -574,8 +577,14 @@ public class SystemResourceIT {
 
       patchSettings(path, acceptedPatch);
       assertEquals(1, hook.afterSaves.get());
+      assertEquals(acceptedDepth, hook.storedAtAfterSave.get().get("upstreamDepth").asInt());
+
+      putSettings(SettingsType.LINEAGE_SETTINGS, original);
+      assertEquals(2, hook.afterSaves.get());
+      assertEquals(originalDepth, hook.storedAtAfterSave.get().get("upstreamDepth").asInt());
     } finally {
       SettingsHooks.unregister(SettingsType.LINEAGE_SETTINGS);
+      putSettings(SettingsType.LINEAGE_SETTINGS, original);
     }
   }
 
@@ -735,9 +744,13 @@ public class SystemResourceIT {
     SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.PATCH, path, patch);
   }
 
-  /** Refuses what {@code refused} matches and counts the after-save steps that run. */
+  /**
+   * Refuses what {@code refused} matches, counts the after-save steps that run, and keeps the value
+   * stored in the database when the last one ran, to show it runs after the write.
+   */
   private static final class RefusingHook implements SettingsHook {
     private final AtomicInteger afterSaves = new AtomicInteger();
+    private final AtomicReference<JsonNode> storedAtAfterSave = new AtomicReference<>();
     private final Predicate<Settings> refused;
 
     private RefusingHook(Predicate<Settings> refused) {
@@ -753,6 +766,11 @@ public class SystemResourceIT {
 
     @Override
     public void afterSave(Settings settings) {
+      storedAtAfterSave.set(
+          JsonUtils.readTree(
+              Entity.getCollectionDAO()
+                  .systemDAO()
+                  .getConfigJsonWithKey(settings.getConfigType().value())));
       afterSaves.incrementAndGet();
     }
   }
