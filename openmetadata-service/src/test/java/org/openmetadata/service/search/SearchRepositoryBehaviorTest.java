@@ -3070,10 +3070,18 @@ class SearchRepositoryBehaviorTest {
     EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
     CountDownLatch release = new CountDownLatch(1);
     AtomicReference<Thread> reconciledOn = new AtomicReference<>();
+    String databaseFqn = database.getFullyQualifiedName();
+    EntityDAO.EntityIdFqnPair row =
+        new EntityDAO.EntityIdFqnPair(table.getId(), table.getFullyQualifiedName(), "hash.t");
+    // The update looks for one descendant before it queues; the pages run on the queue's thread.
+    when(tables.getDao().listDescendantsAfter(databaseFqn, null, 1, true)).thenReturn(List.of(row));
     when(tables
             .getDao()
             .listDescendantsAfter(
-                eq(database.getFullyQualifiedName()), nullable(String.class), anyInt(), eq(true)))
+                eq(databaseFqn),
+                nullable(String.class),
+                eq(InheritedReferenceListPropagation.PAGE_SIZE),
+                eq(true)))
         .thenAnswer(
             invocation -> {
               reconciledOn.set(Thread.currentThread());
@@ -3302,6 +3310,125 @@ class SearchRepositoryBehaviorTest {
         "inheritedReferences",
         new InheritedReferenceReconciler(
             repository::reconcileInheritedReferences, Runnable::run, Duration.ZERO));
+  }
+
+  // The changes handed to the reconcile queue, each taking one of its slots; none of them run.
+  private List<Runnable> queuedReconciles() throws Exception {
+    List<Runnable> queued = new ArrayList<>();
+    setPrivateField(
+        repository,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(
+            repository::reconcileInheritedReferences, queued::add, Duration.ZERO));
+    return queued;
+  }
+
+  private static List<EntityReference> tablesNamed(List<UUID> ids) {
+    return ids.stream()
+        .map(
+            id ->
+                new EntityReference()
+                    .withId(id)
+                    .withType(Entity.TABLE)
+                    .withFullyQualifiedName("svc.db.s.t" + id))
+        .toList();
+  }
+
+  /**
+   * A domain or data product move of many tables takes one queue slot per terms-query chunk of
+   * 1,024, not one per table, and the change in that slot reconciles every moved table.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void aMoveOfManyTablesTakesOneQueueSlotPerChunk() throws Exception {
+    setPrivateField(repository, "childChunkAccess", mock(ChildChunkAccessRefresh.class));
+    List<Runnable> queued = queuedReconciles();
+    List<UUID> ids =
+        java.util.stream.IntStream.range(0, 1500).mapToObj(i -> UUID.randomUUID()).toList();
+    when(Entity.getEntityRepository(Entity.TABLE)
+            .getDao()
+            .findReferencesByIds(anyList(), eq(Include.ALL)))
+        .thenAnswer(invocation -> tablesNamed(invocation.getArgument(0)));
+    EntityReference sales =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN).withName("Sales");
+
+    repository.propagateInheritedDomainsToChildren(
+        ids.stream().map(id -> new EntityReference().withId(id).withType(Entity.TABLE)).toList(),
+        List.of(sales));
+
+    assertEquals(2, queued.size(), "one slot per chunk of 1,024 moved tables");
+    queued.forEach(Runnable::run);
+    EntityDAO<?> testCases = Entity.getEntityRepository(Entity.TEST_CASE).getDao();
+    for (EntityReference table : tablesNamed(ids)) {
+      verify(testCases)
+          .listDescendantsAfter(
+              table.getFullyQualifiedName(),
+              null,
+              InheritedReferenceListPropagation.PAGE_SIZE,
+              true);
+    }
+  }
+
+  /** Most tables have no test suite or test case: their owner change has nothing to reconcile. */
+  @Test
+  void aTableOwnerChangeWithNoTestSuiteOrTestCaseTakesNoQueueSlot() throws Exception {
+    List<Runnable> queued = queuedReconciles();
+    UUID id = UUID.randomUUID();
+    EntityInterface<?> table = mockEntity(Entity.TABLE, id, "orders");
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.TABLE, id.toString(), ownersAdded(), TABLE_MAPPING, table);
+
+    assertEquals(List.of(), queued);
+  }
+
+  @Test
+  void aTableOwnerChangeWithATestCaseIsQueued() throws Exception {
+    List<Runnable> queued = queuedReconciles();
+    UUID id = UUID.randomUUID();
+    EntityInterface<?> table = mockEntity(Entity.TABLE, id, "orders");
+    String fqn = table.getFullyQualifiedName();
+    when(Entity.getEntityRepository(Entity.TEST_CASE)
+            .getDao()
+            .listDescendantsAfter(eq(fqn), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(
+            List.of(new EntityDAO.EntityIdFqnPair(UUID.randomUUID(), fqn + ".rows", "h.rows")));
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.TABLE, id.toString(), ownersAdded(), TABLE_MAPPING, table);
+
+    assertEquals(1, queued.size());
+  }
+
+  /** A bulk write of many tables, each with test cases, takes one queue slot. */
+  @Test
+  void aBulkUpdateOfManyTablesTakesOneQueueSlot() throws Exception {
+    when(searchClient.getSearchType())
+        .thenReturn(ElasticSearchConfiguration.SearchType.ELASTICSEARCH);
+    List<Runnable> queued = queuedReconciles();
+    ChangeDescription ownerAdded = ownersAdded();
+    List<EntityInterface<?>> tables = new ArrayList<>();
+    for (int i = 0; i < 50; i++) {
+      EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "t" + i);
+      when(table.getChangeDescription()).thenReturn(ownerAdded);
+      tables.add(table);
+    }
+    when(Entity.getEntityRepository(Entity.TEST_CASE)
+            .getDao()
+            .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(List.of(new EntityDAO.EntityIdFqnPair(UUID.randomUUID(), "case", "h.case")));
+
+    try (MockedConstruction<ElasticSearchBulkSink> ignored =
+        mockConstruction(
+            ElasticSearchBulkSink.class,
+            (bulkSink, context) -> {
+              when(bulkSink.flushAndAwait(60)).thenReturn(true);
+              when(bulkSink.getStats()).thenReturn(new StepStats().withFailedRecords(0));
+            })) {
+      repository.updateEntitiesIndex(tables);
+    }
+
+    assertEquals(1, queued.size());
   }
 
   @Test

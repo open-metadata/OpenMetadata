@@ -1,7 +1,7 @@
 # Inherited owners and domains in search follow the nearest ancestor that holds one
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none)
 - **Deciders:** Felipe Maciel Cardoso
 - **Guard:** `NearestInheritedValuePropagationIT`, `InheritedReferenceReconcilerTest`, `InheritedReferenceListPropagationTest`, `SearchRepositoryBehaviorTest`
 - **Related:** #40779, ADR:2026-11-03-a-failed-background-propagation-is-replayed, ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity
@@ -61,6 +61,13 @@ domains then disagreed with what the API returns.
   queued, fails at any page or is stopped by a server stop goes to the search retry queue with its
   parent and change, and is counted in `search.propagation.reconcile.missed`. The retry worker
   replays the parent's propagation, which queues the reconcile again from the first page.
+- **Queue slots.** One slot holds one change, which can cover many parents of one type. A domain
+  or data product move queues one change per chunk of up to 1,024 moved assets, and a bulk write
+  queues one change per parent type and set of fields for all its entities. A single change first
+  lists one descendant per child type it would reconcile, and takes no slot when there is none, as
+  for a table without test suites or test cases. The order above still holds: every change is
+  queued after its parents' commit and reads their descendants when it runs. A descendant created
+  after that listing reads the parent's committed value when it is indexed.
 - **Nested glossary term chunks.** A glossary term's owner or domain change also refreshes the
   vector chunks of its nested terms, from the pages the reconcile writes: the chunk refresh of
   ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity lists only the

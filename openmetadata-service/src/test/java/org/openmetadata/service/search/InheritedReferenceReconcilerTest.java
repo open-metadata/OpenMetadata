@@ -84,7 +84,7 @@ class InheritedReferenceReconcilerTest {
     InheritedReferenceReconciler reconciler =
         InheritedReferenceReconciler.forServer(
             reconcile -> {
-              ran.add(reconcile.parentFqn());
+              ran.add(reconcile.parentFqns().getFirst());
               done.countDown();
             });
     try {
@@ -158,6 +158,66 @@ class InheritedReferenceReconcilerTest {
 
     assertEquals(2, requeued.get());
     assertEquals(2.0, missed(InheritedReferenceReconciler.STOPPED));
+  }
+
+  @Test
+  void aBatchQueuesOneChangePerParentTypeAndFieldsThatCoversEveryParent() {
+    List<Reconcile> ran = new CopyOnWriteArrayList<>();
+    InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(ran::add, Runnable::run, Duration.ZERO);
+
+    InheritedReferenceReconciler.batch(
+        () -> {
+          reconciler.schedule(change("svc.db.s.a"));
+          reconciler.schedule(change("svc.db.s.b"));
+          reconciler.schedule(
+              new Reconcile(
+                  Entity.DATABASE,
+                  List.of("svc.db.s.c"),
+                  Set.of(Entity.FIELD_DOMAINS),
+                  Set.of(),
+                  requeued::incrementAndGet));
+          reconciler.schedule(change("svc.db.s.d"));
+          assertEquals(List.of(), ran, "nothing is queued before the batch ends");
+        });
+
+    assertEquals(
+        List.of(List.of("svc.db.s.a", "svc.db.s.b", "svc.db.s.d"), List.of("svc.db.s.c")),
+        ran.stream().map(Reconcile::parentFqns).toList());
+  }
+
+  @Test
+  void aMergedChangeThatFailsRequeuesEachOfItsParents() {
+    InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              throw new IOException("version conflicts left after retries");
+            },
+            Runnable::run,
+            Duration.ZERO);
+
+    InheritedReferenceReconciler.batch(
+        () -> {
+          reconciler.schedule(change("svc.db.s.a"));
+          reconciler.schedule(change("svc.db.s.b"));
+          reconciler.schedule(change("svc.db.s.c"));
+        });
+
+    assertEquals(3, requeued.get());
+    assertEquals(3.0, missed(InheritedReferenceReconciler.FAILED));
+  }
+
+  @Test
+  void aChangeWithNoDescendantsTakesNoSlotOutsideABatch() {
+    List<Reconcile> ran = new CopyOnWriteArrayList<>();
+    InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(ran::add, Runnable::run, Duration.ZERO);
+
+    reconciler.schedule(change("svc.db.s.empty"), () -> false);
+    reconciler.schedule(change("svc.db.s.full"), () -> true);
+
+    assertEquals(
+        List.of(List.of("svc.db.s.full")), ran.stream().map(Reconcile::parentFqns).toList());
   }
 
   private Reconcile change(String fqn) {

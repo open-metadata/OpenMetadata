@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.commons.lang3.tuple.Pair;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.EntityReference;
@@ -113,6 +114,24 @@ final class InheritedReferenceListPropagation {
         .collect(Collectors.toUnmodifiableSet());
   }
 
+  /**
+   * Whether the reconcile of {@code fqn} has a descendant to write: one listing of a single row per
+   * child type it reconciles, the query its first page runs. A parent with none, such as a table
+   * without test suites or test cases, need not take a slot of the queue. A descendant added later
+   * reads the parent's committed value when it is indexed.
+   */
+  static boolean hasDescendantsToWrite(
+      SearchRepository search, String parentType, String fqn, Set<String> skipped) {
+    return fqn != null
+        && childTypes(search, parentType, skipped).stream()
+            .anyMatch(
+                childType ->
+                    !Entity.getEntityRepository(childType)
+                        .getDao()
+                        .listDescendantsAfter(fqn, null, 1, true)
+                        .isEmpty());
+  }
+
   static void reconcile(
       SearchRepository search,
       String parentType,
@@ -120,22 +139,25 @@ final class InheritedReferenceListPropagation {
       Set<String> fields,
       Set<String> skipped)
       throws IOException {
-    reconcile(search, parentType, fqn, fields, skipped, page -> {});
+    reconcile(search, parentType, Stream.ofNullable(fqn).toList(), fields, skipped, page -> {});
   }
 
-  /** As above; {@code written} gets each page's descendants once their documents are written. */
+  /**
+   * As above, for the descendants of each parent in turn; {@code written} gets each page's
+   * descendants once their documents are written.
+   */
   static void reconcile(
       SearchRepository search,
       String parentType,
-      String fqn,
+      List<String> fqns,
       Set<String> fields,
       Set<String> skipped,
       Consumer<List<EntityReference>> written)
       throws IOException {
-    if (fqn != null && !fields.isEmpty()) {
-      for (String childType : DESCENDANTS.getOrDefault(parentType, List.of())) {
-        IndexMapping mapping = search.getIndexMapping(childType);
-        if (mapping != null && !skipped.contains(childType) && !search.isIndexDisabled(childType)) {
+    if (!fields.isEmpty()) {
+      for (String fqn : fqns) {
+        for (String childType : childTypes(search, parentType, skipped)) {
+          IndexMapping mapping = search.getIndexMapping(childType);
           var childRepository = Entity.getEntityRepository(childType);
           var indices =
               search.getWriteFanoutTargets(mapping.getIndexName(search.getClusterAlias()));
@@ -147,6 +169,17 @@ final class InheritedReferenceListPropagation {
         }
       }
     }
+  }
+
+  private static List<String> childTypes(
+      SearchRepository search, String parentType, Set<String> skipped) {
+    return DESCENDANTS.getOrDefault(parentType, List.of()).stream()
+        .filter(
+            childType ->
+                search.getIndexMapping(childType) != null
+                    && !skipped.contains(childType)
+                    && !search.isIndexDisabled(childType))
+        .toList();
   }
 
   private record Scope(

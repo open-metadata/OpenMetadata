@@ -3095,7 +3095,9 @@ public class SearchRepository {
       }
     }
 
-    propagateEntitiesAfterBulkFlush(propagationCandidates);
+    // One reconcile per parent type and fields for the whole write, not one per entity.
+    InheritedReferenceReconciler.batch(
+        () -> propagateEntitiesAfterBulkFlush(propagationCandidates));
     restampQueryCostRecords(propagationCandidates);
   }
 
@@ -3829,7 +3831,8 @@ public class SearchRepository {
         embeddedChildrenOf(entityType, propagated.entityId(), indexMapping));
   }
 
-  // Queued, not run: a wide change rewrites its descendants a page at a time for minutes.
+  // Queued, not run: a wide change rewrites its descendants a page at a time for minutes. A parent
+  // with no descendant to write takes no slot of the queue.
   private void reconcileInheritedReferenceLists(PropagatedChange propagated) {
     if (InheritedReferenceListPropagation.hasDescendants(propagated.entityType())) {
       ChangeDescription change = propagated.change();
@@ -3845,15 +3848,19 @@ public class SearchRepository {
       Set<String> fields =
           InheritedReferenceListPropagation.referenceFields(propagated.entityType(), changedFields);
       if (!fields.isEmpty()) {
+        String fqn = propagated.entity().getFullyQualifiedName();
         inheritedReferences.schedule(
             new InheritedReferenceReconciler.Reconcile(
                 propagated.entityType(),
-                propagated.entity().getFullyQualifiedName(),
+                fqn,
                 fields,
                 propagated.childAliasesWritten(),
                 () ->
                     SearchIndexRetryQueue.enqueueWithPropagation(
-                        propagated.entity(), change, InheritedReferenceReconciler.REQUEUE_REASON)));
+                        propagated.entity(), change, InheritedReferenceReconciler.REQUEUE_REASON)),
+            () ->
+                InheritedReferenceListPropagation.hasDescendantsToWrite(
+                    this, propagated.entityType(), fqn, propagated.childAliasesWritten()));
       }
     }
   }
@@ -3863,7 +3870,7 @@ public class SearchRepository {
     InheritedReferenceListPropagation.reconcile(
         this,
         reconcile.parentType(),
-        reconcile.parentFqn(),
+        reconcile.parentFqns(),
         reconcile.fields(),
         reconcile.skipped(),
         nestedChunkRefresh(reconcile));
@@ -4286,25 +4293,36 @@ public class SearchRepository {
         .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
   }
 
+  // One reconcile for the whole chunk (up to MAX_PARENT_IDS_PER_TERMS_QUERY parents), so a move of
+  // many tables takes one slot of the queue, not one per table.
   private void reconcileMovedAssetDescendants(String entityType, List<UUID> parentIds) {
     if (InheritedReferenceListPropagation.hasDescendants(entityType)) {
       List<EntityReference> parents =
           Entity.getEntityRepository(entityType)
               .getDao()
-              .findReferencesByIds(parentIds, Include.ALL);
-      for (EntityReference parent : parents) {
-        EntityReference located = parent.withType(entityType);
+              .findReferencesByIds(parentIds, Include.ALL)
+              .stream()
+              .map(parent -> parent.withType(entityType))
+              .toList();
+      List<String> fqns =
+          parents.stream()
+              .map(EntityReference::getFullyQualifiedName)
+              .filter(Objects::nonNull)
+              .toList();
+      if (!fqns.isEmpty()) {
         inheritedReferences.schedule(
             new InheritedReferenceReconciler.Reconcile(
                 entityType,
-                parent.getFullyQualifiedName(),
+                fqns,
                 Set.of(FIELD_DOMAINS),
                 Set.of(),
                 () ->
-                    SearchIndexRetryQueue.enqueueWithPropagation(
-                        located,
-                        domainChangeForReplay(),
-                        InheritedReferenceReconciler.REQUEUE_REASON)));
+                    parents.forEach(
+                        parent ->
+                            SearchIndexRetryQueue.enqueueWithPropagation(
+                                parent,
+                                domainChangeForReplay(),
+                                InheritedReferenceReconciler.REQUEUE_REASON))));
       }
     }
   }
