@@ -537,9 +537,9 @@ public class LineageResource {
             .searchLineageGraph(
                 request,
                 subjectContext,
-                walk ->
+                (walk, pageNodes) ->
                     permissionFilter.visibilityOfGraph(
-                        securityContext, subjectContext, walk, request.getFqn()));
+                        securityContext, subjectContext, walk, request.getFqn(), pageNodes));
     return permissionFilter.filterGraph(securityContext, graph);
   }
 

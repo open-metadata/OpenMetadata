@@ -27,6 +27,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -237,6 +238,210 @@ class SearchLineageVisibilityTest {
 
     assertEquals(2, root.getPaging().getEntityUpstreamCount());
     assertEquals(2, root.getPaging().getEntityDownstreamCount());
+  }
+
+  @Test
+  void graphVisibilityKeepsEveryNearRootNodeWhenWalkExceedsCeiling() {
+    SearchLineagePermissionFilter filter = filterHiding();
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    Map<String, EsLineageData> upstreamEdges = new HashMap<>();
+    nodes.put(ROOT, new NodeInformation().withEntity(document(ROOT)).withNodeDepth(0));
+    List<String> nearNodes = new ArrayList<>();
+    for (int i = 0; i < 20; i++) {
+      String near = "svc.db.schema.near_" + i;
+      nearNodes.add(near);
+      nodes.put(near, new NodeInformation().withEntity(document(near)).withNodeDepth(-1));
+      upstreamEdges.put("near_" + i, edge(near, ROOT, true));
+    }
+    String anchor = nearNodes.getFirst();
+    for (int i = 0; i < 1500; i++) {
+      String far = "svc.db.schema.far_" + i;
+      nodes.put(far, new NodeInformation().withEntity(document(far)).withNodeDepth(-2));
+      upstreamEdges.put("far_" + i, edge(far, anchor, true));
+    }
+    SearchLineageResult walk =
+        new SearchLineageResult()
+            .withNodes(nodes)
+            .withUpstreamEdges(upstreamEdges)
+            .withDownstreamEdges(new HashMap<>());
+
+    LineageVisibility visibility = filter.visibilityOfGraph(SECURITY, CALLER, walk, ROOT);
+
+    assertTrue(
+        visibility.graphNodes().containsAll(nearNodes),
+        "Every near-root node must be decided before distant depth-2 nodes; missing: "
+            + nearNodes.stream().filter(fqn -> !visibility.graphNodes().contains(fqn)).toList());
+  }
+
+  @Test
+  void graphVisibilityAlwaysDecidesPageNodesEvenPastThousandWalkNodes() {
+    SearchLineagePermissionFilter filter = filterHiding();
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    Map<String, EsLineageData> upstreamEdges = new HashMap<>();
+    nodes.put(ROOT, new NodeInformation().withEntity(document(ROOT)).withNodeDepth(0));
+    for (int i = 0; i < 1200; i++) {
+      String offPage = "svc.db.schema.offpage_" + i;
+      nodes.put(offPage, new NodeInformation().withEntity(document(offPage)).withNodeDepth(-1));
+      upstreamEdges.put("off_" + i, edge(offPage, ROOT, true));
+    }
+    String pageMid = "svc.db.schema.page_mid";
+    String pageLeaf = "svc.db.schema.page_leaf";
+    nodes.put(pageMid, new NodeInformation().withEntity(document(pageMid)).withNodeDepth(-1));
+    nodes.put(pageLeaf, new NodeInformation().withEntity(document(pageLeaf)).withNodeDepth(-2));
+    upstreamEdges.put("mid", edge(pageMid, ROOT, true));
+    upstreamEdges.put("leaf", edge(pageLeaf, pageMid, true));
+    SearchLineageResult walk =
+        new SearchLineageResult()
+            .withNodes(nodes)
+            .withUpstreamEdges(upstreamEdges)
+            .withDownstreamEdges(new HashMap<>());
+
+    LineageVisibility visibility =
+        filter.visibilityOfGraph(SECURITY, CALLER, walk, ROOT, Set.of(ROOT, pageMid, pageLeaf));
+
+    assertTrue(visibility.graphNodes().containsAll(Set.of(ROOT, pageMid, pageLeaf)));
+    assertEquals(1001, visibility.graphNodes().size(), "Non-page ceiling stays 1,000 + root");
+  }
+
+  @Test
+  void graphVisibilityDecidesWidePageOverThousandWithoutDroppingPageNodes() {
+    SearchLineagePermissionFilter filter = filterHiding();
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    Map<String, EsLineageData> upstreamEdges = new HashMap<>();
+    nodes.put(ROOT, new NodeInformation().withEntity(document(ROOT)).withNodeDepth(0));
+    Set<String> pageNodes = new HashSet<>();
+    pageNodes.add(ROOT);
+    for (int i = 0; i < 1200; i++) {
+      String pageNode = "svc.db.schema.page_" + i;
+      pageNodes.add(pageNode);
+      nodes.put(pageNode, new NodeInformation().withEntity(document(pageNode)).withNodeDepth(-1));
+      upstreamEdges.put("p_" + i, edge(pageNode, ROOT, true));
+    }
+    for (int i = 0; i < 300; i++) {
+      String offPage = "svc.db.schema.off_" + i;
+      nodes.put(offPage, new NodeInformation().withEntity(document(offPage)).withNodeDepth(-1));
+      upstreamEdges.put("o_" + i, edge(offPage, ROOT, true));
+    }
+    SearchLineageResult walk =
+        new SearchLineageResult()
+            .withNodes(nodes)
+            .withUpstreamEdges(upstreamEdges)
+            .withDownstreamEdges(new HashMap<>());
+
+    LineageVisibility visibility =
+        filter.visibilityOfGraph(SECURITY, CALLER, walk, ROOT, pageNodes);
+
+    assertTrue(visibility.graphNodes().containsAll(pageNodes));
+  }
+
+  /**
+   * root ← hub ← 1,500 nodes, and root ← pageNode ← 5 nodes; the page holds the root and pageNode.
+   * By distance alone the hub's nodes come first and fill the ceiling; pageNode's neighbours are
+   * decided before them, so its count covers all five.
+   */
+  @Test
+  void graphCountsOfAPageNodeCoverItsNeighboursPastTheCeiling() {
+    SearchLineagePermissionFilter filter = filterHiding();
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    Map<String, EsLineageData> upstreamEdges = new HashMap<>();
+    nodes.put(ROOT, new NodeInformation().withEntity(document(ROOT)).withNodeDepth(0));
+    String hub = "svc.db.schema.a_hub";
+    nodes.put(hub, new NodeInformation().withEntity(document(hub)).withNodeDepth(-1));
+    upstreamEdges.put("hub", edge(hub, ROOT, true));
+    for (int i = 0; i < 1500; i++) {
+      String offPage = "svc.db.schema.offpage_" + i;
+      nodes.put(offPage, new NodeInformation().withEntity(document(offPage)).withNodeDepth(-2));
+      upstreamEdges.put("off_" + i, edge(offPage, hub, true));
+    }
+    String pageNode = "svc.db.schema.page_node";
+    NodeInformation onPage =
+        new NodeInformation()
+            .withEntity(document(pageNode))
+            .withNodeDepth(-1)
+            .withPaging(new LayerPaging().withEntityUpstreamCount(5));
+    nodes.put(pageNode, onPage);
+    upstreamEdges.put("page", edge(pageNode, ROOT, true));
+    for (int i = 0; i < 5; i++) {
+      String beyond = "svc.db.schema.beyond_" + i;
+      nodes.put(beyond, new NodeInformation().withEntity(document(beyond)).withNodeDepth(-2));
+      upstreamEdges.put("beyond_" + i, edge(beyond, pageNode, true));
+    }
+    SearchLineageResult walk =
+        new SearchLineageResult()
+            .withNodes(nodes)
+            .withUpstreamEdges(upstreamEdges)
+            .withDownstreamEdges(new HashMap<>());
+    SearchLineageResult page =
+        new SearchLineageResult()
+            .withNodes(
+                new HashMap<>(
+                    Map.of(
+                        ROOT,
+                        new NodeInformation().withEntity(document(ROOT)).withNodeDepth(0),
+                        pageNode,
+                        onPage)));
+
+    LineageVisibility visibility =
+        filter.visibilityOfGraph(SECURITY, CALLER, walk, ROOT, page.getNodes().keySet());
+    AbstractLineageGraphBuilder.countVisiblePaging(page, walk, visibility);
+
+    assertTrue(visibility.graphNodes().containsAll(Set.of(ROOT, hub, pageNode)));
+    assertEquals(5, onPage.getPaging().getEntityUpstreamCount());
+  }
+
+  @Test
+  void theCeilingAuthorizesAtMostAThousandNodesBeyondThePage() {
+    ViewPermissionFilter decisions = mock(ViewPermissionFilter.class);
+    when(decisions.viewableIds(any(), anyList())).thenReturn(Set.of());
+    SearchLineagePermissionFilter filter = new SearchLineagePermissionFilter(decisions);
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    Map<String, EsLineageData> upstreamEdges = new HashMap<>();
+    nodes.put(ROOT, new NodeInformation().withEntity(document(ROOT)).withNodeDepth(0));
+    for (int i = 0; i < 1500; i++) {
+      String node = "svc.db.schema.node_" + i;
+      nodes.put(node, new NodeInformation().withEntity(document(node)).withNodeDepth(-1));
+      upstreamEdges.put("n_" + i, edge(node, ROOT, true));
+    }
+    SearchLineageResult walk =
+        new SearchLineageResult()
+            .withNodes(nodes)
+            .withUpstreamEdges(upstreamEdges)
+            .withDownstreamEdges(new HashMap<>());
+
+    filter.visibilityOfGraph(SECURITY, CALLER, walk, ROOT, Set.of(ROOT));
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<EntityReference>> checked = ArgumentCaptor.forClass(List.class);
+    verify(decisions, times(1)).viewableIds(any(), checked.capture());
+    assertEquals(1000, checked.getValue().size());
+  }
+
+  @Test
+  void domainOnlyUserWithRootOutsideDomainsGetsEmptyGraphVisibility() {
+    SearchLineagePermissionFilter filter = filterHiding();
+    SubjectContext domainCaller =
+        new SubjectContext(
+            new User()
+                .withId(UUID.randomUUID())
+                .withName("domain_user")
+                .withEmail("d@x.org")
+                .withRoles(List.of(new EntityReference().withName("DomainOnlyAccessRole")))
+                .withDomains(List.of(new EntityReference().withFullyQualifiedName("allowed"))),
+            null);
+    SearchLineageResult walk = lineage(LineageDirection.UPSTREAM);
+    walk.getNodes()
+        .get(ROOT)
+        .getEntity()
+        .put("domains", List.of(Map.of("fullyQualifiedName", "foreign")));
+    SearchLineageResult page =
+        new SearchLineageResult().withNodes(new HashMap<>(Map.of(ROOT, walk.getNodes().get(ROOT))));
+
+    LineageVisibility visibility =
+        filter.visibilityOfGraph(SECURITY, domainCaller, walk, ROOT, page.getNodes().keySet());
+    filter.filterGraph(SECURITY, new LineageVisibility.Graph(page, visibility));
+
+    assertTrue(visibility.graphNodes().isEmpty());
+    assertTrue(page.getNodes().isEmpty());
   }
 
   private static EntityCountLineageRequest page(LineageDirection direction, int depth) {

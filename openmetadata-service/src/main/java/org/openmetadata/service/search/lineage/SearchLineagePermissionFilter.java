@@ -68,7 +68,8 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  *
  * <p>Decisions come from {@link ViewPermissionFilter}, which fails closed: anything past the
  * filter's ceiling ({@link #MAX_FILTERED_REFERENCES} unless built with {@link #forWholeLineage}) is
- * hidden unchecked. Admins see everything.
+ * hidden unchecked. Nodes are authorized in order of distance from the root, so the ceiling leaves
+ * out the farthest ones. Admins see everything.
  * ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view
  */
 @Slf4j
@@ -138,12 +139,31 @@ public class SearchLineagePermissionFilter {
     return view;
   }
 
-  /** {@link #filterPage} for an entity-count page read after its request, such as an export job. */
-  public static SearchLineageResult filterPageFor(
-      SubjectContext subjectContext, SearchLineageResult page, EntityCountLineageRequest request) {
+  /**
+   * {@link #visibilityOf(SecurityContext, SubjectContext, EntityCountLineageRequest)} for an
+   * entity-count page read after its request, such as an export job.
+   */
+  public static LineageVisibility visibilityFor(
+      SubjectContext subjectContext, EntityCountLineageRequest request) {
     return needsFiltering(subjectContext)
         ? new SearchLineagePermissionFilter(Entity.getAuthorizer())
-            .filterPage(securityContextOf(subjectContext), subjectContext, page, request)
+            .visibilityOf(securityContextOf(subjectContext), subjectContext, request)
+        : LineageVisibility.EVERYTHING;
+  }
+
+  /**
+   * {@link #filterPage} for an entity-count page read after its request, such as an export job,
+   * deciding on the walk {@code visibility} made of the page's direction.
+   */
+  public static SearchLineageResult filterPageFor(
+      SubjectContext subjectContext,
+      SearchLineageResult page,
+      EntityCountLineageRequest request,
+      LineageVisibility visibility) {
+    return needsFiltering(subjectContext)
+        ? new SearchLineagePermissionFilter(Entity.getAuthorizer())
+            .filterPage(
+                securityContextOf(subjectContext), subjectContext, page, request, visibility)
         : page;
   }
 
@@ -184,6 +204,20 @@ public class SearchLineagePermissionFilter {
       SubjectContext subjectContext,
       SearchLineageResult walk,
       String rootFqn) {
+    return visibilityOfGraph(securityContext, subjectContext, walk, rootFqn, Set.of());
+  }
+
+  /**
+   * Decides the nodes used to count neighbours and filter a depth-based graph page. {@code
+   * pageNodes}, the nodes of the page the walk counts for, are authorized first and then their
+   * neighbours, so the reference ceiling leaves out only nodes the page neither returns nor counts.
+   */
+  public LineageVisibility visibilityOfGraph(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      SearchLineageResult walk,
+      String rootFqn,
+      Set<String> pageNodes) {
     Set<String> keep = Set.of();
     if (!isEmpty(walk)) {
       Set<String> candidates =
@@ -191,7 +225,13 @@ public class SearchLineagePermissionFilter {
               ? LineageDomainFilter.visibleNodes(walk, subjectContext)
               : walk.getNodes().keySet();
       if (candidates.contains(rootFqn)) {
-        keep = reachableThroughViewable(securityContext, walk, rootFqn, candidates);
+        keep =
+            reachableThroughViewable(
+                securityContext,
+                walk,
+                rootFqn,
+                candidates,
+                pageNodes == null ? Set.of() : pageNodes);
       }
     }
     return LineageVisibility.forGraph(keep);
@@ -426,7 +466,8 @@ public class SearchLineagePermissionFilter {
               && !LineageDomainFilter.reachesOtherPages(page);
       Set<String> viewable =
           settlesOnThePage
-              ? visibleNodeKeys(securityContext, nodeReferences(page.getNodes()), page, rootFqn)
+              ? visibleNodeKeys(
+                  securityContext, nodeReferences(page.getNodes()), page, rootFqn, Set.of())
               : Set.of();
       Set<String> keep =
           settlesOnThePage
@@ -502,17 +543,19 @@ public class SearchLineagePermissionFilter {
   /** The nodes of {@code lineage} its root reaches through nodes the caller can view. */
   private Set<String> reachableThroughViewable(
       SecurityContext securityContext, SearchLineageResult lineage, String rootFqn) {
-    return reachableThroughViewable(securityContext, lineage, rootFqn, lineage.getNodes().keySet());
+    return reachableThroughViewable(
+        securityContext, lineage, rootFqn, lineage.getNodes().keySet(), Set.of());
   }
 
   private Set<String> reachableThroughViewable(
       SecurityContext securityContext,
       SearchLineageResult lineage,
       String rootFqn,
-      Set<String> candidates) {
+      Set<String> candidates,
+      Set<String> pageNodes) {
     Map<String, EntityReference> nodeRefs = nodeReferences(lineage.getNodes());
     nodeRefs.keySet().retainAll(candidates);
-    Set<String> visible = visibleNodeKeys(securityContext, nodeRefs, lineage, rootFqn);
+    Set<String> visible = visibleNodeKeys(securityContext, nodeRefs, lineage, rootFqn, pageNodes);
     return isRooted(lineage, rootFqn)
         ? LineageDomainFilter.reachableFromRoot(lineage, visible, rootFqn)
         : visible;
@@ -526,12 +569,17 @@ public class SearchLineagePermissionFilter {
     hideUnviewableReferences(securityContext, lineage, idsOf(keep, nodeRefs));
   }
 
+  private record OrderedReferences(List<EntityReference> references, int limit) {}
+
   private Set<String> visibleNodeKeys(
       SecurityContext securityContext,
       Map<String, EntityReference> nodeRefs,
       SearchLineageResult lineage,
-      String rootFqn) {
-    Set<UUID> viewable = viewableIds(securityContext, nodeRefs.values());
+      String rootFqn,
+      Set<String> pageNodes) {
+    boolean rooted = isRooted(lineage, rootFqn);
+    OrderedReferences ordered = orderedReferences(lineage, nodeRefs, rootFqn, rooted, pageNodes);
+    Set<UUID> viewable = viewableIds(securityContext, ordered.references(), ordered.limit());
     Set<String> visible = new HashSet<>();
     nodeRefs.forEach(
         (key, ref) -> {
@@ -539,10 +587,48 @@ public class SearchLineagePermissionFilter {
             visible.add(key);
           }
         });
-    if (isRooted(lineage, rootFqn)) {
+    if (rooted) {
       visible.add(rootFqn);
     }
     return visible;
+  }
+
+  /**
+   * The order in which nodes are authorized, and how many are: {@code pageNodes} first, so every
+   * node a page returns is decided (up to {@link #MAX_WHOLE_LINEAGE_REFERENCES}); then their
+   * neighbours, which their counts are taken over; then the rest by distance from the root, so the
+   * ceiling leaves out the farthest nodes.
+   */
+  private OrderedReferences orderedReferences(
+      SearchLineageResult lineage,
+      Map<String, EntityReference> nodeRefs,
+      String rootFqn,
+      boolean rooted,
+      Set<String> pageNodes) {
+    List<String> byDistance = LineageDomainFilter.bfsOrder(lineage, nodeRefs.keySet(), rootFqn);
+    Set<String> pageNeighbours =
+        pageNodes.isEmpty() ? Set.of() : LineageDomainFilter.neighbours(lineage, pageNodes);
+    List<String> page = new ArrayList<>();
+    List<String> neighbours = new ArrayList<>();
+    List<String> rest = new ArrayList<>(byDistance.size());
+    for (String fqn : byDistance) {
+      if (rooted && fqn.equals(rootFqn)) {
+        continue;
+      }
+      if (pageNodes.contains(fqn)) {
+        page.add(fqn);
+      } else if (pageNeighbours.contains(fqn)) {
+        neighbours.add(fqn);
+      } else {
+        rest.add(fqn);
+      }
+    }
+    int limit = Math.min(MAX_WHOLE_LINEAGE_REFERENCES, Math.max(maxReferences, page.size()));
+    List<EntityReference> ordered = new ArrayList<>(byDistance.size());
+    for (List<String> tier : List.of(page, neighbours, rest)) {
+      tier.forEach(fqn -> ordered.add(nodeRefs.get(fqn)));
+    }
+    return new OrderedReferences(ordered, limit);
   }
 
   private static boolean isRooted(SearchLineageResult lineage, String rootFqn) {
@@ -627,13 +713,18 @@ public class SearchLineagePermissionFilter {
 
   private Set<UUID> viewableIds(
       SecurityContext securityContext, Collection<EntityReference> references) {
+    return viewableIds(securityContext, references, maxReferences);
+  }
+
+  private Set<UUID> viewableIds(
+      SecurityContext securityContext, Collection<EntityReference> references, int limit) {
     List<EntityReference> checkable = new ArrayList<>(references);
-    if (checkable.size() > maxReferences) {
+    if (checkable.size() > limit) {
       LOG.warn(
           "Search lineage names {} assets; authorizing the first {} and hiding the rest unchecked",
           checkable.size(),
-          maxReferences);
-      checkable = checkable.subList(0, maxReferences);
+          limit);
+      checkable = checkable.subList(0, limit);
     }
     return checkable.isEmpty() ? Set.of() : viewFilter.viewableIds(securityContext, checkable);
   }

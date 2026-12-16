@@ -26,7 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.EsLineageData;
@@ -330,7 +330,7 @@ public class OSLineageGraphBuilder
 
   public LineageVisibility.Graph searchScopedLineageGraph(
       SearchLineageRequest request,
-      Function<SearchLineageResult, LineageVisibility> resolveVisibility)
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility)
       throws IOException {
     boolean directional = request.getDirection() != null;
     return searchScopedGraph(

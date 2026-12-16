@@ -563,7 +563,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
 
   protected LineageVisibility.Graph searchScopedGraph(
       SearchLineageRequest request,
-      Function<SearchLineageResult, LineageVisibility> resolveVisibility,
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility,
       LineageWalk searchPage,
       LineageWalk walkLineage,
       BiFunction<SearchLineageResult, SearchLineageRequest, SearchLineageResult> filterColumns)
@@ -573,12 +573,16 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
         filtered ? filteredWalkRequest(request) : pagingCountWalkRequest(request);
     fullRequest.getIncludeSourceFields().add("domains.fullyQualifiedName");
     SearchLineageResult walk = walkLineage.walk(fullRequest);
-    LineageVisibility visibility = resolveVisibility.apply(walk);
     SearchLineageResult page;
+    LineageVisibility visibility;
     if (filtered) {
+      visibility = resolveVisibility.apply(walk, Set.of());
       page = filterColumns.apply(filteredPage(request, walk, visibility), request);
     } else {
       page = searchPage.walk(request);
+      Set<String> pageNodes =
+          page == null || page.getNodes() == null ? Set.of() : page.getNodes().keySet();
+      visibility = resolveVisibility.apply(walk, pageNodes);
       countVisiblePaging(page, walk, visibility);
     }
     return new LineageVisibility.Graph(page, visibility);

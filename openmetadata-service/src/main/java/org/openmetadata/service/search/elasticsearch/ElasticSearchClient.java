@@ -38,7 +38,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.net.ssl.SSLContext;
@@ -426,7 +426,7 @@ public class ElasticSearchClient implements SearchClient {
   @Override
   public LineageVisibility.Graph searchScopedLineageGraph(
       SearchLineageRequest request,
-      Function<SearchLineageResult, LineageVisibility> resolveVisibility)
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility)
       throws IOException {
     return ensureLineageBuilder().searchScopedLineageGraph(request, resolveVisibility);
   }

@@ -3,30 +3,48 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.UnaryOperator;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.ImpersonatingClients;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.api.lineage.AddLineage;
+import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.auth.JWTAuthMechanism;
+import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
+import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -38,6 +56,7 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.config.OpenMetadataConfig;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 
@@ -85,6 +104,123 @@ public class LineageCountVisibilityIT {
     assertCountsExcludeOneAssetEachWay(restricted, f);
     assertPagesStartWithViewableAssets(restricted, f);
     assertGraphCounts(restricted, f, 1);
+    assertGraphPagesHoldOnlyViewableAssets(restricted, f);
+    assertEntityCountExportStartsWithViewableAsset(restricted, f);
+  }
+
+  @Test
+  void countsAndPages_impersonatedCaller_coverWhatTheImpersonatedRequestMayView(TestNamespace ns) {
+    Fixture f = fixture(ns, List.of(piiSensitive()), List.of(), List.of());
+    // The deny holds only for impersonated requests, so the counts must be decided as one.
+    User user =
+        DenyPolicyPrincipals.userDeniedWhen(
+            ns.shortPrefix("impcount"),
+            Entity.TABLE,
+            MetadataOperation.VIEW_BASIC,
+            "isImpersonated() && matchAnyTag('" + PII_SENSITIVE + "')");
+    OpenMetadataClient impersonated = ImpersonatingClients.actingAs(ns, user.getName());
+
+    assertCountsExcludeOneAssetEachWay(impersonated, f);
+    assertPagesStartWithViewableAssets(impersonated, f);
+    assertGraphCounts(impersonated, f, 1);
+    assertGraphPagesHoldOnlyViewableAssets(impersonated, f);
+  }
+
+  @Test
+  void countsAndPages_restrictedBot_coverOnlyViewableAssets(TestNamespace ns) {
+    Fixture f = fixture(ns, List.of(piiSensitive()), List.of(), List.of());
+    OpenMetadataClient bot = restrictedBot(ns, "matchAnyTag('" + PII_SENSITIVE + "')");
+
+    assertCountsExcludeOneAssetEachWay(bot, f);
+    assertPagesStartWithViewableAssets(bot, f);
+    assertGraphCounts(bot, f, 1);
+    assertGraphPagesHoldOnlyViewableAssets(bot, f);
+  }
+
+  @Test
+  void countsAndPages_domainOnlyUser_coverOnlyAssetsInTheirDomain(TestNamespace ns) {
+    Domain own = domain(ns, "count_own");
+    Domain other = domain(ns, "count_other");
+    Fixture f =
+        fixture(
+            ns,
+            hidden -> hidden.withDomains(List.of(other.getFullyQualifiedName())),
+            visible -> visible.withDomains(List.of(own.getFullyQualifiedName())));
+    OpenMetadataClient domainUser = domainOnlyUser(ns, own);
+
+    assertCountsExcludeOneAssetEachWay(domainUser, f);
+    assertPagesStartWithViewableAssets(domainUser, f);
+    assertGraphCounts(domainUser, f, 1);
+    assertGraphPagesHoldOnlyViewableAssets(domainUser, f);
+  }
+
+  /**
+   * behindHidden → hiddenUp → root ← visibleUp ← hiddenFeed, visibleFeed. What the root reaches only
+   * through an asset the caller may not view is not counted at any depth, on any count path or
+   * graph page shape, nor is a hidden asset deeper in the lineage.
+   */
+  @Test
+  void counts_deeperAssets_coverOnlyWhatTheRootReachesThroughViewableOnes(TestNamespace ns) {
+    Fixture f = fixture(ns, List.of(piiSensitive()), List.of(), List.of());
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table behindHidden = table(ns, schema, "count_behind", UnaryOperator.identity());
+    Table hiddenFeed =
+        table(ns, schema, "count_e_feed", create -> create.withTags(List.of(piiSensitive())));
+    Table visibleFeed = table(ns, schema, "count_f_feed", UnaryOperator.identity());
+    edge(behindHidden, f.hiddenUp());
+    edge(hiddenFeed, f.visibleUp());
+    edge(visibleFeed, f.visibleUp());
+    SearchDocs.awaitDoc(TABLE_INDEX, f.hiddenUp().getId(), doc -> upstreamCount(doc) == 1);
+    SearchDocs.awaitDoc(TABLE_INDEX, f.visibleUp().getId(), doc -> upstreamCount(doc) == 2);
+    OpenMetadataClient restricted =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("deepcount"),
+            Entity.TABLE,
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String rootFqn = f.root().getFullyQualifiedName();
+    long now = System.currentTimeMillis();
+    String window = "&startTime=" + (now - Duration.ofDays(1).toMillis()) + "&endTime=" + now;
+    String twoDeep =
+        byEntityCount(f, "Upstream", "&nodeDepth=2&maxDepth=2", 0, 50, "")
+            .replace("&upstreamDepth=1", "&upstreamDepth=2");
+
+    for (String path : List.of(paginationInfoPath(f, ""), paginationInfoPath(f, window), twoDeep)) {
+      Counts all = counts(admin, path);
+      Counts seen = counts(restricted, path);
+      String where = path + ": admin " + all + ", restricted " + seen;
+      // hiddenUp, behindHidden and hiddenFeed
+      assertEquals(all.totalUpstream() - 3, seen.totalUpstream(), where);
+      // The second hop is the deepest depth either path reports, however it numbers depths.
+      int secondHop = Collections.max(all.upstreamByDepth().keySet());
+      assertEquals(3, all.upstreamByDepth().get(secondHop), where);
+      assertEquals(1, seen.upstreamByDepth().getOrDefault(secondHop, 0), where);
+    }
+
+    String filtered = "&query_filter=" + encodeURIComponent(NODE_LEVEL_FILTER);
+    for (String options : List.of("", filtered, window, "&size=1" + window)) {
+      JsonNode graph = getGraph(restricted, rootFqn, "", options);
+      assertNodeCount(graph, rootFqn, "Upstream", 1);
+      for (Table hidden : List.of(f.hiddenUp(), behindHidden, hiddenFeed)) {
+        assertNoNode(graph, hidden, options);
+      }
+      if (!options.contains("size=1")) {
+        assertNodeCount(graph, f.visibleUp().getFullyQualifiedName(), "Upstream", 1);
+      }
+    }
+
+    // A page of visibleUp's children, cut from the walk from the root.
+    JsonNode children =
+        getGraph(
+            restricted,
+            rootFqn,
+            "/Upstream",
+            filtered + "&parent_fqn=" + encodeURIComponent(f.visibleUp().getFullyQualifiedName()));
+    assertNoNode(children, hiddenFeed, "parent_fqn");
+    assertTrue(
+        children.path("nodes").has(visibleFeed.getFullyQualifiedName()), children.toString());
+    assertNodeCount(children, f.visibleUp().getFullyQualifiedName(), "Upstream", 1);
   }
 
   @Test
@@ -184,6 +320,58 @@ public class LineageCountVisibilityIT {
                 + encodeURIComponent(rootFqn)
                 + "&type=table&upstreamDepth=2&downstreamDepth=2"
                 + options));
+  }
+
+  /**
+   * A graph page holds only assets the caller may view, whatever its size, and the viewable
+   * neighbours on a page large enough for every neighbour.
+   */
+  private static void assertGraphPagesHoldOnlyViewableAssets(OpenMetadataClient caller, Fixture f) {
+    String rootFqn = f.root().getFullyQualifiedName();
+    String filtered = "&query_filter=" + encodeURIComponent(NODE_LEVEL_FILTER);
+    for (String options : List.of("&size=1", "&size=1" + filtered, "", filtered)) {
+      JsonNode graph = getGraph(caller, rootFqn, "", options);
+      assertNoNode(graph, f.hiddenUp(), options);
+      assertNoNode(graph, f.hiddenDown(), options);
+      if (!options.contains("size=1")) {
+        assertTrue(graph.path("nodes").has(f.visibleUp().getFullyQualifiedName()), options);
+        assertTrue(graph.path("nodes").has(f.visibleDown().getFullyQualifiedName()), options);
+      }
+    }
+  }
+
+  private static void assertNoNode(JsonNode graph, Table table, String where) {
+    assertFalse(
+        graph.path("nodes").has(table.getFullyQualifiedName()),
+        where + " -> " + table.getFullyQualifiedName());
+  }
+
+  /** An entity-count export of one row is cut from the assets the caller may view. */
+  private static void assertEntityCountExportStartsWithViewableAsset(
+      OpenMetadataClient caller, Fixture f) {
+    String csv =
+        exportResult(
+            caller,
+            "/v1/lineage/exportByEntityCountAsync?entityType=table&direction=Upstream"
+                + "&nodeDepth=1&maxDepth=1&from=0&size=1&fqn="
+                + encodeURIComponent(f.root().getFullyQualifiedName()));
+    assertTrue(csv.contains(f.visibleUp().getFullyQualifiedName()), csv);
+    assertFalse(csv.contains(f.hiddenUp().getFullyQualifiedName()), csv);
+  }
+
+  private static String exportResult(OpenMetadataClient caller, String exportPath) {
+    String jobId = JsonUtils.readTree(get(caller, exportPath)).path("jobId").asText();
+    String jobPath = "/v1/csvAsyncJobs/" + jobId;
+    Awaitility.await("export job " + jobId + " completes")
+        .atMost(Duration.ofSeconds(120))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () -> {
+              String status = JsonUtils.readTree(get(caller, jobPath)).path("status").asText();
+              assertNotEquals("FAILED", status, exportPath);
+              return "COMPLETED".equals(status);
+            });
+    return get(caller, jobPath + "/result");
   }
 
   private static void assertNodeCount(
@@ -325,12 +513,21 @@ public class LineageCountVisibilityIT {
       List<TagLabel> hiddenTags,
       List<EntityReference> visibleOwners,
       List<EntityReference> hiddenOwners) {
+    return fixture(
+        ns,
+        hidden -> hidden.withTags(hiddenTags).withOwners(hiddenOwners),
+        visible -> visible.withOwners(visibleOwners));
+  }
+
+  /** The same lineage, with the hidden tables and the others (root included) marked as given. */
+  private static Fixture fixture(
+      TestNamespace ns, UnaryOperator<CreateTable> hidden, UnaryOperator<CreateTable> visible) {
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
-    Table hiddenUp = table(ns, schema, "count_a_up", hiddenTags, hiddenOwners);
-    Table visibleUp = table(ns, schema, "count_b_up", List.of(), visibleOwners);
-    Table root = table(ns, schema, "count_root", List.of(), visibleOwners);
-    Table hiddenDown = table(ns, schema, "count_c_down", hiddenTags, hiddenOwners);
-    Table visibleDown = table(ns, schema, "count_d_down", List.of(), visibleOwners);
+    Table hiddenUp = table(ns, schema, "count_a_up", hidden);
+    Table visibleUp = table(ns, schema, "count_b_up", visible);
+    Table root = table(ns, schema, "count_root", visible);
+    Table hiddenDown = table(ns, schema, "count_c_down", hidden);
+    Table visibleDown = table(ns, schema, "count_d_down", visible);
     edge(hiddenUp, root);
     edge(visibleUp, root);
     edge(root, hiddenDown);
@@ -341,21 +538,16 @@ public class LineageCountVisibilityIT {
   }
 
   private static Table table(
-      TestNamespace ns,
-      DatabaseSchema schema,
-      String name,
-      List<TagLabel> tags,
-      List<EntityReference> owners) {
+      TestNamespace ns, DatabaseSchema schema, String name, UnaryOperator<CreateTable> marks) {
     return SdkClients.adminClient()
         .tables()
         .create(
-            new CreateTable()
-                .withName(ns.prefix(name))
-                .withDatabaseSchema(schema.getFullyQualifiedName())
-                .withTags(tags)
-                .withOwners(owners)
-                .withColumns(
-                    List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT))));
+            marks.apply(
+                new CreateTable()
+                    .withName(ns.prefix(name))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withColumns(
+                        List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)))));
   }
 
   private static void edge(Table from, Table to) {
@@ -399,6 +591,96 @@ public class LineageCountVisibilityIT {
         SdkClients.adminClient().users().create(new CreateUser().withName(name).withEmail(email));
     ns.trackRoot(Entity.USER, user.getId());
     return SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+  }
+
+  private static Domain domain(TestNamespace ns, String name) {
+    return SdkClients.adminClient()
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(ns.prefix(name))
+                .withDomainType(DomainType.AGGREGATE)
+                .withDescription("Lineage count domain scope"));
+  }
+
+  /** A user with only the domain-only role, in {@code domain}. */
+  private static OpenMetadataClient domainOnlyUser(TestNamespace ns, Domain domain) {
+    String name = ns.shortPrefix("domcount");
+    String email = name + "@test.openmetadata.org";
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User user =
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(name)
+                    .withEmail(email)
+                    .withDomains(List.of(domain.getFullyQualifiedName()))
+                    .withRoles(List.of(admin.roles().getByName("DomainOnlyAccessRole").getId())));
+    ns.trackRoot(Entity.USER, user.getId());
+    return SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+  }
+
+  /**
+   * A bot that may view everything except tables matching {@code denyCondition}. JwtFilter names a
+   * bot after its email's local part, so the bot user is named after it.
+   */
+  private static OpenMetadataClient restrictedBot(TestNamespace ns, String denyCondition) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String botName = "cntbot" + ns.shortPrefix();
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(botName + "_policy")
+                    .withDescription("A bot that may not view some tables")
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName(botName + "_view")
+                                .withResources(List.of("All"))
+                                .withOperations(List.of(MetadataOperation.VIEW_ALL))
+                                .withEffect(Rule.Effect.ALLOW),
+                            new Rule()
+                                .withName(botName + "_deny")
+                                .withResources(List.of(Entity.TABLE))
+                                .withOperations(List.of(MetadataOperation.VIEW_BASIC))
+                                .withCondition(denyCondition)
+                                .withEffect(Rule.Effect.DENY))));
+    ns.trackRoot(Entity.POLICY, policy.getId());
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(botName + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    ns.trackRoot(Entity.ROLE, role.getId());
+    User botUser =
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(botName)
+                    .withEmail(botName + "@test.com")
+                    .withIsBot(true)
+                    .withRoles(List.of(role.getId()))
+                    .withAuthenticationMechanism(
+                        new AuthenticationMechanism()
+                            .withAuthType(AuthenticationMechanism.AuthType.JWT)
+                            .withConfig(
+                                new JWTAuthMechanism()
+                                    .withJWTTokenExpiry(JWTTokenExpiry.Unlimited))));
+    admin.bots().create(new CreateBot().withName(botName + "_bot").withBotUser(botUser.getName()));
+    String token = admin.users().generateToken(botUser.getId(), JWTTokenExpiry.Seven).getJWTToken();
+    return new OpenMetadataClient(
+        OpenMetadataConfig.builder()
+            .serverUrl(SdkClients.baseUrl())
+            .accessToken(token)
+            .readTimeout(300000)
+            .writeTimeout(300000)
+            .build());
   }
 
   private static TagLabel piiSensitive() {

@@ -108,6 +108,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -5744,7 +5745,7 @@ public class SearchRepository {
   public LineageVisibility.Graph searchLineageGraph(
       SearchLineageRequest request,
       SubjectContext subjectContext,
-      Function<SearchLineageResult, LineageVisibility> resolveVisibility)
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility)
       throws IOException {
     LineageVisibility.Graph graph;
     if (subjectContext != null && !subjectContext.isAdmin()) {
