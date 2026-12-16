@@ -34,7 +34,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.TaskRepository;
-import org.openmetadata.service.tasks.TaskResolutionScope;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 
 /** Post-commit updates to the review task of a change request: closing it, or explaining a hold. */
 @Slf4j
@@ -139,21 +139,19 @@ public final class ChangeRequestTasks {
 
   /**
    * Closes the review task and ends the run waiting on it. A non-null {@code endedAs} is recorded,
-   * with the reason, on that run's workflow instance while it is still running. The task is held
-   * against resolutions on every server meanwhile: a reviewer resolving it finishes first, and a
-   * task they decided keeps the decision and the run that carries it. A resolution this thread
-   * cannot wait for closes it when it ends, if it leaves it undecided.
+   * with the reason, on that run's workflow instance while it is still running. Runs after the
+   * caller's commit, in its own workflow transaction that locks the task's subject and then the
+   * task, so a reviewer resolving it finishes first and a task they decided keeps the decision and
+   * the run that carries it (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction).
    */
   static void closeTask(UUID taskId, String reason, WorkflowInstance.WorkflowStatus endedAs) {
     if (taskId != null) {
       try {
-        boolean held =
-            TaskResolutionScope.holdOrDefer(
-                taskId, () -> closeUndecidedTask(taskId, reason, endedAs));
-        if (!held) {
-          LOG.warn(
-              "[ChangeRequest] Review task {} is held by another server and stays open", taskId);
-        }
+        WorkflowTransaction.run(
+            () -> {
+              closeUndecidedTask(taskId, reason, endedAs);
+              return null;
+            });
       } catch (Exception e) {
         LOG.warn("[ChangeRequest] Could not close review task {}: {}", taskId, e.getMessage());
       }
@@ -163,7 +161,7 @@ public final class ChangeRequestTasks {
   private static void closeUndecidedTask(
       UUID taskId, String reason, WorkflowInstance.WorkflowStatus endedAs) {
     TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
-    Task task = tasks.findCommittedTask(taskId);
+    Task task = tasks.lockForWorkflow(taskId);
     boolean isDecided = isDecided(task);
     // Approved is not terminal, so a decided task is left alone here rather than by its status.
     if (task != null && !isDecided) {

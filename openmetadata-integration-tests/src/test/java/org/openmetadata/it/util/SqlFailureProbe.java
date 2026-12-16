@@ -153,6 +153,10 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
     delegate.logAfterExecution(context);
     final RuntimeException injectedFailure = failureFor(context, context.getRenderedSql());
     if (injectedFailure != null) {
+      // Reported as the driver reports a real error, so a deadlock rolls back the server's attempt.
+      if (injectedFailure.getCause() instanceof SQLException sqlFailure) {
+        delegate.logException(context, sqlFailure);
+      }
       throw injectedFailure;
     }
   }

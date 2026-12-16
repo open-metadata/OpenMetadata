@@ -13,20 +13,21 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.sql.SQLException;
 import java.sql.SQLTransactionRollbackException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.Process;
 import org.flowable.bpmn.model.ServiceTask;
@@ -38,21 +39,24 @@ import org.flowable.engine.RuntimeService;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.engine.runtime.ProcessInstanceQuery;
 import org.flowable.job.api.JobQuery;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance.WorkflowStatus;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.WorkflowInstanceConflictException;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.Engine;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TerminationOutcome;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TerminationRequest;
 import org.openmetadata.service.governance.workflows.elements.triggers.impl.FetchEntitiesImpl;
+import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
-import org.openmetadata.service.tasks.TaskLocks;
-import org.openmetadata.service.tasks.TaskResolutionScope;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 
 class WorkflowInstanceTerminatorTest {
 
@@ -83,6 +87,11 @@ class WorkflowInstanceTerminatorTest {
   private boolean isStopRecordable = true;
   private boolean isRootAPeriodicBatchTrigger = true;
 
+  private final TaskRepository taskRepository = mock(TaskRepository.class);
+  private final Set<String> endedBeforeTheDelete = new HashSet<>();
+  private MockedStatic<WorkflowTransaction> workflowTransaction;
+  private MockedStatic<Entity> entity;
+
   private WorkflowInstanceTerminator terminator;
 
   @BeforeEach
@@ -95,13 +104,14 @@ class WorkflowInstanceTerminatorTest {
             stateRepository);
     when(runtimeService.createProcessInstanceQuery()).thenAnswer(invocation -> processQuery());
     when(managementService.createJobQuery()).thenAnswer(invocation -> jobQuery());
-    // The lock-wait bound is session SQL on a real connection; here the command runs its work only.
-    when(managementService.executeCommand(any(BoundedLockWaitCommand.class)))
-        .thenAnswer(
-            invocation -> {
-              invocation.<BoundedLockWaitCommand>getArgument(0).work().run();
-              return null;
-            });
+    when(taskRepository.lockAllAsListedOnceHeld(any())).thenCallRealMethod();
+    // The transaction's boundary is covered by WorkflowTransactionTest; here it runs the work only.
+    workflowTransaction = mockStatic(WorkflowTransaction.class);
+    workflowTransaction
+        .when(() -> WorkflowTransaction.run(any()))
+        .thenAnswer(invocation -> invocation.<Supplier<?>>getArgument(0).get());
+    entity = mockStatic(Entity.class);
+    entity.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
     when(repositoryService.getBpmnModel(ROOT_DEFINITION_ID))
         .thenAnswer(
             invocation ->
@@ -150,6 +160,12 @@ class WorkflowInstanceTerminatorTest {
             })
         .when(instanceRepository)
         .requestStop(any(UUID.class), any(StopRequest.class));
+  }
+
+  @AfterEach
+  void tearDown() {
+    workflowTransaction.close();
+    entity.close();
   }
 
   @Test
@@ -307,25 +323,6 @@ class WorkflowInstanceTerminatorTest {
   }
 
   @Test
-  void aBlockedDeleteOfATriggerThatReadsNoStopRequestIsRefused() {
-    givenRunningTree();
-    isRootAPeriodicBatchTrigger = false;
-    doAnswer(
-            invocation -> {
-              throw new FlowableOptimisticLockingException("revision changed");
-            })
-        .when(runtimeService)
-        .deleteProcessInstance(anyString(), anyString());
-
-    assertThrows(
-        WorkflowInstanceConflictException.class, () -> terminator.terminate(request("event")));
-
-    assertNull(recordedStopRequest.get());
-    verify(instanceRepository, never()).markInstanceAsFailed(any(UUID.class), anyString());
-    verify(taskCloser, never()).closeTasks(any(), anyString(), anyString());
-  }
-
-  @Test
   void aTriggerThatReadsNoStopRequestIsDeletedWithoutOne() {
     givenRunningTree();
     isRootAPeriodicBatchTrigger = false;
@@ -340,21 +337,25 @@ class WorkflowInstanceTerminatorTest {
   }
 
   @Test
-  void aConcurrentChangeToTheProcessRequestsAStop() {
+  void aConcurrentChangeToTheProcessThatPersistsFailsTheWholeTerminationAsAConflict() {
     givenRunningTree();
+    FlowableOptimisticLockingException revisionChanged =
+        new FlowableOptimisticLockingException("revision changed");
     doAnswer(
             invocation -> {
-              throw new FlowableOptimisticLockingException("revision changed");
+              throw revisionChanged;
             })
         .when(runtimeService)
         .deleteProcessInstance(anyString(), anyString());
 
-    TerminationOutcome outcome = terminator.terminate(request(null));
+    WorkflowInstanceConflictException conflict =
+        assertThrows(
+            WorkflowInstanceConflictException.class, () -> terminator.terminate(request(null)));
 
-    assertTrue(outcome.stopRequested());
-    assertEquals(WorkflowStatus.RUNNING, storedInstance.get().getStatus());
-    assertEquals("Terminated by admin", recordedStopRequest.get().reason());
+    assertSame(revisionChanged, conflict.getCause());
+
     verify(taskCloser, never()).closeTasks(any(), anyString(), anyString());
+    verify(instanceRepository, never()).markInstanceAsFailed(any(UUID.class), anyString());
   }
 
   @Test
@@ -373,67 +374,49 @@ class WorkflowInstanceTerminatorTest {
   }
 
   @Test
-  void aTaskAReviewerIsStillResolvingRefusesTheTerminationAndKeepsTheProcess() {
+  void theOpenTasksAndTheirSubjectsAreLockedBeforeTheDelete() {
     givenRunningTree();
-    UUID resolving = UUID.randomUUID();
-    List<UUID> openTaskIds = List.of(UUID.randomUUID(), resolving);
+    List<UUID> openTaskIds = List.of(UUID.randomUUID(), UUID.randomUUID());
     when(taskCloser.findTaskIds(List.of(ROOT_ID, CHILD_ID, GRANDCHILD_ID))).thenReturn(openTaskIds);
-    TaskResolutionScope.useTaskLocks(
-        (taskId, wait) -> taskId.equals(resolving) ? Optional.empty() : Optional.of(() -> {}));
-    try {
-      WorkflowInstanceConflictException refused =
-          assertThrows(
-              WorkflowInstanceConflictException.class,
-              () -> terminator.terminate(request("pod died")));
 
-      assertTrue(
-          refused.getMessage().contains("a reviewer is resolving one of its tasks"),
-          refused.getMessage());
-    } finally {
-      TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
-    }
-    verify(runtimeService, never()).deleteProcessInstance(anyString(), anyString());
-    verify(taskCloser, never()).closeTasks(any(), anyString(), anyString());
-    assertEquals(WorkflowStatus.RUNNING, storedInstance.get().getStatus());
+    terminator.terminate(request("pod died"));
+
+    InOrder order = inOrder(taskRepository, runtimeService, taskCloser);
+    order.verify(taskRepository).lockAllForWorkflow(openTaskIds);
+    order.verify(runtimeService).deleteProcessInstance(ROOT_ID, Workflow.TERMINATED_BY_ADMIN);
+    order.verify(taskCloser).closeTasks(openTaskIds, "admin", "Terminated by admin: pod died");
   }
 
+  // The listed task was decided while the termination waited for its subject; the resolution
+  // opened the next stage's task meanwhile.
   @Test
-  void aTaskOpenedWhileTheTerminationWaitedIsHeldAndClosedToo() {
+  void aTaskOpenedWhileTheTerminationWaitedIsLockedAndClosedWithTheRun() {
     givenRunningTree();
     UUID decidedMeanwhile = UUID.randomUUID();
     UUID openedMeanwhile = UUID.randomUUID();
     when(taskCloser.findTaskIds(List.of(ROOT_ID, CHILD_ID, GRANDCHILD_ID)))
         .thenReturn(List.of(decidedMeanwhile), List.of(openedMeanwhile));
-    List<UUID> locked = new CopyOnWriteArrayList<>();
-    TaskResolutionScope.useTaskLocks(
-        (taskId, wait) -> {
-          locked.add(taskId);
-          return Optional.of(() -> {});
-        });
-    try {
-      terminator.terminate(request("pod died"));
-    } finally {
-      TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
-    }
 
-    assertTrue(locked.contains(openedMeanwhile), locked.toString());
-    verify(runtimeService, times(1)).deleteProcessInstance(ROOT_ID, Workflow.TERMINATED_BY_ADMIN);
-    verify(taskCloser)
+    terminator.terminate(request("pod died"));
+
+    InOrder order = inOrder(taskRepository, runtimeService, taskCloser);
+    order.verify(taskRepository).lockAllForWorkflow(List.of(decidedMeanwhile));
+    order.verify(taskRepository).lockAllForWorkflow(List.of(openedMeanwhile));
+    order.verify(runtimeService).deleteProcessInstance(ROOT_ID, Workflow.TERMINATED_BY_ADMIN);
+    order
+        .verify(taskCloser)
         .closeTasks(List.of(openedMeanwhile), "admin", "Terminated by admin: pod died");
   }
 
   @Test
-  void openTasksThatKeepChangingWhileTheTerminationWaitsRefuseIt() {
+  void aProcessThatEndedBeforeTheDeleteIsNotDeletedAndTheRunIsStillTerminated() {
     givenRunningTree();
-    when(taskCloser.findTaskIds(List.of(ROOT_ID, CHILD_ID, GRANDCHILD_ID)))
-        .thenAnswer(invocation -> List.of(UUID.randomUUID()));
+    endedBeforeTheDelete.add(ROOT_ID);
 
-    assertThrows(
-        WorkflowInstanceConflictException.class, () -> terminator.terminate(request("pod died")));
+    TerminationOutcome outcome = terminator.terminate(request("pod died"));
 
     verify(runtimeService, never()).deleteProcessInstance(anyString(), anyString());
-    verify(taskCloser, never()).closeTasks(any(), anyString(), anyString());
-    assertEquals(WorkflowStatus.RUNNING, storedInstance.get().getStatus());
+    assertEquals(WorkflowStatus.FAILURE, outcome.workflowInstance().getStatus());
   }
 
   @Test
@@ -452,7 +435,7 @@ class WorkflowInstanceTerminatorTest {
   }
 
   @Test
-  void aDeleteBlockedByAnExecutingJobRequestsAStop() {
+  void aDeleteStillBlockedAfterTheBoundedWaitRefusesTheTermination() {
     givenRunningTree();
     FlowableException lockWait =
         new FlowableException(
@@ -465,11 +448,11 @@ class WorkflowInstanceTerminatorTest {
         .when(runtimeService)
         .deleteProcessInstance(anyString(), anyString());
 
-    TerminationOutcome outcome = terminator.terminate(request("stuck"));
+    WorkflowInstanceConflictException refused =
+        assertThrows(
+            WorkflowInstanceConflictException.class, () -> terminator.terminate(request("stuck")));
 
-    assertTrue(outcome.stopRequested());
-    assertEquals(WorkflowStatus.RUNNING, outcome.workflowInstance().getStatus());
-    assertEquals("Terminated by admin: stuck", recordedStopRequest.get().reason());
+    assertSame(lockWait, refused.getCause());
     verify(instanceRepository, never()).markInstanceAsFailed(any(UUID.class), anyString());
     verify(taskCloser, never()).closeTasks(any(), anyString(), anyString());
   }
@@ -533,7 +516,21 @@ class WorkflowInstanceTerminatorTest {
 
   private ProcessInstanceQuery processQuery() {
     AtomicReference<String> superId = new AtomicReference<>();
+    AtomicReference<String> processInstanceId = new AtomicReference<>();
     ProcessInstanceQuery query = mock(ProcessInstanceQuery.class, RETURNS_SELF);
+    when(query.processInstanceId(anyString()))
+        .thenAnswer(
+            invocation -> {
+              processInstanceId.set(invocation.getArgument(0));
+              return query;
+            });
+    when(query.count())
+        .thenAnswer(
+            invocation ->
+                runningProcessInstanceIds.contains(processInstanceId.get())
+                        && !endedBeforeTheDelete.contains(processInstanceId.get())
+                    ? 1L
+                    : 0L);
     when(query.superProcessInstanceId(anyString()))
         .thenAnswer(
             invocation -> {

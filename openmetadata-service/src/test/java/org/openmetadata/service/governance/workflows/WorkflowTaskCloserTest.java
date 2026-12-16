@@ -1,35 +1,33 @@
 package org.openmetadata.service.governance.workflows;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTimeout;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import org.awaitility.Awaitility;
+import java.util.function.Supplier;
 import org.flowable.engine.TaskService;
 import org.flowable.task.api.TaskQuery;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.service.jdbi3.TaskRepository;
-import org.openmetadata.service.tasks.TaskResolutionScope;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 
 class WorkflowTaskCloserTest {
 
@@ -42,9 +40,21 @@ class WorkflowTaskCloserTest {
   private final TaskRepository taskRepository = mock(TaskRepository.class);
   private final WorkflowTaskCloser closer = new WorkflowTaskCloser(taskService, taskRepository);
 
+  private MockedStatic<WorkflowTransaction> workflowTransaction;
+
   @BeforeEach
   void setUp() {
     when(taskService.createTaskQuery()).thenReturn(taskQuery);
+    // The transaction's boundary is covered by WorkflowTransactionTest; here it runs the work only.
+    workflowTransaction = mockStatic(WorkflowTransaction.class);
+    workflowTransaction
+        .when(() -> WorkflowTransaction.run(any()))
+        .thenAnswer(invocation -> invocation.<Supplier<?>>getArgument(0).get());
+  }
+
+  @AfterEach
+  void tearDown() {
+    workflowTransaction.close();
   }
 
   @Test
@@ -88,17 +98,17 @@ class WorkflowTaskCloserTest {
   }
 
   @Test
-  void aTaskThatCannotBeClosedDoesNotStopTheOthers() {
+  void aTaskThatCannotBeClosedFailsTheWholeClose() {
     Task broken = storedTask(TaskEntityStatus.Open);
-    Task healthy = storedTask(TaskEntityStatus.Open);
-    givenUserTasks(Map.of("approve-1", broken.getId(), "approve-2", healthy.getId()));
-    when(taskRepository.closeTask(broken, CLOSED_BY, COMMENT))
-        .thenThrow(new IllegalStateException("user not found"));
+    givenUserTasks(Map.of("approve", broken.getId()));
+    IllegalStateException failure = new IllegalStateException("user not found");
+    when(taskRepository.closeTask(broken, CLOSED_BY, COMMENT)).thenThrow(failure);
+    List<UUID> taskIds = closer.findTaskIds(List.of(PROCESS_ID));
 
-    assertDoesNotThrow(
-        () -> closer.closeTasks(closer.findTaskIds(List.of(PROCESS_ID)), CLOSED_BY, COMMENT));
-
-    verify(taskRepository).closeTask(healthy, CLOSED_BY, COMMENT);
+    assertSame(
+        failure,
+        assertThrows(
+            IllegalStateException.class, () -> closer.closeTasks(taskIds, CLOSED_BY, COMMENT)));
   }
 
   @Test
@@ -113,13 +123,11 @@ class WorkflowTaskCloserTest {
   }
 
   @Test
-  void aFailedLookupDoesNotBlockTheCaller() {
+  void aFailedLookupFailsTheCaller() {
     when(taskQuery.list()).thenThrow(new IllegalStateException("engine is closed"));
+    List<String> processIds = List.of(PROCESS_ID);
 
-    assertDoesNotThrow(
-        () -> closer.closeTasks(closer.findTaskIds(List.of(PROCESS_ID)), CLOSED_BY, COMMENT));
-
-    verify(taskRepository, never()).closeTask(any(), anyString(), anyString());
+    assertThrows(IllegalStateException.class, () -> closer.findTaskIds(processIds));
   }
 
   @Test
@@ -143,63 +151,24 @@ class WorkflowTaskCloserTest {
   }
 
   @Test
-  void aTaskBeingResolvedIsClosedOnlyOnceItsResolutionEndsAndKeepsTheDecision() throws Exception {
-    Task task = storedTask(TaskEntityStatus.Open).withCategory(TaskCategory.Approval);
-    CompletableFuture<Void> close;
-    try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
-      close =
-          CompletableFuture.runAsync(
-              () -> closer.closeTasks(List.of(task.getId()), CLOSED_BY, COMMENT));
-      Awaitility.await()
-          .during(Duration.ofMillis(300))
-          .atMost(Duration.ofSeconds(5))
-          .until(() -> !close.isDone());
-      task.setStatus(TaskEntityStatus.Approved);
-    }
-    close.get(10, TimeUnit.SECONDS);
+  void aTaskAReviewerDecidedWhileTheCloseWaitedForItsLockKeepsTheDecision() {
+    Task openWhenRead = storedTask(TaskEntityStatus.Open).withCategory(TaskCategory.Approval);
+    Task decided =
+        new Task()
+            .withId(openWhenRead.getId())
+            .withStatus(TaskEntityStatus.Approved)
+            .withCategory(TaskCategory.Approval);
+    when(taskRepository.lockForWorkflow(openWhenRead.getId())).thenReturn(decided);
+
+    closer.closeTasks(List.of(openWhenRead.getId()), CLOSED_BY, COMMENT);
 
     verify(taskRepository, never()).closeTask(any(), anyString(), anyString());
-  }
-
-  @Test
-  void aThreadResolvingAnotherTaskClosesATaskBeingResolvedWhenItsResolutionLeavesItOpen()
-      throws Exception {
-    Task task = storedTask(TaskEntityStatus.Open).withCategory(TaskCategory.Approval);
-    CountDownLatch holding = new CountDownLatch(1);
-    CountDownLatch release = new CountDownLatch(1);
-    CompletableFuture<Void> resolution =
-        CompletableFuture.runAsync(
-            () -> {
-              try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
-                holding.countDown();
-                awaitQuietly(release);
-              }
-            });
-    assertTrue(holding.await(5, TimeUnit.SECONDS));
-
-    try (TaskResolutionScope ignored = TaskResolutionScope.open(UUID.randomUUID())) {
-      assertTimeout(
-          Duration.ofSeconds(5),
-          () -> closer.closeTasks(List.of(task.getId()), CLOSED_BY, COMMENT));
-    }
-    verify(taskRepository, never()).closeTask(any(), anyString(), anyString());
-    release.countDown();
-    resolution.get(10, TimeUnit.SECONDS);
-
-    verify(taskRepository).closeTask(task, CLOSED_BY, COMMENT);
-  }
-
-  private static void awaitQuietly(CountDownLatch latch) {
-    try {
-      latch.await(10, TimeUnit.SECONDS);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-    }
   }
 
   private Task storedTask(TaskEntityStatus status) {
     Task task = new Task().withId(UUID.randomUUID()).withStatus(status);
     when(taskRepository.findCommittedTask(task.getId())).thenReturn(task);
+    when(taskRepository.lockForWorkflow(task.getId())).thenReturn(task);
     return task;
   }
 

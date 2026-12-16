@@ -33,7 +33,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.UUID;
-import java.util.concurrent.Semaphore;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -101,7 +100,6 @@ import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.PriorStart;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
 import org.openmetadata.service.jdbi3.CollectionDAO;
-import org.openmetadata.service.jdbi3.DeadlockRetry;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory.PoolWorkload;
 import org.openmetadata.service.jdbi3.SystemRepository;
@@ -140,9 +138,10 @@ public class WorkflowHandler {
 
   // Headroom above the async executor's worker pool for Flowable's three standing background
   // threads (async job acquisition, timer job acquisition, reset-expired-jobs) plus the history
-  // cleanup job. Under-sizing here is what MAX_CONCURRENT_TASK_RESOLUTIONS below had to defend
-  // against: Flowable's own default is 10 connections for a 20-worker executor, so a burst blocked
-  // in MyBatis popConnection past the client timeout and stranded tasks in review.
+  // cleanup job. Commands that join the OpenMetadata transaction use OpenMetadata's pool; this one
+  // serves the rest: the id generator, after-commit listeners and any command run with no
+  // OpenMetadata transaction to join
+  // (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction).
   private static final int RUNTIME_POOL_HEADROOM = 4;
 
   // Page size for draining stale ACT_RE_PROCDEF versions during runtime redeploy. Each
@@ -163,20 +162,6 @@ public class WorkflowHandler {
    * signal agree on the name.
    */
   public static final String POLICY_AGENT_RESULT_MESSAGE = "policyAgentResult";
-
-  // Admission control for synchronous task resolutions. Flowable runs its own bounded connection
-  // pool; an unbounded approval burst calling taskService.complete() concurrently stampedes that
-  // pool — excess threads block in MyBatis popConnection past the client timeout and strand tasks
-  // in
-  // review. A fair semaphore sized BELOW the Flowable pool lets excess approvals queue efficiently
-  // (in-JVM, FIFO) and drain in order, so the pool is never exhausted and other workflows keep
-  // their
-  // connections. This bounds the failure mode from catastrophic pool-stampede to graceful queueing;
-  // it does not add capacity (a finite pool always has a ceiling) — it makes the existing capacity
-  // usable without the popConnection pathology.
-  private static final int MAX_CONCURRENT_TASK_RESOLUTIONS = 8;
-  private final Semaphore taskResolutionPermits =
-      new Semaphore(MAX_CONCURRENT_TASK_RESOLUTIONS, true);
 
   private WorkflowHandler(OpenMetadataApplicationConfig config, boolean isMigrationContext) {
     this.isMigrationContext = isMigrationContext;
@@ -400,6 +385,10 @@ public class WorkflowHandler {
     // Add Global Failure Listener + per-job ThreadLocal cleanup for the async executor pool
     processEngineConfiguration.setEventListeners(
         List.of(new WorkflowFailureListener(), new WorkflowThreadCleanupListener()));
+    if (!isMigrationContext) {
+      // The migration CLI runs no workflow and opens no OpenMetadata transaction to join.
+      OmTransactionBridge.install(processEngineConfiguration);
+    }
 
     boolean engineBuilt = false;
     try {
@@ -972,16 +961,11 @@ public class WorkflowHandler {
       }
 
       // Start process instance using the specific process definition ID (ensures latest version).
-      // Flowable bulk-inserts process variables into ACT_RU_VARIABLE in its own transaction; under
-      // concurrent workflow starts these inserts can lose a deadlock race on InnoDB. The start is a
-      // self-contained Flowable command, so DeadlockRetry safely replays it in a fresh transaction.
-      // Each attempt gets a fresh copy of the variables so a retry never inherits in-memory
-      // mutations from a rolled-back attempt.
+      // A deadlock on the variable inserts is retried by the outermost workflow transaction, the
+      // bridge's own when the caller has none. The engine gets a copy, not the caller's map.
       ProcessInstance instance =
-          DeadlockRetry.execute(
-              () ->
-                  runtimeService.startProcessInstanceById(
-                      latestDefinition.getId(), businessKey, new LinkedHashMap<>(variables)));
+          runtimeService.startProcessInstanceById(
+              latestDefinition.getId(), businessKey, new LinkedHashMap<>(variables));
       LOG.debug(
           "[WorkflowTrigger] SUCCESS: processKey='{}' version='{}' instanceId='{}' businessKey='{}'",
           processDefinitionKey,
@@ -1412,17 +1396,6 @@ public class WorkflowHandler {
       UUID customTaskId, Map<String, Object> variables, boolean inspectProcess) {
     TaskService taskService = processEngine.getTaskService();
     LOG.debug("[WorkflowTask] RESOLVE: customTaskId='{}' variables={}", customTaskId, variables);
-    // Admission control: bound how many resolutions touch Flowable at once so an approval burst
-    // queues here (fair FIFO) instead of stampeding the Flowable connection pool. A permit is held
-    // only for this resolution's Flowable work.
-    try {
-      taskResolutionPermits.acquire();
-    } catch (InterruptedException ie) {
-      Thread.currentThread().interrupt();
-      LOG.error(
-          "[WorkflowTask] Interrupted while awaiting resolution permit for '{}'", customTaskId);
-      return TaskResolutionOutcome.RESOLUTION_FAILED;
-    }
     try {
       Optional<Task> oTask = Optional.ofNullable(getTaskFromCustomTaskId(customTaskId));
       if (oTask.isPresent()) {
@@ -1442,18 +1415,16 @@ public class WorkflowHandler {
             || (rejectionThreshold != null && rejectionThreshold > 1)) {
           // This is a multi-reviewer approval task
           boolean taskCompleted =
-              DeadlockRetry.execute(
-                  () ->
-                      processEngine
-                          .getManagementService()
-                          .executeCommand(
-                              context ->
-                                  handleMultiApproval(
-                                      customTaskId,
-                                      task,
-                                      new HashMap<>(variables),
-                                      approvalThreshold,
-                                      rejectionThreshold)));
+              processEngine
+                  .getManagementService()
+                  .executeCommand(
+                      context ->
+                          handleMultiApproval(
+                              customTaskId,
+                              task,
+                              new HashMap<>(variables),
+                              approvalThreshold,
+                              rejectionThreshold));
           if (taskCompleted) {
             LOG.debug(
                 "[WorkflowTask] SUCCESS: Multi-approval task '{}' completed with threshold met",
@@ -1474,12 +1445,12 @@ public class WorkflowHandler {
                         "[WorkflowTask] Completing with variables: taskId='{}' vars={}",
                         task.getId(),
                         variablesValue);
-                    DeadlockRetry.run(() -> taskService.complete(task.getId(), variablesValue));
+                    taskService.complete(task.getId(), variablesValue);
                   },
                   () -> {
                     LOG.debug(
                         "[WorkflowTask] Completing without variables: taskId='{}'", task.getId());
-                    DeadlockRetry.run(() -> taskService.complete(task.getId()));
+                    taskService.complete(task.getId());
                   });
           LOG.debug("[WorkflowTask] SUCCESS: Task '{}' resolved", customTaskId);
         }
@@ -1500,8 +1471,6 @@ public class WorkflowHandler {
       LOG.error(
           "[WorkflowTask] ERROR: Failed to resolve task '{}': {}", customTaskId, e.getMessage(), e);
       return TaskResolutionOutcome.RESOLUTION_FAILED;
-    } finally {
-      taskResolutionPermits.release();
     }
   }
 
@@ -2049,10 +2018,9 @@ public class WorkflowHandler {
       for (ProcessInstance pi : instances) {
         endWorkflowInstanceForBusinessKey(
             pi.getBusinessKey(), WorkflowInstance.WorkflowStatus.CANCELLED, reason);
-        try {
+        // A called process listed here is deleted with its caller when that comes first.
+        if (runtimeService.createProcessInstanceQuery().processInstanceId(pi.getId()).count() > 0) {
           runtimeService.deleteProcessInstance(pi.getId(), reason);
-        } catch (FlowableException ignored) {
-          // Instance already ending or gone; deleteProcessInstance is idempotent enough here.
         }
       }
     }
@@ -2654,67 +2622,38 @@ public class WorkflowHandler {
    * process instance (matched by business key = workflow instance id and the main process
    * definition key) is deleted, and the corresponding {@link WorkflowInstance} record is marked
    * SUPERSEDED while it is still running: a run that ended on its own meanwhile, such as a run a
-   * reviewer just approved, keeps the status it ended with. Failures are swallowed: this is
-   * best-effort cleanup of an orphaned Flowable process and must never propagate into — or roll
-   * back — the caller's transaction.
+   * reviewer just approved, keeps the status it ended with. Both run in the caller's transaction.
    */
-  /** Returns whether the run's process is gone: deleted now, or already ended before. */
-  public boolean terminateWorkflowInstance(
+  public void terminateWorkflowInstance(
       UUID workflowInstanceId, String mainWorkflowName, String reason) {
     // Marked before the delete: the end the deleted process records keeps a status set from
     // outside its run. Reason string is whitelisted in WorkflowFailureListener so PROCESS_CANCELLED
     // stays silent.
     endWorkflowInstance(workflowInstanceId, WorkflowInstance.WorkflowStatus.SUPERSEDED, reason);
-    return deleteMainProcessInstanceQuietly(workflowInstanceId, mainWorkflowName, reason);
-  }
-
-  private boolean deleteMainProcessInstanceQuietly(
-      UUID workflowInstanceId, String mainWorkflowName, String reason) {
-    boolean isGone = true;
-    try {
-      ProcessInstance mainInstance =
-          getRuntimeService()
-              .createProcessInstanceQuery()
-              .processInstanceBusinessKey(workflowInstanceId.toString())
-              .processDefinitionKey(mainWorkflowName)
-              .singleResult();
-      if (mainInstance != null) {
-        getRuntimeService().deleteProcessInstance(mainInstance.getId(), reason);
-      }
-    } catch (FlowableObjectNotFoundException e) {
-      LOG.debug("Process instance for workflow {} already gone", workflowInstanceId);
-    } catch (Exception e) {
-      isGone = false;
-      LOG.warn(
-          "Failed to delete Flowable process for superseded workflow instance {}: {}",
-          workflowInstanceId,
-          e.getMessage());
+    ProcessInstance mainInstance =
+        getRuntimeService()
+            .createProcessInstanceQuery()
+            .processInstanceBusinessKey(workflowInstanceId.toString())
+            .processDefinitionKey(mainWorkflowName)
+            .singleResult();
+    if (mainInstance != null) {
+      getRuntimeService().deleteProcessInstance(mainInstance.getId(), reason);
     }
-    return isGone;
   }
 
   /**
    * Records how a still-running workflow instance was ended from outside its run (superseded or
-   * cancelled), with the reason, on the instance and its stage states. Best effort: a failure is
-   * logged and never reaches the caller.
+   * cancelled), with the reason, on the instance and its stage states, in the caller's
+   * transaction.
    */
   public void endWorkflowInstance(
       UUID workflowInstanceId, WorkflowInstance.WorkflowStatus status, String reason) {
-    try {
-      WorkflowInstanceRepository workflowInstanceRepository =
-          (WorkflowInstanceRepository)
-              Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE);
-      if (workflowInstanceRepository.endRunningInstance(workflowInstanceId, status, reason)) {
-        ((WorkflowInstanceStateRepository)
-                Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE))
-            .markInstanceStatesAs(workflowInstanceId, status, reason);
-      }
-    } catch (Exception e) {
-      LOG.warn(
-          "Failed to mark workflow instance {} as {}: {}",
-          workflowInstanceId,
-          status,
-          e.getMessage());
+    WorkflowInstanceRepository workflowInstanceRepository =
+        (WorkflowInstanceRepository) Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE);
+    if (workflowInstanceRepository.endRunningInstance(workflowInstanceId, status, reason)) {
+      ((WorkflowInstanceStateRepository)
+              Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE))
+          .markInstanceStatesAs(workflowInstanceId, status, reason);
     }
   }
 

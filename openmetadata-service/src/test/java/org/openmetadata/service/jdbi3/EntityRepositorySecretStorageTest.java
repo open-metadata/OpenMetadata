@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -97,11 +98,12 @@ class EntityRepositorySecretStorageTest {
     CollectionDAO collectionDAO = mock(CollectionDAO.class);
     when(collectionDAO.entityExtensionDAO()).thenReturn(mock(EntityExtensionDAO.class));
     when(collectionDAO.inTransaction(
+            any(TransactionIsolationLevel.class),
             ArgumentMatchers.<TransactionalCallback<Object, CollectionDAO, RuntimeException>>any()))
         .thenAnswer(
             invocation ->
                 invocation
-                    .<TransactionalCallback<Object, CollectionDAO, RuntimeException>>getArgument(0)
+                    .<TransactionalCallback<Object, CollectionDAO, RuntimeException>>getArgument(1)
                     .inTransaction(collectionDAO));
     pipelineDAO = mock(CollectionDAO.IngestionPipelineDAO.class);
     when(collectionDAO.ingestionPipelineDAO()).thenReturn(pipelineDAO);

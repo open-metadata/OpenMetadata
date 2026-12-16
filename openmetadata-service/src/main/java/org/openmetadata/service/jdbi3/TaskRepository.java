@@ -29,6 +29,7 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -41,8 +42,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -86,6 +85,7 @@ import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TaskCloseRequest;
+import org.openmetadata.service.governance.workflows.WorkflowLocks;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.FieldRelationshipDAO.FieldRelationship;
@@ -107,7 +107,6 @@ import org.openmetadata.service.tasks.TaskFieldTarget;
 import org.openmetadata.service.tasks.TaskFieldValidator;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver;
 import org.openmetadata.service.tasks.TaskIdGenerator;
-import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.tasks.TaskReviewVotes;
 import org.openmetadata.service.tasks.TaskTargetOperations;
 import org.openmetadata.service.tasks.TaskWorkflowHandler;
@@ -588,7 +587,7 @@ public class TaskRepository extends EntityRepository<Task> {
   @Override
   public void prepare(Task task, boolean update) {
     if (task.getTaskId() == null) {
-      task.setTaskId(TaskIdGenerator.generateTaskId(daoCollection));
+      task.setTaskId(TaskIdGenerator.generateTaskId());
     }
     if (task.getName() == null) {
       task.setName(task.getTaskId());
@@ -1223,11 +1222,9 @@ public class TaskRepository extends EntityRepository<Task> {
             && (IncidentWorkflowStages.NEW_TRANSITION_ID.equals(transitionId)
                 || (IncidentWorkflowStages.ACK_TRANSITION_ID.equals(transitionId)
                     && IncidentWorkflowStages.ASSIGNED_STAGE_ID.equals(task.getWorkflowStageId())));
-    List<EntityReference> previousAssignees = List.of();
     if (clearingIncidentAssignment) {
       Task current = get(null, task.getId(), getFields("*"));
       requireIncidentReturnTransition(current, transitionId);
-      previousAssignees = listOrEmpty(current.getAssignees());
       ObjectNode payload =
           resolvedPayload == null
               ? JsonUtils.getObjectMapper().createObjectNode()
@@ -1236,29 +1233,10 @@ public class TaskRepository extends EntityRepository<Task> {
       resolvedPayload = payload;
       task = current;
     }
-    try {
-      return TaskWorkflowHandler.getInstance()
-          .resolveTask(
-              task, transitionId, resolutionType, newValue, resolvedPayload, comment, user, review);
-    } catch (RuntimeException failure) {
-      // The stage callback clears assignment in the same write as the stage change. If it never
-      // commits, restore only the process variables; the persisted assignment is still intact.
-      if (clearingIncidentAssignment) {
-        Task current = get(null, task.getId(), getFields("*"));
-        if (Objects.equals(current.getWorkflowStageId(), task.getWorkflowStageId())) {
-          WorkflowHandler handler = WorkflowHandler.getInstance();
-          handler.setProcessVariable(
-              task.getId(),
-              WorkflowStartVariables.TASK_ASSIGNEES,
-              JsonUtils.pojoToJson(previousAssignees));
-          handler.setProcessVariable(
-              task.getId(),
-              WorkflowStartVariables.INCIDENT_ASSIGNEES_CLEARED,
-              previousAssignees.isEmpty());
-        }
-      }
-      throw failure;
-    }
+    // One transaction: a failed resolve also rolls back the process variables the stage set.
+    return TaskWorkflowHandler.getInstance()
+        .resolveTask(
+            task, transitionId, resolutionType, newValue, resolvedPayload, comment, user, review);
   }
 
   private static void requireIncidentReturnTransition(Task task, String transitionId) {
@@ -1367,22 +1345,14 @@ public class TaskRepository extends EntityRepository<Task> {
    * is executing.
    */
   public Task closeTaskAndCancelWorkflowRun(Task task, String user, String comment) {
-    AtomicReference<Task> closed = new AtomicReference<>();
-    boolean held =
-        TaskResolutionScope.holdExclusively(
-            task.getId(), () -> closed.set(closeUndecidedTaskAndItsRun(task, user, comment)));
-    if (!held) {
-      throw TaskStateConflictException.of(
-          "Task '%s' is being resolved; retry the close".formatted(task.getId()));
-    }
-    return closed.get();
+    return WorkflowTransaction.run(() -> closeUndecidedTaskAndItsRun(task, user, comment));
   }
 
-  // Runs holding the task against resolutions: one a reviewer decided since the caller read it
-  // keeps the decision and the run that carries it. Only an open task is closed: Approved, Granted
-  // and ManualRevoke are not terminal, but a close would erase the decision they carry.
+  // A reviewer who decided the task since the caller read it keeps the decision and the run that
+  // carries it. Only an open task is closed: Approved, Granted and ManualRevoke are not terminal,
+  // but a close would erase the decision they carry.
   private Task closeUndecidedTaskAndItsRun(Task task, String user, String comment) {
-    Task committed = findCommittedTask(task.getId());
+    Task committed = lockForWorkflow(task.getId());
     if (committed != null && !OPEN_TASK_STATUSES.contains(committed.getStatus())) {
       throw TaskStateConflictException.of(
           "Task '%s' is already in status '%s'".formatted(task.getId(), committed.getStatus()));
@@ -1394,27 +1364,16 @@ public class TaskRepository extends EntityRepository<Task> {
     return closed;
   }
 
-  /**
-   * Best effort: the task is already closed, so a failure leaves its process running and is logged
-   * rather than failing the close.
-   */
+  /** In the close's transaction: a failure to end the process leaves the task open too. */
   private void endWorkflowProcess(Task closed, String user) {
-    try {
-      boolean endedRun =
-          WorkflowInstanceTerminator.forCurrentEngine(
-                  (WorkflowInstanceRepository)
-                      Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
-              .endClosedTaskProcess(
-                  new TaskCloseRequest(closed.getId(), closed.getWorkflowInstanceId(), user));
-      if (endedRun) {
-        closeOtherOpenTasksOfRun(closed, user);
-      }
-    } catch (RuntimeException e) {
-      LOG.warn(
-          "Closed task {} but could not end its workflow process: {}",
-          closed.getId(),
-          e.getMessage(),
-          e);
+    boolean endedRun =
+        WorkflowInstanceTerminator.forCurrentEngine(
+                (WorkflowInstanceRepository)
+                    Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
+            .endClosedTaskProcess(
+                new TaskCloseRequest(closed.getId(), closed.getWorkflowInstanceId(), user));
+    if (endedRun) {
+      closeOtherOpenTasksOfRun(closed, user);
     }
   }
 
@@ -1860,9 +1819,11 @@ public class TaskRepository extends EntityRepository<Task> {
     }
     // Read under the row lock inside the transaction: a deadlock replay re-runs this body, and a
     // writer that committed in between, such as an assignee cleanup, must be the base of the
-    // update, or its version check fails the resolve with 412.
+    // update, or its version check fails the resolve with 412. The subject is locked first, as
+    // every workflow command does (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction).
     return executeInTransaction(
         () -> {
+          lockAllForWorkflow(List.of(task.getId()));
           Task original = lockCurrentTask(task);
           return isCancelledReviewCancelledAgain(original, resolution)
               ? original
@@ -2095,7 +2056,7 @@ public class TaskRepository extends EntityRepository<Task> {
    */
   public void closeApprovalTaskForEntity(
       String entityFqn, TaskEntityType taskType, String user, String comment) {
-    closeUnlessResolving(findOpenTaskByEntityAndType(entityFqn, taskType), user, comment);
+    closeAfterCommit(findOpenTaskByEntityAndType(entityFqn, taskType), user, comment);
   }
 
   /**
@@ -2203,7 +2164,7 @@ public class TaskRepository extends EntityRepository<Task> {
    * @param comment Optional comment explaining why the task was closed
    */
   public void closeApprovalTaskForEntity(String entityFqn, String user, String comment) {
-    closeUnlessResolving(findOpenStatusApproval(entityFqn), user, comment);
+    closeAfterCommit(findOpenStatusApproval(entityFqn), user, comment);
   }
 
   private Task findOpenStatusApproval(String entityFqn) {
@@ -2215,45 +2176,66 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   /**
-   * A task being resolved is closed only if its resolution leaves it open
+   * Closes the task once the entity change that asks for it commits, so a resolution that caused
+   * the change has recorded its outcome by then and the close leaves it
    * (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
    */
-  private void closeUnlessResolving(Task task, String user, String comment) {
+  private void closeAfterCommit(Task task, String user, String comment) {
     if (task != null) {
       UUID taskId = task.getId();
-      Runnable close = () -> closeIfStillOpen(taskId, user, comment);
-      if (!TaskResolutionScope.deferClose(taskId, close)) {
-        close.run();
-      }
+      PostCommitActionQueue.runOrDefer(() -> closeIfStillOpen(taskId, user, comment));
     }
   }
 
   /**
-   * Re-reads the task and closes it only while it is still open, so an outcome recorded since it
-   * was looked up is never overwritten. Approved counts as non-terminal for the access-request
-   * lifecycle, so "still open" is the open statuses the close looks the task up by. The task is
-   * held against resolutions on every server while it is read and closed, so a reviewer resolving
-   * it finishes first and the close sees the outcome; a resolution this thread cannot wait for
-   * closes it when it ends, if it leaves it open. Returns whether it closed the task now.
+   * Closes the task only while it is still open, so an outcome recorded since it was looked up is
+   * never overwritten. Approved counts as non-terminal for the access-request lifecycle, so "still
+   * open" is the open statuses the close looks the task up by. Returns whether it closed the task.
    */
   public boolean closeIfStillOpen(UUID taskId, String user, String comment) {
-    AtomicBoolean closed = new AtomicBoolean();
-    boolean held =
-        TaskResolutionScope.holdOrDefer(
-            taskId, () -> closed.set(closeIfOpenNow(taskId, user, comment)));
-    if (!held) {
-      LOG.info("[TaskRepository] Task {} is held by another server and stays open", taskId);
-    }
-    return closed.get();
+    return WorkflowTransaction.run(
+        () -> {
+          Task current = lockForWorkflow(taskId);
+          boolean stillOpen = current != null && OPEN_TASK_STATUSES.contains(current.getStatus());
+          if (stillOpen) {
+            closeTask(current, user, comment);
+          }
+          return stillOpen;
+        });
   }
 
-  private boolean closeIfOpenNow(UUID taskId, String user, String comment) {
-    Task current = findCommittedTask(taskId);
-    boolean stillOpen = current != null && OPEN_TASK_STATUSES.contains(current.getStatus());
-    if (stillOpen) {
-      closeTask(current, user, comment);
-    }
-    return stillOpen;
+  /**
+   * Locks the task's subject, then the task, in the workflow lock order, and reads the task as
+   * committed now (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction). Call inside a
+   * {@link WorkflowTransaction}. Null for a task that does not exist.
+   */
+  public Task lockForWorkflow(UUID taskId) {
+    lockAllForWorkflow(List.of(taskId));
+    return findCommittedTask(taskId);
+  }
+
+  /** Locks the subjects of {@code taskIds}, then the tasks, in the workflow lock order. */
+  public void lockAllForWorkflow(Collection<UUID> taskIds) {
+    List<UUID> existing = taskIds.stream().filter(id -> findCommittedTask(id) != null).toList();
+    WorkflowLocks.lockSubjects(
+        existing.stream()
+            .map(id -> get(null, id, getFields("about"), Include.ALL, false).getAbout())
+            .filter(Objects::nonNull)
+            .toList());
+    WorkflowLocks.lockTasks(existing);
+  }
+
+  /**
+   * Locks the tasks {@code openTasks} lists, in the workflow lock order, then lists them again and
+   * locks any new one: a task that a resolution of the same subject opened while this waited has
+   * committed by then. Returns the tasks as listed once held.
+   */
+  public List<UUID> lockAllAsListedOnceHeld(Supplier<List<UUID>> openTasks) {
+    List<UUID> listed = openTasks.get();
+    lockAllForWorkflow(listed);
+    List<UUID> held = openTasks.get();
+    lockAllForWorkflow(held.stream().filter(id -> !listed.contains(id)).toList());
+    return held;
   }
 
   @Override

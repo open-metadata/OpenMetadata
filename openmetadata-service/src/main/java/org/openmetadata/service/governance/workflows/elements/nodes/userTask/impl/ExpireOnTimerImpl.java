@@ -58,7 +58,6 @@ public class ExpireOnTimerImpl implements JavaDelegate {
         resolutionTypeValue);
   }
 
-  @SuppressWarnings("IllegalCatch")
   private void closeTaskWithResolution(DelegateExecution execution, String resolutionTypeValue) {
     Object taskEntityId = execution.getVariable("taskEntityId");
     if (!(taskEntityId instanceof String taskIdStr) || taskIdStr.isBlank()) {
@@ -67,26 +66,24 @@ public class ExpireOnTimerImpl implements JavaDelegate {
           execution.getProcessInstanceId());
       return;
     }
-    String actingUser = resolveActingUser(execution);
+    UUID taskId;
     try {
-      UUID taskId = UUID.fromString(taskIdStr);
-      resolveTaskExpired(taskId, actingUser, resolutionTypeValue);
+      taskId = UUID.fromString(taskIdStr);
     } catch (IllegalArgumentException badUuid) {
       LOG.error(
           "[ExpireOnTimer] taskEntityId '{}' is not a valid UUID; cannot close task on expiry",
           taskIdStr,
           badUuid);
-    } catch (Exception e) {
-      LOG.error(
-          "[ExpireOnTimer] Expiry timer fired but closing task '{}' with resolutionType={} failed; workflow continues but task remains open",
-          taskIdStr,
-          resolutionTypeValue,
-          e);
+      return;
     }
+    // In the timer job's transaction: a failure fails the job, and Flowable retries it.
+    resolveTaskExpired(taskId, resolveActingUser(execution), resolutionTypeValue);
   }
 
   private void resolveTaskExpired(UUID taskId, String actingUser, String resolutionTypeValue) {
     TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    // Subject, then task: a reviewer resolving it now finishes first, and its decision is kept.
+    taskRepository.lockForWorkflow(taskId);
     // getFields("*") not the narrow set: TaskRepository.clearFields nulls comments when the field
     // is not requested, and resolveTask -> storeEntity serializes the task back via pojoToJson —
     // a narrow fetch silently erases all task comments on auto-close. Every other resolveTask

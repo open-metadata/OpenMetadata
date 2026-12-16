@@ -19,6 +19,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 
 @Slf4j
@@ -104,9 +105,13 @@ public class RunIngestionPipelineImpl {
                       ingestionPipeline,
                       Entity.getEntity(
                           ingestionPipeline.getService(), "ingestionRunner", Include.NON_DELETED)));
-      ((IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE))
-          .recordQueuedPipelineStatus(
-              null, ingestionPipeline.getFullyQualifiedName(), response.getRunId());
+      IngestionPipelineRepository pipelines =
+          (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
+      // Commits before the node waits: the worker reports this run against the queued status.
+      WorkflowTransaction.commitApart(
+          () ->
+              pipelines.recordQueuedPipelineStatus(
+                  null, ingestionPipeline.getFullyQualifiedName(), response.getRunId()));
     } catch (Exception ex) {
       throw new RuntimeException("Failed to run pipeline after retries: " + ex.getMessage(), ex);
     }

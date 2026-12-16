@@ -60,6 +60,7 @@ import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.HandleConsumer;
 import org.jdbi.v3.core.result.ResultIterable;
 import org.jdbi.v3.core.statement.Query;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -1746,6 +1747,7 @@ class ListSecretReferenceAllocationTest {
         .when(collection)
         .useHandle(any());
     when(collection.inTransaction(
+            any(TransactionIsolationLevel.class),
             ArgumentMatchers.<TransactionalCallback<Object, CollectionDAO, RuntimeException>>any()))
         .thenAnswer(
             invocation -> {
@@ -1770,7 +1772,7 @@ class ListSecretReferenceAllocationTest {
                 Object result =
                     invocation
                         .<TransactionalCallback<Object, CollectionDAO, RuntimeException>>
-                            getArgument(0)
+                            getArgument(1)
                         .inTransaction(collection);
                 afterCommit.forEach(Runnable::run);
                 return result;

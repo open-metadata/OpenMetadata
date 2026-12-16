@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -66,11 +67,13 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.jdbi3.TaskFormSchemaRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 
 class TableConstraintSuggestionTest {
   private static final String ORDERS = "svc.db.schema.orders";
   private static final String CUSTOMERS = "svc.db.schema.customers";
   private MockedStatic<Entity> entity;
+  private MockedStatic<WorkflowTransaction> transaction;
   private Table orders;
   private TableRepository tableRepository;
   private TaskFormSchemaRepository formRepository;
@@ -81,6 +84,10 @@ class TableConstraintSuggestionTest {
     Table customers = table("customers", CUSTOMERS, "id");
     tableRepository = mock(TableRepository.class);
     formRepository = mock(TaskFormSchemaRepository.class);
+    transaction = mockStatic(WorkflowTransaction.class);
+    transaction
+        .when(() -> WorkflowTransaction.run(any()))
+        .thenAnswer(invocation -> invocation.<Supplier<?>>getArgument(0).get());
     entity = mockStatic(Entity.class);
     entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenAnswer(i -> tableRepository);
     entity
@@ -107,6 +114,7 @@ class TableConstraintSuggestionTest {
   @AfterEach
   void tearDown() {
     entity.close();
+    transaction.close();
   }
 
   @Test

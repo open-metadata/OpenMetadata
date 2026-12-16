@@ -19,6 +19,7 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
+import org.openmetadata.service.governance.workflows.WorkflowLocks;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
@@ -63,6 +64,7 @@ public class SetEntityAttributeImpl implements JavaDelegate {
             varHandler.getNamespacedVariable(
                 inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE), RELATED_ENTITY_VARIABLE);
     MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(relatedEntityValue);
+    WorkflowLocks.lockSubject(varHandler.getRelatedEntityReference(entityLink));
     setEntityField(
         varHandler.getRelatedEntity(entityLink, "*", Include.ALL), relatedEntityValue, update);
   }
@@ -95,8 +97,11 @@ public class SetEntityAttributeImpl implements JavaDelegate {
     return new FieldUpdate(fieldName, fieldValue, actualUser);
   }
 
+  // Locked before it is read, so the write applies to the entity as it stands.
   private static EntityInterface<?> entityOf(String entityLink) {
-    return Entity.getEntity(MessageParser.EntityLink.parse(entityLink), "*", Include.ALL);
+    MessageParser.EntityLink link = MessageParser.EntityLink.parse(entityLink);
+    WorkflowLocks.lockSubject(link);
+    return Entity.getEntity(link, "*", Include.ALL);
   }
 
   private static void setEntityField(

@@ -18,6 +18,7 @@ import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.task.service.delegate.DelegateTask;
 import org.flowable.variable.api.delegate.VariableScope;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.RecognizerFeedback;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -151,8 +152,7 @@ public class WorkflowVariableHandler {
    */
   public EntityInterface<?> getRelatedEntity(
       MessageParser.EntityLink entityLink, String fields, Include include) {
-    Object idValue = getNamespacedVariable(GLOBAL_NAMESPACE, RELATED_ENTITY_ID_VARIABLE);
-    String relatedEntityId = idValue != null ? idValue.toString() : null;
+    String relatedEntityId = relatedEntityId();
     EntityInterface<?> entity;
     if (nullOrEmpty(relatedEntityId)) {
       entity = Entity.getEntity(entityLink, fields, include);
@@ -162,6 +162,22 @@ public class WorkflowVariableHandler {
               entityLink.getEntityType(), UUID.fromString(relatedEntityId), fields, include);
     }
     return entity;
+  }
+
+  /** The related entity's reference, resolved the way {@link #getRelatedEntity} resolves it. */
+  public EntityReference getRelatedEntityReference(MessageParser.EntityLink entityLink) {
+    String relatedEntityId = relatedEntityId();
+    return nullOrEmpty(relatedEntityId)
+        ? Entity.getEntityReferenceByName(
+            entityLink.getEntityType(), entityLink.getEntityFQN(), Include.ALL)
+        : new EntityReference()
+            .withType(entityLink.getEntityType())
+            .withId(UUID.fromString(relatedEntityId));
+  }
+
+  private String relatedEntityId() {
+    Object idValue = getNamespacedVariable(GLOBAL_NAMESPACE, RELATED_ENTITY_ID_VARIABLE);
+    return idValue != null ? idValue.toString() : null;
   }
 
   /** The name of the node this execution or task belongs to, which namespaces its variables. */

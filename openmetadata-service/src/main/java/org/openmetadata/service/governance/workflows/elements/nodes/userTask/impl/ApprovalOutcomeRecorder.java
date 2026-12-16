@@ -7,9 +7,6 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
-import org.flowable.common.engine.impl.cfg.TransactionContext;
-import org.flowable.common.engine.impl.cfg.TransactionState;
-import org.flowable.common.engine.impl.context.Context;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.workflows.ApprovalOutcome;
 import org.openmetadata.schema.governance.workflows.ApprovalOutcomeDecision;
@@ -24,9 +21,9 @@ import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 
 /**
  * Records on the workflow run how one of its approval steps was decided
- * (ADR:2026-11-13-a-workflow-run-records-how-each-approval-step-was-decided). The write runs once
- * the step's Flowable transaction commits: a step that rolls back records nothing, and a retried
- * one records its decision once.
+ * (ADR:2026-11-13-a-workflow-run-records-how-each-approval-step-was-decided). The write is part
+ * of the step's transaction: a step that rolls back records nothing, and a retried one records its
+ * decision once.
  */
 @Slf4j
 public final class ApprovalOutcomeRecorder {
@@ -35,7 +32,7 @@ public final class ApprovalOutcomeRecorder {
   /** A step the workflow approved itself, for the given reason. */
   public static void recordAutomatic(
       String workflowInstanceId, String node, AutomaticApprovalReason reason) {
-    afterCommit(
+    record(
         workflowInstanceId,
         () ->
             outcome(node, ApprovalOutcomeDecision.APPROVED, List.of()).withAutomaticReason(reason));
@@ -43,7 +40,7 @@ public final class ApprovalOutcomeRecorder {
 
   /** A step people decided, named by the users whose votes decided it. */
   public static void recordVoted(String workflowInstanceId, VotedStep step) {
-    afterCommit(workflowInstanceId, () -> outcomeOf(step));
+    record(workflowInstanceId, () -> outcomeOf(step));
   }
 
   /** A change request an administrator published without review, ending the run reviewing it. */
@@ -53,7 +50,7 @@ public final class ApprovalOutcomeRecorder {
       Task task =
           ((TaskRepository) Entity.getEntityRepository(Entity.TASK)).findCommittedTask(taskId);
       if (node != null && task != null && task.getWorkflowInstanceId() != null) {
-        afterCommit(
+        record(
             task.getWorkflowInstanceId().toString(),
             () -> outcome(node, ApprovalOutcomeDecision.OVERRIDDEN, List.of(admin)));
       }
@@ -123,31 +120,10 @@ public final class ApprovalOutcomeRecorder {
   }
 
   // A run started outside OM has no business key, and so no run record to add the decision to.
-  private static void afterCommit(String workflowInstanceId, Supplier<ApprovalOutcome> outcome) {
-    if (!nullOrEmpty(workflowInstanceId)) {
-      Runnable write = () -> record(workflowInstanceId, outcome);
-      TransactionContext transactionContext = Context.getTransactionContext();
-      if (transactionContext != null) {
-        transactionContext.addTransactionListener(
-            TransactionState.COMMITTED, commandContext -> write.run());
-      } else {
-        write.run();
-      }
-    }
-  }
-
-  // The decision is already made and committed; failing to record it must not fail the run.
   private static void record(String workflowInstanceId, Supplier<ApprovalOutcome> outcome) {
-    try {
-      WorkflowInstanceRepository repository =
-          (WorkflowInstanceRepository)
-              Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE);
-      repository.recordApproval(UUID.fromString(workflowInstanceId), outcome.get());
-    } catch (RuntimeException e) {
-      LOG.error(
-          "[ApprovalOutcome] Could not record an approval step's outcome on run {}",
-          workflowInstanceId,
-          e);
+    if (!nullOrEmpty(workflowInstanceId)) {
+      ((WorkflowInstanceRepository) Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
+          .recordApproval(UUID.fromString(workflowInstanceId), outcome.get());
     }
   }
 }

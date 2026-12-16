@@ -153,12 +153,8 @@ public class WorkflowInstanceResource
       boundary. For any other workflow, that job keeps applying its side effects, such as entity \
       updates, after this call has answered 200.
 
-      Each database row-lock wait during the delete is limited to\s"""
-          + WorkflowInstanceTerminator.DELETE_LOCK_WAIT_SECONDS
-          + """
-      \sseconds. When a wait runs out, the process \
-      is left running and the call answers as for a job executing on this server: 202 with a stop \
-      request for a periodic-batch trigger, 409 otherwise. Admin only.""";
+      The termination is one transaction. When a row it needs stays locked by other work after a \
+      bounded wait and retries, nothing is changed and the call answers 409. Admin only.""";
 
   @POST
   @Path("/{id}/terminate")

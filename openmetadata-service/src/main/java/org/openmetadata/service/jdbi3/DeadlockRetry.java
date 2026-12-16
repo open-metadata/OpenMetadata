@@ -17,6 +17,7 @@ import io.github.resilience4j.retry.RetryConfig;
 import java.sql.SQLException;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
+import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 
 /**
  * Retry wrapper for a self-contained unit of work that can lose a deadlock race on hot rows.
@@ -50,6 +51,7 @@ public final class DeadlockRetry {
   private static final int MYSQL_DEADLOCK = 1213;
   private static final String SERIALIZATION_FAILURE = "40001";
   private static final String POSTGRES_DEADLOCK = "40P01";
+  private static final String POSTGRES_LOCK_NOT_AVAILABLE = "55P03";
   private static final String DEADLOCK_MESSAGE = "Deadlock found when trying to get lock";
 
   static {
@@ -83,7 +85,9 @@ public final class DeadlockRetry {
   }
 
   /** {@code true} if {@code throwable} (or any cause in its chain) is a MySQL/Postgres deadlock or
-   * lock-wait timeout that is safe to retry as a fresh transaction. */
+   * lock-wait timeout that is safe to retry as a fresh transaction. A workflow engine optimistic
+   * lock conflict counts too: another transaction committed the same engine row first, and the
+   * engine's own answer is to run the command again, which here is the whole unit. */
   public static boolean isDeadlock(Throwable throwable) {
     // Walk every link — JDBI wraps SQLException in UnableToExecuteStatementException, and some
     // drivers wrap the deadlock further with a connection-release or cleanup exception that
@@ -92,7 +96,8 @@ public final class DeadlockRetry {
     Throwable current = throwable;
     int guard = 0;
     while (current != null && guard++ < 32) {
-      if (current instanceof SQLException sqlException && isDeadlockSqlException(sqlException)) {
+      if (current instanceof SQLException sqlException && isDeadlockSqlException(sqlException)
+          || current instanceof FlowableOptimisticLockingException) {
         return true;
       }
       String message = current.getMessage();
@@ -110,9 +115,11 @@ public final class DeadlockRetry {
   private static boolean isDeadlockSqlException(SQLException sqlException) {
     String sqlState = sqlException.getSQLState();
     int errorCode = sqlException.getErrorCode();
-    // MySQL: 1213 deadlock, 1205 lock-wait timeout. Postgres: 40P01 deadlock. Generic: 40001.
+    // MySQL: 1213 deadlock, 1205 lock-wait timeout. Postgres: 40P01 deadlock, 55P03 lock_timeout.
+    // Generic: 40001.
     return SERIALIZATION_FAILURE.equals(sqlState)
         || POSTGRES_DEADLOCK.equals(sqlState)
+        || POSTGRES_LOCK_NOT_AVAILABLE.equals(sqlState)
         || errorCode == MYSQL_DEADLOCK
         || errorCode == MYSQL_LOCK_WAIT_TIMEOUT;
   }

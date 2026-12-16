@@ -36,6 +36,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -230,11 +231,12 @@ class DeferredCacheInvalidationTest {
   private static CollectionDAO collectionDaoRunningTransactionsInline() {
     final CollectionDAO collectionDAO = mock(CollectionDAO.class);
     when(collectionDAO.inTransaction(
+            any(TransactionIsolationLevel.class),
             ArgumentMatchers.<TransactionalCallback<Object, CollectionDAO, RuntimeException>>any()))
         .thenAnswer(
             invocation ->
                 invocation
-                    .<TransactionalCallback<Object, CollectionDAO, RuntimeException>>getArgument(0)
+                    .<TransactionalCallback<Object, CollectionDAO, RuntimeException>>getArgument(1)
                     .inTransaction(collectionDAO));
     return collectionDAO;
   }

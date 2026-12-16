@@ -1,0 +1,84 @@
+# Workflow engine commands commit in the OpenMetadata transaction
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-16 (initial)
+- **Deciders:** Adrià Manero
+- **Guard:** `WorkflowCommandTransactionIT`; `WorkflowTransactionTest`; `OmTransactionBridgeTest`;
+  `WorkflowLocksTest`
+- **Related:** #40649; ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change
+  (v3 replaces its task lock with this record);
+  ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order (the same shape: one
+  guard row locked first)
+
+## Context
+Resolving a workflow task saved three times. Flowable committed its own tables on its own pool;
+the node that ran next patched the entity through OpenMetadata on another connection; the resolver
+then wrote the task row. Between those saves, any of a dozen other writers (a newer run's
+supersede, a user's close, an admin's termination, a timer, an entity edit) could change the same
+task, and the outcome depended on timing: a reviewer's error, an Approved entity whose task says
+Cancelled, or two approvals left open. #40649 added a per-task lock (an in-memory hold plus a
+database advisory lock on its own connection) that each writer had to take. Writers that did not
+opt in stayed unguarded, waits reached 30 seconds, and session-level advisory locks do not survive
+transaction-pooling proxies.
+
+## Decision
+- **Every Flowable command runs inside an OpenMetadata transaction.** It joins the one open on the
+  thread, or opens one for its own duration (background jobs, timers). Every OpenMetadata write a
+  delegate or listener makes joins it, and one commit saves the engine's tables and OpenMetadata's
+  rows together. This is how Flowable's Spring integration behaves. Two exceptions follow
+  Flowable's own command configuration: `REQUIRES_NEW` commands (the id generator) commit on their
+  own, and `NOT_SUPPORTED` commands run without a transaction, as before.
+- The bridge, `governance/workflows/OmTransactionBridge`, is three engine hooks: a pre-command
+  interceptor that decides join or not per command, a MyBatis transaction factory that hands a
+  joined command the OpenMetadata connection without letting Flowable commit or close it, and a
+  transaction context whose after-commit listeners run after the OpenMetadata commit. Flowable's
+  engine-wide `transactionsExternallyManaged` flag is not used.
+- `WorkflowTransaction` is the boundary: READ COMMITTED (Flowable's MySQL inserts deadlock under
+  REPEATABLE READ, and polling nodes must see other commits), row-lock waits bounded to
+  `WorkflowTransaction.LOCK_WAIT` (10 seconds, well above a resolution and below MySQL's 50 second
+  default; Postgres has no default bound), and post-commit work deferred to the commit. It must be
+  the outermost transaction on its thread: JDBI refuses a nested one at another isolation level.
+- **Lock order: the subject entity's row first, then the task rows, each group in id order, then
+  anything else.** `WorkflowLocks` takes them as the first statements of the transaction, and every
+  lock waits, bounded by `LOCK_WAIT`. Subject first because every path can find it, every path
+  writes it, and a newer run writes it before it looks up the older task. Writers that follow the
+  order therefore never find a task row held: they queue on the subject, and then read whether the
+  task is decided or still open. A run locks its subject by the id its trigger recorded: the name in
+  its entity link goes stale when the entity is moved or renamed. A writer that ends a run (a
+  supersede, a termination) lists the run's open tasks again once it holds them: a resolution it
+  waited for may have opened the next stage's task. A workflow lock refused past `LOCK_WAIT`
+  fails the attempt even where a node catches the error, so the boundary replays the unit instead
+  of the run taking its failure path.
+- **No catch-and-continue inside a workflow transaction**, and **retry only at the outermost
+  boundary**, the whole unit, on a deadlock, a lock-wait timeout or an engine optimistic-lock
+  conflict (another transaction committed the same engine row first). A failed engine command
+  marks the whole transaction rollback-only, as under Spring, even when its caller catches the
+  error: a delegate inside it may already have written. A caller that expects a command to fail
+  checks first instead of catching. Code that catches a deadlock and throws its own error, such as
+  a 409, still fails the attempt with the deadlock, so the boundary replays it.
+- **Side effects leave after the commit:** WebSocket notifications and the end of a superseded run
+  go through `PostCommitActionQueue`, as does the approval close an entity's status change makes.
+- **Background work:** joined commands use the OpenMetadata pool. Network-calling nodes are async
+  subprocesses, so their transaction starts at the node; the one row that another worker must see
+  before the node ends (an ingestion pipeline's queued status) commits apart. Batch nodes over
+  many entities keep one transaction per entity on their pool threads; the parent locks no batch
+  subject, and a batch run on the calling thread takes no batch permit, because waiting on a
+  permit while holding rows would be a cycle the database cannot see.
+- **A global counter commits on its own connection**, as a database sequence does: the task number
+  (`TaskIdGenerator`) is taken from the one-row `new_task_sequence` table and committed at once.
+  Held to the end of a workflow transaction, that row would serialize every task creation behind
+  the slowest command. A rolled-back attempt leaves a gap in the numbers.
+
+## Consequences
+- A decision and everything it causes are saved together or not at all; a crash leaves nothing
+  half-saved. Competing writers queue in the database, in one order, whether or not they know
+  about each other, so a new writer cannot forget to opt in.
+- The task lock, its 30 second waits, the post-commit task persist, the draft-task retry loop and
+  the readiness waits are gone.
+- A subject stays locked for as long as the inline nodes after a user task run, which a customer's
+  workflow definition decides; the lock-wait bound caps what a waiter pays. A writer that still
+  cannot get the row gives up after the boundary's four attempts, about 40 seconds, with a 409.
+- The bridge relies on Flowable's public configuration hooks and MyBatis' managed transaction: a
+  Flowable upgrade must pass the bridge's tests.
+- Revisit if Flowable moves to its own pool again or the engine runs out of process: the rule
+  needs both to share one database connection.

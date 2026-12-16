@@ -45,6 +45,7 @@ import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.workflows.WorkflowLocks;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
@@ -67,6 +68,7 @@ class BatchModeNodesTest {
   private final List<String> missing = new ArrayList<>();
   private DelegateExecution execution;
   private MockedStatic<Entity> entityStatics;
+  private MockedStatic<WorkflowLocks> locks;
 
   @BeforeEach
   void setUp() {
@@ -78,6 +80,7 @@ class BatchModeNodesTest {
     doAnswer(invocation -> variables.put(invocation.getArgument(0), invocation.getArgument(1)))
         .when(execution)
         .setVariable(anyString(), any());
+    locks = mockStatic(WorkflowLocks.class);
     entityStatics = mockStatic(Entity.class);
     entityStatics
         .when(() -> Entity.getEntity(any(MessageParser.EntityLink.class), anyString(), any()))
@@ -87,6 +90,7 @@ class BatchModeNodesTest {
   @AfterEach
   void tearDown() {
     entityStatics.close();
+    locks.close();
   }
 
   @Test

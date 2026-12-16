@@ -20,20 +20,18 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.governance.workflows.Workflow.SUPERSEDED_BY_NEWER_RUN;
 import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.time.Period;
 import java.time.ZoneOffset;
@@ -42,14 +40,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import org.flowable.common.engine.api.FlowableException;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.task.service.delegate.DelegateTask;
@@ -57,6 +52,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -87,8 +83,7 @@ import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.Cyc
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
-import org.openmetadata.service.tasks.TaskLocks;
-import org.openmetadata.service.tasks.TaskResolutionScope;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.util.AsyncService;
 
 class CreateTaskTest {
@@ -276,47 +271,25 @@ class CreateTaskTest {
   }
 
   @Test
-  void testFindExistingTaskWithRetryBridgesTransientDraftVisibilityGap() {
+  void findExistingTaskReadsTheTaskOnce() {
     UUID taskId = UUID.randomUUID();
     TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
     Task existingTask = new Task().withId(taskId);
-
-    when(taskRepository.find(taskId, Include.ALL))
-        .thenThrow(EntityNotFoundException.byId(taskId.toString()))
-        .thenReturn(existingTask);
-
-    Task resolvedTask = CreateTask.findExistingTaskWithRetry(taskRepository, taskId, true);
-
-    assertEquals(existingTask, resolvedTask);
-    verify(taskRepository, times(2)).find(taskId, Include.ALL);
-  }
-
-  @Test
-  void testFindExistingTaskWithRetryDoesSingleLookupForNonWorkflowManagedTasks() {
-    UUID taskId = UUID.randomUUID();
-    TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
-    Task existingTask = new Task().withId(taskId);
-
     when(taskRepository.find(taskId, Include.ALL)).thenReturn(existingTask);
 
-    Task resolvedTask = CreateTask.findExistingTaskWithRetry(taskRepository, taskId, false);
-
-    assertEquals(existingTask, resolvedTask);
+    assertEquals(existingTask, CreateTask.findExistingTask(taskRepository, taskId));
     verify(taskRepository).find(taskId, Include.ALL);
   }
 
   @Test
-  void testFindExistingTaskWithRetryReturnsNullAfterExhaustingWorkflowManagedLookup() {
+  void findExistingTaskIsNullForADeletedDraft() {
     UUID taskId = UUID.randomUUID();
     TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
-
     when(taskRepository.find(taskId, Include.ALL))
         .thenThrow(EntityNotFoundException.byId(taskId.toString()));
 
-    Task resolvedTask = CreateTask.findExistingTaskWithRetry(taskRepository, taskId, true);
-
-    assertNull(resolvedTask);
-    verify(taskRepository, times(6)).find(taskId, Include.ALL);
+    assertNull(CreateTask.findExistingTask(taskRepository, taskId));
+    verify(taskRepository).find(taskId, Include.ALL);
   }
 
   @Test
@@ -1187,105 +1160,82 @@ class CreateTaskTest {
   }
 
   @Test
-  void aSupersededRunWithAnotherBranchStillOpenIsEndedHoldingThatBranchsTask() throws Exception {
+  void aSupersededRunWithAnotherBranchStillOpenLocksThatTaskThenEndsTheRunAndClosesIt()
+      throws Exception {
     Task sibling = openApprovalOf(UUID.randomUUID());
-    List<UUID> locked = new CopyOnWriteArrayList<>();
-    TaskResolutionScope.useTaskLocks(
-        (taskId, wait) -> {
-          locked.add(taskId);
-          return Optional.of(() -> {});
-        });
-    try {
-      SupersededRun run = runSupersededRunTermination(PROCESS_DELETED, List.of(sibling));
 
-      verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
-      verify(run.tasks())
-          .closeIfStillOpen(sibling.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
-      assertTrue(locked.contains(sibling.getId()), locked.toString());
-    } finally {
-      TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
-    }
+    SupersededRun run = runSupersededRunTermination(!DELETE_FAILS, List.of(sibling));
+
+    InOrder order = Mockito.inOrder(run.tasks(), run.workflows());
+    order.verify(run.tasks()).lockAllForWorkflow(List.of(sibling.getId()));
+    order
+        .verify(run.workflows())
+        .terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
+    order
+        .verify(run.tasks())
+        .closeIfStillOpen(sibling.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
   }
 
   @Test
-  void aSupersededRunWhoseOtherBranchAnotherServerStillResolvesKeepsItsProcess() throws Exception {
-    Task sibling = openApprovalOf(UUID.randomUUID());
-    TaskResolutionScope.useTaskLocks(
-        (taskId, wait) ->
-            taskId.equals(sibling.getId()) ? Optional.empty() : Optional.of(() -> {}));
-    try {
-      SupersededRun run = runSupersededRunTermination(PROCESS_DELETED, List.of(sibling));
+  void aTaskTheOtherBranchOpensWhileTheSupersedeWaitsIsLockedAndClosedWithTheRun()
+      throws Exception {
+    Task decidedMeanwhile = openApprovalOf(UUID.randomUUID());
+    Task openedMeanwhile = openApprovalOf(UUID.randomUUID());
 
-      verify(run.workflows(), never()).terminateWorkflowInstance(any(), any(), any());
-    } finally {
-      TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
-    }
+    SupersededRun run =
+        runSupersededRunTermination(
+            !DELETE_FAILS, List.of(decidedMeanwhile), List.of(openedMeanwhile));
+
+    InOrder order = Mockito.inOrder(run.tasks(), run.workflows());
+    order.verify(run.tasks()).lockAllForWorkflow(List.of(openedMeanwhile.getId()));
+    order
+        .verify(run.workflows())
+        .terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
+    order
+        .verify(run.tasks())
+        .closeIfStillOpen(openedMeanwhile.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
   }
 
   @Test
   void aSupersededRunWithNoOtherOpenTaskIsEnded() throws Exception {
-    SupersededRun run = runSupersededRunTermination(PROCESS_DELETED, List.of());
+    SupersededRun run = runSupersededRunTermination(!DELETE_FAILS, List.of());
 
     verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
   }
 
   @Test
-  void aTaskTheOtherBranchOpensWhileTheSupersedeWaitsIsHeldAndClosedWithTheRun() throws Exception {
-    Task resolvedMeanwhile = openApprovalOf(UUID.randomUUID());
-    Task openedMeanwhile = openApprovalOf(UUID.randomUUID());
-    List<UUID> locked = new CopyOnWriteArrayList<>();
-    TaskResolutionScope.useTaskLocks(
-        (taskId, wait) -> {
-          locked.add(taskId);
-          return Optional.of(() -> {});
-        });
-    try {
-      SupersededRun run =
-          runSupersededRunTermination(
-              PROCESS_DELETED, List.of(resolvedMeanwhile), List.of(openedMeanwhile));
-
-      verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
-      verify(run.tasks())
-          .closeIfStillOpen(openedMeanwhile.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
-      assertTrue(locked.contains(openedMeanwhile.getId()), locked.toString());
-    } finally {
-      TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
-    }
-  }
-
-  @Test
-  void aSupersededRunWhoseProcessDeleteFailsKeepsItsOtherBranchsTaskOpen() throws Exception {
+  void aSupersededRunWhoseProcessDeleteFailsFailsItsTransactionAndClosesNoTask() throws Exception {
     Task sibling = openApprovalOf(UUID.randomUUID());
 
-    SupersededRun run = runSupersededRunTermination(!PROCESS_DELETED, List.of(sibling));
+    SupersededRun run = runSupersededRunTermination(DELETE_FAILS, List.of(sibling));
 
     verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
     verify(run.tasks(), never())
         .closeIfStillOpen(sibling.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
   }
 
-  private static final boolean PROCESS_DELETED = true;
+  private static final boolean DELETE_FAILS = true;
 
   private record SupersededRun(WorkflowHandler workflows, TaskRepository tasks) {}
 
   // Supersedes an open prior, then runs the async termination the supersede dispatches, with the
-  // prior Cancelled, its run still holding otherOpenTasks and its process delete ending as given.
+  // prior's run holding otherOpenTasks (laterReads once its tasks are held) and its process delete
+  // failing or not.
   @SafeVarargs
   private static SupersededRun runSupersededRunTermination(
-      boolean isProcessDeleted, List<Task> otherOpenTasks, List<Task>... laterReads)
+      boolean doesDeleteFail, List<Task> otherOpenTasks, List<Task>... laterReads)
       throws Exception {
     UUID workflowDefinitionId = UUID.randomUUID();
     Task prior = openApprovalOf(workflowDefinitionId);
-    Task cancelled = openApprovalOf(workflowDefinitionId).withId(prior.getId());
-    cancelled.setStatus(TaskEntityStatus.Cancelled);
     TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
     when(taskRepository.listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval))
         .thenReturn(List.of(prior));
     when(taskRepository.closeIfStillOpen(prior.getId(), "karan", SUPERSEDED_BY_NEWER_RUN))
         .thenReturn(true);
-    when(taskRepository.findCommittedTask(prior.getId())).thenReturn(cancelled);
-    when(taskRepository.hydrateStoredTask(cancelled)).thenReturn(cancelled);
-    when(taskRepository.listOtherOpenTasksOfRun(cancelled)).thenReturn(otherOpenTasks, laterReads);
+    when(taskRepository.hydrateStoredTask(prior)).thenReturn(prior);
+    when(taskRepository.listOtherOpenTasksOfRun(prior))
+        .thenReturn(otherOpenTasks, laterReads.length > 0 ? laterReads[0] : otherOpenTasks);
+    when(taskRepository.lockAllAsListedOnceHeld(any())).thenCallRealMethod();
     AsyncService asyncService = Mockito.mock(AsyncService.class);
     List<Callable<?>> dispatched = new ArrayList<>();
     when(asyncService.submitDatabaseTask(any(), anyString(), any()))
@@ -1295,60 +1245,33 @@ class CreateTaskTest {
               return CompletableFuture.completedFuture(null);
             });
     WorkflowHandler workflows = Mockito.mock(WorkflowHandler.class);
-    when(workflows.terminateWorkflowInstance(any(), any(), any())).thenReturn(isProcessDeleted);
+    if (doesDeleteFail) {
+      doThrow(new FlowableException("process locked"))
+          .when(workflows)
+          .terminateWorkflowInstance(any(), any(), any());
+    }
     try (MockedStatic<AsyncService> async = mockStatic(AsyncService.class);
         MockedStatic<Entity> entity = mockStatic(Entity.class);
-        MockedStatic<WorkflowHandler> handler = mockStatic(WorkflowHandler.class)) {
+        MockedStatic<WorkflowHandler> handler = mockStatic(WorkflowHandler.class);
+        MockedStatic<WorkflowTransaction> transaction = mockStatic(WorkflowTransaction.class)) {
       async.when(AsyncService::getInstance).thenReturn(asyncService);
       entity.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
       handler.when(WorkflowHandler::getInstance).thenReturn(workflows);
+      transaction
+          .when(() -> WorkflowTransaction.run(any()))
+          .thenAnswer(invocation -> invocation.<Supplier<?>>getArgument(0).get());
 
       supersede(taskRepository, workflowDefinitionId);
       for (Callable<?> termination : dispatched) {
-        termination.call();
+        if (doesDeleteFail) {
+          assertThrows(FlowableException.class, termination::call);
+        } else {
+          termination.call();
+        }
       }
     }
     assertEquals(1, dispatched.size());
     return new SupersededRun(workflows, taskRepository);
-  }
-
-  @Test
-  void aRunContinuingInsideAResolutionSupersedesAPriorBeingResolvedOnceThatResolutionEnds()
-      throws Exception {
-    UUID workflowDefinitionId = UUID.randomUUID();
-    Task prior = openApprovalOf(workflowDefinitionId);
-    TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
-    when(taskRepository.listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval))
-        .thenReturn(List.of(prior));
-    CountDownLatch priorHeld = new CountDownLatch(1);
-    CountDownLatch release = new CountDownLatch(1);
-    CompletableFuture<Void> anotherReviewer =
-        CompletableFuture.runAsync(
-            () -> {
-              try (TaskResolutionScope ignored = TaskResolutionScope.open(prior.getId())) {
-                priorHeld.countDown();
-                awaitQuietly(release);
-              }
-            });
-    assertTrue(priorHeld.await(5, TimeUnit.SECONDS));
-
-    try (TaskResolutionScope ignored = TaskResolutionScope.open(UUID.randomUUID())) {
-      assertTimeout(Duration.ofSeconds(5), () -> supersede(taskRepository, workflowDefinitionId));
-      verify(taskRepository, never()).closeIfStillOpen(any(), any(), any());
-    } finally {
-      release.countDown();
-    }
-
-    anotherReviewer.get(5, TimeUnit.SECONDS);
-    verify(taskRepository).closeIfStillOpen(eq(prior.getId()), any(), any());
-  }
-
-  private static void awaitQuietly(CountDownLatch latch) {
-    try {
-      latch.await(10, TimeUnit.SECONDS);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-    }
   }
 
   private static Task openApprovalOf(UUID workflowDefinitionId) {

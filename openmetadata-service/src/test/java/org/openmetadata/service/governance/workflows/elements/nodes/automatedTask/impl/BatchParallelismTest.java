@@ -140,7 +140,7 @@ class BatchParallelismTest {
   }
 
   @Test
-  void workOnTheCallingThreadHoldsAPermitOfTheBudget() {
+  void workOnTheCallingThreadTakesNoPermit() {
     BatchParallelism.Budget budget = BatchParallelism.Budget.of(BOUND);
     BatchParallelism.Budget single = BatchParallelism.Budget.of(1);
     List<Integer> availableWithOneEntity = new ArrayList<>();
@@ -157,8 +157,8 @@ class BatchParallelismTest {
         entityLink -> availableWithOneThread.add(single.permits().availablePermits()),
         single);
 
-    assertEquals(List.of(BOUND - 1), availableWithOneEntity);
-    assertEquals(List.of(0, 0, 0), availableWithOneThread);
+    assertEquals(List.of(BOUND), availableWithOneEntity);
+    assertEquals(List.of(1, 1, 1), availableWithOneThread);
     assertEquals(BOUND, budget.permits().availablePermits());
     assertEquals(1, single.permits().availablePermits());
   }

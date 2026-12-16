@@ -30,6 +30,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.apps.scheduler.AppTriggerRetry;
+import org.openmetadata.service.exception.AppException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.jdbi3.AppRepository;
@@ -174,13 +175,13 @@ public class RunAppImpl {
             || appRunRecord.getStatus() == AppRunRecord.Status.COMPLETED);
   }
 
-  // A read that fails is retried at the next poll, as a run that has not recorded a status yet.
-  private AppRunRecord readLatestAppRun(AppRepository repository, App app, long startTime) {
+  // No run recorded yet: read again at the next poll. A database error fails the node.
+  private static AppRunRecord readLatestAppRun(AppRepository repository, App app, long startTime) {
     AppRunRecord appRunRecord = null;
     try {
       appRunRecord = repository.getLatestAppRunsAfterStartTime(app, startTime);
-    } catch (RuntimeException e) {
-      LOG.debug("Could not read the latest run of app '{}': {}", app.getName(), e.getMessage());
+    } catch (AppException notRecordedYet) {
+      LOG.debug("App '{}' has recorded no run yet", app.getName());
     }
     return appRunRecord;
   }

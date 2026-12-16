@@ -1652,8 +1652,8 @@ public class WorkflowDefinitionResourceIT {
   /**
    * Terminate gives up waiting for database rows a job holds after a bounded wait: with the main
    * workflow's execution rows locked by another transaction, as a job executing on another server
-   * locks them, the delete is refused within seconds, the periodic-batch instance keeps running
-   * with a stop request (202), and once the rows are free a second terminate deletes it.
+   * locks them, the termination changes nothing and is refused (409), and once the rows are free a
+   * second terminate deletes it.
    */
   @Test
   void test_terminateGivesUpWaitingForRowsAnotherTransactionHolds() throws Exception {
@@ -1675,7 +1675,7 @@ public class WorkflowDefinitionResourceIT {
       Instant started = Instant.now();
       HttpResponse<String> refused = terminate(workflowInstanceId, "rows held");
       Duration waited = Duration.between(started, Instant.now());
-      assertEquals(202, refused.statusCode(), refused.body());
+      assertEquals(409, refused.statusCode(), refused.body());
       assertTrue(
           waited.compareTo(MAX_TERMINATE_WAIT) < 0,
           "terminate waited %s for the held rows".formatted(waited));
@@ -4157,8 +4157,8 @@ public class WorkflowDefinitionResourceIT {
 
   private static final String GOLD_CERTIFICATION = "Certification.Gold";
 
-  /** Well past the terminate delete's bound, well short of MySQL's default 50 s lock wait. */
-  private static final Duration MAX_TERMINATE_WAIT = Duration.ofSeconds(25);
+  /** Past the terminate's bound: four attempts, each waiting up to 10 s for a held row. */
+  private static final Duration MAX_TERMINATE_WAIT = Duration.ofSeconds(60);
 
   /** The entity type a periodic batch runs over, narrowed to the children of one parent entity. */
   private record BatchScope(String entityType, String parentIdField, UUID parentId) {}
@@ -17773,7 +17773,9 @@ public class WorkflowDefinitionResourceIT {
                       List.of(
                           Map.of("var", "fullyQualifiedName"), table.getFullyQualifiedName()))));
 
-      String workflowName = ns.prefix("colCpTrigger");
+      // Short, and a letter first: the long test-name prefix overflows the engine's 255-character
+      // activity ids, and a BPMN id may not start with a digit.
+      String workflowName = "colCpTrigger_" + ns.shortPrefix();
       String workflowJson =
           """
           {

@@ -1,6 +1,7 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.runApp;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -13,11 +14,13 @@ import static org.mockito.Mockito.when;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.app.App;
+import org.openmetadata.schema.entity.app.AppExtension;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
 import org.openmetadata.schema.utils.ResultList;
+import org.openmetadata.service.exception.AppException;
 import org.openmetadata.service.jdbi3.AppRepository;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 
@@ -47,14 +50,26 @@ class RunAppImplTest {
   }
 
   @Test
-  void appRunReadFailureIsRetriedAtTheNextPoll() {
+  void anAppRunNotRecordedYetIsReadAgainAtTheNextPoll() {
     AppRepository repository = mock(AppRepository.class);
     when(repository.getLatestAppRunsAfterStartTime(any(), anyLong()))
-        .thenThrow(new IllegalStateException("not recorded yet"))
+        .thenThrow(AppException.byExtension(AppExtension.ExtensionType.STATUS))
         .thenReturn(appRun(AppRunRecord.Status.SUCCESS));
 
     assertTrue(
         runApp.waitForCompletion(repository, app, System.currentTimeMillis(), TIMEOUT_MILLIS));
+  }
+
+  @Test
+  void aFailedAppRunReadFailsTheNode() {
+    AppRepository repository = mock(AppRepository.class);
+    when(repository.getLatestAppRunsAfterStartTime(any(), anyLong()))
+        .thenThrow(new IllegalStateException("connection lost"));
+    long startTime = System.currentTimeMillis();
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> runApp.waitForCompletion(repository, app, startTime, TIMEOUT_MILLIS));
   }
 
   @Test

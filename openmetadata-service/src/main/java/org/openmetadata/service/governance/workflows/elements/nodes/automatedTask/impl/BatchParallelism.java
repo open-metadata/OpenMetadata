@@ -76,7 +76,7 @@ final class BatchParallelism {
     int threads = Math.min(budget.threads(), distinct.size());
     Map<String, Outcome<T>> outcomes =
         threads <= 1
-            ? runInline(distinct, work, budget.permits())
+            ? runInline(distinct, work)
             : runOnPool(nodeName, distinct, work, threads, budget.permits());
     return entityLinks.stream().map(outcomes::get).toList();
   }
@@ -114,17 +114,12 @@ final class BatchParallelism {
     return dataSource != null ? dataSource.getMaxSize() : 0;
   }
 
+  // No permit: the work runs on the caller's connection, inside its transaction, and opens none.
+  // Waiting for a permit there would hold that transaction's row locks while blocked.
   private static <T> Map<String, Outcome<T>> runInline(
-      List<String> entityLinks, Function<String, T> work, Semaphore permits) {
+      List<String> entityLinks, Function<String, T> work) {
     Map<String, Outcome<T>> outcomes = new ConcurrentHashMap<>();
-    try {
-      for (String entityLink : entityLinks) {
-        outcomes.put(entityLink, attemptWithPermit(entityLink, work, permits));
-      }
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new IllegalStateException("Interrupted while running a batch node", e);
-    }
+    entityLinks.forEach(entityLink -> outcomes.put(entityLink, attempt(entityLink, work)));
     return outcomes;
   }
 
