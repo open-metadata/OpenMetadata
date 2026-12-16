@@ -87,6 +87,10 @@ class SearchClientAccessBoundaryTest {
       Map.ofEntries(
           Map.entry("org.openmetadata.service.aicontext.PersonaContextRuleValidation", 1),
           Map.entry("org.openmetadata.service.apps.bundles.insights.DataInsightsApp", 2),
+          // Manages the Data Insights system streams' backing indexes (no per-user data); ADR:
+          // 2026-12-16-data-insights-streams-roll-over-and-drop-expired-backing-indexes.
+          Map.entry(
+              "org.openmetadata.service.apps.bundles.insights.search.DataAssetsStreamLifecycle", 2),
           Map.entry(
               "org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.TestCaseSnapshotStore",
               5),
