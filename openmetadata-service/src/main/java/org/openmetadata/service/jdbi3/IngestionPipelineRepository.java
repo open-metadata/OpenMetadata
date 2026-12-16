@@ -43,7 +43,6 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -1272,15 +1271,14 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     return pipeline;
   }
 
-  public Table getCheckpointTable(IngestionPipeline pipeline, UUID entityId) {
+  private void validateCheckpointTable(IngestionPipeline pipeline, UUID entityId) {
     Table table = Entity.getEntity(Entity.TABLE, entityId, "service", Include.NON_DELETED);
     if (!pipeline.getService().getId().equals(table.getService().getId())) {
       throw new BadRequestException("Checkpoint table must belong to the pipeline service");
     }
-    return table;
   }
 
-  public List<Table> getCheckpointTables(IngestionPipeline pipeline, List<UUID> entityIds) {
+  private void validateCheckpointTables(IngestionPipeline pipeline, List<UUID> entityIds) {
     List<EntityReference> refs =
         entityIds.stream()
             .distinct()
@@ -1295,10 +1293,10 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
         throw new BadRequestException("Checkpoint table must belong to the pipeline service");
       }
     }
-    return tables;
   }
 
-  public DatabaseServiceAutoClassificationPipeline getCheckpointConfig(IngestionPipeline pipeline) {
+  private DatabaseServiceAutoClassificationPipeline getCheckpointConfig(
+      IngestionPipeline pipeline) {
     return JsonUtils.convertValue(
         pipeline.getSourceConfig().getConfig(), DatabaseServiceAutoClassificationPipeline.class);
   }
@@ -1370,6 +1368,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       UUID runId,
       UUID entityId,
       IngestionPipelineCheckpoint checkpoint) {
+    validateCheckpointTable(pipeline, entityId);
     validateCheckpoint(pipeline, runId, checkpoint);
     daoCollection
         .entityExtensionDAO()
@@ -1383,6 +1382,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
 
   public Map<UUID, IngestionPipelineCheckpoint> lookupCheckpoints(
       IngestionPipeline pipeline, UUID runId, List<UUID> entityIds) {
+    validateCheckpointTables(pipeline, entityIds);
     Map<UUID, IngestionPipelineCheckpoint> result = new HashMap<>();
     if (!entityIds.isEmpty()) {
       List<String> keys = entityIds.stream().map(this::checkpointKey).toList();
@@ -1413,7 +1413,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   }
 
   public IngestionPipelineCheckpointSummary getCheckpointSummary(
-      IngestionPipeline pipeline, UUID runId, Predicate<Table> canView) {
+      IngestionPipeline pipeline, UUID runId) {
     IngestionPipelineCheckpointSummary summary =
         new IngestionPipelineCheckpointSummary().withCompletedCount(0L).withSteps(new HashMap<>());
     List<ExtensionRecord> page;
@@ -1427,7 +1427,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
         IngestionPipelineCheckpoint checkpoint = readCheckpoint(row);
         if (runId.equals(checkpoint.getRunId())) {
           validateCheckpoint(pipeline, runId, checkpoint);
-          addCheckpointToSummary(pipeline, row, checkpoint, summary, canView);
+          addCheckpointToSummary(pipeline, row, checkpoint, summary);
         }
       }
       offset = Math.addExact(offset, page.size());
@@ -1439,24 +1439,21 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       IngestionPipeline pipeline,
       ExtensionRecord row,
       IngestionPipelineCheckpoint checkpoint,
-      IngestionPipelineCheckpointSummary summary,
-      Predicate<Table> canView) {
+      IngestionPipelineCheckpointSummary summary) {
     try {
-      Table table = getCheckpointTable(pipeline, checkpointEntityId(row));
-      if (canView.test(table)) {
-        if (Boolean.TRUE.equals(checkpoint.getCompleted())) {
-          summary.setCompletedCount(Math.addExact(summary.getCompletedCount(), 1L));
-        }
-        checkpoint
-            .getSteps()
-            .forEach(
-                (name, counts) ->
-                    addCheckpointCounts(
-                        summary
-                            .getSteps()
-                            .computeIfAbsent(name, ignored -> new CheckpointStepCounts()),
-                        counts));
+      validateCheckpointTable(pipeline, checkpointEntityId(row));
+      if (Boolean.TRUE.equals(checkpoint.getCompleted())) {
+        summary.setCompletedCount(Math.addExact(summary.getCompletedCount(), 1L));
       }
+      checkpoint
+          .getSteps()
+          .forEach(
+              (name, counts) ->
+                  addCheckpointCounts(
+                      summary
+                          .getSteps()
+                          .computeIfAbsent(name, ignored -> new CheckpointStepCounts()),
+                      counts));
     } catch (EntityNotFoundException ignored) {
       // Deleted tables no longer contribute to recoverable work.
     }

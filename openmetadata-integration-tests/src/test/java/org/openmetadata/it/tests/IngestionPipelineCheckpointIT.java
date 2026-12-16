@@ -98,7 +98,7 @@ public class IngestionPipelineCheckpointIT {
   }
 
   @Test
-  void requiresPipelineViewAndConfiguredTableWritePermissions(TestNamespace ns) {
+  void statusWritePermissionIsIndependentOfPipelineReadAndTablePermissions(TestNamespace ns) {
     Fixture fixture = fixture(ns);
     IngestionPipelineCheckpoint checkpoint = checkpoint(fixture, true, 1, 0);
     assertEquals(
@@ -126,15 +126,12 @@ public class IngestionPipelineCheckpointIT {
         assertThrows(
                 OpenMetadataException.class, () -> lookup(restricted, fixture, fixture.table()))
             .getStatusCode());
-    assertEquals(
-        403,
-        assertThrows(OpenMetadataException.class, () -> put(restricted, fixture, checkpoint))
-            .getStatusCode());
-    assertEquals(0L, summary(fixture).getCompletedCount());
+    assertEquals(checkpoint, put(restricted, fixture, checkpoint));
+    assertEquals(1L, summary(fixture).getCompletedCount());
   }
 
   @Test
-  void tableViewDenialExcludesSavedOutcomesFromLookupAndSummary(TestNamespace ns) {
+  void pipelineReadersCanRecoverOutcomesDespiteDeniedTablePermissions(TestNamespace ns) {
     Fixture fixture = fixture(ns);
     put(SdkClients.adminClient(), fixture, checkpoint(fixture, true, 3, 2));
     IngestionPipelineCheckpointSummary saved = summary(fixture);
@@ -151,6 +148,11 @@ public class IngestionPipelineCheckpointIT {
                     .withOperations(List.of(MetadataOperation.VIEW_ALL))
                     .withEffect(Rule.Effect.ALLOW),
                 new Rule()
+                    .withName("denyStatusWrite")
+                    .withResources(List.of(Entity.INGESTION_PIPELINE))
+                    .withOperations(List.of(MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS))
+                    .withEffect(Rule.Effect.DENY),
+                new Rule()
                     .withName("denyTableView")
                     .withResources(List.of(Entity.TABLE))
                     .withOperations(List.of(MetadataOperation.VIEW_ALL))
@@ -164,8 +166,10 @@ public class IngestionPipelineCheckpointIT {
                 OpenMetadataException.class,
                 () -> restricted.tables().get(fixture.table().getId().toString()))
             .getStatusCode());
-    assertTrue(lookup(restricted, fixture, fixture.table()).isEmpty());
-    IngestionPipelineCheckpointSummary hidden =
+    assertEquals(
+        lookup(SdkClients.adminClient(), fixture, fixture.table()),
+        lookup(restricted, fixture, fixture.table()));
+    IngestionPipelineCheckpointSummary recovered =
         restricted
             .getHttpClient()
             .execute(
@@ -173,8 +177,14 @@ public class IngestionPipelineCheckpointIT {
                 fixture.path() + "/summary",
                 null,
                 IngestionPipelineCheckpointSummary.class);
-    assertEquals(0L, hidden.getCompletedCount());
-    assertTrue(hidden.getSteps().isEmpty());
+    assertEquals(saved, recovered);
+    assertEquals(
+        403,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> put(restricted, fixture, checkpoint(fixture, true, 1, 0)))
+            .getStatusCode());
+    assertEquals(saved, summary(fixture));
   }
 
   @Test
@@ -209,12 +219,13 @@ public class IngestionPipelineCheckpointIT {
     DatabaseSchema otherSchema = DatabaseSchemaTestFactory.createSimple(ns);
     Table otherTable = TableTestFactory.createSimple(ns, otherSchema.getFullyQualifiedName());
     IngestionPipelineCheckpoint checkpoint = checkpoint(fixture, true, 1, 0);
+    OpenMetadataClient writer = statusOnlyClient(ns);
     assertEquals(
         400,
         assertThrows(
                 OpenMetadataException.class,
                 () ->
-                    SdkClients.adminClient()
+                    writer
                         .getHttpClient()
                         .execute(
                             HttpMethod.PUT,
@@ -307,10 +318,13 @@ public class IngestionPipelineCheckpointIT {
                 .withOperations(List.of(MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS))
                 .withEffect(Rule.Effect.ALLOW),
             new Rule()
-                .withName("denyTableWrites")
+                .withName("denyTablePermissions")
                 .withResources(List.of(Entity.TABLE))
                 .withOperations(
-                    List.of(MetadataOperation.EDIT_TAGS, MetadataOperation.EDIT_SAMPLE_DATA))
+                    List.of(
+                        MetadataOperation.VIEW_ALL,
+                        MetadataOperation.EDIT_TAGS,
+                        MetadataOperation.EDIT_SAMPLE_DATA))
                 .withEffect(Rule.Effect.DENY)));
   }
 
