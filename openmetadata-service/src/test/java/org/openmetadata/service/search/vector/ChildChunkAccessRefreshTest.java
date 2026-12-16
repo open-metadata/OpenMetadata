@@ -81,6 +81,134 @@ class ChildChunkAccessRefreshTest {
     assertFalse(ChildChunkAccessRefresh.changesChunkAccess(new ChangeDescription()));
   }
 
+  @ParameterizedTest(name = "a table change of {0} reaches the chunks of the column's test cases")
+  @ValueSource(strings = {"columns.id.tags", "columns.\"order.id\".tags", "columns.a.b.tags"})
+  void aColumnTagChangeIsAChangeOfTheColumnsTestCases(String field) {
+    assertTrue(ChildChunkAccessRefresh.changesColumnTags(added(field)));
+    assertTrue(ChildChunkAccessRefresh.changesColumnTags(updated(field)));
+    assertTrue(ChildChunkAccessRefresh.changesColumnTags(deleted(field)));
+    assertFalse(ChildChunkAccessRefresh.changesChunkAccess(updated(field)));
+  }
+
+  @ParameterizedTest(name = "a table change of {0} leaves the test cases' chunks")
+  @ValueSource(strings = {"columns.id.description", Entity.FIELD_TAGS, "columns", "tags.columns"})
+  void otherTableChangesAreNotColumnTagChanges(String field) {
+    assertFalse(ChildChunkAccessRefresh.changesColumnTags(updated(field)));
+    assertFalse(ChildChunkAccessRefresh.changesColumnTags(null));
+  }
+
+  @Test
+  void aReviewerChangeIsTheOnlyChangeOfASuitesReviewers() {
+    assertTrue(ChildChunkAccessRefresh.changesReviewers(added(Entity.FIELD_REVIEWERS)));
+    assertTrue(ChildChunkAccessRefresh.changesReviewers(deleted(Entity.FIELD_REVIEWERS)));
+    assertFalse(ChildChunkAccessRefresh.changesReviewers(updated(Entity.FIELD_OWNERS)));
+    assertFalse(ChildChunkAccessRefresh.changesReviewers(null));
+  }
+
+  /**
+   * A sub-domain inherits its parent's owners, which inherits them from its own parent, so the
+   * listing descends: each listed child names its own children, and every level is refreshed, each
+   * parent listed once.
+   */
+  @Test
+  void nestedChildrenAreListedAtEveryLevelEachParentOnce() {
+    Table top = table();
+    Table sub = table();
+    Table subSub = table();
+    Map<UUID, EntityInterface<?>> database = byId(sub, subSub);
+    Map<String, List<EntityReference>> childrenOf =
+        Map.of(
+            top.getId().toString(), refs(sub),
+            sub.getId().toString(), refs(subSub),
+            subSub.getId().toString(), List.of());
+    List<String> listed = new ArrayList<>();
+    ChildChunkAccessRefresh children =
+        refresh(
+            (parent, size, page) -> {
+              listed.add(parent.parentId());
+              page.accept(childrenOf.get(parent.parentId()));
+            },
+            (type, ids) -> ids.stream().map(database::get).toList(),
+            INLINE);
+
+    children.schedule(
+        Refresh.ofNestedChildren(
+            List.of(childrenNamed(top.getId())),
+            child -> List.of(childrenNamed(child.getId()), childrenNamed(top.getId())),
+            requeued::incrementAndGet));
+
+    assertEquals(
+        List.of(top.getId().toString(), sub.getId().toString(), subSub.getId().toString()), listed);
+    assertEquals(
+        List.of(List.of(sub.getId().toString()), List.of(subSub.getId().toString())), refreshed);
+    assertEquals(0, requeued.get());
+  }
+
+  /**
+   * After a rename only the chunks still hold the old name: the entities they belong to are listed
+   * from the chunk index and refreshed from the database, which holds the new name.
+   */
+  @Test
+  void theEntitiesWhoseChunksHoldARenamedNameAreRefreshed() {
+    Table tagged = table();
+    Map<UUID, EntityInterface<?>> database = byId(tagged);
+    List<ChildChunkAccessRefresh.HeldName> asked = new ArrayList<>();
+    ChildChunkAccessRefresh children =
+        refresh(
+            new ChildChunkAccessRefresh.ChildPages() {
+              @Override
+              public void forEachPage(
+                  Children parent,
+                  int size,
+                  java.util.function.Consumer<List<EntityReference>> page) {
+                throw new AssertionError("a rename lists no children");
+              }
+
+              @Override
+              public void forEachHolderPage(
+                  ChildChunkAccessRefresh.HeldName heldName,
+                  int size,
+                  java.util.function.Consumer<List<EntityReference>> page) {
+                asked.add(heldName);
+                page.accept(refs(tagged));
+              }
+            },
+            (type, ids) -> ids.stream().map(database::get).toList(),
+            INLINE);
+    ChildChunkAccessRefresh.HeldName renamed =
+        new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN", "policyTags"), "Cls.old");
+
+    children.schedule(Refresh.ofHeldName(renamed, requeued::incrementAndGet));
+
+    assertEquals(List.of(renamed), asked);
+    assertEquals(List.of(List.of(tagged.getId().toString())), refreshed);
+    assertEquals(0, requeued.get());
+  }
+
+  @Test
+  void aRenameWhoseHoldersCannotBeListedGoesToTheRetryQueue() {
+    ChildChunkAccessRefresh children =
+        refresh(
+            (parent, size, page) -> {
+              throw new AssertionError("a rename lists no children");
+            },
+            (type, ids) -> List.of(),
+            INLINE);
+
+    children.schedule(
+        Refresh.ofHeldName(
+            new ChildChunkAccessRefresh.HeldName(List.of("domains.fullyQualifiedName"), "Sales"),
+            requeued::incrementAndGet));
+
+    assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
+    assertEquals(1, missed("listing_failed"));
+  }
+
+  private static Children childrenNamed(UUID parentId) {
+    return new Children(
+        List.of("domain_search_index"), List.of(Entity.TABLE), "parent.id", parentId.toString());
+  }
+
   @Test
   void eachPageOfChildrenIsReadAgainAndItsChunksRewrittenByType() {
     Table orders = table();

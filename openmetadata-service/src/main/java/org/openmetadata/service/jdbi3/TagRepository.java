@@ -907,6 +907,7 @@ public class TagRepository extends EntityRepository<Tag> {
             null,
             newFqn,
             Entity.TAG);
+        searchRepository.refreshChunkAccessAfterRename(Entity.TAG, oldFqn, newFqn);
         reindexRenamedDescendants(Entity.TAG, renamedTags, newFqn);
       }
 

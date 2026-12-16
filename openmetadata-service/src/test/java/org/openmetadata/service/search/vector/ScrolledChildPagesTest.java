@@ -96,6 +96,54 @@ class ScrolledChildPagesTest {
   }
 
   /**
+   * The holders of a renamed name are the chunk headers that hold it, or a name below it, in any of
+   * the fields; each is read back as the entity it belongs to.
+   */
+  @Test
+  void theHoldersOfARenamedNameAreTheChunkHeadersThatHoldIt() throws Exception {
+    AbstractVectorIndexService chunks = mock(AbstractVectorIndexService.class);
+    when(chunks.getChunkIndexName()).thenReturn("vector_chunks");
+    UUID holder = UUID.randomUUID();
+    ObjectNode response = MAPPER.createObjectNode().put("_scroll_id", "scroll-1");
+    response
+        .putObject("hits")
+        .putArray("hits")
+        .addObject()
+        .put("_id", holder + "_0")
+        .putObject("_source")
+        .put("parentId", holder.toString())
+        .put("entityType", Entity.TABLE);
+    when(chunks.executeGenericRequest(eq("POST"), anyString(), anyString()))
+        .thenReturn(response.toString())
+        .thenReturn(page("scroll-2"));
+    List<List<UUID>> listed = new ArrayList<>();
+
+    new ScrolledChildPages(() -> chunks)
+        .forEachHolderPage(
+            new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN", "policyTags"), "Cls.old"),
+            500,
+            page -> listed.add(ids(page)));
+
+    assertEquals(List.of(List.of(holder)), listed);
+    ArgumentCaptor<String> endpoints = ArgumentCaptor.forClass(String.class);
+    ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
+    verify(chunks, org.mockito.Mockito.times(2))
+        .executeGenericRequest(eq("POST"), endpoints.capture(), bodies.capture());
+    assertEquals(
+        "/vector_chunks/_search?scroll=15m&ignore_unavailable=true",
+        endpoints.getAllValues().getFirst());
+    JsonNode filter = MAPPER.readTree(bodies.getAllValues().getFirst()).at("/query/bool/filter");
+    assertEquals(0, filter.at("/0/term/chunkIndex").asInt(-1));
+    JsonNode should = filter.at("/1/bool/should");
+    assertEquals("Cls.old", should.at("/0/term/tags.tagFQN").asText());
+    assertEquals("Cls.old.", should.at("/1/prefix/tags.tagFQN").asText());
+    assertEquals("Cls.old", should.at("/2/term/policyTags").asText());
+    assertEquals("Cls.old.", should.at("/3/prefix/policyTags").asText());
+    assertEquals(1, filter.at("/1/bool/minimum_should_match").asInt());
+    verify(chunks).executeGenericRequest("DELETE", "/_search/scroll", clear("scroll-2"));
+  }
+
+  /**
    * A page answered while a shard fails or the search times out holds only some of the children;
    * the listing fails, so the change is retried instead of counted as carried.
    */

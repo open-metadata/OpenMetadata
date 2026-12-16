@@ -3,10 +3,13 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-14 (initial); v2 2026-12-14 (headers read before entities, a
   conflicted header cleared, the move scheduled after commit, the listing's parent match and
-  shard check, stops and unexpected failures requeued)
+  shard check, stops and unexpected failures requeued); v3 2026-12-16 (renames, a column's
+  test cases, a test suite's test cases, every level of sub-domains)
 - **Deciders:** Search and vector search maintainers
-- **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domain and data product
-  move, multi-chunk children, restricted callers), `ChildChunkAccessRefreshTest`,
+- **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domains at two levels
+  and their data products, data product move, domain / tag / classification / glossary-term
+  rename, column tags and suite reviewers of test cases, multi-chunk children, restricted
+  callers), `ChildChunkAccessRefreshTest`,
   `ScrolledChildPagesTest`, `ChunkSetBoundTest` (access refresh cases), `VectorDocBuilderTest`
   (access fields), `OrderedLaneExecutorTest` (shed batches), `SearchRepositoryBehaviorTest`
   (data product move after commit)
@@ -114,6 +117,27 @@ chunks of a table with an owner of its own.
     it.
   - A failed entity-document propagation that `InheritedFieldPropagationCheck` replays re-runs
     `propagateInheritedFieldsToChildren` too.
+- A domain's change lists its sub-domains and data products, and then those of each sub-domain it
+  listed, so every level below the domain follows; each parent is listed once.
+- Changes that no update-by-query carries are refreshed the same way, from the same queue:
+  - a table change of a column's tags (`columns.<name>.tags`) lists the table's test cases
+    (`table.id`), which inherit the tags of the column they test;
+  - a test suite's reviewer change refreshes its test cases, read from the suite's `contains`
+    relationship rows: a test case's document does not reliably list its suites (a basic suite's
+    test cases are indexed with an empty `testSuites`), so the index cannot list them. A test case
+    read with `reviewers` now inherits its suites' reviewers whether or not `testSuites` is read
+    too, and the suites a list read loads carry their reviewers: before, an unrequested
+    `testSuites` was an empty list and the bulk read loaded the suites without reviewers, so the
+    authorizer and this refresh both missed the reviewers a test case inherits;
+  - a domain, classification, tag, glossary or glossary-term rename, or a move that changes the
+    name, lists the chunk headers (chunk 0) of the chunk index that still hold the old name or a
+    name below it (`<old>.`): `domains.fullyQualifiedName` for a domain, `tags.tagFQN`,
+    `policyTags`, `tier.tagFQN` and `certification.tagLabel.tagFQN` for a label. Only the chunks
+    still hold the old name, since the database and the entity documents now hold the new one. The
+    refresh is scheduled after the rename commits.
+  A change of these that cannot run is queued with its field changes (a rename as a
+  `fullyQualifiedName` change from the old name to the new, under the renamed entity's new name),
+  and the retry worker's replay schedules the same refresh again.
 - A table's owner, domain or tag change refreshes its test suites and test cases through the same
   queue as a schema's or a service's change. They stay in one queue: a change that does not fit
   goes to the retry queue, so a burst of table edits delays a parent's refresh but does not lose
@@ -148,10 +172,20 @@ chunks of a table with an owner of its own.
   server's lanes or the reindex, keeps that window for its own write, as before this change; with
   several servers or a reindex running, a set can then hold values older than the entity until
   its next write.
-- Out of scope, with the same gap on chunks before this change: a domain rename (only
-  `domains.fullyQualifiedName` on entity documents is rewritten, by prefix); a tag or glossary-term
-  rename; a test case's tags inherited from its column and its reviewers inherited from its test
-  suites (only `owners`, `domains` and `tags` changes of the parent trigger a refresh); a domain's
-  sub-domains below the first level; the children of a container.
+- A container inherits from its storage service, not from a parent container
+  (`ContainerRepository.getParentReference`), so a service change, which lists every container by
+  `service.id`, reaches nested containers; a parent container's change has nothing to carry.
+- A rename refresh reads only the live chunk index: chunks of a staged generation that still hold
+  the old name keep it until the entity's next write or the next recreate.
+- After a domain rename the sub-domains' own chunks keep their old `fullyQualifiedName`, which the
+  filter reads on domain documents (`entityType: domain`); the access fields cover the names a
+  document carries of other entities, not its own name. The renamed domain's own chunks are
+  rewritten by its own update.
+- A queued rename names the renamed entity by its new name; renamed again before the retry runs,
+  it no longer resolves, and the chunks that hold the first name keep it until their entities'
+  next write or a reindex.
+- The column-tag and reviewer triggers run on the entity update path and after a bulk flush
+  (`propagateEntitiesAfterBulkFlush`); a write that reaches the search index by neither is not
+  covered.
 - Revisit if chunks gain a marker that tells an inherited value from a child's own: an
   update-by-query on the chunk index would then be cheaper than reading each child.

@@ -520,6 +520,7 @@ public class ClassificationRepository extends EntityRepository<Classification> {
         null,
         newFqn,
         Entity.TAG);
+    searchRepository.refreshChunkAccessAfterRename(Entity.CLASSIFICATION, oldFqn, newFqn);
   }
 
   private void runAssetIndexRewrite(String oldFqn, String newFqn) {

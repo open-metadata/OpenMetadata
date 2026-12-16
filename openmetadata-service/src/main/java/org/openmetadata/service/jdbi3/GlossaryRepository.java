@@ -827,6 +827,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
         null,
         newFqn,
         GLOSSARY);
+    searchRepository.refreshChunkAccessAfterRename(GLOSSARY, oldFqn, newFqn);
   }
 
   private void updateEntityLinksOnGlossaryRename(String oldFqn, String newFqn, Glossary updated) {

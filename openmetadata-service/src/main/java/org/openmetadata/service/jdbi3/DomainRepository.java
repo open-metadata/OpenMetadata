@@ -1135,6 +1135,9 @@ public class DomainRepository extends EntityRepository<Domain> {
       searchRepository.updateAssetDomainFqnByPrefix(oldFqn, newFqn);
       LOG.info(
           "Bulk updated all asset domain references in search index from {} to {}", oldFqn, newFqn);
+
+      // Vector chunks keep their own copy of the domain names their access filter reads
+      searchRepository.refreshChunkAccessAfterRename(Entity.DOMAIN, oldFqn, newFqn);
     }
 
     private void updateTagUsage(String oldFqn, String newFqn) {
