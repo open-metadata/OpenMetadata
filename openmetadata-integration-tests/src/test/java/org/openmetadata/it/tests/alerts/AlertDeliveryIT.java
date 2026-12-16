@@ -8,7 +8,10 @@ import static org.openmetadata.schema.entity.events.SubscriptionDestination.Subs
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,6 +27,7 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
+import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
@@ -36,6 +40,7 @@ import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.ai.McpServerType;
 import org.openmetadata.schema.entity.ai.McpTransportType;
+import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.events.AlertMetrics;
@@ -318,6 +323,95 @@ class AlertDeliveryIT {
             "/v1/dataProducts/" + product.getName() + "/assets/" + operation,
             new BulkAssets().withAssets(List.of(server.getEntityReference())),
             Void.class);
+  }
+
+  @Test
+  void csvProductReplacementNotifiesBothProducts(TestNamespace ns) throws Exception {
+    var client = SdkClients.adminClient();
+    Domain domain = createDomain(ns, "csv_domain");
+    DataProduct first = createProduct(ns, "csv_first", domain);
+    DataProduct second = createProduct(ns, "csv_second", domain);
+    Metric metric =
+        ns.trackRoot(
+            Entity.METRIC,
+            client
+                .metrics()
+                .create(
+                    new CreateMetric()
+                        .withName(ns.prefix("csv_metric"))
+                        .withDescription("Existing metric to update by CSV")
+                        .withDomains(List.of(domain.getFullyQualifiedName()))
+                        .withDataProducts(List.of(first.getFullyQualifiedName()))));
+    assertEquals(List.of(first.getId()), metricProductIds(metric));
+
+    try (RecordingReceiver receiver = new RecordingReceiver()) {
+      EventSubscription firstAlert = watchProduct(first, receiver.url("/first"));
+      EventSubscription secondAlert = watchProduct(second, receiver.url("/second"));
+      QuietAlert.settle(firstAlert);
+      QuietAlert.settle(secondAlert);
+
+      var result =
+          JsonUtils.readTree(
+              client.metrics().importCsv("*", metricCsv(metric, domain, second), false));
+      assertEquals(0, result.path("numberOfRowsFailed").asInt(), result.toString());
+      assertEquals(1, result.path("numberOfRowsPassed").asInt(), result.toString());
+      assertEquals(List.of(second.getId()), metricProductIds(metric));
+
+      DirectTick.run(firstAlert);
+      DirectTick.run(secondAlert);
+      assertEquals(
+          List.of("/first", "/second"),
+          receiver.received().stream().map(RecordingReceiver.Received::path).sorted().toList());
+      var event = JsonUtils.readTree(receiver.received().getFirst().body());
+      assertEquals(
+          event.path("id"), JsonUtils.readTree(receiver.received().getLast().body()).path("id"));
+      assertEquals(EventType.ENTITY_UPDATED.value(), event.path("eventType").asText());
+      assertEquals(metric.getId().toString(), event.path("entityId").asText());
+      var change = event.path("changeDescription");
+      assertProductDelta(change.path("fieldsAdded").path(0), "newValue", second.getId());
+      assertProductDelta(change.path("fieldsDeleted").path(0), "oldValue", first.getId());
+
+      var repeated =
+          JsonUtils.readTree(
+              client.metrics().importCsv("*", metricCsv(metric, domain, second), false));
+      assertEquals(0, repeated.path("numberOfRowsFailed").asInt(), repeated.toString());
+      assertEquals(List.of(second.getId()), metricProductIds(metric));
+      DirectTick.run(firstAlert);
+      DirectTick.run(secondAlert);
+      assertEquals(
+          2, receiver.received().size(), "Reimporting unchanged membership must not notify");
+    }
+  }
+
+  private static void assertProductDelta(JsonNode field, String value, UUID productId) {
+    assertEquals("dataProducts", field.path("name").asText());
+    var refs = JsonUtils.readTree(field.path(value).asText());
+    assertEquals(1, refs.size());
+    assertEquals(productId.toString(), refs.path(0).path("id").asText());
+  }
+
+  private static List<UUID> metricProductIds(Metric metric) {
+    return SdkClients.adminClient()
+        .metrics()
+        .get(metric.getId().toString(), "dataProducts")
+        .getDataProducts()
+        .stream()
+        .map(EntityReference::getId)
+        .toList();
+  }
+
+  private static String metricCsv(Metric metric, Domain domain, DataProduct product) {
+    String header =
+        "name*,displayName,description,metricType,unitOfMeasurement,"
+            + "customUnitOfMeasurement,granularity,expressionLanguage,expressionCode,relatedMetrics,"
+            + "tags,glossaryTerms,tiers,owners,reviewers,domains,dataProducts,entityStatus,"
+            + "extension,parent,experts,metricGroup";
+    List<String> fields = List.of(header.split(","));
+    List<String> row = new ArrayList<>(Collections.nCopies(fields.size(), ""));
+    row.set(fields.indexOf("name*"), metric.getName());
+    row.set(fields.indexOf("domains"), domain.getFullyQualifiedName());
+    row.set(fields.indexOf("dataProducts"), product.getFullyQualifiedName());
+    return header + "\n" + String.join(",", row);
   }
 
   private static void assertVisibleInDomainActivity(
