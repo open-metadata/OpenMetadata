@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
+import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_NODE_KEY;
+import static org.openmetadata.service.search.SearchUtils.PIPELINE_AS_EDGE_KEY;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -297,6 +300,54 @@ class AbstractLineageGraphBuilderTest {
   }
 
   // --- paginateList tests ---
+
+  @Test
+  void sortUpstreamByNamePagesByEntityName() {
+    List<EsLineageData> upstream =
+        List.of(
+            edge("svc.db.sales.zeta", ROOT_FQN),
+            edge("svc.db.raw.Beta", ROOT_FQN),
+            edge("svc.db.\"a.b\".gamma", ROOT_FQN),
+            edge("svc.db.\"stage.1\".alpha", ROOT_FQN),
+            edge("svc.db.archive.delta", ROOT_FQN));
+
+    List<String> pageOne =
+        builder.paginateList(builder.sortUpstreamByName(upstream), 0, 3).stream()
+            .map(data -> data.getFromEntity().getFullyQualifiedName())
+            .toList();
+    List<String> pageTwo =
+        builder.paginateList(builder.sortUpstreamByName(upstream), 3, 3).stream()
+            .map(data -> data.getFromEntity().getFullyQualifiedName())
+            .toList();
+
+    assertEquals(
+        List.of("svc.db.\"stage.1\".alpha", "svc.db.raw.Beta", "svc.db.archive.delta"), pageOne);
+    assertEquals(List.of("svc.db.\"a.b\".gamma", "svc.db.sales.zeta"), pageTwo);
+  }
+
+  @Test
+  void sortUpstreamByNameBreaksNameTiesByFqnHashLikeTheDownstreamSearch() {
+    // Hex hashes sort after "0" and before "g", whatever the MD5 of the unhashed FQN is.
+    EsLineageData raw = edge("svc.db.raw.orders", ROOT_FQN);
+    raw.getFromEntity().setFqnHash("0");
+    EsLineageData staging = edge("svc.db.staging.orders", ROOT_FQN);
+    staging.getFromEntity().setFqnHash("g");
+    EsLineageData unhashed = edge("svc.db.mart.orders", ROOT_FQN);
+
+    List<String> sorted =
+        builder.sortUpstreamByName(List.of(staging, unhashed, raw)).stream()
+            .map(data -> data.getFromEntity().getFullyQualifiedName())
+            .toList();
+
+    assertEquals(
+        List.of("svc.db.raw.orders", "svc.db.mart.orders", "svc.db.staging.orders"), sorted);
+  }
+
+  @Test
+  void entityNameOfUnquotesTheLastSegment() {
+    assertEquals("orders.v2", AbstractLineageGraphBuilder.entityNameOf("svc.db.s.\"Orders.v2\""));
+    assertEquals("", AbstractLineageGraphBuilder.entityNameOf(null));
+  }
 
   @Test
   void paginateListReturnsEmptyForNullList() {
@@ -644,5 +695,51 @@ class AbstractLineageGraphBuilderTest {
 
     assertTrue(
         builder.checkCacheForTest(request).isPresent(), "Same request must produce a cache hit");
+  }
+
+  @Test
+  void firstHopFromAResolvedRootMatchesItsIdNotItsFqn() {
+    UUID rootId = UUID.randomUUID();
+    Set<String> hashes = Set.of("root-hash");
+    Set<String> keys =
+        Set.of(FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD, DOWNSTREAM_NODE_KEY, PIPELINE_AS_EDGE_KEY);
+
+    assertEquals(
+        Map.of(
+            "_id", Set.of(rootId.toString()),
+            "upstreamLineage.fromEntity.id.keyword", Set.of(rootId.toString()),
+            "upstreamLineage.pipeline.id.keyword", Set.of(rootId.toString())),
+        AbstractLineageGraphBuilder.hopTerms(keys, hashes, rootId));
+    assertEquals(
+        Map.of(DOWNSTREAM_NODE_KEY, hashes),
+        AbstractLineageGraphBuilder.hopTerms(Set.of(DOWNSTREAM_NODE_KEY), hashes, null));
+  }
+
+  @Test
+  void firstHopFromAResolvedRootRejectsAKeyWithNoIdField() {
+    Set<String> keys = Set.of("upstreamEntityRelationship.entity.fqnHash.keyword");
+
+    IllegalStateException error =
+        assertThrows(
+            IllegalStateException.class,
+            () -> AbstractLineageGraphBuilder.hopTerms(keys, Set.of("h"), UUID.randomUUID()));
+
+    assertTrue(error.getMessage().contains("upstreamEntityRelationship.entity.fqnHash.keyword"));
+  }
+
+  @Test
+  void edgeStartsInFrontierByRootIdWhenTheRootIsResolved() {
+    UUID rootId = UUID.randomUUID();
+    RelationshipRef sameFqnOtherEntity =
+        new RelationshipRef().withId(UUID.randomUUID()).withFqnHash("root-hash");
+    RelationshipRef root = new RelationshipRef().withId(rootId).withFqnHash("root-hash");
+
+    assertFalse(
+        AbstractLineageGraphBuilder.startsInFrontier(
+            sameFqnOtherEntity, Set.of("root-hash"), rootId));
+    assertTrue(AbstractLineageGraphBuilder.startsInFrontier(root, Set.of("root-hash"), rootId));
+    assertTrue(
+        AbstractLineageGraphBuilder.startsInFrontier(
+            sameFqnOtherEntity, Set.of("root-hash"), null));
   }
 }

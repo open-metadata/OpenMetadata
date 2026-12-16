@@ -22,6 +22,7 @@ java-unit:
   - '.github/scripts/summarize_surefire.py'
   - 'specs/tla/**'
   - 'openmetadata-service/**'
+  - 'openmetadata-mcp/**'
   - 'openmetadata-spec/**'
   - 'openmetadata-shaded-deps/**'
   - 'common/**'

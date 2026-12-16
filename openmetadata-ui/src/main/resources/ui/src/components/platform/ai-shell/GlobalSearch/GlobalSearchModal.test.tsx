@@ -322,6 +322,35 @@ describe('GlobalSearchModal', () => {
     );
   });
 
+  it('keeps the highlighted row when a section above it lands later', async () => {
+    let resolveChats: ((value: unknown) => void) | undefined;
+    (chatsSource.search as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveChats = resolve;
+        })
+    );
+    useGlobalSearchStore.setState({ isOpen: true, entry: 'all' });
+    renderModal();
+    await type('customer');
+    press('ArrowDown');
+    await act(async () => {
+      // Bigger than the 2 data assets, so the chats section sorts above them.
+      resolveChats?.({
+        count: 5,
+        rows: [{ id: 'c9', title: 'Customer chat', icon: null, href: '/c/c9' }],
+      });
+    });
+
+    expect(screen.getByTestId('global-search-row-c9')).toBeInTheDocument();
+
+    press('Enter');
+
+    expect(mockNavigate).toHaveBeenCalledWith(
+      expect.stringContaining('customer_orders')
+    );
+  });
+
   it('previews a data asset on the first Enter and opens it on the second', async () => {
     useGlobalSearchStore.setState({ isOpen: true, entry: 'all' });
     renderModal();

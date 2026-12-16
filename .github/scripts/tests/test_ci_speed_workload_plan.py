@@ -250,10 +250,11 @@ def path_filters():
         # check resolves them with -Dmaven.test.skip=true.
         (
             "openmetadata-mcp/pom.xml",
-            {"checkstyle", "java", "docker-smoke"},
+            {"checkstyle", "java", "java-unit", "docker-smoke"},
             {
                 "checkstyle",
                 "java",
+                "java-unit",
                 "docker-smoke",
                 # "java-it",
                 # "java-it-redis",
