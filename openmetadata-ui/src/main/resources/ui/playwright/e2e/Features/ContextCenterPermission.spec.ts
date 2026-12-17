@@ -607,9 +607,8 @@ test.describe('Context Center Permissions', () => {
       await test.step('can start a conversation on the article', async () => {
         await viewOnlyPage.getByTestId('conversation').click();
         await viewOnlyPage
-          .locator('.feed-drawer')
+          .getByTestId('activity-feed-drawer')
           .waitFor({ state: 'visible' });
-        await viewOnlyPage.getByRole('tab', { name: 'Conversations' }).click();
         const editor = viewOnlyPage.locator(
           '[data-testid="editor-wrapper"] [contenteditable="true"]'
         );

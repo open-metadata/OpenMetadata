@@ -38,9 +38,9 @@ jest.mock(
   })
 );
 
-jest.mock('../../ActivityFeed/ActivityThreadPanel/ActivityThreadPanel', () => ({
+jest.mock('../../activity-feed/ConversationDrawer/ConversationDrawer', () => ({
   __esModule: true,
-  default: jest.fn().mockImplementation(() => <div>ActivityThreadPanel</div>),
+  default: jest.fn().mockImplementation(() => <div>ConversationDrawer</div>),
 }));
 
 const DOCUMENTATION_WIDGETS = [

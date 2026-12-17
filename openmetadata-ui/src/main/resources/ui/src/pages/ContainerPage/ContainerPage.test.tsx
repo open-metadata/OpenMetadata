@@ -86,8 +86,8 @@ jest.mock(
 );
 
 jest.mock(
-  '../../components/ActivityFeed/ActivityThreadPanel/ActivityThreadPanel',
-  () => jest.fn().mockImplementation(() => <>ActivityThreadPanel</>)
+  '../../components/activity-feed/ConversationDrawer/ConversationDrawer',
+  () => jest.fn().mockImplementation(() => <>ConversationDrawer</>)
 );
 
 jest.mock('../../hooks/useApplicationStore', () => ({

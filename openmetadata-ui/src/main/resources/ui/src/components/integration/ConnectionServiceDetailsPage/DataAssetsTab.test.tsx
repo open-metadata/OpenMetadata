@@ -113,7 +113,7 @@ jest.mock('../../../hooks/useEntityRules', () => ({
   }),
 }));
 
-jest.mock('../../ActivityFeed/ActivityThreadPanel/ActivityThreadPanel', () =>
+jest.mock('../../activity-feed/ConversationDrawer/ConversationDrawer', () =>
   jest.fn(() => null)
 );
 

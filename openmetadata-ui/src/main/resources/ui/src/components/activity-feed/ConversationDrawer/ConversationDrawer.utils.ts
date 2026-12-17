@@ -1,5 +1,5 @@
 /*
- *  Copyright 2024 Collate.
+ *  Copyright 2026 Collate.
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
  *  You may obtain a copy of the License at
@@ -11,12 +11,15 @@
  *  limitations under the License.
  */
 
-@import (reference) '../../../styles/variables.less';
+import { last } from 'lodash';
+import { getEntityFQN, getEntityType } from '../../../utils/FeedUtilsPure';
+import Fqn from '../../../utils/Fqn';
 
-.feed-drawer {
-  .entity-link {
-    font-weight: var(--om-font-weight-semibold);
-    line-height: 20px;
-    color: @primary-heading-color;
-  }
-}
+/** The entity a drawer's entity link points at, for the header subtitle. */
+export const getConversationSubject = (about?: string) =>
+  about
+    ? {
+        entityName: Fqn.unquoteName(last(Fqn.split(getEntityFQN(about))) ?? ''),
+        entityType: getEntityType(about),
+      }
+    : { entityName: '', entityType: undefined };

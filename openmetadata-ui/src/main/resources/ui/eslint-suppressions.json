@@ -492,11 +492,6 @@
       "count": 1
     }
   },
-  "src/components/ActivityFeed/ActivityFeedDrawer/ActivityFeedDrawer.tsx": {
-    "openmetadata-ui-patterns/no-new-om-tokens": {
-      "count": 1
-    }
-  },
   "src/components/ActivityFeed/ActivityFeedEditor/ActivityFeedEditorNew.tsx": {
     "jsx-a11y/prefer-tag-over-role": {
       "count": 1
@@ -504,11 +499,6 @@
   },
   "src/components/ActivityFeed/ActivityFeedList/TaskListV1.component.tsx": {
     "react/no-unused-prop-types": {
-      "count": 1
-    }
-  },
-  "src/components/ActivityFeed/ActivityThreadPanel/ActivityThreadPanel.tsx": {
-    "jsx-a11y/prefer-tag-over-role": {
       "count": 1
     }
   },

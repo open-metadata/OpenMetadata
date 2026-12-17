@@ -29,15 +29,12 @@ jest.mock('../../../../hooks/useDomainStore', () => ({
     selector({ activeDomain: 'All Domains' }),
 }));
 
-jest.mock('../../ActivityFeedDrawer/ActivityFeedDrawer', () =>
-  jest.fn().mockImplementation(() => {
-    const { useActivityFeedProvider } = jest.requireActual(
-      '../../ActivityFeedProvider/ActivityFeedProvider'
-    );
-    const { selectedThread } = useActivityFeedProvider();
-
-    return <p data-testid="replies-drawer">{selectedThread?.message}</p>;
-  })
+jest.mock('../../../activity-feed/ConversationDrawer/ConversationDrawer', () =>
+  jest
+    .fn()
+    .mockImplementation(({ conversation }) => (
+      <p data-testid="replies-drawer">{conversation?.message}</p>
+    ))
 );
 
 jest.mock('../../../../rest/activityAPI', () => ({

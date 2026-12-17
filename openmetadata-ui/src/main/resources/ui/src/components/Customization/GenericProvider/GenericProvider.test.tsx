@@ -20,7 +20,7 @@ import { useChangeSummary } from '../../../hooks/useChangeSummary';
 import { updateColumnByFQN } from '../../../rest/tableAPI';
 import { updateWidgetHeightRecursively } from '../../../utils/CustomizePage/CustomizePageWidgetUtils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
-import ActivityThreadPanel from '../../ActivityFeed/ActivityThreadPanel/ActivityThreadPanel';
+import ConversationDrawer from '../../activity-feed/ConversationDrawer/ConversationDrawer';
 import { useGenericContext } from './GenericContext';
 import { GenericProvider } from './GenericProvider';
 
@@ -84,9 +84,9 @@ jest.mock(
   })
 );
 
-jest.mock('../../ActivityFeed/ActivityThreadPanel/ActivityThreadPanel', () => ({
+jest.mock('../../activity-feed/ConversationDrawer/ConversationDrawer', () => ({
   __esModule: true,
-  default: jest.fn().mockImplementation(() => <div>ActivityThreadPanel</div>),
+  default: jest.fn().mockImplementation(() => <div>ConversationDrawer</div>),
 }));
 
 // Test component that uses the context
@@ -253,7 +253,7 @@ describe('GenericProvider', () => {
     fireEvent.click(screen.getByText('Open Thread'));
 
     // Thread panel should be visible
-    expect(ActivityThreadPanel).toHaveBeenCalledWith(
+    expect(ConversationDrawer).toHaveBeenCalledWith(
       expect.objectContaining({
         open: true,
         threadLink: 'test-link',

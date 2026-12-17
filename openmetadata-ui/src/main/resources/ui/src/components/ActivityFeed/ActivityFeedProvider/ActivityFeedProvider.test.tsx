@@ -77,6 +77,16 @@ jest.mock('../ActivityFeedDrawer/ActivityFeedDrawer', () =>
   jest.fn().mockImplementation(() => <p>ActivityFeedDrawer</p>)
 );
 
+jest.mock('../../activity-feed/ConversationDrawer/ConversationDrawer', () =>
+  jest
+    .fn()
+    .mockImplementation(({ activity, conversation }) => (
+      <p data-testid="conversation-drawer">
+        {activity?.id ?? conversation?.id}
+      </p>
+    ))
+);
+
 jest.mock('../../../rest/activityAPI', () => ({
   addActivityReaction: jest.fn().mockResolvedValue({
     id: 'activity-123',
@@ -600,9 +610,14 @@ describe('ActivityFeedProvider', () => {
       expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1')
     );
 
+    expect(await screen.findByTestId('conversation-drawer')).toHaveTextContent(
+      activity.id
+    );
+
     fireEvent.click(screen.getByTestId('hide-drawer'));
 
     expect(screen.getByTestId('drawer-open')).toHaveTextContent('false');
+    expect(screen.queryByTestId('conversation-drawer')).not.toBeInTheDocument();
     expect(screen.getByTestId('selected-activity-id')).toHaveTextContent(
       activity.id
     );
@@ -660,6 +675,9 @@ describe('ActivityFeedProvider', () => {
     );
 
     expect(screen.getByTestId('drawer-open')).toHaveTextContent('true');
+    expect(await screen.findByTestId('conversation-drawer')).toHaveTextContent(
+      'thread-1'
+    );
   });
 
   it("reads a conversation thread's replies page by page", async () => {

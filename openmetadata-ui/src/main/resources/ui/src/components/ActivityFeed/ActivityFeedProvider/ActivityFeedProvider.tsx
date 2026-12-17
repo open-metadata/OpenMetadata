@@ -35,6 +35,12 @@ const ActivityFeedDrawer = withSuspenseFallback(
   lazy(() => import('../ActivityFeedDrawer/ActivityFeedDrawer'))
 );
 
+const ConversationDrawer = withSuspenseFallback(
+  lazy(
+    () => import('../../activity-feed/ConversationDrawer/ConversationDrawer')
+  )
+);
+
 interface Props {
   children: ReactNode;
   // To override current userId in case of User profile page
@@ -112,6 +118,35 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     setIsDrawerOpen(false);
   }, []);
 
+  const renderDrawer = () => {
+    if (!isDrawerOpen) {
+      return null;
+    }
+    if (selectedTask) {
+      return <ActivityFeedDrawer open />;
+    }
+    if (selectedActivity) {
+      return (
+        <ConversationDrawer
+          open
+          activity={selectedActivity}
+          onClose={hideDrawer}
+        />
+      );
+    }
+    if (selectedThread) {
+      return (
+        <ConversationDrawer
+          open
+          conversation={selectedThread}
+          onClose={hideDrawer}
+        />
+      );
+    }
+
+    return null;
+  };
+
   const actions = useMemo(
     () => ({
       showDrawer,
@@ -159,7 +194,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     <ActivityFeedActionsContext.Provider value={actions}>
       <ActivityFeedContext.Provider value={selection}>
         {children}
-        {isDrawerOpen && <ActivityFeedDrawer open={isDrawerOpen} />}
+        {renderDrawer()}
       </ActivityFeedContext.Provider>
     </ActivityFeedActionsContext.Provider>
   );
