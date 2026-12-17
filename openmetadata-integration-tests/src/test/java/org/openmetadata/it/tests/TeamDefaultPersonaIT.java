@@ -899,6 +899,28 @@ public class TeamDefaultPersonaIT {
     assertEquals(Boolean.TRUE, resolved.getInherited());
   }
 
+  /** Clearing an own default in a consolidated edit leaves the member following the team. */
+  @Test
+  void test_sessionClearOfOwnDefaultFallsBackToTheTeam(TestNamespace ns) {
+    Persona teamPersona = createPersona(ns, "clearTeamPersona");
+    Persona ownPersona = createPersona(ns, "clearOwnPersona");
+    Team team = createGroupTeam(ns, "clearTeam", teamPersona.getId());
+    User user = createTestUser(ns, "clearUser", List.of(team.getId()));
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String path = "/v1/users/" + user.getId();
+
+    patch(admin, path, setDefaultPersonaPatch(ownPersona));
+    patch(admin, path, "[{\"op\":\"add\",\"path\":\"/displayName\",\"value\":\"Clear\"}]");
+    patch(admin, path, "[{\"op\":\"remove\",\"path\":\"/defaultPersona\"}]");
+    EntityReference afterClear = defaultPersonaOf(user);
+    patch(admin, path, "[{\"op\":\"replace\",\"path\":\"/teams\",\"value\":[]}]");
+    EntityReference afterLeaving = defaultPersonaOf(user);
+
+    assertEquals(teamPersona.getId(), afterClear.getId());
+    assertEquals(Boolean.TRUE, afterClear.getInherited());
+    assertNotEquals(teamPersona.getId(), afterLeaving == null ? null : afterLeaving.getId());
+  }
+
   @Test
   void test_sendingBackTheTeamDefaultDoesNotStoreIt(TestNamespace ns) {
     Persona teamPersona = createPersona(ns, "readBackPersona");

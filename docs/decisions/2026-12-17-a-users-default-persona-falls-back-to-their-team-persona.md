@@ -10,6 +10,7 @@
   `test_teamChangeResponseCarriesTheNewTeamDefault`,
   `test_sessionEditsAfterATeamChangeDoNotStoreTheTeamDefault`,
   `test_sessionEditsAcrossATeamPersonaChangeKeepFollowingTheTeam`,
+  `test_sessionClearOfOwnDefaultFallsBackToTheTeam`,
   `test_userDefaultPersonaIndependentOfTeamPersona`); `TeamPersonaOrgDefaultIT`
 - **Related:** #23101, #26052, #27895, #30278, #34352, ADR:2026-11-03-only-admins-assign-personas,
   ADR:2026-11-02-persona-layouts-are-readable-through-persona-assignment
@@ -35,9 +36,10 @@ and picking one (for example alphabetically) would confuse users and admins.
   while they have no choice of their own is not a choice and stores nothing, so leaving the team
   or changing its persona still moves the member. Edits the server consolidates within a session
   replay an older version, so the value is compared with the fallback of both the earlier and the
-  new teams, and a team default replayed from that version keeps the `inherited: true` mark it was
-  read with. A request body loses the mark, so a client cannot use it to skip a choice. Any other
-  value is stored as their own.
+  new teams and with the team default the request read, and a team default replayed from that
+  version keeps the `inherited: true` mark it was read with. A request body loses the mark, so a
+  client cannot use it to skip a choice. Any other value is stored as their own. The response's
+  persona fields are resolved only after the update, so the updater never sees them.
 - Single reads, list reads and user PATCH responses resolve the same way.
 - The team persona beats the organization default. A member of a single-persona Group no longer
   reads the organization default. The persona picker lists only their own and inherited personas,

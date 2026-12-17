@@ -526,6 +526,24 @@ public class UserRepository extends EntityRepository<User> {
     }
   }
 
+  /**
+   * The update response is returned without a re-read, so resolve the persona fields it carries
+   * the way the next read will: after a team change, or with the {@code inherited} mark that
+   * prepare() drops. This runs once the update, session consolidation included, is done, so the
+   * updater never sees these values. Neither field is stored in the entity JSON.
+   */
+  @Override
+  protected void postUpdate(User original, User updated) {
+    boolean carriesPersonas =
+        updated.getDefaultPersona() != null || updated.getInheritedPersonas() != null;
+    if (carriesPersonas) {
+      List<EntityReference> inheritedPersonas = getInheritedPersonas(updated);
+      updated.setInheritedPersonas(inheritedPersonas);
+      updated.setDefaultPersona(getDefaultPersona(updated, inheritedPersonas));
+    }
+    super.postUpdate(original, updated);
+  }
+
   @Override
   public EntityRepository<User>.EntityUpdater getUpdater(
       User original, User updated, Operation operation, ChangeSource changeSource) {
@@ -2167,8 +2185,20 @@ public class UserRepository extends EntityRepository<User> {
 
   /** Handles entity updated from PUT and POST operation. */
   public class UserUpdater extends EntityUpdater {
+    /**
+     * The team default this request read, kept because a session-consolidated update later swaps
+     * {@code original} for an older version. The loaded original carries the server's inherited
+     * mark; a request body never reaches here with it.
+     */
+    private final UUID requestTeamDefaultId;
+
     public UserUpdater(User original, User updated, Operation operation) {
       super(original, updated, operation);
+      EntityReference readDefault = original.getDefaultPersona();
+      requestTeamDefaultId =
+          readDefault != null && Boolean.TRUE.equals(readDefault.getInherited())
+              ? readDefault.getId()
+              : null;
     }
 
     /**
@@ -2227,7 +2257,6 @@ public class UserRepository extends EntityRepository<User> {
       compareAndUpdate("teams", () -> updateTeams(original, updated));
       compareAndUpdate("personas", () -> updatePersonas(original, updated));
       compareAndUpdate("defaultPersona", () -> updateDefaultPersona(original, updated));
-      refreshResolvedPersonas();
       compareAndUpdate("defaultDomain", () -> updateDefaultDomain(original, updated));
       compareAndUpdate(
           "profile",
@@ -2488,13 +2517,15 @@ public class UserRepository extends EntityRepository<User> {
 
     /**
      * A request body loses the {@code inherited} mark in prepare(), so its value is compared by id
-     * with the fallback of both sides' teams: a session-consolidated update compares an older
-     * version, whose teams are not the ones the value was resolved from. The older version itself,
-     * replayed when consolidation reverts to it, never goes through prepare() and keeps the mark
-     * of a team default it was read with, even when that team's persona has changed since.
+     * with the team default the request read and with the fallback of both sides' teams: a
+     * session-consolidated update compares an older version, whose teams are not the ones the
+     * value was resolved from. The older version itself, replayed when consolidation reverts to
+     * it, never goes through prepare() and keeps the mark of the team default it was read with,
+     * even when that team's persona has changed since.
      */
     private boolean isFallbackDefaultPersona(EntityReference persona) {
       return Boolean.TRUE.equals(persona.getInherited())
+          || persona.getId().equals(requestTeamDefaultId)
           || Stream.of(original, updated)
               .map(
                   user ->
@@ -2502,21 +2533,6 @@ public class UserRepository extends EntityRepository<User> {
                           getInheritedPersonas(user),
                           UserRepository.this::systemDefaultPersonaReference))
               .anyMatch(fallback -> fallback != null && fallback.getId().equals(persona.getId()));
-    }
-
-    /**
-     * The write response is returned without a re-read, so resolve the persona fields it carries
-     * the way the next read will: after a team change, or with the {@code inherited} mark that
-     * {@code prepare()} drops. Neither field is stored in the entity JSON.
-     */
-    private void refreshResolvedPersonas() {
-      boolean carriesPersonas =
-          updated.getDefaultPersona() != null || updated.getInheritedPersonas() != null;
-      if (carriesPersonas) {
-        List<EntityReference> inheritedPersonas = getInheritedPersonas(updated);
-        updated.setInheritedPersonas(inheritedPersonas);
-        updated.setDefaultPersona(getDefaultPersona(updated, inheritedPersonas));
-      }
     }
 
     private void updatePersonaPreferences(User original, User updated) {
