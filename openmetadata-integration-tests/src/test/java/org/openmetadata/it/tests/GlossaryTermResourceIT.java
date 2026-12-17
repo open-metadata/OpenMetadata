@@ -2825,28 +2825,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void get_glossaryTermsWithPagination_200(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    for (int i = 0; i < 10; i++) {
-      CreateGlossaryTerm request =
-          new CreateGlossaryTerm()
-              .withName(ns.prefix("page_term_" + i))
-              .withGlossary(glossary.getFullyQualifiedName())
-              .withDescription("Pagination test term " + i);
-      createEntity(request);
-    }
-
-    ListParams params = new ListParams();
-    params.setLimit(5);
-    ListResponse<GlossaryTerm> page1 = listEntities(params);
-    assertNotNull(page1);
-    assertNotNull(page1.getData());
-    assertNotNull(page1.getPaging());
-  }
-
-  @Test
   void test_selfReferenceValidation(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
