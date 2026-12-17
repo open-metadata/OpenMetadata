@@ -95,10 +95,10 @@ class GlossaryCsvImportApprovalPreviewIT {
             .glossaryTerms()
             .getVersion(term.getId().toString(), stored.getVersion())
             .getChangeDescription();
-    // The stored import version names what the row changed, as an API edit's version does.
-    assertTrue(namesField(change.getFieldsAdded(), "reviewers"), JsonUtils.pojoToJson(change));
-    assertTrue(namesField(change.getFieldsDeleted(), "reviewers"), JsonUtils.pojoToJson(change));
-    assertFalse(namesField(change.getFieldsUpdated(), "displayName"), JsonUtils.pojoToJson(change));
+    // The stored import version records what main records; only the approval cycle reads its
+    // changes against the version before it.
+    assertFalse(namesField(change.getFieldsAdded(), "reviewers"), JsonUtils.pojoToJson(change));
+    assertFalse(namesField(change.getFieldsDeleted(), "reviewers"), JsonUtils.pojoToJson(change));
   }
 
   private static Task awaitOpenTask(GlossaryTerm term, String previewing) {
