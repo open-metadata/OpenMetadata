@@ -18,19 +18,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
-import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.ChangeDescription;
-import org.openmetadata.schema.type.Column;
-import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
-import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 
@@ -122,80 +115,5 @@ class ApprovalGateImportChangeTest {
     ApprovalGate.importChangeDescription(original, imported);
 
     assertNull(imported.getEntityStatus());
-  }
-
-  private static Column column(String name, String description, Column... children) {
-    return new Column()
-        .withName(name)
-        .withDataType(children.length == 0 ? ColumnDataType.INT : ColumnDataType.STRUCT)
-        .withDescription(description)
-        .withChildren(children.length == 0 ? null : List.of(children));
-  }
-
-  private static Column tagged(String name, String... tagFqns) {
-    return column(name, null)
-        .withTags(
-            Stream.of(tagFqns)
-                .map(
-                    fqn ->
-                        new TagLabel()
-                            .withTagFQN(fqn)
-                            .withName(fqn.substring(fqn.indexOf('.') + 1)))
-                .toList());
-  }
-
-  private static Table table(String description, List<Column> columns) {
-    return new Table()
-        .withId(TERM_ID)
-        .withName("orders")
-        .withFullyQualifiedName("svc.db.s.orders")
-        .withDescription(description)
-        .withColumns(columns)
-        .withVersion(0.2);
-  }
-
-  private static Set<String> names(ChangeDescription change) {
-    return Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
-        .flatMap(List::stream)
-        .map(FieldChange::getName)
-        .collect(Collectors.toSet());
-  }
-
-  @Test
-  void anImportedColumnEditIsRecordedPerColumnAsAnEntityUpdateRecordsIt() {
-    Table original =
-        table(
-            "Orders",
-            List.of(
-                column("id", null),
-                column("amount", "Amount"),
-                column("s", null, column("f", null)),
-                tagged("code", "pii.c1")));
-    Table imported =
-        table(
-            "All orders",
-            List.of(
-                column("id", "Order id"),
-                column("amount", "Amount"),
-                column("s", null, column("f", "Nested")),
-                tagged("code", "pii.c1", "finance.c1"),
-                column("added", null)));
-
-    ChangeDescription change = ApprovalGate.importChangeDescription(original, imported);
-
-    assertEquals(
-        Set.of(
-            "description",
-            "columns.id.description",
-            "columns.s.f.description",
-            "columns.code.tags",
-            "columns"),
-        names(change),
-        JsonUtils.pojoToJson(change));
-    assertEquals(
-        "Order id", named(change.getFieldsAdded(), "columns.id.description").getNewValue());
-    String addedColumns = named(change.getFieldsAdded(), "columns").getNewValue().toString();
-    assertTrue(addedColumns.contains("added") && !addedColumns.contains("amount"), addedColumns);
-    assertTrue(change.getFieldsUpdated().stream().noneMatch(c -> "columns".equals(c.getName())));
   }
 }

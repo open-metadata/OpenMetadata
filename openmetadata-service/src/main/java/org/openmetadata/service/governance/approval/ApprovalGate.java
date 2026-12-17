@@ -28,10 +28,8 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -59,7 +57,6 @@ import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowT
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.security.ChangeActor;
-import org.openmetadata.service.util.EntityFieldPath;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RestUtil;
@@ -245,93 +242,10 @@ public final class ApprovalGate {
     return recorded;
   }
 
-  // A list of named items (e.g. a table's columns) is recorded per item and field, as an entity
-  // update records it, so one edited column does not store the whole list.
-  private static void record(ChangeDescription recorded, FieldChange change) {
-    if (isNamedList(change.getOldValue()) && isNamedList(change.getNewValue())) {
-      recordNamedItems(recorded, change.getName(), change.getOldValue(), change.getNewValue());
-    } else {
-      recordValue(recorded, change);
-    }
-  }
-
-  private static void recordNamedItems(
-      ChangeDescription recorded, String field, Object oldItems, Object newItems) {
-    Map<String, Map<?, ?>> before = byName(oldItems);
-    Map<String, Map<?, ?>> after = byName(newItems);
-    List<Map<?, ?>> added = itemsMissingFrom(after, before);
-    List<Map<?, ?>> deleted = itemsMissingFrom(before, after);
-    if (!added.isEmpty()) {
-      EntityUtil.fieldAdded(recorded, field, JsonUtils.pojoToJson(added));
-    }
-    if (!deleted.isEmpty()) {
-      EntityUtil.fieldDeleted(recorded, field, JsonUtils.pojoToJson(deleted));
-    }
-    after.forEach(
-        (name, item) -> {
-          Map<?, ?> prior = before.get(name);
-          if (prior != null) {
-            recordItem(recorded, EntityFieldPath.childKey(field, name), prior, item);
-          }
-        });
-  }
-
-  private static void recordItem(
-      ChangeDescription recorded, String prefix, Map<?, ?> prior, Map<?, ?> item) {
-    Set<String> keys = new TreeSet<>();
-    Stream.of(prior, item).forEach(map -> map.keySet().forEach(key -> keys.add(key.toString())));
-    for (String key : keys) {
-      Object before = prior.get(key);
-      Object after = item.get(key);
-      boolean nestedItems = CHILDREN.equals(key) && isNamedList(before) && isNamedList(after);
-      if (nestedItems) {
-        recordNamedItems(recorded, prefix, before, after);
-      } else if (!Objects.equals(before, after)) {
-        record(
-            recorded,
-            new FieldChange()
-                .withName(EntityUtil.getFieldName(prefix, key))
-                .withOldValue(before)
-                .withNewValue(after));
-      }
-    }
-  }
-
-  // A nested column is named under its parent column, without "children" (e.g. columns.s.f).
-  private static final String CHILDREN = "children";
-
-  // Items the planner has no identity for (a tag label has its FQN), keyed by name.
-  private static boolean isNamedList(Object value) {
-    return value instanceof List<?> items
-        && !items.isEmpty()
-        && items.stream().allMatch(ApprovalGate::isNamedItem);
-  }
-
-  private static boolean isNamedItem(Object item) {
-    return item instanceof Map<?, ?> map
-        && map.get("name") instanceof String
-        && MutationPlanner.identityOf(JsonUtils.valueToTree(map)) == null;
-  }
-
-  private static Map<String, Map<?, ?>> byName(Object items) {
-    Map<String, Map<?, ?>> byName = new LinkedHashMap<>();
-    ((List<?>) items)
-        .forEach(item -> byName.put((String) ((Map<?, ?>) item).get("name"), (Map<?, ?>) item));
-    return byName;
-  }
-
-  private static List<Map<?, ?>> itemsMissingFrom(
-      Map<String, Map<?, ?>> items, Map<String, Map<?, ?>> others) {
-    return items.entrySet().stream()
-        .filter(entry -> !others.containsKey(entry.getKey()))
-        .<Map<?, ?>>map(Map.Entry::getValue)
-        .toList();
-  }
-
   // An entity update stores a list or object change as its JSON text, which the version history
   // and the change event consumers parse; a scalar is stored as it is. A value that was blank is
   // added, one that becomes blank is deleted, and a blank cell for a blank value is no change.
-  private static void recordValue(ChangeDescription recorded, FieldChange change) {
+  private static void record(ChangeDescription recorded, FieldChange change) {
     boolean hadValue = !isBlank(change.getOldValue());
     boolean hasValue = !isBlank(change.getNewValue());
     Object oldValue = recordedValue(change.getOldValue());
