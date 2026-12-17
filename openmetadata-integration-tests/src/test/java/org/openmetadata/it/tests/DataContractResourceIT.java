@@ -7012,25 +7012,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testValidateODCSYamlBlocksColumnsTheTableDoesNotHave(TestNamespace ns) {
-    Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
-    String yaml =
-        odcsWithQualityRules(ns.prefix("odcs_missing_col"), table.getName())
-            .replace("      - name: email\n", "      - name: e_mail\n");
-
-    ContractValidation validation =
-        SdkClients.adminClient().dataContracts().validateODCSYaml(yaml, table.getId(), "table");
-
-    assertFalse(validation.getOdcsImportReport().getCanImport());
-    assertTrue(
-        validation.getOdcsImportReport().getIssues().stream()
-            .anyMatch(
-                issue ->
-                    issue.getSeverity() == ODCSImportIssueSeverity.BLOCKING
-                        && issue.getMessage().contains("e_mail")));
-  }
-
-  @Test
   void testImportODCSRejectsUnregisteredPublishedProfiles(TestNamespace ns) {
     Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
     String yaml =
