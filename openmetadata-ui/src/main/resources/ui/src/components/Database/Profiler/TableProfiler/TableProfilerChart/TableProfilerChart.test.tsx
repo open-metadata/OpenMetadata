@@ -294,6 +294,42 @@ describe('TableProfilerChart component test', () => {
       mockUseLocation.mockReturnValue(defaultLocation);
     }
   );
+
+  it('ignores a slower system profile response for the previous date range', async () => {
+    const mockUseLocation = jest.mocked(useLocation);
+    const defaultLocation = mockUseLocation();
+    let resolvePreviousRange: (value: unknown) => void = jest.fn();
+    jest
+      .mocked(getSystemProfileList)
+      .mockImplementationOnce(
+        () =>
+          new Promise(
+            (resolve) =>
+              (resolvePreviousRange = resolve as (value: unknown) => void)
+          )
+      )
+      .mockResolvedValueOnce({ data: [], paging: { total: 0 } });
+
+    const { rerender } = render(<TableProfilerChart />);
+
+    mockUseLocation.mockReturnValue({
+      ...defaultLocation,
+      search: `?startTs=${MOCK_END_TS}&endTs=${MOCK_END_TS + 1}`,
+    });
+    await act(async () => {
+      rerender(<TableProfilerChart />);
+    });
+    await act(async () => {
+      resolvePreviousRange({
+        data: [{ timestamp: MOCK_START_TS }],
+        paging: { total: 1 },
+      });
+    });
+
+    expect(screen.queryByTestId('operation-metrics')).not.toBeInTheDocument();
+
+    mockUseLocation.mockReturnValue(defaultLocation);
+  });
 });
 
 it.each([TableType.Regular, TableType.Sharded])(

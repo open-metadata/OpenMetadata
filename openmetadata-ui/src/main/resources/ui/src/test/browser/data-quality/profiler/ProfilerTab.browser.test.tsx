@@ -53,6 +53,7 @@ import {
   TABLE_FQN,
 } from '../../fixtures/table';
 import { EMPTY_LIST, worker } from '../../msw';
+import { networkIdle } from '../../network';
 import { renderApp } from '../../renderWithApp';
 import { scaled, suiteTimeout } from '../../timeouts';
 
@@ -193,17 +194,22 @@ const ADDRESS: Column = makeColumn(0, {
  * reads one page of columns, the table itself carries all of them. Returns
  * each column-list read's query and each column whose profile was read.
  */
-const openColumnProfile = async (columns: Column[], query = '') => {
+const openColumnProfile = async (
+  columns: Column[],
+  query = '',
+  profilesOf: (fqn: string) => Promise<ColumnProfile[]> = async () => []
+) => {
   const table = makeTable({ columns });
   const profileReads: string[] = [];
   let columnServer: ColumnServer | undefined;
   serveTableProfile(table);
   serveDataQualityReport();
   worker.use(
-    http.get('/api/v1/tables/:fqn/columnProfile', ({ params }) => {
+    http.get('/api/v1/tables/:fqn/columnProfile', async ({ params }) => {
       profileReads.push(String(params.fqn));
+      const data = await profilesOf(String(params.fqn));
 
-      return HttpResponse.json({ data: [], paging: { total: 0 } });
+      return HttpResponse.json({ data, paging: { total: data.length } });
     })
   );
 
@@ -281,6 +287,75 @@ describe('Profiler › single column view', suiteTimeout(150_000), () => {
     ).toBeLessThanOrEqual(59);
   });
 });
+
+const profileFrom = (column: Column): ColumnProfile => ({
+  ...COLUMN_PROFILE,
+  name: column.name,
+  executionSource: {
+    databaseName: 'db',
+    schemaName: 'schema',
+    tableName: `${column.name}_source`,
+  },
+});
+
+describe(
+  'Profiler › column switch while loading',
+  suiteTimeout(150_000),
+  () => {
+    test("a slower response for the previous column does not replace the selected column's profile", async () => {
+      const [first, second] = ALL_COLUMNS;
+      let releaseFirst: () => void = () => undefined;
+      const firstHeld = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      const served: string[] = [];
+      const { profileReads } = await openColumnProfile(
+        ALL_COLUMNS.slice(0, 3),
+        `?activeColumnFqn=${encodeURIComponent(
+          first.fullyQualifiedName ?? ''
+        )}`,
+        async (fqn) => {
+          if (fqn === first.fullyQualifiedName) {
+            await firstHeld;
+          }
+          served.push(fqn);
+
+          return [
+            profileFrom(fqn === first.fullyQualifiedName ? first : second),
+          ];
+        }
+      );
+      const source = byTestId('latest-profile-execution-source');
+
+      await expect.poll(() => profileReads).toContain(first.fullyQualifiedName);
+
+      await userEvent.click(byTestId('column-picker-menu-button'));
+      await userEvent.click(
+        byTestId(`column-picker-menu-item-${second.fullyQualifiedName}`)
+      );
+
+      await expectColumnCards(second);
+
+      await expect
+        .element(source, { timeout: scaled(30_000) })
+        .toHaveTextContent(`${second.name}_source`);
+
+      releaseFirst();
+
+      await expect.poll(() => served).toContain(first.fullyQualifiedName);
+
+      await networkIdle();
+
+      await expect
+        .element(byTestId('column-picker-menu-button'))
+        .toHaveTextContent(second.name);
+      await expect.element(source).toHaveTextContent(`${second.name}_source`);
+      await expect
+        .element(source)
+        .not.toHaveTextContent(`${first.name}_source`);
+    });
+  }
+);
 
 /**
  * GET and PUT `/tables/:id/tableProfilerConfig` as the server keeps them: the

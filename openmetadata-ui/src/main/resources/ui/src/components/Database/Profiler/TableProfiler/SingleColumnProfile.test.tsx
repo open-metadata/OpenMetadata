@@ -16,7 +16,7 @@ import {
   PieChart,
   type PieChartProps,
 } from '@openmetadata/ui-core-components/charts';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { AxiosError } from 'axios';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { ColumnProfile } from '../../../../generated/entity/data/container';
@@ -750,6 +750,56 @@ describe('SingleColumnProfile', () => {
           { startTs: UPDATED_START_TS, endTs: UPDATED_END_TS }
         );
       });
+    });
+
+    it('ignores a slower response for the previously selected column', async () => {
+      const profileFrom = (tableName: string) => ({
+        data: [
+          {
+            name: 'col',
+            timestamp: MOCK_END_TS,
+            executionSource: {
+              databaseName: 'my_db',
+              schemaName: 'my_schema',
+              tableName,
+            },
+          },
+        ],
+        paging: { total: 1 },
+      });
+      let resolveFirstColumn: (value: unknown) => void = jest.fn();
+      mockGetColumnProfilerList
+        .mockImplementationOnce(
+          () =>
+            new Promise(
+              (resolve) =>
+                (resolveFirstColumn = resolve as (value: unknown) => void)
+            )
+        )
+        .mockResolvedValueOnce(profileFrom('second_column_source'));
+
+      const { rerender } = render(<SingleColumnProfile {...defaultProps} />);
+      rerender(
+        <SingleColumnProfile
+          {...defaultProps}
+          activeColumnFqn="db.schema.test_table.new_column"
+        />
+      );
+
+      expect(
+        await screen.findByText(/my_db.my_schema.second_column_source/)
+      ).toBeInTheDocument();
+
+      await act(async () => {
+        resolveFirstColumn(profileFrom('first_column_source'));
+      });
+
+      expect(
+        screen.getByText(/my_db.my_schema.second_column_source/)
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/my_db.my_schema.first_column_source/)
+      ).not.toBeInTheDocument();
     });
   });
 
