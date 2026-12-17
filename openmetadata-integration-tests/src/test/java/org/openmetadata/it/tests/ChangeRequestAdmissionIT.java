@@ -15,7 +15,6 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
@@ -35,6 +34,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.util.ChangeEventLog;
 import org.openmetadata.it.util.ChangeEventLog.EventAuthor;
@@ -43,6 +44,7 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
@@ -52,6 +54,7 @@ import org.openmetadata.schema.governance.changeRequest.MutationOpType;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -245,9 +248,16 @@ class ChangeRequestAdmissionIT {
         Set.of("description"),
         MutationPlanner.fieldsOf(ChangeRequestService.activeRevision(staged).getOps()));
 
+    final Task botTask = awaitNewOpenApprovalTask(glossary.getFullyQualifiedName(), firstTaskId);
+    Awaitility.await("the bot's task is linked to its own request")
+        .atMost(Duration.ofSeconds(30))
+        .until(() -> botTask.getId().equals(ChangeRequestService.get(staged.getId()).getTaskId()));
+    assertEquals(
+        TaskEntityStatus.Open,
+        SdkClients.adminClient().tasks().get(firstTaskId.toString()).getStatus());
     resolveAs(
         SdkClients.user1Client(),
-        awaitNewOpenApprovalTask(glossary.getFullyQualifiedName(), firstTaskId),
+        botTask,
         "approve",
         TaskResolutionType.Approved,
         staged.getActiveRevisionNumber());
@@ -266,8 +276,10 @@ class ChangeRequestAdmissionIT {
         ChangeEventLog.awaitUpdateAuthor(Entity.GLOSSARY, glossary.getId(), "description", since));
   }
 
-  @Test
-  void revisingALegacyRequestKeepsItsUnattributedOperations(TestNamespace ns) {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void publishingALegacyRequestCreditsOnlyKnownWriters(boolean replaceAll, TestNamespace ns)
+      throws Exception {
     final Glossary glossary = gated(ns);
     final User botUser = createBotUser(ns, "crlegacy");
     createBot(ns.prefix("crlegacy_bot"), botUser, true);
@@ -296,36 +308,46 @@ class ChangeRequestAdmissionIT {
             JsonUtils.pojoToJson(
                 legacy.withImpersonatedBy(botUser.getName()).withActiveRevision(null)));
 
-    patchAs(
-        client,
-        glossary.getId(),
-        "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"new description\"}]");
+    final String patch =
+        replaceAll
+            ? """
+              [
+                {"op":"replace","path":"/description","value":"new description"},
+                {"op":"replace","path":"/displayName","value":"new display name"}
+              ]
+              """
+            : "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"new description\"}]";
+    patchAs(client, glossary.getId(), patch);
 
     final ChangeRequest revised = onlyPendingRequest(glossary.getId());
     assertEquals(legacy.getId(), revised.getId());
     assertEquals(2, revised.getActiveRevisionNumber());
     assertEquals(botUser.getName(), revised.getImpersonatedBy());
-    assertNull(
+    final String expectedBot = replaceAll ? botUser.getName() : null;
+    assertEquals(
+        expectedBot,
         Entity.getCollectionDAO().changeRevisionDAO().stagingBot(revised.getActiveRevisionId()));
     assertEquals(
         Set.of("description", "displayName"),
         MutationPlanner.fieldsOf(revised.getActiveRevision().getOps()));
 
-    patchAs(
-        client,
-        glossary.getId(),
-        """
-        [
-          {"op":"replace","path":"/description","value":"fully restaged description"},
-          {"op":"replace","path":"/displayName","value":"fully restaged display name"}
-        ]
-        """);
-
-    final ChangeRequest replaced = onlyPendingRequest(glossary.getId());
-    assertEquals(legacy.getId(), replaced.getId());
+    final long since = System.currentTimeMillis();
+    resolveAs(
+        SdkClients.user1Client(),
+        awaitNewOpenApprovalTask(glossary.getFullyQualifiedName(), taskId),
+        "approve",
+        TaskResolutionType.Approved,
+        revised.getActiveRevisionNumber());
+    awaitStatus(revised.getId(), ChangeRequestStatus.APPLIED);
+    final Glossary published = fetch(glossary.getId());
+    assertEquals("new description", published.getDescription());
     assertEquals(
-        botUser.getName(),
-        Entity.getCollectionDAO().changeRevisionDAO().stagingBot(replaced.getActiveRevisionId()));
+        replaceAll ? "new display name" : "legacy display name", published.getDisplayName());
+    assertEquals(human.getName(), published.getUpdatedBy());
+    assertEquals(expectedBot, published.getImpersonatedBy());
+    assertEquals(
+        new EventAuthor(human.getName(), expectedBot),
+        ChangeEventLog.awaitUpdateAuthor(Entity.GLOSSARY, glossary.getId(), "description", since));
   }
 
   @Test

@@ -38,14 +38,15 @@ For every entity type whose schema declares `impersonatedBy`:
 - Pending intercepted requests accumulate edits by asset and writer pair (`requestedBy` and
   `impersonatedBy`). The active key hashes that tuple under a version prefix so it fits the
   existing unique column regardless of name length. A submission can revise a request stored
-  under the legacy asset-and-requester key if its recorded stager matches.
+  under the legacy asset-and-requester key if its recorded stager matches. Each review task follows
+  its request ID through supersession.
 - Approval publication takes the requester and bot from the staged revision for both field and
   relation changes. The bot stays unset for a legacy revision and when a new revision carries
   forward legacy operations whose writer cannot be established.
 - The revision's bot is stored in a nullable database column. The revision JSON stays readable
   by earlier servers, which omitted attribution on approval. Writer-specific admission assumes
-  all approval writers are upgraded. Earlier writers use the previous lookup and can recalculate
-  the legacy key. Resume approval writes after the earlier writers have drained.
+  all approval writers are upgraded. Earlier writers and recovery workers can recalculate the
+  legacy key. Stop all earlier servers and their recovery workers before starting the new writers.
 - Work handed to another thread runs with the submitting request's bot through
   `ImpersonationContext.propagate` (or `runAs` with a bot the job recorded), which clears it when
   the task ends.
