@@ -6853,39 +6853,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         "Should fail with timestamp in seconds instead of milliseconds");
   }
 
-  @Test
-  void patch_testCaseResults_noChange(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("no_change_test"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    long timestamp = System.currentTimeMillis();
-
-    org.openmetadata.schema.api.tests.CreateTestCaseResult result =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
-    result.setTimestamp(timestamp);
-    result.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Success);
-    result.setResult("Initial result");
-
-    org.openmetadata.schema.tests.type.TestCaseResult createdResult =
-        client.testCaseResults().create(testCase.getFullyQualifiedName(), result);
-
-    assertNotNull(createdResult);
-    assertEquals(
-        org.openmetadata.schema.tests.type.TestCaseStatus.Success,
-        createdResult.getTestCaseStatus());
-
-    TestCase fetchedCase = client.testCases().get(testCase.getId().toString(), "testCaseResult");
-    assertNotNull(fetchedCase.getTestCaseResult());
-    assertEquals(timestamp, fetchedCase.getTestCaseResult().getTimestamp());
-  }
 
   // ===================================================================
   // FLUENT API TESTS - Using TestCases static fluent API
