@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect, test } from '../../support/fixtures/base';
+import { expect, test } from '../../support/fixtures/isolatedUser';
 
 import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
@@ -26,8 +26,11 @@ const GRID = migratedTo.browser(
 
 const TAG_FQN = 'PII.Sensitive';
 
+// An admin of its own per worker: the server caps each user at 5 queued or
+// running import/export jobs, and the shared admin's slots are taken by every
+// other import/export spec running in parallel.
 test.use({
-  storageState: 'playwright/.auth/admin.json',
+  isolatedUserOptions: { isAdmin: true },
   contextOptions: {
     permissions: ['clipboard-read', 'clipboard-write'],
   },
@@ -59,7 +62,7 @@ test.describe('Bulk edit table grid interactions', () => {
     await afterAction();
   });
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ isolatedUserPage: page }) => {
     await redirectToHomePage(page);
     await table.visitEntityPage(page);
     await page.getByTestId('bulk-edit-table').click();
@@ -71,7 +74,7 @@ test.describe('Bulk edit table grid interactions', () => {
   test(
     'select-all inside the description editor selects the text so it can be cleared',
     GRID,
-    async ({ page }) => {
+    async ({ isolatedUserPage: page }) => {
       const descriptionCell = await getBulkEditGridCell(
         page,
         table.columnsName[0],
@@ -104,7 +107,7 @@ test.describe('Bulk edit table grid interactions', () => {
   test(
     'copies a column tags cell and pastes it onto another row',
     GRID,
-    async ({ page }) => {
+    async ({ isolatedUserPage: page }) => {
       const sourceTags = await getBulkEditGridCell(
         page,
         table.columnsName[0],
@@ -143,7 +146,7 @@ test.describe('Bulk edit table grid interactions', () => {
   test(
     'search filters column rows and keeps hidden rows when a visible row is edited',
     GRID,
-    async ({ page }) => {
+    async ({ isolatedUserPage: page }) => {
       const searchInput = page.getByTestId('bulk-edit-search').locator('input');
       const hiddenRow = page
         .getByRole('row')
@@ -175,7 +178,7 @@ test.describe('Bulk edit table grid interactions', () => {
   test(
     'pastes onto the searched row, not the row at the same position in the full list',
     GRID,
-    async ({ page }) => {
+    async ({ isolatedUserPage: page }) => {
       await selectBulkEditTagsCell(page, table.columnsName[0]);
       await page.keyboard.press('ControlOrMeta+c');
 
@@ -208,7 +211,7 @@ test.describe('Bulk edit table grid interactions', () => {
   test(
     'pastes text copied outside the grid into the selected cell only',
     GRID,
-    async ({ page }) => {
+    async ({ isolatedUserPage: page }) => {
       const pastedText = 'Customer id, primary key\nSecond paragraph';
       const description = await getBulkEditGridCell(
         page,
@@ -240,7 +243,7 @@ test.describe('Bulk edit table grid interactions', () => {
   test(
     'pastes multi-line text onto a column header one line per row',
     GRID,
-    async ({ page }) => {
+    async ({ isolatedUserPage: page }) => {
       const header = page.getByRole('columnheader', {
         name: 'Column Display Name',
         exact: true,

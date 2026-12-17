@@ -66,6 +66,11 @@ public class Workflow {
   // Whitelisted in WorkflowFailureListener so PROCESS_CANCELLED stays silent for it.
   public static final String TASK_CLOSED_BY_USER =
       "Workflow process ended because its task was closed";
+  // Cause string passed to deleteProcessInstance, and the comment closing its task, when a newer
+  // run finds the asset's review decided, or being decided, by a reviewer of an earlier run.
+  // Whitelisted in WorkflowFailureListener so PROCESS_CANCELLED stays silent for it.
+  public static final String YIELDED_TO_REVIEW_DECISION =
+      "A reviewer of an earlier run decided the asset's review first";
   public static final String APPROVE_CONDITION = "approve";
   public static final String REJECT_CONDITION = "reject";
   public static final String LEGACY_APPROVE_CONDITION = "true";

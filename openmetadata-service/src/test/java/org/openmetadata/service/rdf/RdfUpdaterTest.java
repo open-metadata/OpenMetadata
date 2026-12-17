@@ -275,6 +275,43 @@ class RdfUpdaterTest {
     };
   }
 
+  /** A null type is any type: the bulk delete reads its rows unless the known end rules it out. */
+  @ParameterizedTest
+  @CsvSource(
+      nullValues = "null",
+      value = {
+        "team,user,HAS,true",
+        "null,user,HAS,true",
+        "team,null,HAS,true",
+        "glossaryTerm,glossaryTerm,RELATED_TO,false",
+        "glossaryTerm,null,RELATED_TO,true",
+        "null,aiChart,CONTAINS,false",
+        "ontology,null,HAS,false"
+      })
+  void aBulkDeleteReadsTheRowsItClearsOnlyForShapesTheGraphMirrors(
+      final String from, final String to, final Relationship type, final boolean expected)
+      throws Exception {
+    assertEquals(expected, RdfUpdater.mirrorsRelationship(from, to, type));
+    try (final var ignored = RdfUpdater.captureWrites(null)) {
+      assertFalse(RdfUpdater.mirrorsRelationship(from, to, type));
+    }
+  }
+
+  /** A cleared row is queued as a refresh, which the writer checks against the database. */
+  @Test
+  void aClearedRowIsQueuedAsARefreshNotARemoval() {
+    final EntityRelationship cleared =
+        new EntityRelationship()
+            .withFromId(UUID.randomUUID())
+            .withToId(UUID.randomUUID())
+            .withFromEntity("team")
+            .withToEntity("user")
+            .withRelationshipType(Relationship.HAS);
+    RdfUpdater.refreshRelationships(List.of(cleared));
+    assertEquals(1, submitted.size());
+    assertFalse(((RdfLiveWrite.RelationshipChange) submitted.getFirst()).remove());
+  }
+
   @Test
   void excludedDeletesAreNotEnqueued() {
     RdfUpdater.deleteEntity(new EntityReference().withType("aiChart").withId(UUID.randomUUID()));

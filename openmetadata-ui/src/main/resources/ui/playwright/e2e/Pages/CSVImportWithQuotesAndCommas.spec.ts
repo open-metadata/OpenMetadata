@@ -13,7 +13,7 @@
 import { APIRequestContext, Page } from '@playwright/test';
 import * as fs from 'fs';
 import { migratedTo } from '../../constant/migration';
-import { expect, test } from '../../support/fixtures/base';
+import { expect, test } from '../../support/fixtures/isolatedUser';
 import { Glossary } from '../../support/glossary/Glossary';
 import {
   fetchCompletedCsvAsyncJobResult,
@@ -84,8 +84,11 @@ const waitForGlossaryTerms = async (
     .toEqual(expect.arrayContaining(termNames));
 };
 
+// An admin of its own per worker: the server caps each user at 5 queued or
+// running import/export jobs, and the shared admin's slots are taken by every
+// other import/export spec running in parallel.
 test.use({
-  storageState: 'playwright/.auth/admin.json',
+  isolatedUserOptions: { isAdmin: true },
 });
 
 const CSV_WITH_QUOTES_AND_COMMAS = `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension
@@ -99,7 +102,7 @@ test.describe(
   () => {
     let createCsvImportPromise: () => Promise<void>;
 
-    test.beforeEach(async ({ page }) => {
+    test.beforeEach(async ({ isolatedUserPage: page }) => {
       createCsvImportPromise = await setupCsvImportListener(page);
       await redirectToHomePage(page);
     });
@@ -110,7 +113,7 @@ test.describe(
         'src/test/browser/bulk-import/BulkImport.GlossaryQuotesAndCommas.browser.test.tsx',
         'GlossaryResourceIT#importExportCsv_roundTripsQuotesAndCommas'
       ),
-      async ({ page }) => {
+      async ({ isolatedUserPage: page }) => {
         test.setTimeout(180_000);
 
         const { apiContext } = await getApiContext(page);
