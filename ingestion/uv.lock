@@ -8848,7 +8848,7 @@ wheels = [
 
 [[package]]
 name = "openmetadata-ingestion"
-version = "2.1.2.0"
+version = "2.1.2.1"
 source = { editable = "." }
 default-groups = []
 dependencies = [
