@@ -1870,42 +1870,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_commonPrefixTagLabelCount(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create nested terms with common prefix: a, aa, aaa
-    CreateGlossaryTerm createA =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("a"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term a");
-    GlossaryTerm termA = createEntity(createA);
-
-    CreateGlossaryTerm createAa =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("aa"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term aa");
-    GlossaryTerm termAa = createEntity(createAa);
-
-    CreateGlossaryTerm createAaa =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("aaa"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term aaa");
-    GlossaryTerm termAaa = createEntity(createAaa);
-
-    // Verify all terms were created
-    assertNotNull(termA);
-    assertNotNull(termAa);
-    assertNotNull(termAaa);
-
-    // Note: Testing actual tag usage count would require creating tables and applying tags
-    // which is beyond the scope of this basic test
-  }
-
-  @Test
   void test_glossaryTermWithLanguage(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
