@@ -581,16 +581,21 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
         : pagedGraph(request, walk, resolveVisibility, searchPage);
   }
 
-  /** A filtered page, cut from {@code walk} and decided on it. */
+  /**
+   * A filtered page, cut from {@code walk} and decided on it: the page is selected first, so its
+   * own nodes are decided first, as a depth-based page's are.
+   */
   private LineageVisibility.Graph filteredGraph(
       SearchLineageRequest request,
       SearchLineageResult walk,
       BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility,
       BiFunction<SearchLineageResult, SearchLineageRequest, SearchLineageResult> filterColumns)
       throws IOException {
-    LineageVisibility visibility = resolveVisibility.apply(walk, Set.of());
+    FilteredSelection selected = selectFiltered(request, walk);
+    LineageVisibility visibility =
+        resolveVisibility.apply(walk, selected.selection().shown().keySet());
     SearchLineageResult page =
-        filterColumns.apply(filteredPage(request, walk, visibility), request);
+        filterColumns.apply(filteredPage(request, walk, selected, visibility), request);
     return new LineageVisibility.Graph(page, visibility);
   }
 
@@ -689,11 +694,14 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   protected SearchLineageResult searchFilteredLineage(
       SearchLineageRequest request, LineageWalk lineageWalk) throws IOException {
     SearchLineageResult walk = lineageWalk.walk(filteredWalkRequest(request));
-    return filteredPage(request, walk, LineageVisibility.EVERYTHING);
+    return filteredPage(request, walk, selectFiltered(request, walk), LineageVisibility.EVERYTHING);
   }
 
-  private SearchLineageResult filteredPage(
-      SearchLineageRequest request, SearchLineageResult walk, LineageVisibility visibility)
+  /** A filtered lineage and the part of it a request shows. */
+  private record FilteredSelection(
+      FilteredLineagePage page, FilteredLineagePage.Selection selection) {}
+
+  private FilteredSelection selectFiltered(SearchLineageRequest request, SearchLineageResult walk)
       throws IOException {
     Set<String> matches = matchingFqns(walk, request);
     FilteredLineagePage page = FilteredLineagePage.of(walk, request.getFqn(), matches);
@@ -702,10 +710,19 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
         Boolean.TRUE.equals(request.getGraphPage())
             ? page.select(parentFqn, request.getLayerFrom(), request.getLayerSize())
             : page.all();
+    return new FilteredSelection(page, selection);
+  }
+
+  private SearchLineageResult filteredPage(
+      SearchLineageRequest request,
+      SearchLineageResult walk,
+      FilteredSelection selected,
+      LineageVisibility visibility)
+      throws IOException {
     return filteredResult(
-        page,
-        selection,
-        shownDocuments(selection.shown().keySet(), walk, request),
+        selected.page(),
+        selected.selection(),
+        shownDocuments(selected.selection().shown().keySet(), walk, request),
         request,
         visibility.graphNodes());
   }
