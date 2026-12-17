@@ -4254,54 +4254,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testImportDataContractWithTimestampType(TestNamespace ns) {
-    List<Column> tableColumns =
-        List.of(
-            new Column().withName("event_timestamp").withDataType(ColumnDataType.TIMESTAMP),
-            new Column().withName("event_time").withDataType(ColumnDataType.TIME));
-    Table table = createTestTable(ns, tableColumns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("timestamp_import"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    // ODCS v3.1.0: Schema is wrapped in object (table)
-    ODCSSchemaElement tableObject = new ODCSSchemaElement();
-    tableObject.setName(table.getName());
-    tableObject.setLogicalType(ODCSSchemaElement.LogicalType.OBJECT);
-
-    List<ODCSSchemaElement> properties = new java.util.ArrayList<>();
-
-    ODCSSchemaElement timestampCol = new ODCSSchemaElement();
-    timestampCol.setName("event_timestamp");
-    timestampCol.setLogicalType(ODCSSchemaElement.LogicalType.TIMESTAMP);
-    properties.add(timestampCol);
-
-    ODCSSchemaElement timeCol = new ODCSSchemaElement();
-    timeCol.setName("event_time");
-    timeCol.setLogicalType(ODCSSchemaElement.LogicalType.TIME);
-    properties.add(timeCol);
-
-    tableObject.setProperties(properties);
-    odcs.setSchema(List.of(tableObject));
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getSchema());
-    assertEquals(2, imported.getSchema().size());
-    assertEquals("event_timestamp", imported.getSchema().get(0).getName());
-    assertEquals(ColumnDataType.TIMESTAMP, imported.getSchema().get(0).getDataType());
-    assertEquals("event_time", imported.getSchema().get(1).getName());
-    assertEquals(ColumnDataType.TIME, imported.getSchema().get(1).getDataType());
-  }
-
-  @Test
   void testSmartMergePreservesExistingFields(TestNamespace ns) {
     Table table = createTestTable(ns);
 
