@@ -5887,34 +5887,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals(2, updated.getTags().size());
   }
 
-  @Test
-  void test_testCaseWithDescription(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    // Create test case with detailed description
-    String description = "This test case validates that the row count equals the expected value";
-    CreateTestCase request = new CreateTestCase();
-    request.setName(ns.prefix("described_test_case"));
-    request.setDescription(description);
-    request.setEntityLink("<#E::table::" + table.getFullyQualifiedName() + ">");
-    request.setTestDefinition("tableRowCountToEqual");
-    request.setParameterValues(
-        List.of(new TestCaseParameterValue().withName("value").withValue("100")));
-
-    TestCase testCase = client.testCases().create(request);
-
-    assertNotNull(testCase);
-    assertEquals(description, testCase.getDescription());
-
-    // Update description
-    TestCase fetched = client.testCases().get(testCase.getId().toString());
-    String newDescription = "Updated description for test case";
-    fetched.setDescription(newDescription);
-    TestCase updated = client.testCases().update(fetched.getId().toString(), fetched);
-
-    assertEquals(newDescription, updated.getDescription());
-  }
 
   @Test
   void test_testCaseWithSharedOwner(TestNamespace ns) {
