@@ -4100,7 +4100,8 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
         filteredCounts.has(term3.getFullyQualifiedName()),
         "Should not contain terms from glossary2 when filtering by glossary1");
 
-    // The unfiltered count spans every term on the shared server (get_assetsCountsWithNoParent);
+    // The unfiltered count spans every term on the shared server
+    // (get_assetsCountsWithNoParent_coversTermsOfEveryGlossary);
     // the other parent shows the filter keeps each glossary's terms apart.
     JsonNode glossary2Counts =
         mapper.readTree(getAssetCounts(client, glossary2.getFullyQualifiedName()));
@@ -4111,13 +4112,20 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
         "Should not contain terms from glossary1 when filtering by glossary2");
   }
 
+  /** Without a parent the counts cover the terms of every glossary, not of one. */
   @Test
-  void get_assetsCountsWithNoParent(TestNamespace ns) {
+  void get_assetsCountsWithNoParent_coversTermsOfEveryGlossary(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
+    GlossaryTerm first =
+        createEntity(termIn("noparent_count", GlossaryTestFactory.createWithName(ns, "first")));
+    GlossaryTerm second =
+        createEntity(termIn("noparent_count", GlossaryTestFactory.createWithName(ns, "second")));
 
-    // Calling without parent should succeed and return a response
-    String counts = getAssetCounts(client, null);
-    assertNotNull(counts);
+    JsonNode counts = new ObjectMapper().readTree(getAssetCounts(client, null));
+
+    // -1 when the term is missing from the counts; neither term is applied to an asset
+    assertEquals(0, counts.path(first.getFullyQualifiedName()).asInt(-1), "count of the first");
+    assertEquals(0, counts.path(second.getFullyQualifiedName()).asInt(-1), "count of the second");
   }
 
   @Test
