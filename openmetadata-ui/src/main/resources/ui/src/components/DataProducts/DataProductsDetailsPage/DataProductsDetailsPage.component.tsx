@@ -619,12 +619,14 @@ const DataProductsDetailsPage = ({
     editDisplayNamePermission,
     editAllPermission,
     deleteDataProductPermission,
+    createTaskPermission,
   } = useMemo(() => {
     if (isVersionsView) {
       return {
         editDisplayNamePermission: false,
         editAllPermission: false,
         deleteDataProductPermission: false,
+        createTaskPermission: false,
       };
     }
 
@@ -632,8 +634,9 @@ const DataProductsDetailsPage = ({
       editDisplayNamePermission: canEditDisplayName,
       editAllPermission: canEditAll,
       deleteDataProductPermission: canDelete,
+      createTaskPermission: can(Operation.CreateTask),
     };
-  }, [isVersionsView, canEditDisplayName, canEditAll, canDelete]);
+  }, [isVersionsView, canEditDisplayName, canEditAll, canDelete, can]);
 
   const { coverAction, coverModal } = useEditCoverImage({
     entity: dataProduct,
@@ -707,7 +710,7 @@ const DataProductsDetailsPage = ({
     entityId: dataProduct.id,
     entityFqn: dataProduct.fullyQualifiedName,
     entityStatus: dataProduct.entityStatus,
-    canRequest: can(Operation.CreateTask),
+    canRequest: createTaskPermission,
   });
   const lifecycleMenu = useLifecycleManageMenu(
     dataProduct.entityStatus,

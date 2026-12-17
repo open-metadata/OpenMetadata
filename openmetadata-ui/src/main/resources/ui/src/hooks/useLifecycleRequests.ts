@@ -68,23 +68,19 @@ export const NO_LIFECYCLE_REQUESTS: LifecycleRequests = {
 export const hasLifecycleRequests = ({ stages, pending }: LifecycleRequests) =>
   stages.length > 0 || pending !== undefined;
 
-// The about filter also matches the assets under this one, such as subdomains or glossary terms,
-// so the asset's own request is picked from a page of them.
-const PENDING_PAGE_SIZE = 100;
-
+// The id filter matches the asset itself, not the assets under it such as subdomains or glossary
+// terms, and the server refuses a second open request, so one task is all there is to read.
 const readPending = async (
-  entityFqn: string
+  entityId: string
 ): Promise<PendingLifecycleRequest | undefined> => {
   const { data } = await listTasks({
-    aboutEntity: entityFqn,
+    aboutEntityIds: entityId,
     type: TaskEntityType.StatusUpdate,
     status: TaskEntityStatus.Open,
-    fields: 'payload,createdBy,about',
-    limit: PENDING_PAGE_SIZE,
+    fields: 'payload,createdBy',
+    limit: 1,
   });
-  const task = data.find(
-    ({ about }) => about?.fullyQualifiedName === entityFqn
-  );
+  const [task] = data;
   const stage = (task?.payload as { newStatus?: EntityStatus } | undefined)
     ?.newStatus;
 
@@ -125,7 +121,7 @@ export const useLifecycleRequests = ({
       // Either read can fail on its own; a failed pending read still offers the stages.
       Promise.allSettled([
         getRequestableStages(entityType, entityId),
-        readPending(entityFqn),
+        readPending(entityId),
       ]).then(([stages, open]) => {
         if (active) {
           setRequestable(

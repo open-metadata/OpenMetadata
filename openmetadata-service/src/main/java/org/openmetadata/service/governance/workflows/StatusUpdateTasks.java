@@ -63,7 +63,7 @@ public final class StatusUpdateTasks {
   private static final LifecycleTransitionApproval OWNERS_APPROVE =
       new LifecycleTransitionApproval().withAssignees(Set.of(LifecycleApproverGroup.OWNERS));
 
-  // ponytail: per-JVM lock; a multi-server deployment can still race two requests raised on
+  // A per-JVM lock; a multi-server deployment can still race two requests raised on
   // different servers in the same instant — move to a DB uniqueness constraint if that shows up.
   private static final Striped<Lock> RAISING = Striped.lock(64);
 

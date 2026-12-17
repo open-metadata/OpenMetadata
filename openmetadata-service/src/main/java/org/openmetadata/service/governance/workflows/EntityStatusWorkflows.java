@@ -151,6 +151,22 @@ public final class EntityStatusWorkflows implements StageOwnership {
         .anyMatch(transition -> leaves(transition, from) && targetOf(transition).equals(to));
   }
 
+  /**
+   * Whether a lifecycle starting on this entity type has a transition from one stage to the other.
+   * It reads only the cached workflows, so a stage change that no transition makes needs no read
+   * of the asset.
+   */
+  public boolean anyTransitionMoves(String entityType, String from, String to) {
+    return anyTransitionMoves(ACTIVE_STAGE_WORKFLOWS.get(), entityType, from, to);
+  }
+
+  static boolean anyTransitionMoves(
+      List<WorkflowDefinition> stageWorkflows, String entityType, String from, String to) {
+    return stageWorkflows.stream()
+        .filter(workflow -> startsOn(workflow, entityType))
+        .anyMatch(workflow -> makesTransition(workflow, from, to));
+  }
+
   /** Whether a transition leaving {@code from} for {@code to} exists, whatever its conditions. */
   public static boolean offersOnRequest(WorkflowDefinition playbook, String from, String to) {
     return onRequestTransition(playbook, from, to).isPresent();

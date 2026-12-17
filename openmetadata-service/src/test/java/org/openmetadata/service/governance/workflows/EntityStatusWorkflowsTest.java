@@ -346,6 +346,23 @@ class EntityStatusWorkflowsTest {
             workflow(metricApprovalWorkflow()), "Draft", ANY_CONDITIONS));
   }
 
+  @Test
+  void aStageChangeIsMatchedToTheTransitionsOfLifecyclesOnItsTypeAlone() throws IOException {
+    final List<WorkflowDefinition> workflows =
+        List.of(workflow(metricApprovalWorkflow()), branchingPlaybook());
+
+    assertTrue(
+        EntityStatusWorkflows.anyTransitionMoves(
+            workflows, Entity.METRIC, "In Review", "Rejected"));
+    assertFalse(
+        EntityStatusWorkflows.anyTransitionMoves(workflows, Entity.METRIC, "Draft", "In Review"));
+    assertFalse(
+        EntityStatusWorkflows.anyTransitionMoves(workflows, Entity.TABLE, "In Review", "Rejected"));
+    assertFalse(
+        EntityStatusWorkflows.anyTransitionMoves(
+            List.of(workflow(metricApprovalWorkflow())), Entity.METRIC, "In Review", "Rejected"));
+  }
+
   // Any stage to Deprecated, In Review to Rejected, Rejected back to Draft and Approved to
   // Archived, each on request.
   private static WorkflowDefinition branchingPlaybook() throws IOException {

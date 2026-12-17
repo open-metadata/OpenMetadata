@@ -100,7 +100,7 @@ describe('useLifecycleRequests', () => {
     expect(getRequestableStages).toHaveBeenCalledWith('domain', 'domain-id');
     expect(listTasks).toHaveBeenCalledWith(
       expect.objectContaining({
-        aboutEntity: 'Sales',
+        aboutEntityIds: 'domain-id',
         type: 'StatusUpdate',
         status: 'Open',
       })
@@ -178,28 +178,16 @@ describe('useLifecycleRequests', () => {
     expect(closeTask).toHaveBeenCalledWith('task-id');
   });
 
-  it("ignores the requests of the assets under this one, such as a subdomain's", async () => {
-    (listTasks as jest.Mock).mockResolvedValue({
-      data: [openRequest('subdomain-task', 'Sales.Marketing', 'requester')],
-    });
+  it("reads only the asset's own requests, not those of the assets under it", async () => {
     const { result } = renderRequests();
 
     await waitFor(() => expect(result.current.stages).toHaveLength(2));
 
-    expect(result.current.pending).toBeUndefined();
-  });
-
-  it("picks the asset's own request from the requests under it", async () => {
-    (listTasks as jest.Mock).mockResolvedValue({
-      data: [
-        openRequest('subdomain-task', 'Sales.Marketing', 'someone-else'),
-        openRequest('task-id', 'Sales', 'requester'),
-      ],
-    });
-    const { result } = renderRequests();
-
-    await waitFor(() =>
-      expect(result.current.pending?.taskId).toEqual('task-id')
+    expect(listTasks).toHaveBeenCalledWith(
+      expect.not.objectContaining({ aboutEntity: expect.anything() })
+    );
+    expect(listTasks).toHaveBeenCalledWith(
+      expect.objectContaining({ aboutEntityIds: 'domain-id', limit: 1 })
     );
   });
 

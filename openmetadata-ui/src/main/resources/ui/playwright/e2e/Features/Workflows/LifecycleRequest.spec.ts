@@ -176,6 +176,20 @@ const openDomain = async (page: Page, domain: Domain) => {
   await waitForAllLoadersToDisappear(page);
 };
 
+// Opens the domain and returns how many open requests the page read for it, once it has read them:
+// the badge renders only after that read, so counting the badge alone can pass before it lands.
+const openDomainRequests = async (page: Page, domain: Domain) => {
+  const pendingRead = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/v1/tasks?') &&
+      response.url().includes(`aboutEntityIds=${domain.id}`)
+  );
+  await openDomain(page, domain);
+  const { data } = await (await pendingRead).json();
+
+  return (data as unknown[]).length;
+};
+
 const openManageMenu = async (page: Page) => {
   await page.getByTestId('manage-button').click();
 };
@@ -230,6 +244,14 @@ const requestStage = async (
     }),
     'requestStage'
   );
+
+const readStage = async (apiContext: APIRequestContext, domain: Domain) =>
+  (
+    await okJson<{ entityStatus: string }>(
+      await apiContext.get(`/api/v1/domains/${domain.id}`),
+      'readStage'
+    )
+  ).entityStatus;
 
 const decideOpenRequest = async (
   apiContext: APIRequestContext,
@@ -348,15 +370,9 @@ test.describe('Lifecycle request', () => {
     await afterAction();
 
     await expect
-      .poll(
-        async () => {
-          await openDomain(page, offered);
-
-          return page.getByTestId('lifecycle-request-badge').count();
-        },
-        { timeout: 60_000 }
-      )
+      .poll(() => openDomainRequests(page, offered), { timeout: 60_000 })
       .toBe(0);
+    await expect(page.getByTestId('lifecycle-request-badge')).toHaveCount(0);
     await expect(page.getByText('Deprecated', { exact: true })).toBeVisible();
     // A Deprecated domain can still be archived, but not deprecated again.
     await openStageOptions(page);
@@ -408,15 +424,9 @@ test.describe('Lifecycle request', () => {
     await afterAction();
 
     await expect
-      .poll(
-        async () => {
-          await openDomain(page, offered);
-
-          return page.getByTestId('lifecycle-request-badge').count();
-        },
-        { timeout: 60_000 }
-      )
+      .poll(() => openDomainRequests(page, offered), { timeout: 60_000 })
       .toBe(0);
+    await expect(page.getByTestId('lifecycle-request-badge')).toHaveCount(0);
     await expect(page.getByText('Archived', { exact: true })).toBeVisible();
   });
 
@@ -424,10 +434,10 @@ test.describe('Lifecycle request', () => {
     page,
     dataStewardPage,
   }) => {
+    // A new domain is Unprocessed, which the header does not show, so the stage is read from the API.
+    const admin = await getApiContext(page);
+    const stageBefore = await readStage(admin.apiContext, offered);
     await openDomain(page, offered);
-    const stageBefore = await page
-      .getByTestId('entity-status-badge-trigger')
-      .innerText();
     await submitRequestFromChip(page, 'deprecated', 'No longer used');
 
     const { apiContext, afterAction } = await getApiContext(dataStewardPage);
@@ -435,18 +445,11 @@ test.describe('Lifecycle request', () => {
     await afterAction();
 
     await expect
-      .poll(
-        async () => {
-          await openDomain(page, offered);
-
-          return page.getByTestId('lifecycle-request-badge').count();
-        },
-        { timeout: 60_000 }
-      )
+      .poll(() => openDomainRequests(page, offered), { timeout: 60_000 })
       .toBe(0);
-    await expect(page.getByTestId('entity-status-badge-trigger')).toHaveText(
-      stageBefore
-    );
+    await expect(page.getByTestId('lifecycle-request-badge')).toHaveCount(0);
+    expect(await readStage(admin.apiContext, offered)).toBe(stageBefore);
+    await admin.afterAction();
     await openStageOptions(page);
     await expect(
       page.getByTestId('status-request-stage-deprecated')
