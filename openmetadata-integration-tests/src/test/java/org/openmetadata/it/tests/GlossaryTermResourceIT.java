@@ -1985,12 +1985,19 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
             .withDescription("Child 2");
     GlossaryTerm child2 = createEntity(child2Request);
 
-    ListParams params = new ListParams();
-    params.setFields("children,relatedTerms,reviewers,tags");
-    ListResponse<GlossaryTerm> list = listEntities(params);
-    assertNotNull(list);
-    assertNotNull(list.getData());
-    assertTrue(list.getData().size() > 0);
+    ListParams params =
+        new ListParams()
+            .setFields("children,relatedTerms,reviewers,tags")
+            .addFilter("glossary", glossary1.getId().toString());
+    GlossaryTerm listedParent =
+        listEntities(params).getData().stream()
+            .filter(term -> term.getId().equals(parent.getId()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(
+        Set.of(child1.getId(), child2.getId()),
+        listedParent.getChildren().stream().map(EntityReference::getId).collect(Collectors.toSet()),
+        "children of the listed parent");
   }
 
   @Test
