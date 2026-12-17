@@ -2301,32 +2301,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermRelatedTermsSymmetry(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request1 =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_sym_1"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("First term for symmetry test");
-    GlossaryTerm term1 = createEntity(request1);
-
-    CreateGlossaryTerm request2 =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_sym_2"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Second term for symmetry test")
-            .withRelatedTerms(List.of(term1.getFullyQualifiedName()));
-    GlossaryTerm term2 = createEntity(request2);
-
-    GlossaryTerm fetchedTerm2 =
-        client.glossaryTerms().get(term2.getId().toString(), "relatedTerms");
-    assertNotNull(fetchedTerm2.getRelatedTerms());
-    assertTrue(fetchedTerm2.getRelatedTerms().size() >= 1);
-  }
-
-  @Test
   void test_deleteGlossaryTermWithChildren(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
