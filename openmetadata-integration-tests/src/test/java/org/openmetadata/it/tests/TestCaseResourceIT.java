@@ -3565,52 +3565,17 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                     shared.PII_SENSITIVE_TAG_LABEL.getTagFQN().equalsIgnoreCase(tag.getTagFQN())));
   }
 
-  @ParameterizedTest
-  @CsvSource({"ssn, ssn", "ssn, SSN", "contact.ssn, contact.ssn", "ssn, ssn::description"})
-  void test_piiColumnLinksAreMaskedAcrossReadPaths(
-      String columnName, String linkedColumn, TestNamespace ns) {
+  // Every read path decides masking through the one resolution of the link's column; this test
+  // walks the paths once, the link forms below check that resolution on a single read.
+  @Test
+  void test_piiColumnLinksAreMaskedAcrossReadPaths(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     User owner = UserTestFactory.createUser(ns, "pii_test_owner");
     User reader = UserTestFactory.createUser(ns, "pii_test_reader");
     OpenMetadataClient readerClient =
         SdkClients.createClient(reader.getEmail(), reader.getEmail(), new String[] {});
-    Table table = createTable(ns);
-    table.setColumns(
-        List.of(
-            new Column()
-                .withName(columnName)
-                .withDataType(ColumnDataType.STRING)
-                .withTags(
-                    List.of(
-                        new TagLabel()
-                            .withTagFQN(PIIMasker.SENSITIVE_PII_TAG)
-                            .withSource(TagLabel.TagSource.CLASSIFICATION)))));
-    table.setOwners(List.of(owner.getEntityReference()));
-    admin.tables().update(table.getId().toString(), table);
-    Table storedTable = admin.tables().get(table.getId().toString(), "columns,tags");
-    assertTrue(
-        storedTable.getColumns().getFirst().getTags().stream()
-            .anyMatch(tag -> PIIMasker.SENSITIVE_PII_TAG.equals(tag.getTagFQN())),
-        "The column must carry the tag used by the PII masker");
-    ns.trackRoot(Entity.DATABASE_SERVICE, table.getService().getId());
-    TestCase testCase =
-        admin
-            .testCases()
-            .create(
-                new CreateTestCase()
-                    .withName(ns.prefix("pii_column_link"))
-                    .withDescription("Sensitive description")
-                    .withEntityLink(
-                        "<#E::table::"
-                            + table.getFullyQualifiedName()
-                            + "::columns::"
-                            + linkedColumn
-                            + ">")
-                    .withTestDefinition("columnValuesToMatchRegex")
-                    .withParameterValues(
-                        List.of(
-                            new TestCaseParameterValue().withName("regex").withValue("^078-"))));
-    ns.trackRoot(Entity.TEST_CASE, testCase);
+    Table table = createPiiColumnTable(ns, "ssn", List.of(owner.getEntityReference()));
+    TestCase testCase = createPiiColumnTestCase(ns, table, "ssn");
     TestCaseResult createdResult =
         admin
             .testCaseResults()
@@ -3843,6 +3808,71 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
               .getFirst()
               .getResult());
     }
+  }
+
+  @ParameterizedTest(name = "column {0} linked as {1}")
+  @CsvSource({"ssn, SSN", "contact.ssn, contact.ssn", "ssn, ssn::description"})
+  void test_piiColumnLinkFormResolvesToTheTaggedColumn(
+      String columnName, String linkedColumn, TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User reader = UserTestFactory.createUser(ns, "pii_link_reader");
+    OpenMetadataClient readerClient =
+        SdkClients.createClient(reader.getEmail(), reader.getEmail(), new String[] {});
+    Table table = createPiiColumnTable(ns, columnName, List.of());
+    TestCase testCase = createPiiColumnTestCase(ns, table, linkedColumn);
+    addTestCaseResult(admin, testCase, TestCaseStatus.Failed, 1L);
+
+    assertPiiColumnTag(admin.testCases().get(testCase.getId().toString(), "tags"));
+    assertMaskedTestCase(
+        readerClient.testCases().get(testCase.getId().toString(), "testCaseResult"), testCase);
+  }
+
+  private Table createPiiColumnTable(
+      TestNamespace ns, String columnName, List<EntityReference> owners) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = createTable(ns);
+    table.setColumns(
+        List.of(
+            new Column()
+                .withName(columnName)
+                .withDataType(ColumnDataType.STRING)
+                .withTags(
+                    List.of(
+                        new TagLabel()
+                            .withTagFQN(PIIMasker.SENSITIVE_PII_TAG)
+                            .withSource(TagLabel.TagSource.CLASSIFICATION)))));
+    table.setOwners(owners);
+    admin.tables().update(table.getId().toString(), table);
+    Table storedTable = admin.tables().get(table.getId().toString(), "columns,tags");
+    assertTrue(
+        storedTable.getColumns().getFirst().getTags().stream()
+            .anyMatch(tag -> PIIMasker.SENSITIVE_PII_TAG.equals(tag.getTagFQN())),
+        "The column must carry the tag used by the PII masker");
+    ns.trackRoot(Entity.DATABASE_SERVICE, table.getService().getId());
+    return table;
+  }
+
+  private static TestCase createPiiColumnTestCase(
+      TestNamespace ns, Table table, String linkedColumn) {
+    TestCase testCase =
+        SdkClients.adminClient()
+            .testCases()
+            .create(
+                new CreateTestCase()
+                    .withName(ns.prefix("pii_column_link"))
+                    .withDescription("Sensitive description")
+                    .withEntityLink(
+                        "<#E::table::"
+                            + table.getFullyQualifiedName()
+                            + "::columns::"
+                            + linkedColumn
+                            + ">")
+                    .withTestDefinition("columnValuesToMatchRegex")
+                    .withParameterValues(
+                        List.of(
+                            new TestCaseParameterValue().withName("regex").withValue("^078-"))));
+    ns.trackRoot(Entity.TEST_CASE, testCase);
+    return testCase;
   }
 
   @Test
