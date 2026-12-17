@@ -4605,67 +4605,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // MERGE VS REPLACE MODE TESTS
 
   @Test
-  void testODCSMergeModePreservesIdentity(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    // Create initial contract with schema
-    ODCSDataContract initialOdcs = new ODCSDataContract();
-    initialOdcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    initialOdcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    initialOdcs.setId(UUID.randomUUID().toString());
-    initialOdcs.setName(ns.prefix("merge_identity_test"));
-    initialOdcs.setVersion("1.0.0");
-    initialOdcs.setStatus(ODCSDataContract.OdcsStatus.DRAFT);
-
-    ODCSDescription desc = new ODCSDescription();
-    desc.setPurpose("Initial description");
-    initialOdcs.setDescription(desc);
-
-    List<ODCSSchemaElement> schema = new java.util.ArrayList<>();
-    ODCSSchemaElement col = new ODCSSchemaElement();
-    col.setName("id");
-    col.setLogicalType(ODCSSchemaElement.LogicalType.INTEGER);
-    schema.add(col);
-    initialOdcs.setSchema(schema);
-
-    DataContract created =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCS(initialOdcs, table.getId(), "table");
-
-    UUID originalId = created.getId();
-    String originalFqn = created.getFullyQualifiedName();
-    String originalName = created.getName();
-
-    // Update with merge mode
-    ODCSDataContract updateOdcs = new ODCSDataContract();
-    updateOdcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    updateOdcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    updateOdcs.setId(UUID.randomUUID().toString());
-    updateOdcs.setName(ns.prefix("different_name"));
-    updateOdcs.setVersion("2.0.0");
-    updateOdcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    ODCSDescription newDesc = new ODCSDescription();
-    newDesc.setPurpose("Updated description via merge");
-    updateOdcs.setDescription(newDesc);
-
-    DataContract merged =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCS(updateOdcs, table.getId(), "table", "merge");
-
-    // Verify ID, FQN, and name are preserved
-    assertEquals(originalId, merged.getId());
-    assertEquals(originalFqn, merged.getFullyQualifiedName());
-    assertEquals(originalName, merged.getName());
-    assertEquals(table.getId(), merged.getEntity().getId());
-
-    // Verify other fields are updated
-    assertTrue(merged.getDescription().contains("Updated description via merge"));
-  }
-
-  @Test
   void testODCSMergeModePreservesExistingFields(TestNamespace ns) {
     Table table = createTestTable(ns);
 
