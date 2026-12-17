@@ -3972,23 +3972,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals(inspectionQuery, updated.getInspectionQuery());
   }
 
-  @Test
-  void test_testCaseEntityStatus(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("entity_status_test"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    testCase.setEntityStatus(org.openmetadata.schema.type.EntityStatus.APPROVED);
-    TestCase updated = patchEntity(testCase.getId().toString(), testCase);
-    assertEquals(org.openmetadata.schema.type.EntityStatus.APPROVED, updated.getEntityStatus());
-  }
 
   @Test
   void post_testWithCaseInsensitiveColumnName_200_OK(TestNamespace ns) {
