@@ -22,7 +22,7 @@ import {
 } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
+import { applyPatch, compare } from 'fast-json-patch';
 import { cloneDeep, isEmpty, upperFirst } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -63,9 +63,11 @@ import {
   clearFieldError,
   createFreshFormData,
   findChangedFields,
+  getEditedFieldPaths,
   handleClientTypeChange,
   hasFieldValidationErrors,
   isValidNonBasicProvider,
+  keepEditedAdditions,
   parseSamlMetadataXml,
   parseValidationErrors,
   removeRequiredFields,
@@ -211,6 +213,14 @@ export const useSsoConfiguration = ({
   const [passedTestLoginKey, setPassedTestLoginKey] = useState<string>();
   const testedPayloadKeyRef = useRef<string>();
   const fieldErrorsRef = useRef<ErrorSchema>({});
+  // Fields the admin changed since the last load or save, keyed by their joined path. Only these
+  // leave the form on a save; the rest of the form is RJSF-filled defaults shown for display.
+  const editedPathsRef = useRef(new Map<string, string[]>());
+  const markEdited = (paths: string[][]) => {
+    for (const path of paths) {
+      editedPathsRef.current.set(JSON.stringify(path), path);
+    }
+  };
 
   // Helper function to setup configuration state - extracted to avoid redundancy
   const setupConfigurationState = useCallback(
@@ -235,6 +245,7 @@ export const useSsoConfiguration = ({
 
       // The saved snapshot is what a save compares against, so the form gets
       // its own copy and nothing done to the form can change the snapshot.
+      editedPathsRef.current.clear();
       setSavedData(configData);
       setInternalData(cloneDeep(configData));
       setShowForm(true);
@@ -355,6 +366,14 @@ export const useSsoConfiguration = ({
         ssoLoginUrl?: string;
         idpX509Certificate?: string;
       }) => {
+        markEdited(
+          Object.keys(fields).map((field) => [
+            'authenticationConfiguration',
+            'samlConfiguration',
+            'idp',
+            field,
+          ])
+        );
         setInternalData((prev) => {
           if (!prev) {
             return prev;
@@ -772,6 +791,14 @@ export const useSsoConfiguration = ({
       authConfig?.clientType
     );
 
+    // Normalized on both sides, RJSF filling in defaults is not an edit, while setting a field
+    // back to its default still is.
+    markEdited(
+      getEditedFieldPaths(
+        normalizeFormData(internalData),
+        normalizeFormData(newFormData)
+      )
+    );
     setInternalData(newFormData);
     handleProviderChange(newFormData);
   };
@@ -847,11 +874,11 @@ export const useSsoConfiguration = ({
     [handleValidationError, handleApiError]
   );
 
-  // Helper: Save existing configuration using PATCH
+  // Helper: Save existing configuration using PATCH. Resolves to the configuration now stored.
   const saveExistingConfiguration = useCallback(
-    async (cleanedFormData: FormData): Promise<boolean> => {
+    async (cleanedFormData: FormData): Promise<FormData | undefined> => {
       if (!savedData) {
-        return false;
+        return undefined;
       }
 
       // A field the deployment owns keeps its saved value, so a stale form cannot send a change
@@ -867,12 +894,20 @@ export const useSsoConfiguration = ({
         authorizerManagedPaths,
         'authorizerConfiguration'
       );
-      const allPatches = compare(savedData, candidate);
+      const allPatches = keepEditedAdditions(compare(savedData, candidate), [
+        ...editedPathsRef.current.values(),
+      ]);
+      // Applied before sending, so a patch that cannot apply fails before the server stores it.
+      const storedData = applyPatch(
+        cloneDeep(savedData),
+        allPatches
+      ).newDocument;
       if (allPatches.length > 0) {
         await patchSecurityConfiguration(allPatches);
       }
+      editedPathsRef.current.clear();
 
-      return true;
+      return storedData;
     },
     [savedData, authenticationManagedPaths, authorizerManagedPaths]
   );
@@ -1061,13 +1096,15 @@ export const useSsoConfiguration = ({
       const { cleanedFormData, payload } = built;
 
       // Save configuration (PATCH for existing, PUT with validation for new)
+      let storedData: FormData | undefined;
       try {
-        const success =
-          hasExistingConfig && savedData
-            ? await saveExistingConfiguration(cleanedFormData)
-            : await saveNewConfiguration(payload);
+        if (hasExistingConfig && savedData) {
+          storedData = await saveExistingConfiguration(cleanedFormData);
+        } else if (await saveNewConfiguration(payload)) {
+          storedData = cleanedFormData;
+        }
 
-        if (!success) {
+        if (!storedData) {
           return;
         }
       } catch (error) {
@@ -1077,7 +1114,7 @@ export const useSsoConfiguration = ({
       }
 
       // Handle post-save actions
-      await handlePostSaveActions(cleanedFormData);
+      await handlePostSaveActions(storedData);
     } catch (error) {
       const errorMessage =
         error instanceof Error
@@ -1097,6 +1134,7 @@ export const useSsoConfiguration = ({
 
     // For existing/configured SSO, discard changes and stay on the same page
     if (hasExistingConfig && savedData) {
+      editedPathsRef.current.clear();
       setInternalData(savedData);
 
       return;

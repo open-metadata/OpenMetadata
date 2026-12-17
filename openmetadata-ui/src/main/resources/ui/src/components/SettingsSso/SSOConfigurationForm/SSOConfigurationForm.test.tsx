@@ -2592,6 +2592,111 @@ describe('SSOConfigurationForm', () => {
         7200
       );
     });
+
+    describe('saving only what the admin changed', () => {
+      // None of these store the defaults the form displays (responseType, enableAutoRedirect,
+      // the SAML security flags, empty lists, ...), as a configuration seeded from the
+      // deployment configuration does not.
+      const { oidcConfiguration: _oidc, ...googlePublicAuthentication } =
+        googleConfidentialConfig.authenticationConfiguration;
+      const googlePublicConfig = {
+        ...googleConfidentialConfig,
+        authenticationConfiguration: {
+          ...googlePublicAuthentication,
+          clientType: ClientType.Public,
+        },
+      } as SecurityConfiguration;
+
+      const configs: Array<[string, SecurityConfiguration]> = [
+        ['an OIDC public client', googlePublicConfig],
+        ['an OIDC confidential client', googleConfidentialConfig],
+        ['a SAML configuration', samlConfig],
+        ['an LDAP configuration', ldapConfig],
+      ];
+
+      const renderSaved = async (securityConfig: SecurityConfiguration) => {
+        const view = renderComponent({ forceEditMode: true, securityConfig });
+        await screen.findByTestId('save-sso-configuration');
+
+        return view;
+      };
+
+      const save = async (buttonTestId = 'save-sso-configuration') => {
+        const { showSuccessToast } = jest.requireMock(
+          '../../../utils/ToastUtils'
+        );
+        fireEvent.click(await screen.findByTestId(buttonTestId));
+        await waitFor(() => {
+          expect(showSuccessToast).toHaveBeenCalled();
+        });
+      };
+
+      it.each(configs)(
+        'should send no change when %s is saved untouched',
+        async (_name, securityConfig) => {
+          await renderSaved(securityConfig);
+          await save();
+
+          expect(mockPatchSecurityConfiguration).not.toHaveBeenCalled();
+        }
+      );
+
+      it.each(configs)(
+        'should send only the edited field of %s',
+        async (_name, securityConfig) => {
+          const { container } = await renderSaved(securityConfig);
+
+          fireEvent.change(
+            fieldById(container, 'authenticationConfiguration/sessionExpiry'),
+            { target: { value: '7200' } }
+          );
+          await save();
+
+          expect(savedPatchPaths()).toEqual([
+            '/authenticationConfiguration/sessionExpiry',
+          ]);
+        }
+      );
+
+      it('should send only the edited authorizer field', async () => {
+        const { container } = await renderSaved(googleConfidentialConfig);
+
+        fireEvent.change(
+          fieldById(container, 'authorizerConfiguration/principalDomain'),
+          { target: { value: 'example.com' } }
+        );
+        // The principal domain decides who can sign in, so the save is held for Test Login.
+        await save('save-anyway-sso-configuration');
+
+        expect(mockPatchSecurityConfiguration.mock.calls[0][0]).toEqual([
+          {
+            op: 'replace',
+            path: '/authorizerConfiguration/principalDomain',
+            value: 'example.com',
+          },
+        ]);
+      });
+
+      it('should save a field the admin set back to its default', async () => {
+        const { container } = await renderSaved(googleConfidentialConfig);
+        const autoRedirect = fieldById(
+          container,
+          'authenticationConfiguration/enableAutoRedirect'
+        );
+
+        fireEvent.click(autoRedirect);
+        fireEvent.click(autoRedirect);
+        await save();
+
+        expect(mockPatchSecurityConfiguration.mock.calls[0][0]).toEqual([
+          {
+            op: 'add',
+            path: '/authenticationConfiguration/enableAutoRedirect',
+            value: false,
+          },
+        ]);
+      });
+    });
   });
 
   describe('Provider-specific fields', () => {

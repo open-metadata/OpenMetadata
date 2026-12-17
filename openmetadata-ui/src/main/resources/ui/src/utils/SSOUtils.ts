@@ -25,6 +25,7 @@ import OktaIcon from '../assets/img/icon-okta.png';
 
 import { ErrorSchema } from '@rjsf/utils';
 import { AxiosError } from 'axios';
+import { compare, Operation } from 'fast-json-patch';
 import { cloneDeep, isNil } from 'lodash';
 import {
   AuthenticationConfiguration,
@@ -40,6 +41,7 @@ import {
 } from '../constants/SSO.constant';
 import { ClientType } from '../generated/configuration/securityConfiguration';
 import { AuthProvider } from '../generated/settings/settings';
+import { getPointerSegments } from './platform/settingsSource.utils';
 
 // FormData interface for SSO configuration
 export interface FormData {
@@ -742,6 +744,42 @@ export const cleanupProviderSpecificFields = (
 
   return cleanedData;
 };
+
+/** Paths of the fields that differ between two snapshots of the form, as path segments. */
+export const getEditedFieldPaths = (
+  before: FormData | undefined,
+  after: FormData | undefined
+): string[][] =>
+  compare(before ?? {}, after ?? {}).map(({ path }) =>
+    getPointerSegments(path)
+  );
+
+const isPathPrefix = (prefix: string[], path: string[]): boolean =>
+  prefix.length <= path.length &&
+  prefix.every((segment, index) => segment === path[index]);
+
+/**
+ * Drops the additions the admin did not make. The form holds every schema default RJSF fills in
+ * for display, and the clean-up fills a few more; sending those would store values the admin never
+ * set, and a stored value outranks the deployment configuration. A replacement or removal only
+ * comes from an edit or an intended clean-up, so it always stays. An addition stays when it is an
+ * edited field, inside one, or the new object holding one.
+ */
+export const keepEditedAdditions = (
+  patch: Operation[],
+  editedPaths: string[][]
+): Operation[] =>
+  patch.filter(({ op, path }) => {
+    const segments = getPointerSegments(path);
+
+    return (
+      op !== 'add' ||
+      editedPaths.some(
+        (edited) =>
+          isPathPrefix(edited, segments) || isPathPrefix(segments, edited)
+      )
+    );
+  });
 
 /**
  * Finds changed fields between two objects recursively

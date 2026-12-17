@@ -12,6 +12,7 @@
  */
 
 import { ErrorSchema } from '@rjsf/utils';
+import { Operation } from 'fast-json-patch';
 import { ClientType } from '../generated/configuration/securityConfiguration';
 import { AuthProvider } from '../generated/settings/settings';
 import authenticationSchema from '../jsons/configuration/authenticationConfiguration.json';
@@ -28,6 +29,7 @@ import {
   FormData,
   getDefaultClientType,
   getDefaultsForProvider,
+  getEditedFieldPaths,
   getProviderDisplayName,
   getProviderIcon,
   handleClientTypeChange,
@@ -36,6 +38,7 @@ import {
   hasFieldValidationErrors,
   isValidNonBasicProvider,
   isValidUrl,
+  keepEditedAdditions,
   parseSamlMetadataXml,
   parseValidationErrors,
   populateSamlIdpAuthority,
@@ -3666,4 +3669,63 @@ describe('principal claim mapping schema', () => {
     'rejects invalid mapping %s',
     (mapping) => expect(pattern.test(mapping)).toBe(false)
   );
+});
+
+describe('saving only the fields the admin edited', () => {
+  const before = {
+    authenticationConfiguration: { provider: 'okta', clientId: 'a' },
+    authorizerConfiguration: { allowedDomains: ['a.com'] },
+  } as unknown as FormData;
+
+  it('lists the path of every field that differs', () => {
+    const after = {
+      authenticationConfiguration: { provider: 'okta', clientId: 'b' },
+      authorizerConfiguration: { allowedDomains: ['a.com', 'b.com'] },
+    } as unknown as FormData;
+
+    expect(getEditedFieldPaths(before, after)).toEqual([
+      ['authorizerConfiguration', 'allowedDomains', '1'],
+      ['authenticationConfiguration', 'clientId'],
+    ]);
+  });
+
+  it('keeps every replacement and removal, and only the additions the admin made', () => {
+    const patch = [
+      {
+        op: 'replace',
+        path: '/authenticationConfiguration/clientId',
+        value: 'b',
+      },
+      { op: 'remove', path: '/authenticationConfiguration/oidcConfiguration' },
+      { op: 'add', path: '/authenticationConfiguration/useNonce', value: true },
+      {
+        op: 'add',
+        path: '/authenticationConfiguration/enableAutoRedirect',
+        value: false,
+      },
+      {
+        op: 'add',
+        path: '/authenticationConfiguration/samlConfiguration/security',
+        value: { tokenValidity: 60 },
+      },
+      {
+        op: 'add',
+        path: '/authorizerConfiguration/allowedDomains/1',
+        value: 'b.com',
+      },
+    ] as Operation[];
+
+    expect(
+      keepEditedAdditions(patch, [
+        ['authenticationConfiguration', 'enableAutoRedirect'],
+        [
+          'authenticationConfiguration',
+          'samlConfiguration',
+          'security',
+          'tokenValidity',
+        ],
+        ['authorizerConfiguration', 'allowedDomains'],
+      ])
+    ).toEqual([patch[0], patch[1], patch[3], patch[4], patch[5]]);
+  });
 });
