@@ -52,6 +52,8 @@ export interface EntityStageBadgeProps {
   entityType?: string;
   entityId?: string;
   fqn?: string;
+  /** The asset's display name, as a status request names it. */
+  entityName?: string;
   /** Stages the user can ask the asset's lifecycle for; the badge then opens a menu of them. */
   requestStages?: EntityStatus[];
   /** Raises the request; resolves true once it exists. */
@@ -64,6 +66,7 @@ export const EntityStageBadge = ({
   entityType,
   entityId,
   fqn,
+  entityName,
   requestStages = [],
   onRequest,
 }: EntityStageBadgeProps) => {
@@ -161,6 +164,8 @@ export const EntityStageBadge = ({
       </Dropdown.Root>
       {requesting && (
         <StatusRequestModal
+          currentStage={status}
+          entityName={entityName}
           initialStage={requesting}
           stages={requestStages}
           onCancel={() => setRequesting(undefined)}

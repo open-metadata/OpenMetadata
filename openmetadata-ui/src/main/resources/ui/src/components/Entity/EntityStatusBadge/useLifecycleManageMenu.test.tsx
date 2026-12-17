@@ -65,43 +65,7 @@ describe('useLifecycleManageMenu', () => {
     useEnUsTranslations();
   });
 
-  it('offers only the stages the lifecycle allows', () => {
-    render(
-      <Harness
-        requests={requests({ stages: [EntityStatus.Deprecated] })}
-        status={EntityStatus.Approved}
-      />
-    );
-
-    expect(screen.getByTestId('request-deprecated-button')).toHaveTextContent(
-      'Deprecate'
-    );
-    expect(screen.getByTestId('request-deprecated-button')).toHaveTextContent(
-      'Mark it as no longer recommended. You can restore it later.'
-    );
-    expect(screen.queryByTestId('request-archived-button')).toBeNull();
-  });
-
-  it('offers nothing when the lifecycle allows no move and none is pending', () => {
-    render(<Harness requests={requests()} status={EntityStatus.Approved} />);
-
-    expect(screen.queryAllByRole('button')).toHaveLength(0);
-  });
-
-  it('reads a move out of an exit as a restore', () => {
-    render(
-      <Harness
-        requests={requests({ stages: [EntityStatus.InReview] })}
-        status={EntityStatus.Deprecated}
-      />
-    );
-
-    expect(screen.getByTestId('request-in-review-button')).toHaveTextContent(
-      'Restore to In Review'
-    );
-  });
-
-  it('opens the request dialog for the picked stage and closes the menu', async () => {
+  it('offers one Change Status entry when the lifecycle allows a move', () => {
     render(
       <Harness
         requests={requests({
@@ -111,10 +75,94 @@ describe('useLifecycleManageMenu', () => {
       />
     );
 
-    await user.click(screen.getByTestId('request-archived-button'));
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByTestId('change-status-button')).toHaveTextContent(
+      'Change Status'
+    );
+  });
+
+  it('offers nothing when the lifecycle allows no move and none is pending', () => {
+    render(<Harness requests={requests()} status={EntityStatus.Approved} />);
+
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('opens the dialog with the current status and requests the picked one', async () => {
+    const request = jest.fn().mockResolvedValue(true);
+    render(
+      <Harness
+        requests={requests({
+          stages: [EntityStatus.Deprecated, EntityStatus.Archived],
+          request,
+        })}
+        status={EntityStatus.InReview}
+      />
+    );
+
+    await user.click(screen.getByTestId('change-status-button'));
 
     expect(closeMenu).toHaveBeenCalled();
-    expect(screen.getByTestId('status-request-modal')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('status-request-current-stage')
+    ).toHaveTextContent(EntityStatus.InReview);
+    expect(screen.getByTestId('status-request-stage')).toHaveTextContent(
+      EntityStatus.Deprecated
+    );
+    expect(screen.getByTestId('status-request-submit')).toBeDisabled();
+    expect(screen.getByTestId('status-request-title')).toHaveTextContent(
+      'Request to deprecate this asset'
+    );
+    expect(screen.getByTestId('status-request-subtitle')).toHaveTextContent(
+      'It stays In Review until an approver accepts your request.'
+    );
+
+    await user.type(
+      screen.getByRole('textbox', { name: /Reason/ }),
+      'Replaced by v2'
+    );
+    await user.click(screen.getByTestId('status-request-submit'));
+
+    expect(request).toHaveBeenCalledWith(
+      EntityStatus.Deprecated,
+      'Replaced by v2'
+    );
+  });
+
+  it('requests the status picked from the new status pill', async () => {
+    const request = jest.fn().mockResolvedValue(true);
+    render(
+      <Harness
+        requests={requests({
+          stages: [EntityStatus.Deprecated, EntityStatus.Archived],
+          request,
+        })}
+        status={EntityStatus.Approved}
+      />
+    );
+
+    await user.click(screen.getByTestId('change-status-button'));
+    await user.click(screen.getByTestId('status-request-stage'));
+    await user.click(
+      await screen.findByTestId('status-request-stage-archived')
+    );
+
+    expect(screen.getByTestId('status-request-stage')).toHaveTextContent(
+      EntityStatus.Archived
+    );
+    expect(screen.getByTestId('status-request-title')).toHaveTextContent(
+      'Request to archive this asset'
+    );
+
+    await user.type(
+      screen.getByRole('textbox', { name: /Reason/ }),
+      'No longer used'
+    );
+    await user.click(screen.getByTestId('status-request-submit'));
+
+    expect(request).toHaveBeenCalledWith(
+      EntityStatus.Archived,
+      'No longer used'
+    );
   });
 
   it('offers withdrawing only to whoever may withdraw the pending request', async () => {

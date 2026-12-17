@@ -20,36 +20,3 @@ export const getStageActionLabel = (t: TFunction, stage: EntityStatus) => {
 
   return action ? t(action) : t('label.move-to-stage', { stage });
 };
-
-const EXIT_DESCRIPTION: Partial<Record<EntityStatus, string>> = {
-  [EntityStatus.Deprecated]: 'message.deprecate-entity-description',
-  [EntityStatus.Archived]: 'message.archive-entity-description',
-};
-
-/** Name and description of the manage-menu entry that asks the lifecycle for `stage`. */
-export const getLifecycleMenuEntry = (
-  t: TFunction,
-  status: EntityStatus,
-  stage: EntityStatus
-) => {
-  const exitDescription = EXIT_DESCRIPTION[stage];
-  // Leaving an exit back into the lifecycle reads as a restore.
-  const isRestore = Boolean(EXIT_DESCRIPTION[status]);
-
-  if (exitDescription) {
-    return {
-      name: getStageActionLabel(t, stage),
-      description: t(exitDescription),
-    };
-  }
-
-  return isRestore
-    ? {
-        name: t('label.restore-to-stage', { stage }),
-        description: t('message.restore-to-stage-description', { stage }),
-      }
-    : {
-        name: getStageActionLabel(t, stage),
-        description: t('message.move-to-stage-description', { stage }),
-      };
-};

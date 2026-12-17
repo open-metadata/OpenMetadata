@@ -940,6 +940,7 @@ const DataProductsDetailsPage = ({
       <Box className="tw:ml-2">
         <EntityStatusBadge
           entityId={dataProduct.id}
+          entityName={getEntityName(dataProduct)}
           entityType={EntityType.DATA_PRODUCT}
           fqn={dataProduct.fullyQualifiedName}
           requestStages={lifecycleRequests.stages}

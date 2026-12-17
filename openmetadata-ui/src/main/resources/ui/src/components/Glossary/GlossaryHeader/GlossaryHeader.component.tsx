@@ -721,7 +721,8 @@ const GlossaryHeader = ({
   const lifecycleMenu = useLifecycleManageMenu(
     selectedData.entityStatus,
     lifecycleRequests,
-    () => setShowActions(false)
+    () => setShowActions(false),
+    getEntityName(selectedData)
   );
 
   const manageButtonContent: ManageMenuItem[] = buildManageButtonContent({

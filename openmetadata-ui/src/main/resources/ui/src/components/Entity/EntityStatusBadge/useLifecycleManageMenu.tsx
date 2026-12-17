@@ -10,64 +10,52 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  Archive,
-  FlipBackward,
-  SlashCircle01,
-  XCircle,
-} from '@openmetadata/ui-core-components/icons';
+import { RefreshCcw01, XCircle } from '@openmetadata/ui-core-components/icons';
 import { ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 import { LifecycleRequests } from '../../../hooks/useLifecycleRequests';
-import { stageKey } from '../../../utils/governance/lifecycle/LifecycleRequest.utils';
 import { ManageMenuItem } from '../../common/EntityPageInfos/ManageButton/ManageMenu';
 import { ManageButtonItemLabel } from '../../common/ManageButtonContentItem/ManageButtonContentItem.component';
-import { getLifecycleMenuEntry } from './EntityStageBadge.utils';
 import { StatusRequestModal } from './StatusRequestModal';
 import { WithdrawRequestModal } from './WithdrawRequestModal';
 
-const STAGE_ICON = {
-  [EntityStatus.Deprecated]: SlashCircle01,
-  [EntityStatus.Archived]: Archive,
-} as Partial<Record<EntityStatus, typeof Archive>>;
-
 /**
- * The asset's lifecycle moves as entries of its manage (⋮) menu: one per stage its lifecycle
- * offers on request, or withdrawing the pending request. `items` go in the menu; `modals` render
- * once beside it.
+ * The asset's lifecycle moves as entries of its manage (⋮) menu: one "Change status" entry while
+ * its lifecycle offers any stage on request, and withdrawing the pending request. `items` go in the
+ * menu; `modals` render once beside it.
  */
 export const useLifecycleManageMenu = (
   // An asset without a stage is treated as Approved, as its badge shows it.
   status: EntityStatus = EntityStatus.Approved,
   { stages, pending, request, withdraw }: LifecycleRequests,
-  closeMenu: () => void
+  closeMenu: () => void,
+  entityName?: string
 ): { items: ManageMenuItem[]; modals: ReactNode } => {
   const { t } = useTranslation();
-  const [requesting, setRequesting] = useState<EntityStatus>();
+  const [isRequesting, setIsRequesting] = useState(false);
   const [isConfirmingWithdraw, setIsConfirmingWithdraw] = useState(false);
 
-  const stageItems: ManageMenuItem[] = stages.map((stage) => {
-    const { name, description } = getLifecycleMenuEntry(t, status, stage);
-    const id = `request-${stageKey(stage)}-button`;
-
-    return {
-      key: id,
-      label: (
-        <ManageButtonItemLabel
-          description={description}
-          icon={STAGE_ICON[stage] ?? FlipBackward}
-          id={id}
-          name={name}
-        />
-      ),
-      onClick: (e) => {
-        e.domEvent.stopPropagation();
-        setRequesting(stage);
-        closeMenu();
-      },
-    };
-  });
+  const changeStatusItems: ManageMenuItem[] = stages.length
+    ? [
+        {
+          key: 'change-status-button',
+          label: (
+            <ManageButtonItemLabel
+              description={t('message.change-status-description')}
+              icon={RefreshCcw01}
+              id="change-status-button"
+              name={t('label.change-entity', { entity: t('label.status') })}
+            />
+          ),
+          onClick: (e) => {
+            e.domEvent.stopPropagation();
+            setIsRequesting(true);
+            closeMenu();
+          },
+        },
+      ]
+    : [];
 
   const withdrawItems: ManageMenuItem[] =
     pending && withdraw
@@ -95,11 +83,13 @@ export const useLifecycleManageMenu = (
 
   const modals = (
     <>
-      {requesting && (
+      {isRequesting && (
         <StatusRequestModal
-          initialStage={requesting}
+          currentStage={status}
+          entityName={entityName}
+          initialStage={stages[0]}
           stages={stages}
-          onCancel={() => setRequesting(undefined)}
+          onCancel={() => setIsRequesting(false)}
           onSubmit={request}
         />
       )}
@@ -115,5 +105,5 @@ export const useLifecycleManageMenu = (
     </>
   );
 
-  return { items: [...stageItems, ...withdrawItems], modals };
+  return { items: [...changeStatusItems, ...withdrawItems], modals };
 };

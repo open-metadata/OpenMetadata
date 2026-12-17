@@ -305,6 +305,7 @@ export const DataAssetsHeader = ({
     return shouldShowStatus && entityStatus ? (
       <EntityStatusBadge
         entityId={dataAsset.id}
+        entityName={getEntityName(dataAsset)}
         entityType={entityType}
         fqn={dataAsset.fullyQualifiedName}
         requestStages={lifecycleRequests?.stages}

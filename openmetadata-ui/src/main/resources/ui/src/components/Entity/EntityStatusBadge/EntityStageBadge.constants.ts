@@ -10,6 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import {
+  Archive,
+  FlipBackward,
+  SlashCircle01,
+} from '@openmetadata/ui-core-components/icons';
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 
 /** The menu label for requesting each stage the lifecycle can be asked for. */
@@ -40,3 +45,18 @@ export const STAGE_REQUESTED: Partial<Record<EntityStatus, string>> = {
 };
 
 export const STATUS_REQUEST_MODAL_WIDTH = 480;
+
+/** The status request dialog's featured icon for each stage; any other stage reads as a move back. */
+export const STAGE_REQUEST_ICON: Partial<Record<EntityStatus, typeof Archive>> =
+  {
+    [EntityStatus.Deprecated]: SlashCircle01,
+    [EntityStatus.Archived]: Archive,
+  };
+
+export const DEFAULT_STAGE_REQUEST_ICON = FlipBackward;
+
+/** The status request dialog's title for each stage; other stages read "Request to move … to <stage>". */
+export const STAGE_REQUEST_TITLE: Partial<Record<EntityStatus, string>> = {
+  [EntityStatus.Deprecated]: 'message.request-to-deprecate-entity',
+  [EntityStatus.Archived]: 'message.request-to-archive-entity',
+};

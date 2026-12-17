@@ -990,6 +990,7 @@ const DomainDetails = ({
       <Box className="tw:ml-2">
         <EntityStatusBadge
           entityId={domain.id}
+          entityName={getEntityName(domain)}
           entityType={EntityType.DOMAIN}
           fqn={domain.fullyQualifiedName}
           requestStages={lifecycleRequests.stages}

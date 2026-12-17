@@ -22,6 +22,8 @@ export interface EntityStatusBadgeProps {
   entityType?: string;
   entityId?: string;
   fqn?: string;
+  /** The asset's display name, as a status request names it. */
+  entityName?: string;
   /** Stage a user asked the asset's lifecycle to move it to, shown until the lifecycle decides. */
   requestedStage?: EntityStatus;
   /** Stages the user can ask the asset's lifecycle for, offered from the stage badge. */
@@ -39,6 +41,7 @@ export const EntityStatusBadge = ({
   entityType,
   entityId,
   fqn,
+  entityName,
   requestedStage,
   requestStages = [],
   onRequest,
@@ -60,6 +63,7 @@ export const EntityStatusBadge = ({
       {showStage && (
         <EntityStageBadge
           entityId={entityId}
+          entityName={entityName}
           entityType={entityType}
           fqn={fqn}
           requestStages={requestStages}
