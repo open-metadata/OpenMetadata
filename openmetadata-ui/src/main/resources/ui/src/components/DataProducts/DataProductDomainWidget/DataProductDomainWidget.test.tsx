@@ -177,7 +177,7 @@ describe('DataProductDomainWidget', () => {
     ).rejects.toThrow('PATCH failed');
   });
 
-  it('discards the picked domain on cancel when assets would migrate', async () => {
+  const openMigrationConfirm = async () => {
     mockSearchQuery.mockResolvedValueOnce({ hits: { total: { value: 3 } } });
 
     render(<DataProductDomainWidget />);
@@ -201,11 +201,29 @@ describe('DataProductDomainWidget', () => {
     expect(
       await screen.findByTestId('domain-change-confirmation-modal')
     ).toBeInTheDocument();
+  };
+
+  it('discards the picked domain on cancel when assets would migrate', async () => {
+    await openMigrationConfirm();
 
     fireEvent.click(screen.getByRole('button', { name: 'label.cancel' }));
 
     await waitFor(() => expect(domainLabelMounts).toBe(2));
 
     expect(mockOnUpdate).not.toHaveBeenCalled();
+  });
+
+  it('discards the picked domain when the confirmed update fails', async () => {
+    mockOnUpdate.mockRejectedValueOnce(new Error('PATCH failed'));
+    await openMigrationConfirm();
+
+    fireEvent.click(screen.getByRole('button', { name: 'label.confirm' }));
+
+    await waitFor(() => expect(domainLabelMounts).toBe(2));
+
+    expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByTestId('domain-change-confirmation-modal')
+    ).not.toBeInTheDocument();
   });
 });

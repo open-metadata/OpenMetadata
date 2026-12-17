@@ -42,7 +42,8 @@ export const DataProductDomainWidget = () => {
   const [isLoading, setIsLoading] = useState(false);
   // DomainLabel optimistically shows the picked domain once onUpdate resolves,
   // which happens as soon as the confirm modal opens. Remounting it on cancel
-  // drops that local state so it re-reads the unchanged dataProduct.domains.
+  // or a failed confirm drops that local state so it re-reads the unchanged
+  // dataProduct.domains.
   const [domainLabelKey, setDomainLabelKey] = useState(0);
 
   const fetchAssetCount = useCallback(async () => {
@@ -118,7 +119,13 @@ export const DataProductDomainWidget = () => {
 
   const handleConfirm = useCallback(async () => {
     if (pendingDomains !== null) {
-      await performDomainUpdate(pendingDomains);
+      try {
+        await performDomainUpdate(pendingDomains);
+      } catch {
+        // The page's onUpdate already toasts the error; only drop the unsaved
+        // domain DomainLabel is still showing.
+        setDomainLabelKey((key) => key + 1);
+      }
     }
   }, [pendingDomains, performDomainUpdate]);
 

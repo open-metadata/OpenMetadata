@@ -188,5 +188,28 @@ describe('Data product details page', suiteTimeout(150_000), () => {
       await expect.element(domainChip(TARGET)).toBeVisible();
       await expect.element(domainChip(SOURCE)).not.toBeInTheDocument();
     });
+
+    test('a failed confirm keeps the current domain shown', async () => {
+      const server = await openDataProduct(DATA_PRODUCT, 3);
+      worker.use(
+        http.patch('/api/v1/dataProducts/:id', () =>
+          HttpResponse.json(
+            { code: 500, message: 'domain change failed' },
+            { status: 500 }
+          )
+        )
+      );
+
+      await pickTarget();
+      await userEvent.click(page.getByRole('button', { name: 'Confirm' }));
+
+      await expect
+        .element(page.getByText('domain change failed'))
+        .toBeVisible();
+      await expect.element(domainChip(SOURCE)).toBeVisible();
+      await expect.element(domainChip(TARGET)).not.toBeInTheDocument();
+
+      expect(server.current().domains?.map((d) => d.id)).toEqual([SOURCE.id]);
+    });
   });
 });
