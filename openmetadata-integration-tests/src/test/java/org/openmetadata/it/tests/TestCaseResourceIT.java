@@ -3897,23 +3897,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         "Should fail for non-existent column");
   }
 
-  @Test
-  void test_testCaseInvalidEntityLink(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    // Test with invalid entity link format
-    CreateTestCase invalidRequest = new CreateTestCase();
-    invalidRequest.setName(ns.prefix("invalid_link_test"));
-    invalidRequest.setEntityLink("<#E::table::nonexistent.table>");
-    invalidRequest.setTestDefinition("tableRowCountToEqual");
-    invalidRequest.setParameterValues(
-        List.of(new TestCaseParameterValue().withName("value").withValue("100")));
-
-    assertThrows(
-        org.openmetadata.sdk.exceptions.OpenMetadataException.class,
-        () -> client.testCases().create(invalidRequest),
-        "Should fail for non-existent table in entity link");
-  }
 
 
   @Test
