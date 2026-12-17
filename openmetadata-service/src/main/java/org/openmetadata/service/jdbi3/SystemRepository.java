@@ -65,6 +65,7 @@ import org.openmetadata.schema.api.security.ClientType;
 import org.openmetadata.schema.attachments.Asset;
 import org.openmetadata.schema.auth.LdapConfiguration;
 import org.openmetadata.schema.configuration.AssetCertificationSettings;
+import org.openmetadata.schema.configuration.ContextHealthSettings;
 import org.openmetadata.schema.configuration.ExecutorConfiguration;
 import org.openmetadata.schema.configuration.GlossarySettings;
 import org.openmetadata.schema.configuration.GlossaryTermRelationSettings;
@@ -130,6 +131,7 @@ import org.openmetadata.service.logstorage.LogStorageInterface;
 import org.openmetadata.service.migration.MigrationValidationClient;
 import org.openmetadata.service.monitoring.ServicesStatusJobHandler;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.resources.settings.SettingsHooks;
 import org.openmetadata.service.search.IndexMappingVersionTracker;
 import org.openmetadata.service.search.IndexMappingVersionTracker.MappingDriftState;
 import org.openmetadata.service.search.SearchHealthStatus;
@@ -647,7 +649,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     original.setConfigValue(updatedConfigValue);
     preserveEmailSettings(original, stored);
     OpenMetadataBaseUrlValidator.validate(original);
+    SettingsHooks.validate(original);
     updateSettingIfCurrent(original, expectedJson);
+    SettingsHooks.afterSave(original);
     prepareFetchedSettings(original);
     return (new RestUtil.PutResponse<>(Response.Status.OK, original, ENTITY_UPDATED)).toResponse();
   }
@@ -676,7 +680,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     final JsonValue patched = applyItemPatch(expectedJson, item.rebase(itemPatch));
     item.assertItemKept(patched);
     final Settings updated = readPatchedSettings(type, patched.toString());
+    SettingsHooks.validate(updated);
     replaceSettingIfCurrent(updated, expectedJson);
+    SettingsHooks.afterSave(updated);
     prepareFetchedSettings(updated);
     return (new RestUtil.PutResponse<>(Response.Status.OK, updated, ENTITY_UPDATED)).toResponse();
   }
@@ -744,6 +750,10 @@ public class SystemRepository implements DeploymentSettingPreparer {
     GlossaryTermRelationSettingsUtil.validateSystemDefinedRelationTypesPreserved(current, updated);
     GlossaryTermRelationSettingsUtil.normalize(updated);
     GlossaryTermRelationSettingsUtil.validateUniqueNames(updated);
+    SettingsHooks.validate(
+        new Settings()
+            .withConfigType(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS)
+            .withConfigValue(updated));
     String updatedJson = JsonUtils.pojoToJson(updated);
     int updatedRows = dao.updateGlossaryTermRelationSettingsIfCurrent(expectedJson, updatedJson);
     if (updatedRows == 0) {
@@ -755,6 +765,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
         new Settings()
             .withConfigType(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS)
             .withConfigValue(updated);
+    SettingsHooks.afterSave(response);
     return (new RestUtil.PutResponse<>(Response.Status.OK, response, ENTITY_UPDATED)).toResponse();
   }
 
@@ -880,6 +891,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
       JsonUtils.validateJsonSchema(setting.getConfigValue(), UiThemePreference.class);
     } else if (setting.getConfigType() == SettingsType.SEARCH_SETTINGS) {
       JsonUtils.validateJsonSchema(setting.getConfigValue(), SearchSettings.class);
+    } else if (setting.getConfigType() == SettingsType.CONTEXT_HEALTH_SETTINGS) {
+      try {
+        JsonUtils.validateJsonSchema(setting.getConfigValue(), ContextHealthSettings.class);
+      } catch (ConstraintViolationException | IllegalArgumentException ex) {
+        throw new BadRequestException(ex.getMessage(), ex);
+      }
     } else if (setting.getConfigType() == SettingsType.GLOSSARY_SETTINGS) {
       try {
         JsonUtils.validateJsonSchema(setting.getConfigValue(), GlossarySettings.class);
