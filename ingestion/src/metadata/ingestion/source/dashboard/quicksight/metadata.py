@@ -142,7 +142,7 @@ class QuicksightSource(DashboardServiceSource):
                 # A dashboard deleted between the listing and this read is gone, not a failed run.
                 if err.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
                     raise
-                logger.info(f"Skipping dashboard [{dashboard_id}]: deleted after it was listed")
+                logger.info("Skipping dashboard [%s]: deleted after it was listed", dashboard_id)
                 continue
             dashboards.append(DashboardResp(**response).Dashboard)
         return dashboards
