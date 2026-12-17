@@ -531,6 +531,14 @@ export interface AirflowConnectionObject {
      * Tableau Site Name.
      */
     siteName?: string;
+    /**
+     * JSON object mapping a Lobster database alias to the OpenMetadata database service, or
+     * service.database, that holds its tables. A profile's input SQL is then looked up there;
+     * an alias that is not listed, or not found, is searched in every
+     * lineageInformation.dbServiceNames service. Alias names match in any case. Example:
+     * {"erp_alias": "erp_mssql.ERP"}
+     */
+    databaseAliasMap?: string;
     [property: string]: any;
 }
 

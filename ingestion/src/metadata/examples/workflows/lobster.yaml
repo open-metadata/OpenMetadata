@@ -30,6 +30,8 @@ source:
       #   username: username
       #   password: password
       hostPort: https://lobster.example.com
+      # Lobster database alias to the service, or service.database, that holds its tables.
+      # databaseAliasMap: '{"erp_alias": "erp_mssql.ERP"}'
   sourceConfig:
     config:
       type: PipelineMetadata
