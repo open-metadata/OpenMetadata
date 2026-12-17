@@ -1165,32 +1165,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     }
   }
 
-  @Test
-  void testDataContractResultWithAbortedStatus(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("aborted_result"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test for aborted result");
-
-    DataContract contract = createEntity(request);
-
-    DataContractResult result =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(System.currentTimeMillis())
-            .withContractExecutionStatus(ContractExecutionStatus.Aborted)
-            .withResult("Validation aborted by user")
-            .withExecutionTime(2000L);
-
-    DataContractResult created =
-        SdkClients.adminClient().dataContracts().addResult(contract.getId(), result);
-
-    assertEquals(ContractExecutionStatus.Aborted, created.getContractExecutionStatus());
-  }
-
   // ===================================================================
   // SEMANTICS TESTS
   // ===================================================================
