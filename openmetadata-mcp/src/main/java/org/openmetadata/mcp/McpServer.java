@@ -511,8 +511,10 @@ public class McpServer implements McpServerProvider {
               .or(() -> overLimit(userName, config))
               .orElseGet(
                   () ->
-                      toolContext.callToolWithMetadata(
-                          authorizer, limits, tool.name(), securityContext, req));
+                      McpToolMetrics.timed(
+                          tool.name(),
+                          toolContext.callToolWithMetadata(
+                              authorizer, limits, tool.name(), securityContext, req)));
       return withoutHiddenCharacters(outcome.result());
     } finally {
       recordUsage(tool.name(), userName, clientName, outcome);
@@ -564,6 +566,7 @@ public class McpServer implements McpServerProvider {
       DefaultToolContext.CallToolOutcome outcome) {
     boolean success = outcome != null && !Boolean.TRUE.equals(outcome.result().isError());
     Long latencyMs = outcome != null ? outcome.latencyMs() : null;
+    McpToolMetrics.count(toolName, outcome);
     McpToolCallUsage.ErrorCategory category = outcome != null ? outcome.errorCategory() : null;
     McpUsageRecorder.record(toolName, userName, success, latencyMs, category, clientName);
   }
