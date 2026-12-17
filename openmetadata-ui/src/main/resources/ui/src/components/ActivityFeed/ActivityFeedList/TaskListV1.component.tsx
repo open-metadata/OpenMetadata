@@ -13,13 +13,13 @@
 
 import { Task as TaskIcon } from '@openmetadata/ui-core-components/icons';
 import { isEmpty } from 'lodash';
-import { ReactNode, useCallback, useEffect, useMemo, useRef } from 'react';
+import { ReactNode, useEffect, useMemo } from 'react';
+import { useLinkedTaskSelection } from '../../../hooks/useLinkedTaskSelection';
 import { Task } from '../../../rest/tasksAPI';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import { useLinkedTaskId } from '../../discovery/personal-space/InboxPage/useLinkedTaskId';
 import TaskFeedCardFromTask from '../TaskFeedCard/TaskFeedCardFromTask.component';
-import { openLinkedTask, taskToSelect } from './TaskListV1.utils';
 
 interface TaskListV1Props {
   taskList: Task[];
@@ -47,52 +47,13 @@ const TaskListV1 = ({
   handlePanelResize,
 }: TaskListV1Props) => {
   const linkedTaskId = useLinkedTaskId();
-  // The linked task is opened once; afterwards the user's own picks win.
-  const openedLinkRef = useRef<string>();
-  const pendingLinkRef = useRef<string>();
-
-  useEffect(
-    () => () => {
-      pendingLinkRef.current = undefined;
-    },
-    []
-  );
-
-  // A task the user picks cancels a linked task still loading.
-  const handleTaskPick = useCallback(
-    (task: Task) => {
-      pendingLinkRef.current = undefined;
-      onTaskClick?.(task);
-    },
-    [onTaskClick]
-  );
-
-  useEffect(() => {
-    if (!onTaskClick) {
-      return;
-    }
-    // A linked request opens even when no listed task is left, such as one decided since the link.
-    if (linkedTaskId && openedLinkRef.current !== linkedTaskId) {
-      openedLinkRef.current = linkedTaskId;
-      openLinkedTask(
-        linkedTaskId,
-        taskList,
-        selectedTask,
-        onTaskClick,
-        pendingLinkRef
-      );
-
-      return;
-    }
-    const fallback = taskToSelect(
-      taskList,
-      selectedTask,
-      openedLinkRef.current
-    );
-    if (fallback) {
-      onTaskClick(fallback);
-    }
-  }, [taskList, selectedTask, onTaskClick, linkedTaskId]);
+  const { pickTask, isLinkedTaskShown } = useLinkedTaskSelection({
+    linkedTaskId,
+    taskList,
+    selectedTask,
+    isLoading,
+    onTaskClick,
+  });
 
   useEffect(() => {
     // While a fetch is in flight the list is intentionally empty; collapsing the
@@ -100,14 +61,12 @@ const TaskListV1 = ({
     if (isLoading) {
       return;
     }
-    const showsLinkedTask =
-      selectedTask !== undefined && selectedTask.id === openedLinkRef.current;
-    if (isEmpty(taskList) && handlePanelResize && !showsLinkedTask) {
+    if (isEmpty(taskList) && handlePanelResize && !isLinkedTaskShown()) {
       handlePanelResize?.(true);
     } else {
       handlePanelResize?.(false);
     }
-  }, [taskList, isLoading, handlePanelResize, selectedTask]);
+  }, [taskList, isLoading, handlePanelResize, isLinkedTaskShown]);
 
   const tasks = useMemo(
     () =>
@@ -117,10 +76,10 @@ const TaskListV1 = ({
           key={task.id}
           task={task}
           onAfterClose={onAfterClose}
-          onTaskClick={handleTaskPick}
+          onTaskClick={pickTask}
         />
       )),
-    [taskList, activeFeedId, onAfterClose, handleTaskPick]
+    [taskList, activeFeedId, onAfterClose, pickTask]
   );
 
   if (isLoading) {

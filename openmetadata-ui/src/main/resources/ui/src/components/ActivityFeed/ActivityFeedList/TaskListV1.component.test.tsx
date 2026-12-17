@@ -87,6 +87,33 @@ describe('TaskListV1', () => {
     expect(onTaskClick).not.toHaveBeenCalledWith(tasks[0]);
   });
 
+  it('waits for the list to load before opening the linked task', () => {
+    const onTaskClick = jest.fn();
+    const list = (isLoading: boolean, taskList: Task[]) => (
+      <MemoryRouter
+        initialEntries={[
+          '/dataProduct/Sales/activity_feed/tasks?taskId=request',
+        ]}>
+        <TaskListV1
+          emptyPlaceholderText=""
+          isLoading={isLoading}
+          taskList={taskList}
+          onTaskClick={onTaskClick}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(list(true, []));
+
+    expect(mockGetTaskById).not.toHaveBeenCalled();
+    expect(onTaskClick).not.toHaveBeenCalled();
+
+    rerender(list(false, tasks));
+
+    expect(mockGetTaskById).not.toHaveBeenCalled();
+    expect(onTaskClick).toHaveBeenCalledTimes(1);
+    expect(onTaskClick).toHaveBeenCalledWith(tasks[1]);
+  });
+
   it('opens the linked task over one already selected on the page', () => {
     const { onTaskClick } = renderList('?taskId=request', tasks[0]);
 
