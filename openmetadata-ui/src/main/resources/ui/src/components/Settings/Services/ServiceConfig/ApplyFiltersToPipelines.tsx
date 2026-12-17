@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Checkbox } from '@openmetadata/ui-core-components';
+import { Box, Checkbox } from '@openmetadata/ui-core-components';
 import { isEmpty, startCase } from 'lodash';
 import { useTranslation } from 'react-i18next';
 import { IngestionPipeline } from '../../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
@@ -51,9 +51,11 @@ function ApplyFiltersToPipelines({
   }
 
   return (
-    <div
-      className="tw:mt-6 tw:flex tw:flex-col tw:gap-3"
-      data-testid="apply-filters-to-pipelines">
+    <Box
+      className="tw:mt-6"
+      data-testid="apply-filters-to-pipelines"
+      direction="col"
+      gap={3}>
       <Checkbox
         data-testid="apply-filters-to-pipelines-checkbox"
         hint={t('message.apply-filters-to-ingestion-pipeline-plural')}
@@ -80,7 +82,7 @@ function ApplyFiltersToPipelines({
           ))}
         </fieldset>
       )}
-    </div>
+    </Box>
   );
 }
 
