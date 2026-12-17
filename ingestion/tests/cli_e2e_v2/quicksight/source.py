@@ -44,6 +44,7 @@ REGION_ENV = "E2E_QUICKSIGHT_REGION"
 STAGING_DIR_ENV = "E2E_QUICKSIGHT_ATHENA_S3STAGINGDIR"
 WORKGROUP_ENV = "E2E_QUICKSIGHT_ATHENA_WORKGROUP"
 
+# ADR:2026-12-17-quicksight-e2e-owns-one-run-per-test
 RUN_PREFIX = "cli-e2e-v2-quicksight-"
 _OWNED_RUN = re.compile(rf"^{RUN_PREFIX}[0-9a-f]{{32}}$")
 _OWNED_ID = re.compile(rf"^{RUN_PREFIX}[0-9a-f]{{32}}(-[a-z0-9]+)*$")

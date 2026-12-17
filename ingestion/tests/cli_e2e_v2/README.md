@@ -1159,7 +1159,8 @@ Athena data source, one `DIRECT_QUERY` dataset per table and two dashboards buil
 `Definition`. Every ID starts with the run, the dashboards' display names start with it too, and
 every workflow carries a dashboard filter anchored to it, because the account holds dashboards the
 suite does not own. Cleanup is registered before each create and deletes exactly what was created,
-newest first, on success and failure; it refuses any name outside the run.
+newest first, on success and failure; it refuses any name outside the run. Recorded in
+ADR:2026-12-17-quicksight-e2e-owns-one-run-per-test.
 
 ```bash
 export E2E_QUICKSIGHT_AWS_ACCOUNTID=... E2E_QUICKSIGHT_REGION=...
