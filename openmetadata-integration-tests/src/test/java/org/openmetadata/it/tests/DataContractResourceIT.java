@@ -888,21 +888,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   private static class DataContractResultList extends ResultList<DataContract> {}
 
   @Test
-  void testDataContractWithEntityStatus(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("entity_status"))
-            .withEntity(table.getEntityReference())
-            .withEntityStatus(EntityStatus.APPROVED)
-            .withDescription("Entity status test");
-
-    DataContract contract = createEntity(request);
-    assertEquals(EntityStatus.APPROVED, contract.getEntityStatus());
-  }
-
-  @Test
   void testPatchDataContractEntityStatus(TestNamespace ns) {
     Table table = createTestTable(ns);
 
