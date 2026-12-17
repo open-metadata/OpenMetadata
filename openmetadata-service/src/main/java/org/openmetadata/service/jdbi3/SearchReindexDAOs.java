@@ -1289,6 +1289,15 @@ public interface SearchReindexDAOs {
             + "WHERE status = 'IN_PROGRESS' AND claimedAt < :cutoff")
     int recoverStaleInProgress(@Bind("cutoff") java.sql.Timestamp cutoff);
 
+    /**
+     * Keeps the given claims from going stale while the work they wait for, such as a queued
+     * reconcile of a replayed change, has not ended on this server.
+     */
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET claimedAt = NOW() "
+            + "WHERE status = 'IN_PROGRESS' AND claimToken IN (<claimTokens>)")
+    int renewClaims(@BindList("claimTokens") List<String> claimTokens);
+
     @SqlUpdate(
         "UPDATE search_index_retry_queue SET status = :status, failureReason = :failureReason, "
             + "retryCount = retryCount + 1, claimedAt = NOW(), claimToken = NULL "

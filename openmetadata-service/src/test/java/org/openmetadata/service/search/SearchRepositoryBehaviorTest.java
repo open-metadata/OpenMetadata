@@ -1900,7 +1900,7 @@ class SearchRepositoryBehaviorTest {
                         eq(Entity.TABLE), eq(id), anyString(), eq(Include.ALL), eq(false)))
             .thenReturn(current);
       }
-      repository.propagateEntityAfterRetry(passed, change);
+      repository.propagateEntityAfterRetry(passed, change, new RecordedClaim());
     }
   }
 
@@ -3728,6 +3728,152 @@ class SearchRepositoryBehaviorTest {
             eq(TABLE_ID_FIELD),
             eq(ids.stream().map(UUID::toString).toList()),
             any(Pair.class));
+  }
+
+  /**
+   * A replay of a database's change reconciles both its owners and its domains whatever field the
+   * retry row's change names, since the row keeps only the newest change of the database; and a
+   * page that fails reports to that row, so no new row with no attempts is queued.
+   */
+  @Test
+  void aReplayReconcilesEveryInheritedListAndReportsAFailureToItsRow() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.DATABASE, DATABASE_MAPPING, Entity.TABLE, TABLE_MAPPING), CLUSTER);
+    final List<InheritedReferenceReconciler.Reconcile> ran = new ArrayList<>();
+    setPrivateField(
+        repo,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              ran.add(reconcile);
+              throw new IOException("a page failed");
+            },
+            Runnable::run,
+            Duration.ZERO));
+    final UUID databaseId = UUID.randomUUID();
+    final EntityInterface<?> database = mockEntity(Entity.DATABASE, databaseId, "db");
+    when(Entity.getEntityRepository(Entity.TABLE)
+            .getDao()
+            .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(List.of(new EntityDAO.EntityIdFqnPair(UUID.randomUUID(), "db.s.t", "h.t")));
+    final ChangeDescription domainsOnly =
+        changeDescription(
+            List.of(), List.of(new FieldChange().withName(Entity.FIELD_DOMAINS)), List.of());
+    final RecordedClaim claim = new RecordedClaim();
+
+    final boolean queued;
+    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class);
+        MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntity(
+                      eq(Entity.DATABASE), eq(databaseId), anyString(), eq(Include.ALL), eq(false)))
+          .thenReturn(database);
+      queued = repo.propagateEntityAfterRetry(database, domainsOnly, claim);
+      retryQueue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueueWithPropagation(
+                  any(EntityReference.class), any(), any()),
+          never());
+    }
+
+    assertTrue(queued, "the row waits for the reconcile");
+    assertEquals(Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS), ran.getFirst().fields());
+    assertEquals(0, claim.finished.get());
+    assertEquals(1, claim.missed.get(), "the failed page is reported to the row");
+  }
+
+  /** A replay with nothing to reconcile leaves the row for the retry worker to complete. */
+  @Test
+  void aReplayWithNoDescendantToWriteQueuesNoReconcile() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.DATABASE, DATABASE_MAPPING, Entity.TABLE, TABLE_MAPPING), CLUSTER);
+    final UUID databaseId = UUID.randomUUID();
+    final EntityInterface<?> database = mockEntity(Entity.DATABASE, databaseId, "db");
+    final RecordedClaim claim = new RecordedClaim();
+
+    final boolean queued;
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntity(
+                      eq(Entity.DATABASE), eq(databaseId), anyString(), eq(Include.ALL), eq(false)))
+          .thenReturn(database);
+      queued = repo.propagateEntityAfterRetry(database, ownersAdded(), claim);
+    }
+
+    assertFalse(queued);
+    assertEquals(0, claim.finished.get() + claim.missed.get());
+  }
+
+  /**
+   * The retry row a failed reconcile queues holds only the owners and domains changes of the
+   * parent, not the rest of its change.
+   */
+  @Test
+  void aFailedReconcileQueuesOnlyTheChangesOfTheFieldsItWrites() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.DATABASE, DATABASE_MAPPING, Entity.TABLE, TABLE_MAPPING), CLUSTER);
+    setPrivateField(
+        repo,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              throw new IOException("a page failed");
+            },
+            Runnable::run,
+            Duration.ZERO));
+    final EntityInterface<?> database = mockEntity(Entity.DATABASE, UUID.randomUUID(), "db");
+    when(Entity.getEntityRepository(Entity.TABLE)
+            .getDao()
+            .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(List.of(new EntityDAO.EntityIdFqnPair(UUID.randomUUID(), "db.s.t", "h.t")));
+    final ChangeDescription ownersAndDescription =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_OWNERS)),
+            List.of(new FieldChange().withName(Entity.FIELD_DESCRIPTION)),
+            List.of());
+
+    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class)) {
+      repo.propagateInheritedFieldsToChildren(
+          Entity.DATABASE,
+          database.getId().toString(),
+          ownersAndDescription,
+          DATABASE_MAPPING,
+          database);
+
+      retryQueue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueueWithPropagation(
+                  any(EntityReference.class),
+                  argThat(
+                      (ChangeDescription queued) ->
+                          queued.getFieldsAdded().size() == 1
+                              && Entity.FIELD_OWNERS.equals(
+                                  queued.getFieldsAdded().getFirst().getName())
+                              && queued.getFieldsUpdated().isEmpty()),
+                  eq(InheritedReferenceReconciler.REQUEUE_REASON)));
+    }
+  }
+
+  private static final class RecordedClaim implements InheritedReferenceReconciler.ReplayClaim {
+    private final AtomicInteger finished = new AtomicInteger();
+    private final AtomicInteger missed = new AtomicInteger();
+
+    @Override
+    public void finished() {
+      finished.incrementAndGet();
+    }
+
+    @Override
+    public void missed() {
+      missed.incrementAndGet();
+    }
   }
 
   // One test case under each table, which the catalog reads back with the given domain.

@@ -14,6 +14,7 @@
 package org.openmetadata.service.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -43,6 +44,7 @@ import org.openmetadata.service.search.InheritedReferenceReconciler.Reconcile;
 
 class InheritedReferenceReconcilerTest {
   private static final String FAILING_PARENT = "svc.db.s.b";
+  private static final long STOP_WAIT_MILLIS = 100;
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
   private final AtomicInteger requeued = new AtomicInteger();
 
@@ -162,6 +164,120 @@ class InheritedReferenceReconcilerTest {
 
     assertEquals(2, requeued.get());
     assertEquals(2.0, missed(InheritedReferenceReconciler.STOPPED));
+  }
+
+  /**
+   * A change in progress that does not reach its next page within the stop wait, such as a page
+   * of many tables under load, still goes to the retry queue, from the stop, and only once.
+   */
+  @Test
+  void aStopThatOutlastsItsWaitRequeuesTheChangeInProgressOnce() throws Exception {
+    final CountDownLatch started = new CountDownLatch(1);
+    final CountDownLatch release = new CountDownLatch(1);
+    final ThreadPoolExecutor executor =
+        new ThreadPoolExecutor(
+            1,
+            1,
+            0L,
+            TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(10),
+            Thread.ofPlatform().daemon().factory());
+    final InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              started.countDown();
+              awaitIgnoringInterrupts(release);
+              throw new IOException("the page failed after the stop");
+            },
+            executor,
+            Duration.ofMillis(STOP_WAIT_MILLIS));
+    reconciler.schedule(change("svc.db"));
+    assertTrue(started.await(10, TimeUnit.SECONDS));
+
+    reconciler.close();
+    assertEquals(1, requeued.get(), "requeued by the stop");
+    release.countDown();
+    executor.awaitTermination(10, TimeUnit.SECONDS);
+
+    assertEquals(1, requeued.get(), "not requeued again when the page ends");
+    assertEquals(1.0, missed(InheritedReferenceReconciler.STOPPED));
+  }
+
+  /**
+   * A replayed parent reports to its retry row when its descendants are written, and a merged
+   * change that fails at a later parent reports the earlier one finished and requeues the rest.
+   */
+  @Test
+  void eachParentIsReportedFinishedOrRequeuedOnce() {
+    final List<String> finished = new CopyOnWriteArrayList<>();
+    final List<String> missed = new CopyOnWriteArrayList<>();
+    final InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              if (reconcile.parentFqns().contains(FAILING_PARENT)) {
+                throw new IOException("a page failed");
+              }
+            },
+            Runnable::run,
+            Duration.ZERO);
+
+    reconciler.schedule(
+        new Reconcile(
+            Entity.DATABASE,
+            List.of(
+                replayed("svc.db.s.a", finished, missed),
+                replayed(FAILING_PARENT, finished, missed)),
+            Set.of(Entity.FIELD_OWNERS),
+            Set.of()));
+
+    assertEquals(List.of("svc.db.s.a"), finished);
+    assertEquals(List.of(FAILING_PARENT), missed);
+  }
+
+  /** The caller learns whether the parents of its change will be reported at all. */
+  @Test
+  void scheduleSaysWhetherTheChangeWasTaken() {
+    final InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(reconcile -> {}, Runnable::run, Duration.ZERO);
+
+    assertFalse(reconciler.schedule(change("svc.db.s.empty"), () -> false));
+    assertTrue(reconciler.schedule(change("svc.db.s.full"), () -> true));
+  }
+
+  /** An {@link Error} on the reconcile thread does not drop the change. */
+  @Test
+  void anErrorInAPageRequeuesTheChange() {
+    final InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              throw new StackOverflowError("a deep page");
+            },
+            task -> {
+              try {
+                task.run();
+              } catch (StackOverflowError expected) {
+                // The executor's thread would end here; the change must already be requeued.
+              }
+            },
+            Duration.ZERO);
+
+    reconciler.schedule(change("svc.db"));
+
+    assertEquals(1, requeued.get());
+    assertEquals(1.0, missed(InheritedReferenceReconciler.FAILED));
+  }
+
+  @Test
+  void aChangeScheduledAfterAStopIsCountedAsStopped() {
+    final InheritedReferenceReconciler reconciler =
+        InheritedReferenceReconciler.forServer(reconcile -> {});
+    reconciler.close();
+
+    reconciler.schedule(change("svc.db"));
+
+    assertEquals(1, requeued.get());
+    assertEquals(1.0, missed(InheritedReferenceReconciler.STOPPED));
+    assertEquals(0.0, missed(InheritedReferenceReconciler.QUEUE_FULL));
   }
 
   @Test
@@ -433,6 +549,23 @@ class InheritedReferenceReconcilerTest {
         () -> requeuedWith.add(change));
   }
 
+  private static Parent replayed(
+      final String fqn, final List<String> finished, final List<String> missed) {
+    return Parent.replayed(
+        fqn,
+        new InheritedReferenceReconciler.ReplayClaim() {
+          @Override
+          public void finished() {
+            finished.add(fqn);
+          }
+
+          @Override
+          public void missed() {
+            missed.add(fqn);
+          }
+        });
+  }
+
   private Reconcile change(final String fqn) {
     return new Reconcile(
         Entity.DATABASE, fqn, Set.of(Entity.FIELD_OWNERS), Set.of(), requeued::incrementAndGet);
@@ -444,6 +577,17 @@ class InheritedReferenceReconcilerTest {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new InterruptedIOException("stopped");
+    }
+  }
+
+  private static void awaitIgnoringInterrupts(final CountDownLatch latch) {
+    boolean released = false;
+    while (!released) {
+      try {
+        released = latch.await(10, TimeUnit.SECONDS);
+      } catch (InterruptedException ignoredByAPageInFlight) {
+        // A page blocked in a search request does not see the stop's interrupt.
+      }
     }
   }
 

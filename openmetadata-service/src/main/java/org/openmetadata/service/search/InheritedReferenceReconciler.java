@@ -29,6 +29,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -48,9 +51,12 @@ import lombok.extern.slf4j.Slf4j;
  * descendants from a later read. That holds for a change at every level that can hold an owner or a
  * domain for its children, such as a table, an API collection or a spreadsheet, as it does for a
  * service. A change that leaves the entity's {@code updatedAt}, such as a domain move, is queued
- * for the entity's own document too (see {@link Parent}). A change of a nearer ancestor handled by
- * another server keeps that window until that server's reconcile writes, which it does after its
- * own commit.
+ * for the entity's own document too (see {@link Parent}). Across servers nothing orders the pages:
+ * a page of another server that read the descendants before a nearer ancestor's change and writes
+ * after this server's reconcile of that change leaves the farther ancestor's value on those
+ * documents until the next change of either or a reindex, and nothing counts or retries it. A
+ * follow-up will stamp each document with the catalog read behind it, so that an older page skips
+ * it.
  *
  * <p>A slot holds one change, which may cover many parents of one type: the parents of a domain
  * move chunk, or those a {@link #batch} collected from a bulk write. A single change whose parent
@@ -63,7 +69,9 @@ import lombok.extern.slf4j.Slf4j;
  * or that a server stop ends, goes there for the parent in progress and those after it, not for
  * the parents it finished. Each parent sent there is counted in {@value #MISSED_METRIC}. The retry
  * worker replays each parent's propagation, which queues the reconcile again from the first page;
- * pages that already hold the values are no-ops.
+ * pages that already hold the values are no-ops. A replayed parent goes back to the retry row it
+ * was replayed from instead (see {@link ReplayClaim}), and a parent that finishes is reported to
+ * it, so that row is neither done before its reconcile ends nor restarted by a failure.
  */
 @Slf4j
 final class InheritedReferenceReconciler {
@@ -75,6 +83,19 @@ final class InheritedReferenceReconciler {
   static final String QUEUE_FULL = "queue_full";
   static final String FAILED = "failed";
   static final String STOPPED = "stopped";
+  private static final Runnable NOTHING_TO_REPORT = () -> {};
+
+  /**
+   * The search retry row a replayed change was read from. The row stays claimed until the
+   * reconcile the replay queued ends: {@link #finished} completes it, {@link #missed} counts a
+   * failed attempt on it, so a change that keeps failing reaches the retry worker's attempt cap
+   * rather than starting a new row at every failure.
+   */
+  interface ReplayClaim {
+    void finished();
+
+    void missed();
+  }
 
   /**
    * One parent of a change, by name, and how to put its change on the search retry queue. The
@@ -87,16 +108,29 @@ final class InheritedReferenceReconciler {
    * the earlier value over it; the change writes the asset again from a read after that page, with
    * the other parents' own documents of the change, a page of them at a time, before it walks any
    * parent's descendants.
+   *
+   * <p>{@code finished} runs once the parent's descendants are written; a parent that does not
+   * finish runs {@code requeue} instead.
    */
-  record Parent(String fqn, UUID id, Runnable requeue) {
+  record Parent(String fqn, UUID id, Runnable requeue, Runnable finished) {
     Parent {
       Objects.requireNonNull(fqn, "fqn");
       Objects.requireNonNull(requeue, "requeue");
+      Objects.requireNonNull(finished, "finished");
+    }
+
+    Parent(final String fqn, final UUID id, final Runnable requeue) {
+      this(fqn, id, requeue, NOTHING_TO_REPORT);
     }
 
     /** A parent whose descendants only are written. */
     Parent(final String fqn, final Runnable requeue) {
       this(fqn, null, requeue);
+    }
+
+    /** A parent replayed from the search retry queue, which reports to the row it came from. */
+    static Parent replayed(final String fqn, final ReplayClaim claim) {
+      return new Parent(fqn, null, claim::missed, claim::finished);
     }
 
     boolean writesItself() {
@@ -183,6 +217,8 @@ final class InheritedReferenceReconciler {
   private final Work work;
   private final Executor executor;
   private final Duration stopWait;
+  // The change on the reconcile thread, which a stop that outlasts its wait requeues.
+  private final AtomicReference<Running> running = new AtomicReference<>();
 
   // The changes held back by a batch running on this thread, with the reconciler each was given to.
   private static final ThreadLocal<List<Batched>> BATCH = new ThreadLocal<>();
@@ -219,14 +255,19 @@ final class InheritedReferenceReconciler {
    * As above, but outside a batch only when {@code hasDescendants} finds a descendant to write, so
    * a change with nothing to write takes no slot. Inside a batch the change is not checked: the
    * merged change's own first listing is that check, and it runs on the reconcile thread.
+   *
+   * @return whether the change was taken, so that each of its parents will be reported as finished
+   *     or requeued; false when it had nothing to write
    */
-  void schedule(final Reconcile reconcile, final BooleanSupplier hasDescendants) {
+  boolean schedule(final Reconcile reconcile, final BooleanSupplier hasDescendants) {
     final List<Batched> batch = BATCH.get();
+    final boolean taken = batch != null || hasDescendants.getAsBoolean();
     if (batch != null) {
       batch.add(new Batched(this, reconcile));
-    } else if (hasDescendants.getAsBoolean()) {
+    } else if (taken) {
       queue(reconcile);
     }
+    return taken;
   }
 
   /**
@@ -305,19 +346,27 @@ final class InheritedReferenceReconciler {
     try {
       executor.execute(new Scheduled(reconcile));
     } catch (RejectedExecutionException full) {
+      final boolean stopped = isStopped();
       LOG.warn(
-          "Not reconciling the descendants of {} now: the queue of {} changes is full or stopped; "
+          "Not reconciling the descendants of {} now: the queue of {} changes is {}; "
               + "it goes to the search retry queue",
           reconcile.describe(),
-          MAX_QUEUED_CHANGES);
-      requeue(reconcile, QUEUE_FULL);
+          MAX_QUEUED_CHANGES,
+          stopped ? STOPPED : "full");
+      requeue(reconcile, stopped ? STOPPED : QUEUE_FULL);
     }
+  }
+
+  private boolean isStopped() {
+    return executor instanceof ExecutorService service && service.isShutdown();
   }
 
   /**
    * Stops the thread at a server stop. The changes still queued go to the search retry queue; the
    * one in progress stops at its next page and goes there too, on its own thread, which this waits
-   * up to {@link #STOP_WAIT} for.
+   * up to {@link #STOP_WAIT} for. A page that outlasts the wait, such as one blocked in a search
+   * request, does not see the stop: its change is then sent there from here, from the parent in
+   * progress on.
    */
   void close() {
     if (executor instanceof ExecutorService service) {
@@ -325,16 +374,58 @@ final class InheritedReferenceReconciler {
           .filter(Scheduled.class::isInstance)
           .map(Scheduled.class::cast)
           .forEach(queued -> requeue(queued.reconcile(), STOPPED));
-      try {
-        if (!service.awaitTermination(stopWait.toMillis(), TimeUnit.MILLISECONDS)) {
-          LOG.warn(
-              "The inherited reference reconcile did not end within {}; the change in progress may "
-                  + "not reach the search retry queue",
-              stopWait);
-        }
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
+      if (!awaitStop(service)) {
+        requeueRunning();
       }
+    }
+  }
+
+  private boolean awaitStop(final ExecutorService service) {
+    boolean ended = false;
+    try {
+      ended = service.awaitTermination(stopWait.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    return ended;
+  }
+
+  private void requeueRunning() {
+    final Running run = running.get();
+    if (run != null && run.takeOver()) {
+      LOG.warn(
+          "The inherited reference reconcile did not end within {}; the change in progress goes to "
+              + "the search retry queue",
+          stopWait);
+      requeue(run.unfinished(), STOPPED);
+    }
+  }
+
+  /**
+   * A change on the reconcile thread: how many of its parents finished, and whether it was already
+   * sent to the retry queue, by the thread or by a stop, so that it is sent once.
+   */
+  private static final class Running {
+    private final Reconcile reconcile;
+    private final AtomicInteger finished = new AtomicInteger();
+    private final AtomicBoolean handedOver = new AtomicBoolean();
+
+    Running(final Reconcile reconcile) {
+      this.reconcile = reconcile;
+    }
+
+    void finish(final Parent parent) {
+      finished.incrementAndGet();
+      reportFinished(parent);
+    }
+
+    boolean takeOver() {
+      return handedOver.compareAndSet(false, true);
+    }
+
+    Reconcile unfinished() {
+      final List<Parent> parents = reconcile.parents();
+      return reconcile.withParents(parents.subList(finished.get(), parents.size()));
     }
   }
 
@@ -358,29 +449,51 @@ final class InheritedReferenceReconciler {
   // The own documents of the parents that write themselves first, in pages, so that a move of many
   // assets does not take a request and a refresh of the index for each; a failure there requeues
   // every parent. The descendants of one parent at a time, so that a failure or a stop sends to the
-  // retry queue only the parent in progress and those after it.
+  // retry queue only the parent in progress and those after it. The requeue is in the finally so
+  // that an Error, which is not caught here, does not drop the change either.
   private void runOrRequeue(final Reconcile reconcile) {
-    final List<Parent> parents = reconcile.parents();
-    int finished = 0;
+    final Running run = new Running(reconcile);
+    running.set(run);
+    boolean ended = false;
     try {
-      final Reconcile own = reconcile.ownDocuments();
-      if (!own.parents().isEmpty()) {
-        work.run(own);
-      }
-      for (final Parent parent : parents) {
-        work.run(reconcile.withParents(List.of(parent)));
-        finished++;
-      }
+      writeOwnDocumentsThenDescendants(run);
+      ended = true;
     } catch (IOException | RuntimeException e) {
-      final Reconcile unfinished = reconcile.withParents(parents.subList(finished, parents.size()));
-      final boolean stopped = Thread.currentThread().isInterrupted();
       LOG.warn(
           "The reconcile of the descendants of {} did not finish; it goes to the search retry "
               + "queue: {}",
-          unfinished.describe(),
+          run.unfinished().describe(),
           e.getMessage(),
           e);
-      requeue(unfinished, stopped ? STOPPED : FAILED);
+    } finally {
+      running.compareAndSet(run, null);
+      if (!ended && run.takeOver()) {
+        requeue(run.unfinished(), Thread.currentThread().isInterrupted() ? STOPPED : FAILED);
+      }
+    }
+  }
+
+  private void writeOwnDocumentsThenDescendants(final Running run) throws IOException {
+    final Reconcile own = run.reconcile.ownDocuments();
+    if (!own.parents().isEmpty()) {
+      work.run(own);
+    }
+    for (final Parent parent : run.reconcile.parents()) {
+      work.run(run.reconcile.withParents(List.of(parent)));
+      run.finish(parent);
+    }
+  }
+
+  // A report that fails leaves its retry row claimed, which the retry worker takes up again once
+  // the claim goes stale, so the failure is logged and the change goes on.
+  private static void reportFinished(final Parent parent) {
+    try {
+      parent.finished().run();
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not report the finished reconcile of the descendants of {}: {}",
+          parent.fqn(),
+          e.getMessage());
     }
   }
 

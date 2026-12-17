@@ -87,6 +87,10 @@ public class SearchIndexRetryWorker implements Managed {
   private volatile long candidateTypesLastRefreshAt;
   private volatile List<String> cachedCandidateEntityTypes = Collections.emptyList();
   private final AtomicInteger consecutiveUnavailableCount = new AtomicInteger();
+  // The claims of replays whose queued reconcile has not ended, renewed with the stale recovery so
+  // that another worker does not replay them meanwhile. Each leaves when its reconcile reports, so
+  // the set holds at most the reconcile queue's changes and the one in progress.
+  private final Set<SearchIndexRetryRecord> heldClaims = ConcurrentHashMap.newKeySet();
 
   public SearchIndexRetryWorker(CollectionDAO collectionDAO, SearchRepository searchRepository) {
     this.collectionDAO = collectionDAO;
@@ -203,10 +207,11 @@ public class SearchIndexRetryWorker implements Managed {
       EntityReference root = resolveEntityReference(record);
       if (root != null) {
         EntityInterface<?> rootEntity = reindexEntityCascade(root);
-        propagateAfterRetry(rootEntity, record.getFailureReason());
         removeChunksUnlessEmbedded(normalize(record.getEntityId()), root.getType(), rootEntity);
         refreshChunkAccess(rootEntity);
-        completeClaim(record);
+        if (!propagateAfterRetry(rootEntity, record)) {
+          completeClaim(record);
+        }
         return;
       }
 
@@ -234,14 +239,7 @@ public class SearchIndexRetryWorker implements Managed {
         return;
       }
       if (STATUS_FAILED.equals(nextStatus)) {
-        Metrics.counter("search.retry.processed", "result", "exhausted").increment();
-        LOG.warn(
-            "Retryable failures hit the {}-attempt ceiling for entityId={} entityFqn={}; "
-                + "dead-lettering to FAILED: {}",
-            MAX_PROCESSING_ATTEMPTS,
-            record.getEntityId(),
-            record.getEntityFqn(),
-            e.getMessage());
+        reportExhausted(record, e.getMessage());
       } else {
         LOG.debug(
             "Retry failed for entityId={} entityFqn={} nextStatus={}: {}",
@@ -260,6 +258,27 @@ public class SearchIndexRetryWorker implements Managed {
           record.getEntityId(),
           record.getEntityFqn(),
           e.getMessage());
+    }
+  }
+
+  private static void reportExhausted(final SearchIndexRetryRecord record, final String detail) {
+    Metrics.counter("search.retry.processed", "result", "exhausted").increment();
+    LOG.warn(
+        "Retryable failures hit the {}-attempt ceiling for entityId={} entityFqn={}; "
+            + "dead-lettering to FAILED: {}",
+        MAX_PROCESSING_ATTEMPTS,
+        record.getEntityId(),
+        record.getEntityFqn(),
+        detail);
+  }
+
+  // A reconcile the replay queued that did not finish is one more failed attempt of this row, so a
+  // change that keeps failing ends FAILED after the attempt cap instead of starting a new row.
+  void recordReconcileMissed(final SearchIndexRetryRecord record) {
+    final String nextStatus = retryableNextStatus(record.getRetryCount());
+    if (recordRetryFailure(record, InheritedReferenceReconciler.REQUEUE_REASON, nextStatus)
+        && STATUS_FAILED.equals(nextStatus)) {
+      reportExhausted(record, InheritedReferenceReconciler.REQUEUE_REASON);
     }
   }
 
@@ -523,11 +542,54 @@ public class SearchIndexRetryWorker implements Managed {
     return rootEntity;
   }
 
-  void propagateAfterRetry(EntityInterface<?> rootEntity, String failureReason) throws IOException {
-    ChangeDescription propagationChangeDescription =
-        SearchIndexRetryQueue.getPropagationContext(failureReason);
+  /**
+   * Replays the record's propagation context. A replay that queues a reconcile of inherited owners
+   * and domains leaves the record claimed: the reconcile completes it when it finishes, or counts a
+   * failed attempt on it when it does not, and until then the claim is renewed with the stale
+   * recovery. A server that stops without either leaves the claim to go stale, and another worker
+   * replays it.
+   *
+   * @return whether the record stays claimed for a queued reconcile; when not, the caller
+   *     completes it
+   */
+  boolean propagateAfterRetry(
+      final EntityInterface<?> rootEntity, final SearchIndexRetryRecord record) throws IOException {
+    final ChangeDescription propagationChangeDescription =
+        SearchIndexRetryQueue.getPropagationContext(record.getFailureReason());
+    boolean held = false;
     if (rootEntity != null && propagationChangeDescription != null) {
-      searchRepository.propagateEntityAfterRetry(rootEntity, propagationChangeDescription);
+      heldClaims.add(record);
+      try {
+        held =
+            searchRepository.propagateEntityAfterRetry(
+                rootEntity, propagationChangeDescription, new HeldClaim(record));
+      } finally {
+        if (!held) {
+          heldClaims.remove(record);
+        }
+      }
+    }
+    return held;
+  }
+
+  /** A record that waits for the reconcile its replay queued. */
+  private final class HeldClaim implements InheritedReferenceReconciler.ReplayClaim {
+    private final SearchIndexRetryRecord record;
+
+    HeldClaim(final SearchIndexRetryRecord record) {
+      this.record = record;
+    }
+
+    @Override
+    public void finished() {
+      heldClaims.remove(record);
+      completeClaim(record);
+    }
+
+    @Override
+    public void missed() {
+      heldClaims.remove(record);
+      recordReconcileMissed(record);
     }
   }
 
@@ -866,7 +928,7 @@ public class SearchIndexRetryWorker implements Managed {
   // Scheduling
   // ---------------------------------------------------------------------------
 
-  private void recoverStaleInProgressIfNeeded() {
+  void recoverStaleInProgressIfNeeded() {
     long now = System.currentTimeMillis();
     if (now - lastStaleRecoveryAt < STALE_RECOVERY_INTERVAL_MS) {
       return;
@@ -880,6 +942,7 @@ public class SearchIndexRetryWorker implements Managed {
       lastStaleRecoveryAt = currentTime;
 
       try {
+        renewHeldClaims();
         java.sql.Timestamp cutoff = new java.sql.Timestamp(currentTime - STALE_THRESHOLD_MS);
         int recovered = collectionDAO.searchIndexRetryQueueDAO().recoverStaleInProgress(cutoff);
         if (recovered > 0) {
@@ -889,6 +952,14 @@ public class SearchIndexRetryWorker implements Managed {
       } catch (Exception e) {
         LOG.warn("Failed to recover stale IN_PROGRESS records: {}", e.getMessage());
       }
+    }
+  }
+
+  private void renewHeldClaims() {
+    final List<String> claimTokens =
+        heldClaims.stream().map(SearchIndexRetryRecord::getClaimToken).toList();
+    if (!claimTokens.isEmpty()) {
+      collectionDAO.searchIndexRetryQueueDAO().renewClaims(claimTokens);
     }
   }
 

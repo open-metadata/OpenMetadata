@@ -1,9 +1,9 @@
 # Inherited owners and domains in search follow the nearest ancestor that holds one
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none); v4 2026-12-17 (a table's owner or domain change writes its column documents with a write that retries version conflicts; a failed change of many parents requeues only those not done; a descendant created concurrently with the skip check); v5 2026-12-17 (a domain or data product move queues the moved assets' own documents on the same queue, not only their descendants); v6 2026-12-17 (a change's own-document writes are batched in pages before its descendants; the table's column write leaves a newer column document alone; a column write that failed is left to the propagation)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none); v4 2026-12-17 (a table's owner or domain change writes its column documents with a write that retries version conflicts; a failed change of many parents requeues only those not done; a descendant created concurrently with the skip check); v5 2026-12-17 (a domain or data product move queues the moved assets' own documents on the same queue, not only their descendants); v6 2026-12-17 (a change's own-document writes are batched in pages before its descendants; the table's column write leaves a newer column document alone; a column write that failed is left to the propagation); v7 2026-12-17 (a replay keeps its retry row claimed until the reconcile it queued ends and counts a failure on that row; a replay reconciles owners and domains; a queued change keeps only its owners and domains changes; a failed read of a move's assets queues them; a stop that outlasts its wait requeues the change in progress; the cross-server window can stay)
 - **Deciders:** Felipe Maciel Cardoso
-- **Guard:** `NearestInheritedDatabaseValuePropagationIT`, `NearestInheritedApiAndDriveValuePropagationIT`, `NearestInheritedGlossaryTagAndDashboardValuePropagationIT`, `InheritedReferenceReconcilerTest`, `InheritedReferenceListPropagationTest`, `SearchRepositoryBehaviorTest`
+- **Guard:** `NearestInheritedDatabaseValuePropagationIT`, `NearestInheritedApiAndDriveValuePropagationIT`, `NearestInheritedGlossaryTagAndDashboardValuePropagationIT`, `InheritedReferenceReconcilerTest`, `InheritedReferenceListPropagationTest`, `SearchRepositoryBehaviorTest`, `SearchIndexRetryWorkerTest`
 - **Related:** #40779, ADR:2026-11-03-a-failed-background-propagation-is-replayed, ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity
 
 ## Context
@@ -69,9 +69,27 @@ domains then disagreed with what the API returns.
   queued, fails at any page or is stopped by a server stop goes to the search retry queue with its
   parent and change, and is counted in `search.propagation.reconcile.missed` once per parent. A
   change of many parents runs them one after the other, and on a failure or a stop only the parent
-  in progress and those after it go there. The retry worker replays each parent's propagation,
+  in progress and those after it go there. A page that outlasts the 30-second stop wait (one blocked
+  in a search request does not see the stop) is sent there from the stop, and an `Error` on the
+  reconcile thread sends its change there too. The retry worker replays each parent's propagation,
   which queues the reconcile again from the first page. A queued change holds each parent's
-  reference and change, not the parent entity.
+  reference and the owners and domains part of its change (a table update from ingestion also
+  carries its column diffs, which the change's own update-by-query already sent), not the parent
+  entity.
+- **A replay ends with its reconcile.** The retry row keeps one change per parent, so an owner
+  change whose reconcile failed can be replaced by a later domain change of the same parent; a
+  replay therefore reconciles every reference list its level passes down, whatever its change
+  names. The row stays claimed while the reconcile it queued waits and runs, and the retry worker
+  renews that claim with its stale recovery (every minute; a claim goes stale after 10). The
+  reconcile completes the row when it finishes; when it does not finish (a failed page, a full
+  queue, a server stop), it counts one failed attempt on the row, so a change whose reconcile keeps
+  failing ends `FAILED` after the retry worker's three attempts instead of starting a new row with
+  no attempts each time. A server that dies with the reconcile queued leaves the claim to go stale,
+  and another server replays the row. A replay whose level has nothing to reconcile completes its
+  row at once, as before.
+- **A move whose assets cannot be read.** A database error while a domain or data product move
+  reads the assets it re-homed does not skip the move's direct domain write to their children, and
+  queues each moved asset, by id and type, for a replay of its domain change.
 - **Queue slots.** One slot holds one change, which can cover many parents of one type. A domain
   or data product move queues one change per chunk of up to 1,024 moved assets, covering each
   asset's own document and its descendants. The own documents of a change's assets are written first,
@@ -100,8 +118,11 @@ Search filters on owners and domains agree with the API in these hierarchies. Th
 returns before its descendants are rewritten: on a large service the rewrite takes minutes of
 catalog reads and search requests, during which the descendants still show the previous values.
 On one server an ancestor change that commits during a page queues its own reconcile behind it,
-which rewrites those descendants; across servers that window stays until the other server's
-reconcile writes. This holds at every level in the list above for the descendants the queue
+which rewrites those descendants. Across servers nothing orders the pages: a page of another
+server that read the descendants before a nearer ancestor's change and writes after this server's
+reconcile of that change leaves the farther ancestor's value on those documents until the next
+change of either or a reindex, and nothing counts or retries it. A follow-up will stamp each
+document with the catalog read behind it, so that an older page skips it. This holds at every level in the list above for the descendants the queue
 writes. A table's owner or domain reaches its test suites and test cases through this queue,
 behind any reconcile already waiting, rather than at once. A table moved to another domain by a
 data product move reaches its own document and its column documents through this queue too, as

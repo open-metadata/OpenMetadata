@@ -23,7 +23,6 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -71,6 +70,7 @@ import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 
 class SearchIndexRetryWorkerTest {
+  private static final String REPLAY_CLAIM = "replay-claim";
 
   private final SearchIndexRetryWorker worker =
       new SearchIndexRetryWorker(mock(CollectionDAO.class), mock(SearchRepository.class));
@@ -309,7 +309,7 @@ class SearchIndexRetryWorkerTest {
     when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
     SearchIndexRetryWorker retryWorker =
         spy(new SearchIndexRetryWorker(collectionDAO, searchRepository));
-    doNothing().when(retryWorker).propagateAfterRetry(any(), any());
+    doReturn(false).when(retryWorker).propagateAfterRetry(any(), any());
     EntityInterface<?> softDeleted = entity(true);
     EntityInterface<?> embedded = entity(false);
     Method processRecord =
@@ -523,17 +523,122 @@ class SearchIndexRetryWorkerTest {
     String failureReason =
         SearchIndexRetryQueue.withPropagationContext("bulk flush timed out", changeDescription);
 
-    retryWorker.propagateAfterRetry(entity, failureReason);
+    assertFalse(retryWorker.propagateAfterRetry(entity, recordWithReason(failureReason)));
 
     ArgumentCaptor<ChangeDescription> changeCaptor =
         ArgumentCaptor.forClass(ChangeDescription.class);
-    verify(searchRepository).propagateEntityAfterRetry(eq(entity), changeCaptor.capture());
+    verify(searchRepository).propagateEntityAfterRetry(eq(entity), changeCaptor.capture(), any());
     assertEquals(
         Entity.FIELD_DISPLAY_NAME, changeCaptor.getValue().getFieldsUpdated().getFirst().getName());
     assertEquals(
         "Old Service", changeCaptor.getValue().getFieldsUpdated().getFirst().getOldValue());
     assertEquals(
         "New Service", changeCaptor.getValue().getFieldsUpdated().getFirst().getNewValue());
+  }
+
+  /**
+   * A replay that queues a reconcile of inherited owners and domains leaves its row claimed, and
+   * renewed against the stale recovery, until the reconcile ends; the reconcile then completes it.
+   */
+  @Test
+  void aReplayKeepsItsRowClaimedUntilTheReconcileItQueuedFinishes() throws Exception {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    final AtomicReference<InheritedReferenceReconciler.ReplayClaim> claim = new AtomicReference<>();
+    when(searchRepository.propagateEntityAfterRetry(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              claim.set(invocation.getArgument(2));
+              return true;
+            });
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, searchRepository);
+    final SearchIndexRetryRecord record = replayRecord(0);
+
+    assertTrue(retryWorker.propagateAfterRetry(entity(false), record));
+    verify(queue, never()).deleteClaimed(anyString(), anyString(), anyString());
+    retryWorker.recoverStaleInProgressIfNeeded();
+    verify(queue).renewClaims(List.of(REPLAY_CLAIM));
+
+    claim.get().finished();
+    verify(queue).deleteClaimed(record.getEntityId(), record.getEntityFqn(), REPLAY_CLAIM);
+    setField(retryWorker, "lastStaleRecoveryAt", 0L);
+    retryWorker.recoverStaleInProgressIfNeeded();
+    verify(queue, times(1)).renewClaims(anyList());
+  }
+
+  /**
+   * A reconcile that a replay queued and that did not finish counts a failed attempt on the row it
+   * was replayed from, rather than queueing a new row with no attempts, so a change whose reconcile
+   * keeps failing ends FAILED at the attempt cap.
+   */
+  @Test
+  void aReplayedReconcileThatDoesNotFinishCountsAnAttemptOnItsRow() throws Exception {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.updateFailureAndRetryCount(
+            anyString(), anyString(), any(), anyString(), anyString()))
+        .thenReturn(1);
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    final List<InheritedReferenceReconciler.ReplayClaim> claims = new ArrayList<>();
+    when(searchRepository.propagateEntityAfterRetry(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              claims.add(invocation.getArgument(2));
+              return true;
+            });
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, searchRepository);
+
+    for (final int attempts : List.of(0, 2)) {
+      retryWorker.propagateAfterRetry(entity(false), replayRecord(attempts));
+    }
+    claims.forEach(InheritedReferenceReconciler.ReplayClaim::missed);
+
+    final ArgumentCaptor<String> statuses = ArgumentCaptor.forClass(String.class);
+    verify(queue, times(2))
+        .updateFailureAndRetryCount(
+            anyString(), anyString(), any(), statuses.capture(), eq(REPLAY_CLAIM));
+    assertEquals(List.of(STATUS_PENDING_RETRY_1, STATUS_FAILED), statuses.getAllValues());
+    verify(queue, never()).upsert(any(), any(), any(), any(), any());
+  }
+
+  private static SearchIndexRetryRecord replayRecord(final int retryCount) {
+    return new SearchIndexRetryRecord(
+        UUID.randomUUID().toString(),
+        "service.database",
+        SearchIndexRetryQueue.withPropagationContext(
+            InheritedReferenceReconciler.REQUEUE_REASON,
+            new ChangeDescription()
+                .withFieldsUpdated(List.of(new FieldChange().withName(Entity.FIELD_DOMAINS)))),
+        STATUS_IN_PROGRESS,
+        Entity.DATABASE,
+        retryCount,
+        null,
+        REPLAY_CLAIM);
+  }
+
+  private static SearchIndexRetryRecord recordWithReason(final String failureReason) {
+    return new SearchIndexRetryRecord(
+        UUID.randomUUID().toString(),
+        "service",
+        failureReason,
+        STATUS_IN_PROGRESS,
+        Entity.DATABASE_SERVICE,
+        0,
+        null,
+        REPLAY_CLAIM);
+  }
+
+  private static void setField(final Object target, final String name, final Object value)
+      throws ReflectiveOperationException {
+    final var field = SearchIndexRetryWorker.class.getDeclaredField(name);
+    field.setAccessible(true);
+    field.set(target, value);
   }
 
   private SearchIndexRetryRecord retryRecordWithClaimToken(String claimToken) {

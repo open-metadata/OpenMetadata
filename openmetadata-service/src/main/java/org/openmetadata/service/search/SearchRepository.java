@@ -3298,19 +3298,30 @@ public class SearchRepository {
    * reindexed, which can take minutes, so the replay is built from the parent read again from the
    * database just before it is sent; a change made after that read is caught when the replay's
    * tasks finish (ADR:2026-11-03-a-failed-background-propagation-is-replayed).
+   *
+   * @param claim the retry row the change was read from, which the reconcile of inherited owners
+   *     and domains the replay queues reports to when it ends
+   * @return whether such a reconcile was queued and will report to {@code claim}; when not, the
+   *     replay is done once this returns
    */
-  void propagateEntityAfterRetry(
-      EntityInterface<?> entity, ChangeDescription propagationChangeDescription)
+  boolean propagateEntityAfterRetry(
+      final EntityInterface<?> entity,
+      final ChangeDescription propagationChangeDescription,
+      final InheritedReferenceReconciler.ReplayClaim claim)
       throws IOException {
+    boolean reconcileQueued = false;
     if (isReplayable(entity, propagationChangeDescription)) {
       String entityType = entity.getEntityReference().getType();
       IndexMapping indexMapping = entityIndexMap.get(entityType);
       refreshChildIndices(indexMapping);
       Optional<EntityInterface<?>> current = reloadForReplay(entity);
       if (current.isPresent()) {
-        replayFromCurrentParent(current.get(), propagationChangeDescription, indexMapping);
+        reconcileQueued =
+            replayFromCurrentParent(
+                current.get(), propagationChangeDescription, indexMapping, claim);
       }
     }
+    return reconcileQueued;
   }
 
   private boolean isReplayable(EntityInterface<?> entity, ChangeDescription queuedChange) {
@@ -3321,9 +3332,13 @@ public class SearchRepository {
         && requiresPropagation(queuedChange, entity.getEntityReference().getType(), entity);
   }
 
-  private void replayFromCurrentParent(
-      EntityInterface<?> parent, ChangeDescription queuedChange, IndexMapping indexMapping)
+  private boolean replayFromCurrentParent(
+      final EntityInterface<?> parent,
+      final ChangeDescription queuedChange,
+      final IndexMapping indexMapping,
+      final InheritedReferenceReconciler.ReplayClaim claim)
       throws IOException {
+    boolean reconcileQueued = false;
     String entityType = parent.getEntityReference().getType();
     ChangeDescription replayed =
         withoutValuesChangedSince(reconcileQueuedTagChanges(parent, queuedChange), parent);
@@ -3332,7 +3347,37 @@ public class SearchRepository {
           new PropagatedChange(
               entityType, parent.getId().toString(), parent, replayed, Origin.REPLAY, Set.of()),
           indexMapping);
+      reconcileQueued = reconcileReplayed(parent, claim);
     }
+    return reconcileQueued;
+  }
+
+  // A replay reconciles every reference list its level passes down, not only those its queued
+  // change names: the retry row keeps one change per parent, so an owner change whose reconcile
+  // failed is replaced by a later domain change of the same parent that failed too.
+  private boolean reconcileReplayed(
+      final EntityInterface<?> parent, final InheritedReferenceReconciler.ReplayClaim claim) {
+    final String entityType = parent.getEntityReference().getType();
+    final String fqn = parent.getFullyQualifiedName();
+    final Set<String> fields =
+        InheritedReferenceListPropagation.hasDescendants(entityType) && fqn != null
+            ? InheritedReferenceListPropagation.referenceFields(
+                entityType, referenceListFields(entityType))
+            : Set.of();
+    return !fields.isEmpty()
+        && inheritedReferences.schedule(
+            new InheritedReferenceReconciler.Reconcile(
+                entityType,
+                List.of(InheritedReferenceReconciler.Parent.replayed(fqn, claim)),
+                fields,
+                Set.of()),
+            () -> inheritedReferenceLists.hasDescendantsToWrite(entityType, fqn, Set.of()));
+  }
+
+  private Set<String> referenceListFields(final String entityType) {
+    return fieldNames(
+        inheritedReferenceRepositories.apply(entityType).getSearchPropagationDescriptors(),
+        descriptor -> descriptor.propagationType() == PropagationType.ENTITY_REFERENCE_LIST);
   }
 
   // Past the entity caches, with the fields the parent's own document is built from.
@@ -3930,21 +3975,18 @@ public class SearchRepository {
   }
 
   // Queued, not run: a wide change rewrites its descendants a page at a time for minutes. A parent
-  // with no descendant to write takes no slot of the queue.
+  // with no descendant to write takes no slot of the queue. A replay queues its own reconcile,
+  // which reports to the retry row it came from (reconcileReplayed).
   private void reconcileInheritedReferenceLists(final PropagatedChange propagated) {
-    if (InheritedReferenceListPropagation.hasDescendants(propagated.entityType())) {
+    if (propagated.origin() == Origin.CHANGE
+        && InheritedReferenceListPropagation.hasDescendants(propagated.entityType())) {
       final ChangeDescription change = propagated.change();
       final Set<String> changedFields =
           Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
               .flatMap(List::stream)
               .map(FieldChange::getName)
               .collect(Collectors.toSet());
-      changedFields.retainAll(
-          fieldNames(
-              inheritedReferenceRepositories
-                  .apply(propagated.entityType())
-                  .getSearchPropagationDescriptors(),
-              descriptor -> descriptor.propagationType() == PropagationType.ENTITY_REFERENCE_LIST));
+      changedFields.retainAll(referenceListFields(propagated.entityType()));
       final Set<String> fields =
           InheritedReferenceListPropagation.referenceFields(propagated.entityType(), changedFields);
       if (!fields.isEmpty()) {
@@ -3955,7 +3997,7 @@ public class SearchRepository {
                 fqn,
                 fields,
                 propagated.childAliasesWritten(),
-                requeueOf(propagated)),
+                requeueOf(propagated, fields)),
             () ->
                 inheritedReferenceLists.hasDescendantsToWrite(
                     propagated.entityType(), fqn, propagated.childAliasesWritten()));
@@ -3963,18 +4005,31 @@ public class SearchRepository {
     }
   }
 
-  // What the retry of a queued change needs: the parent's reference and the change, not the parent
-  // entity, which the queue would otherwise keep until the change runs.
-  private static Runnable requeueOf(final PropagatedChange propagated) {
+  // What the retry of a queued change needs: the parent's reference and the changes of the fields
+  // the reconcile writes, not the parent entity nor the rest of its change (a table update from
+  // ingestion carries its column diffs), which the queue would otherwise keep until the change
+  // runs.
+  // The other fields reached the children through the change's own update-by-query.
+  private static Runnable requeueOf(final PropagatedChange propagated, final Set<String> fields) {
     final EntityReference parent =
         new EntityReference()
             .withId(propagated.entity().getId())
             .withType(propagated.entityType())
             .withFullyQualifiedName(propagated.entity().getFullyQualifiedName());
-    final ChangeDescription change = propagated.change();
+    final ChangeDescription change = onlyFields(propagated.change(), fields);
     return () ->
         SearchIndexRetryQueue.enqueueWithPropagation(
             parent, change, InheritedReferenceReconciler.REQUEUE_REASON);
+  }
+
+  private static ChangeDescription onlyFields(
+      final ChangeDescription change, final Set<String> fields) {
+    final Predicate<FieldChange> kept = fieldChange -> fields.contains(fieldChange.getName());
+    return new ChangeDescription()
+        .withPreviousVersion(change.getPreviousVersion())
+        .withFieldsAdded(listOrEmpty(change.getFieldsAdded()).stream().filter(kept).toList())
+        .withFieldsUpdated(listOrEmpty(change.getFieldsUpdated()).stream().filter(kept).toList())
+        .withFieldsDeleted(listOrEmpty(change.getFieldsDeleted()).stream().filter(kept).toList());
   }
 
   void reconcileInheritedReferences(final InheritedReferenceReconciler.Reconcile reconcile)
