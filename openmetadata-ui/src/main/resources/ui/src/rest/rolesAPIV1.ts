@@ -185,6 +185,36 @@ export const validateRuleCondition = async (condition: string) => {
   return response;
 };
 
+export interface SearchListParams {
+  limit: number;
+  offset: number;
+  fields?: string;
+}
+
+export const searchRolesPaged = async (
+  query: string,
+  params: SearchListParams
+) => {
+  const response = await APIClient.get<{ data: Role[]; paging: Paging }>(
+    '/roles/search',
+    { params: { q: query, ...params } }
+  );
+
+  return response.data;
+};
+
+export const searchPolicies = async (
+  query: string,
+  params: SearchListParams
+) => {
+  const response = await APIClient.get<{ data: Policy[]; paging: Paging }>(
+    '/policies/search',
+    { params: { q: query, ...params } }
+  );
+
+  return response.data;
+};
+
 export const searchRoles = async (
   query: string,
   limit = 25

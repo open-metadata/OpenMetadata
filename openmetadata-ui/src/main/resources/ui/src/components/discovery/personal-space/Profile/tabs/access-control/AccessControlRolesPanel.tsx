@@ -49,8 +49,11 @@ import { Operation } from '../../../../../../generated/entity/policies/policy';
 import { Role } from '../../../../../../generated/entity/teams/role';
 import { EntityReference } from '../../../../../../generated/entity/type';
 import { Paging } from '../../../../../../generated/type/paging';
-import { useHashPagingParams } from '../../../../../../hooks/useSettingsHash';
-import { getRoles } from '../../../../../../rest/rolesAPIV1';
+import {
+  useHashPagingParams,
+  useSettingsHash,
+} from '../../../../../../hooks/useSettingsHash';
+import { getRoles, searchRolesPaged } from '../../../../../../rest/rolesAPIV1';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
 import { shouldShowPager } from '../../../../../../utils/PaginationUtils';
 import {
@@ -61,6 +64,7 @@ import {
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import DeleteEntityPopover from '../../../../../common/DeleteWidget/DeleteEntityPopover';
 import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import Searchbar from '../../../../../common/SearchBarComponent/SearchBar.component';
 import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import type { AccessControlView } from './AccessControl.types';
 
@@ -92,6 +96,8 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
   const [cursorCache, setCursorCache] = useState<Map<number, Paging>>(
     new Map()
   );
+  const { state: hashState, updateParams } = useSettingsHash();
+  const [searchValue, setSearchValue] = useState(hashState.params.search ?? '');
   const fetchRequestIdRef = useRef(0);
 
   const showPagination = shouldShowPager(roles);
@@ -168,12 +174,54 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
     }
   };
 
-  const handleAfterDeleteAction = useCallback(() => {
-    setHashPage(1, undefined, undefined, pageSize);
+  const fetchSearchedRoles = async (query: string, targetPage: number) => {
+    const requestId = ++fetchRequestIdRef.current;
+    setIsLoading(true);
+    try {
+      const data = await searchRolesPaged(query, {
+        fields: 'policies',
+        limit: pageSize,
+        offset: (targetPage - 1) * pageSize,
+      });
+
+      if (requestId === fetchRequestIdRef.current) {
+        setRoles(data.data ?? []);
+        setPaging(data.paging);
+      }
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    } finally {
+      if (requestId === fetchRequestIdRef.current) {
+        setIsLoading(false);
+      }
+    }
+  };
+
+  const loadFirstPage = (query: string) => {
+    updateParams({
+      search: query || undefined,
+      page: '1',
+      cursorType: undefined,
+      cursor: undefined,
+      pageSize: String(pageSize),
+    });
     setCursorCache(new Map());
-    fetchRoles(undefined, 1);
+    if (query) {
+      fetchSearchedRoles(query, 1);
+    } else {
+      fetchRoles(undefined, 1);
+    }
+  };
+
+  const handleSearch = (value: string) => {
+    setSearchValue(value);
+    loadFirstPage(value);
+  };
+
+  const handleAfterDeleteAction = useCallback(() => {
+    loadFirstPage(searchValue);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setHashPage, pageSize]);
+  }, [updateParams, pageSize, searchValue]);
 
   const handleRoleClick = (role: Role) => {
     onNavigate({
@@ -239,6 +287,13 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
       return;
     }
 
+    if (searchValue) {
+      setHashPage(newPage, undefined, undefined, pageSize);
+      fetchSearchedRoles(searchValue, newPage);
+
+      return;
+    }
+
     if (newPage === 1) {
       setHashPage(1, undefined, undefined, pageSize);
       fetchRoles(undefined, 1);
@@ -267,7 +322,9 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
   };
 
   useEffect(() => {
-    if (currentPage <= 1 || !hashCursor) {
+    if (searchValue) {
+      fetchSearchedRoles(searchValue, currentPage);
+    } else if (currentPage <= 1 || !hashCursor) {
       if (currentPage > 1) {
         setHashPage(1, undefined, undefined, pageSize);
       }
@@ -436,6 +493,18 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
       data-testid="roles-list-container"
       direction="col"
       gap={4}>
+      <Searchbar
+        removeMargin
+        showClearSearch
+        containerClassName="tw:w-full tw:max-w-86"
+        placeholder={t('label.search-for-type', {
+          type: t('label.role-plural'),
+        })}
+        searchBarDataTestId="roles-search"
+        searchValue={searchValue}
+        typingInterval={300}
+        onSearch={handleSearch}
+      />
       <TableCard.Root
         className="tw:flex tw:flex-col"
         size="compact"

@@ -51,8 +51,11 @@ import {
 } from '../../../../../../generated/entity/policies/policy';
 import { EntityReference } from '../../../../../../generated/entity/type';
 import { Paging } from '../../../../../../generated/type/paging';
-import { useHashPagingParams } from '../../../../../../hooks/useSettingsHash';
-import { getPolicies } from '../../../../../../rest/rolesAPIV1';
+import {
+  useHashPagingParams,
+  useSettingsHash,
+} from '../../../../../../hooks/useSettingsHash';
+import { getPolicies, searchPolicies } from '../../../../../../rest/rolesAPIV1';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
 import { shouldShowPager } from '../../../../../../utils/PaginationUtils';
 import {
@@ -64,6 +67,7 @@ import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import DeleteEntityPopover from '../../../../../common/DeleteWidget/DeleteEntityPopover';
 import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/RichTextEditorPreviewerV1';
+import Searchbar from '../../../../../common/SearchBarComponent/SearchBar.component';
 import type { AccessControlView } from './AccessControl.types';
 
 const MAX_CURSOR_CACHE_PAGES = 100;
@@ -94,6 +98,8 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
   const [cursorCache, setCursorCache] = useState<Map<number, Paging>>(
     new Map()
   );
+  const { state: hashState, updateParams } = useSettingsHash();
+  const [searchValue, setSearchValue] = useState(hashState.params.search ?? '');
   const fetchRequestIdRef = useRef(0);
 
   const showPagination = shouldShowPager(policies);
@@ -169,12 +175,54 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
     }
   };
 
-  const handleAfterDeleteAction = useCallback(() => {
-    setHashPage(1, undefined, undefined, pageSize);
+  const fetchSearchedPolicies = async (query: string, targetPage: number) => {
+    const requestId = ++fetchRequestIdRef.current;
+    setIsLoading(true);
+    try {
+      const data = await searchPolicies(query, {
+        fields: 'roles',
+        limit: pageSize,
+        offset: (targetPage - 1) * pageSize,
+      });
+
+      if (requestId === fetchRequestIdRef.current) {
+        setPolicies(data.data ?? []);
+        setPaging(data.paging);
+      }
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    } finally {
+      if (requestId === fetchRequestIdRef.current) {
+        setIsLoading(false);
+      }
+    }
+  };
+
+  const loadFirstPage = (query: string) => {
+    updateParams({
+      search: query || undefined,
+      page: '1',
+      cursorType: undefined,
+      cursor: undefined,
+      pageSize: String(pageSize),
+    });
     setCursorCache(new Map());
-    fetchPolicies(undefined, 1);
+    if (query) {
+      fetchSearchedPolicies(query, 1);
+    } else {
+      fetchPolicies(undefined, 1);
+    }
+  };
+
+  const handleSearch = (value: string) => {
+    setSearchValue(value);
+    loadFirstPage(value);
+  };
+
+  const handleAfterDeleteAction = useCallback(() => {
+    loadFirstPage(searchValue);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setHashPage, pageSize]);
+  }, [updateParams, pageSize, searchValue]);
 
   const handlePolicyClick = (policy: Policy) => {
     onNavigate({
@@ -239,6 +287,13 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
       return;
     }
 
+    if (searchValue) {
+      setHashPage(newPage, undefined, undefined, pageSize);
+      fetchSearchedPolicies(searchValue, newPage);
+
+      return;
+    }
+
     if (newPage === 1) {
       setHashPage(1, undefined, undefined, pageSize);
       fetchPolicies(undefined, 1);
@@ -267,7 +322,9 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
   };
 
   useEffect(() => {
-    if (currentPage <= 1 || !hashCursor) {
+    if (searchValue) {
+      fetchSearchedPolicies(searchValue, currentPage);
+    } else if (currentPage <= 1 || !hashCursor) {
       if (currentPage > 1) {
         setHashPage(1, undefined, undefined, pageSize);
       }
@@ -432,6 +489,18 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
       data-testid="policies-list-container"
       direction="col"
       gap={4}>
+      <Searchbar
+        removeMargin
+        showClearSearch
+        containerClassName="tw:w-full tw:max-w-86"
+        placeholder={t('label.search-for-type', {
+          type: t('label.policy-plural'),
+        })}
+        searchBarDataTestId="policies-search"
+        searchValue={searchValue}
+        typingInterval={300}
+        onSearch={handleSearch}
+      />
       <TableCard.Root
         className="tw:flex tw:flex-col"
         size="compact"
