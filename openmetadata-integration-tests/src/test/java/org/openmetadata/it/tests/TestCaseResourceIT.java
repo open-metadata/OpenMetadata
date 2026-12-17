@@ -41,6 +41,8 @@ import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -56,6 +58,7 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.classification.CreateClassification;
@@ -243,41 +246,57 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     return createTable(ns, null);
   }
 
-  private Table createTable(TestNamespace ns, List<org.openmetadata.schema.type.TagLabel> tags) {
-    // Use short names to avoid FQN length limit (256 chars)
-    String shortId = ns.uniqueShortId();
+  private Table createTable(TestNamespace ns, List<TagLabel> tags) {
+    return createTableInSchema(ns, sharedSchema, tags);
+  }
 
-    // Create service with short name using fluent API
-    org.openmetadata.schema.services.connections.database.PostgresConnection conn =
-        org.openmetadata.sdk.fluent.DatabaseServices.postgresConnection()
-            .hostPort("localhost:5432")
-            .username("test")
-            .build();
+  /** For a test that filters by service: a table in a chain of its own. */
+  private Table createTableInOwnService(TestNamespace ns, List<TagLabel> tags) {
+    return createTableInSchema(ns, createSchemaInOwnService(ns.uniqueShortId()), tags);
+  }
+
+  // Tables only read their schema, so one service, database and schema per class run is enough.
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TestCaseResourceIT");
+  private static DatabaseSchema sharedSchema;
+
+  @BeforeAll
+  static void createSharedSchema() {
+    sharedSchema = createSchemaInOwnService(CLASS_NAMESPACE.uniqueShortId());
+    CLASS_NAMESPACE.trackRoot(Entity.DATABASE_SERVICE, sharedSchema.getService().getId());
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private static DatabaseSchema createSchemaInOwnService(String shortId) {
+    // Use short names to avoid FQN length limit (256 chars)
+    PostgresConnection conn =
+        DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
 
     DatabaseService service =
-        org.openmetadata.sdk.fluent.DatabaseServices.builder()
+        DatabaseServices.builder()
             .name("pg_" + shortId)
             .connection(conn)
             .description("Test Postgres service")
             .create();
 
-    // Create database with short name
-    org.openmetadata.schema.api.data.CreateDatabase dbReq =
-        new org.openmetadata.schema.api.data.CreateDatabase();
+    CreateDatabase dbReq = new CreateDatabase();
     dbReq.setName("db_" + shortId);
     dbReq.setService(service.getFullyQualifiedName());
-    org.openmetadata.schema.entity.data.Database database =
-        SdkClients.adminClient().databases().create(dbReq);
+    Database database = SdkClients.adminClient().databases().create(dbReq);
 
-    // Create schema with short name
-    org.openmetadata.schema.api.data.CreateDatabaseSchema schemaReq =
-        new org.openmetadata.schema.api.data.CreateDatabaseSchema();
+    CreateDatabaseSchema schemaReq = new CreateDatabaseSchema();
     schemaReq.setName("s_" + shortId);
     schemaReq.setDatabase(database.getFullyQualifiedName());
-    DatabaseSchema schema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
+    return SdkClients.adminClient().databaseSchemas().create(schemaReq);
+  }
 
+  private static Table createTableInSchema(
+      TestNamespace ns, DatabaseSchema schema, List<TagLabel> tags) {
     CreateTable tableRequest = new CreateTable();
-    tableRequest.setName("t_" + shortId);
+    tableRequest.setName("t_" + ns.uniqueShortId());
     tableRequest.setDatabaseSchema(schema.getFullyQualifiedName());
     tableRequest.setColumns(
         List.of(
@@ -3203,7 +3222,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         storedTable.getColumns().getFirst().getTags().stream()
             .anyMatch(tag -> PIIMasker.SENSITIVE_PII_TAG.equals(tag.getTagFQN())),
         "The column must carry the tag used by the PII masker");
-    ns.trackRoot(Entity.DATABASE_SERVICE, table.getService().getId());
+    ns.trackRoot(Entity.TABLE, table.getId());
     return table;
   }
 
@@ -3260,7 +3279,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             new Column().withName("email").withDataType(ColumnDataType.STRING)));
     table.setOwners(List.of(owner.getEntityReference()));
     admin.tables().update(table.getId().toString(), table);
-    ns.trackRoot(Entity.DATABASE_SERVICE, table.getService().getId());
+    ns.trackRoot(Entity.TABLE, table.getId());
 
     TestCase testCase =
         admin
@@ -8128,7 +8147,8 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     OpenMetadataClient client = SdkClients.adminClient();
     SharedEntities shared = SharedEntities.get();
     Table classified =
-        createTable(ns, List.of(shared.PII_SENSITIVE_TAG_LABEL, tierLabel(SEARCH_FILTER_TIER)));
+        createTableInOwnService(
+            ns, List.of(shared.PII_SENSITIVE_TAG_LABEL, tierLabel(SEARCH_FILTER_TIER)));
     Table domained = client.tables().get(classified.getId().toString(), "domains");
     domained.setDomains(List.of(shared.DOMAIN.getEntityReference()));
     client.tables().update(domained.getId().toString(), domained);
