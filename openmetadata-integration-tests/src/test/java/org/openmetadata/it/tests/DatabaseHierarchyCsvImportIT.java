@@ -22,7 +22,6 @@ import static org.openmetadata.csv.EntityCsv.ENTITY_CREATED;
 import static org.openmetadata.csv.EntityCsv.ENTITY_UPDATED;
 import static org.openmetadata.it.util.SearchDocs.awaitDoc;
 import static org.openmetadata.it.util.SearchDocs.awaitDocAsserted;
-import static org.openmetadata.it.util.SearchDocs.tagFqns;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -70,13 +69,11 @@ import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.type.ApiStatus;
-import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.DailyCount;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityUsage;
-import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.TableType;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.csv.CsvImportResult;
@@ -292,35 +289,6 @@ public class DatabaseHierarchyCsvImportIT {
     importEdited(
         client.databases(), database.getFullyQualifiedName(), recursive, schema.getName(), edit);
     awaitUsage("database_schema_search_index", schema.getId(), "edited");
-  }
-
-  /** A schema's import names what it changed, so the tables below it follow in search. */
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void test_importedSchemaTagsReachItsTablesInSearch(
-      final boolean recursive, final TestNamespace ns) throws IOException {
-    final OpenMetadataClient client = SdkClients.adminClient();
-    final String tag = SharedEntities.get().PERSONAL_DATA_TAG_LABEL.getTagFQN();
-    final Database database = createDatabase(client, ns);
-    final DatabaseSchema schema = createSchema(client, database, ns);
-    final Table table = createTable(client, schema.getFullyQualifiedName(), ORDERS);
-    awaitDoc(TABLE_INDEX, table.getId(), doc -> !tagFqns(doc).contains(tag));
-
-    for (final String cell : List.of(tag, "")) {
-      importEdited(
-          client.databases(),
-          database.getFullyQualifiedName(),
-          recursive,
-          schema.getName(),
-          Map.of("tags", List.of(cell)));
-
-      awaitDoc(TABLE_INDEX, table.getId(), doc -> tagFqns(doc).contains(tag) != cell.isEmpty());
-      final ChangeDescription change =
-          client.databaseSchemas().get(schema.getId().toString()).getChangeDescription();
-      final List<FieldChange> recorded =
-          cell.isEmpty() ? change.getFieldsDeleted() : change.getFieldsAdded();
-      assertEquals(List.of("tags"), recorded.stream().map(FieldChange::getName).toList());
-    }
   }
 
   private static void reportUsage(final OpenMetadataClient client, final EntityReference entity) {
