@@ -937,29 +937,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
 
-  @Test
-  void test_testCaseSoftDeleteAndRestore_200_OK(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(SdkClients.adminClient())
-            .name(ns.prefix("soft_delete_test"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    String testCaseId = testCase.getId().toString();
-
-    deleteEntity(testCaseId);
-
-    assertThrows(Exception.class, () -> getEntity(testCaseId), "Should not find deleted entity");
-
-    restoreEntity(testCaseId);
-
-    TestCase restored = getEntity(testCaseId);
-    assertEquals(testCase.getName(), restored.getName());
-  }
 
   @Test
   void test_testCaseSoftDeleteAndRestoreWithIncident_200_OK(TestNamespace ns) {
