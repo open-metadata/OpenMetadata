@@ -62,7 +62,6 @@ const openTable = async (
 ) => {
   const base = entityConfig('Table');
   let served: ReturnType<typeof serveColumns> | undefined;
-  // The `fields` of each table read, in order.
   const fieldsAsked: string[][] = [];
   const config = {
     ...base,

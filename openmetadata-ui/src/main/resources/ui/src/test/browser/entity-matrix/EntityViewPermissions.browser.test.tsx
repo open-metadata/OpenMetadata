@@ -134,6 +134,11 @@ const expectTableUsageStrip = async (denied: boolean) => {
       .toHaveTextContent('75th percentile');
   }
 
+  // Usage would sit behind Show more, so expand before checking it is gone.
+  const toggle = metadata().getByTestId('header-properties-toggle');
+  await userEvent.click(toggle);
+
+  await expect.element(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect.element(usage()).not.toBeInTheDocument();
 };
 
