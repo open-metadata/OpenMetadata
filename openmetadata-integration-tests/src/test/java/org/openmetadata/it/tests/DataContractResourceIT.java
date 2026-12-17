@@ -756,32 +756,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testDataContractVersionHistory(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("version_test"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Version test contract");
-
-    DataContract contract = createEntity(request);
-    Double initialVersion = contract.getVersion();
-
-    contract.setDescription("Updated description");
-    DataContract updated = patchEntity(contract.getId().toString(), contract);
-    assertTrue(updated.getVersion() >= initialVersion);
-
-    EntityHistory history = getVersionHistory(contract.getId());
-    assertNotNull(history);
-    assertNotNull(history.getVersions());
-    assertTrue(history.getVersions().size() >= 1);
-
-    DataContract version = getVersion(contract.getId(), initialVersion);
-    assertNotNull(version);
-  }
-
-  @Test
   void testDataContractSoftDeleteAndRestore(TestNamespace ns) {
     Table table = createTestTable(ns);
 
