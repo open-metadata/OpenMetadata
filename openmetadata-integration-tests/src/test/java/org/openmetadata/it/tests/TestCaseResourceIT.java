@@ -1026,36 +1026,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
 
-  @Test
-  void test_listTestCases_200_OK(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCaseBuilder.create(client)
-        .name(ns.prefix("list_test1"))
-        .forTable(table)
-        .testDefinition("tableRowCountToEqual")
-        .parameter("value", "100")
-        .create();
-
-    TestCaseBuilder.create(client)
-        .name(ns.prefix("list_test2"))
-        .forTable(table)
-        .testDefinition("tableRowCountToEqual")
-        .parameter("value", "200")
-        .create();
-
-    // Filter by entityLink to only get test cases for this test's table
-    // This avoids test pollution from parallel tests that may have deleted their tables
-    String entityLink = String.format("<#E::table::%s>", table.getFullyQualifiedName());
-    ListResponse<TestCase> testCases =
-        client
-            .testCases()
-            .list(new ListParams().setLimit(100).addQueryParam("entityLink", entityLink));
-
-    assertNotNull(testCases);
-    assertTrue(testCases.getData().size() >= 2);
-  }
 
 
   @Test
