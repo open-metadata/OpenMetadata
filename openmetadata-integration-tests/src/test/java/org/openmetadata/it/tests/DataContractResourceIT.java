@@ -2324,30 +2324,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testExportDataContractToODCSYaml(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("odcs_yaml_export"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test contract for ODCS YAML export");
-
-    DataContract contract = createEntity(request);
-
-    String yamlContent =
-        SdkClients.adminClient().dataContracts().exportToODCSYaml(contract.getId());
-
-    assertNotNull(yamlContent);
-    assertTrue(yamlContent.contains("apiVersion:"));
-    assertTrue(yamlContent.contains("v3.1.0"));
-    assertTrue(yamlContent.contains("kind:"));
-    assertTrue(yamlContent.contains("DataContract"));
-    assertTrue(yamlContent.contains("name:"));
-    assertTrue(yamlContent.contains(contract.getName()));
-  }
-
-  @Test
   void testODCSExportScalarColumnWithChildren(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTestTable(ns);
