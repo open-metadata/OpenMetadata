@@ -583,69 +583,121 @@ class ESLineageGraphBuilderTest {
     }
   }
 
+  private static final String PARENT_A = "service.database.schema.parent_a";
+  private static final String PARENT_B = "service.database.schema.parent_b";
+  private static final String GRANDPARENT_A = "service.database.schema.grandparent_a";
+  private static final String GRANDPARENT_B = "service.database.schema.grandparent_b";
+
   /**
    * A visibility walk stops after the hop at which it holds more nodes than its limit, here two:
    * nodes past that many are never decided, so reading on would change no decision.
    */
   @Test
   void walkLineage_stopsAfterTheHopThatTakesItPastItsNodeLimit() throws IOException {
-    String parentA = "service.database.schema.parent_a";
-    String parentB = "service.database.schema.parent_b";
-    String grandparentA = "service.database.schema.grandparent_a";
-    String grandparentB = "service.database.schema.grandparent_b";
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
         MockedStatic<EsUtils> utilsMock = mockStatic(EsUtils.class)) {
-      entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
-      stubEsUtilsGetSearchRequest(utilsMock);
-      Map<String, Object> rootDoc =
-          entityDoc(
-              ROOT_FQN, List.of(lineageEdge(parentA, ROOT_FQN), lineageEdge(parentB, ROOT_FQN)));
-      utilsMock
-          .when(
-              () ->
-                  EsUtils.searchEntityByKey(
-                      any(ElasticsearchClient.class),
-                      any(),
-                      anyString(),
-                      anyString(),
-                      any(),
-                      anyList()))
-          .thenReturn(rootDoc);
-      Map<JsonData, Map<String, Object>> sources = new HashMap<>();
-      utilsMock
-          .when(() -> EsUtils.jsonDataToMap(any(JsonData.class)))
-          .thenAnswer(call -> sources.getOrDefault(call.getArgument(0), Map.of()));
-      SearchResponse<JsonData> rootHop = hopReturning(sources, rootDoc);
-      SearchResponse<JsonData> parentHop =
-          hopReturning(
-              sources,
-              entityDoc(parentA, List.of(lineageEdge(grandparentA, parentA))),
-              entityDoc(parentB, List.of(lineageEdge(grandparentB, parentB))));
-      SearchResponse<JsonData> grandparentHop =
-          hopReturning(
-              sources, entityDoc(grandparentA, List.of()), entityDoc(grandparentB, List.of()));
-      SearchResponse<JsonData> emptyHop = hopReturning(sources);
-      Mockito.lenient()
-          .when(esClient.search(any(SearchRequest.class), eq(JsonData.class)))
-          .thenReturn(rootHop, parentHop, grandparentHop, emptyHop);
+      stubTwoHopsOfUpstreamLineage(entityMock, utilsMock);
 
-      SearchLineageResult walk =
-          new ESLineageGraphBuilder(esClient)
-              .walkLineage(
-                  new SearchLineageRequest()
-                      .withFqn(ROOT_FQN)
-                      .withDirection(LineageDirection.UPSTREAM)
-                      .withUpstreamDepth(10000)
-                      .withDownstreamDepth(0)
-                      .withLayerFrom(0)
-                      .withLayerSize(10000)
-                      .withIncludeDeleted(false)
-                      .withIncludeSourceFields(Set.of())
-                      .withIsConnectedVia(false),
-                  2);
+      SearchLineageResult walk = new ESLineageGraphBuilder(esClient).walkLineage(upstreamWalk(), 2);
 
-      assertEquals(Set.of(ROOT_FQN, parentA, parentB), walk.getNodes().keySet());
+      assertEquals(Set.of(ROOT_FQN, PARENT_A, PARENT_B), walk.getNodes().keySet());
     }
+  }
+
+  /**
+   * A walk that stopped holds only part of the lineage, so it must not answer a later request that
+   * reads the whole lineage: the same request is searched again.
+   */
+  @Test
+  void walkLineage_doesNotCacheAWalkThatStopped() throws IOException {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<EsUtils> utilsMock = mockStatic(EsUtils.class)) {
+      stubTwoHopsOfUpstreamLineage(entityMock, utilsMock);
+      ESLineageGraphBuilder builder = new ESLineageGraphBuilder(esClient);
+
+      builder.walkLineage(upstreamWalk(), 2);
+      long searchesOfTheFirstWalk = searchesSoFar();
+      builder.walkLineage(upstreamWalk(), 2);
+
+      assertTrue(searchesSoFar() > searchesOfTheFirstWalk);
+    }
+  }
+
+  /** A walk that read the whole lineage is cached, and the same request is answered from it. */
+  @Test
+  void walkLineage_answersARepeatedCompleteWalkFromTheCache() throws IOException {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<EsUtils> utilsMock = mockStatic(EsUtils.class)) {
+      stubTwoHopsOfUpstreamLineage(entityMock, utilsMock);
+      ESLineageGraphBuilder builder = new ESLineageGraphBuilder(esClient);
+
+      SearchLineageResult first = builder.walkLineage(upstreamWalk(), 10);
+      long searchesOfTheFirstWalk = searchesSoFar();
+      SearchLineageResult second = builder.walkLineage(upstreamWalk(), 10);
+
+      assertEquals(searchesOfTheFirstWalk, searchesSoFar());
+      assertEquals(
+          Set.of(ROOT_FQN, PARENT_A, PARENT_B, GRANDPARENT_A, GRANDPARENT_B),
+          first.getNodes().keySet());
+      assertEquals(first.getNodes().keySet(), second.getNodes().keySet());
+    }
+  }
+
+  private long searchesSoFar() {
+    return Mockito.mockingDetails(esClient).getInvocations().stream()
+        .filter(call -> "search".equals(call.getMethod().getName()))
+        .count();
+  }
+
+  /** The root's upstream, as far as it goes: two parents, each with a grandparent of its own. */
+  private void stubTwoHopsOfUpstreamLineage(
+      MockedStatic<Entity> entityMock, MockedStatic<EsUtils> utilsMock) throws IOException {
+    entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+    stubEsUtilsGetSearchRequest(utilsMock);
+    Map<String, Object> rootDoc =
+        entityDoc(
+            ROOT_FQN, List.of(lineageEdge(PARENT_A, ROOT_FQN), lineageEdge(PARENT_B, ROOT_FQN)));
+    utilsMock
+        .when(
+            () ->
+                EsUtils.searchEntityByKey(
+                    any(ElasticsearchClient.class),
+                    any(),
+                    anyString(),
+                    anyString(),
+                    any(),
+                    anyList()))
+        .thenReturn(rootDoc);
+    Map<JsonData, Map<String, Object>> sources = new HashMap<>();
+    utilsMock
+        .when(() -> EsUtils.jsonDataToMap(any(JsonData.class)))
+        .thenAnswer(call -> sources.getOrDefault(call.getArgument(0), Map.of()));
+    SearchResponse<JsonData> rootHop = hopReturning(sources, rootDoc);
+    SearchResponse<JsonData> parentHop =
+        hopReturning(
+            sources,
+            entityDoc(PARENT_A, List.of(lineageEdge(GRANDPARENT_A, PARENT_A))),
+            entityDoc(PARENT_B, List.of(lineageEdge(GRANDPARENT_B, PARENT_B))));
+    SearchResponse<JsonData> grandparentHop =
+        hopReturning(
+            sources, entityDoc(GRANDPARENT_A, List.of()), entityDoc(GRANDPARENT_B, List.of()));
+    SearchResponse<JsonData> emptyHop = hopReturning(sources);
+    Mockito.lenient()
+        .when(esClient.search(any(SearchRequest.class), eq(JsonData.class)))
+        .thenReturn(rootHop, parentHop, grandparentHop, emptyHop);
+  }
+
+  private static SearchLineageRequest upstreamWalk() {
+    return new SearchLineageRequest()
+        .withFqn(ROOT_FQN)
+        .withDirection(LineageDirection.UPSTREAM)
+        .withUpstreamDepth(10000)
+        .withDownstreamDepth(0)
+        .withLayerFrom(0)
+        .withLayerSize(10000)
+        .withIncludeDeleted(false)
+        .withIncludeSourceFields(Set.of())
+        .withIsConnectedVia(false);
   }
 
   /** One hop's search response, returning {@code docs}; {@code sources} maps each hit to its doc. */

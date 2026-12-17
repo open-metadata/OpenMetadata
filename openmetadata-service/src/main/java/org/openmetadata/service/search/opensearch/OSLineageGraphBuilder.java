@@ -468,14 +468,16 @@ public class OSLineageGraphBuilder
 
   /**
    * {@code request} walked in its direction to decide what a caller may see of it. The walk stops
-   * after the hop at which it holds more than {@code nodeLimit} nodes: nodes past that many are
-   * never decided, so reading on would change no decision. It is not sized or run through a graph
-   * strategy, which would estimate the whole lineage first. A walk that stopped is not cached, so
-   * it never answers a request that reads the whole lineage.
+   * after the hop at which it holds more than {@code nodeLimit} nodes, the most nodes the caller
+   * decides: nodes past that many are never decided, so reading on would change no decision, unless
+   * nodes are left out of the walk afterwards, as a caller's domains do, which counts the nodes
+   * decided instead. It is not sized or run through a graph strategy, which would estimate the
+   * whole lineage first. A walk that stopped is not cached, so it never answers a request that
+   * reads the whole lineage.
    */
   public SearchLineageResult walkLineage(SearchLineageRequest request, int nodeLimit)
       throws IOException {
-    java.util.Optional<SearchLineageResult> cached = checkCache(request);
+    Optional<SearchLineageResult> cached = checkCache(request);
     SearchLineageResult walk =
         cached.isPresent() ? cached.get() : searchLineageWithDirectionInternal(request, nodeLimit);
     if (cached.isEmpty() && walk.getNodes().size() <= nodeLimit) {

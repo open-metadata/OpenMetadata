@@ -1057,8 +1057,8 @@ public interface SearchClient
 
   /**
    * {@code request} walked in its direction to decide what a caller may see of it, stopping after
-   * the hop at which it holds more than {@code nodeLimit} nodes. A client that cannot stop early
-   * walks the whole lineage, which decides the same.
+   * the hop at which it holds more than {@code nodeLimit} nodes, the most nodes the caller decides.
+   * A client that cannot stop early walks the whole lineage, which decides the same.
    */
   default SearchLineageResult walkLineage(SearchLineageRequest request, int nodeLimit)
       throws IOException {

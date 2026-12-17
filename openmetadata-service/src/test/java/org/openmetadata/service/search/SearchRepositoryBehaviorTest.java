@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -4560,6 +4561,98 @@ class SearchRepositoryBehaviorTest {
 
     assertEquals(Set.of(root, leaf), page.getNodes().keySet());
     assertEquals(Set.of("mid-leaf"), page.getDownstreamEdges().keySet());
+  }
+
+  private static final String WALK_ROOT = "svc.db.schema.walk_root";
+  private static final String WALK_OWN_CHILD = "svc.db.schema.walk_own_child";
+  private static final String WALK_OWN_GRANDCHILD = "svc.db.schema.walk_own_grandchild";
+  private static final String OWN_DOMAIN = "own_domain";
+  private static final String OTHER_DOMAIN = "other_domain";
+  private static final int WALK_NODE_LIMIT = 3;
+  private static final int WALK_FOREIGN_CHILDREN = 4;
+
+  /**
+   * The nodes a caller limited by domain is left with are fewer than the walk reads, so the walk
+   * must not stop on its raw size: one hop holds more nodes than the limit, most of them outside
+   * the caller's domains, and the caller's own node has a child that fits under the limit once the
+   * others are pruned.
+   */
+  @Test
+  void aWalkForACallerLimitedByDomainDoesNotStopOnNodesTheirDomainsLeaveOut() throws IOException {
+    when(searchClient.walkLineage(any(SearchLineageRequest.class), anyInt()))
+        .thenAnswer(call -> downstreamWalkStoppedPast(call.getArgument(1, Integer.class)));
+
+    SearchLineageResult walk =
+        repository.walkLineage(downstreamWalk(), subjectLimitedTo(OWN_DOMAIN), WALK_NODE_LIMIT);
+
+    assertEquals(Set.of(WALK_ROOT, WALK_OWN_CHILD, WALK_OWN_GRANDCHILD), walk.getNodes().keySet());
+  }
+
+  @Test
+  void aWalkForACallerNotLimitedByDomainStopsAtTheNodeLimit() throws IOException {
+    when(searchClient.walkLineage(any(SearchLineageRequest.class), anyInt()))
+        .thenAnswer(call -> downstreamWalkStoppedPast(call.getArgument(1, Integer.class)));
+    SubjectContext everywhere = mock(SubjectContext.class);
+    when(everywhere.isAdmin()).thenReturn(false);
+    when(everywhere.hasDomainOnlyAccessRole()).thenReturn(false);
+
+    SearchLineageResult walk =
+        repository.walkLineage(downstreamWalk(), everywhere, WALK_NODE_LIMIT);
+
+    assertFalse(walk.getNodes().containsKey(WALK_OWN_GRANDCHILD));
+    assertEquals(WALK_FOREIGN_CHILDREN + 2, walk.getNodes().size());
+  }
+
+  private static SearchLineageRequest downstreamWalk() {
+    return new SearchLineageRequest()
+        .withFqn(WALK_ROOT)
+        .withDirection(LineageDirection.DOWNSTREAM)
+        .withUpstreamDepth(0)
+        .withDownstreamDepth(2);
+  }
+
+  /**
+   * The root, its first hop (an own child and foreign children), and the own child's child, which
+   * a walk reads only while it holds no more than {@code nodeLimit} nodes after the first hop, as
+   * the search stops after the hop that takes it past its limit.
+   */
+  private static SearchLineageResult downstreamWalkStoppedPast(int nodeLimit) {
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    Map<String, EsLineageData> edges = new HashMap<>();
+    nodes.put(WALK_ROOT, lineageNodeIn(WALK_ROOT, OWN_DOMAIN));
+    nodes.put(WALK_OWN_CHILD, lineageNodeIn(WALK_OWN_CHILD, OWN_DOMAIN));
+    edges.put(WALK_OWN_CHILD, lineageEdge(WALK_ROOT, WALK_OWN_CHILD));
+    for (int i = 0; i < WALK_FOREIGN_CHILDREN; i++) {
+      String foreign = "svc.db.schema.walk_foreign_" + i;
+      nodes.put(foreign, lineageNodeIn(foreign, OTHER_DOMAIN));
+      edges.put(foreign, lineageEdge(WALK_ROOT, foreign));
+    }
+    if (nodes.size() <= nodeLimit) {
+      nodes.put(WALK_OWN_GRANDCHILD, lineageNodeIn(WALK_OWN_GRANDCHILD, OWN_DOMAIN));
+      edges.put(WALK_OWN_GRANDCHILD, lineageEdge(WALK_OWN_CHILD, WALK_OWN_GRANDCHILD));
+    }
+    return new SearchLineageResult().withNodes(nodes).withDownstreamEdges(edges);
+  }
+
+  private static NodeInformation lineageNodeIn(String fqn, String domain) {
+    NodeInformation node = lineageNode(fqn);
+    node.getEntity().put("domains", List.of(Map.of("fullyQualifiedName", domain)));
+    return node;
+  }
+
+  /** A caller limited by domain who may see {@code domain} and what has no domain. */
+  private static SubjectContext subjectLimitedTo(String domain) {
+    SubjectContext subject = mock(SubjectContext.class);
+    when(subject.isAdmin()).thenReturn(false);
+    when(subject.hasDomainOnlyAccessRole()).thenReturn(true);
+    when(subject.hasDomains(anyList()))
+        .thenAnswer(
+            call -> {
+              List<EntityReference> domains = call.getArgument(0);
+              return domains.isEmpty()
+                  || domains.stream().anyMatch(ref -> domain.equals(ref.getFullyQualifiedName()));
+            });
+    return subject;
   }
 
   private static SubjectContext domainOnlySubject() {

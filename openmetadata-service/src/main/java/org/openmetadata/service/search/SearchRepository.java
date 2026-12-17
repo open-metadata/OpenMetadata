@@ -5745,12 +5745,15 @@ public class SearchRepository {
   /**
    * {@code request} walked in its direction to decide what a caller may see of it, as the caller's
    * domains let them reach it, stopping after the hop at which it holds more than {@code nodeLimit}
-   * nodes.
+   * nodes. A caller limited by domain is left with fewer nodes than the walk reads, as the domains
+   * are pruned after it, so the walk does not stop for them: a stop on the nodes it read would leave
+   * out nodes of theirs that a limit on the nodes decided would still reach.
    */
   public SearchLineageResult walkLineage(
       SearchLineageRequest request, SubjectContext subjectContext, int nodeLimit)
       throws IOException {
-    return pruneByDomain(searchClient.walkLineage(request, nodeLimit), request, subjectContext);
+    int readLimit = LineageDomainFilter.shouldApply(subjectContext) ? Integer.MAX_VALUE : nodeLimit;
+    return pruneByDomain(searchClient.walkLineage(request, readLimit), request, subjectContext);
   }
 
   public LineageVisibility.Graph searchLineageGraph(

@@ -906,8 +906,11 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   }
 
   /**
-   * The depth an entity-count request reads in its own direction: its traversal depth, or its node
-   * depth when that lies past it, since a page at a node depth is searched down to that depth.
+   * The depth the walk that decides an entity-count request reads in its own direction: its
+   * traversal depth, or its node depth when that lies past it, since a page without a node-level
+   * filter is searched down to its node depth. A page with one is read only to its traversal depth,
+   * so the walk may read deeper than that page: that costs more reads, and a node the caller cannot
+   * view past the page's depth only makes the direction counted over its decided nodes.
    */
   public static int readDepth(Integer nodeDepth, Integer maxDepth) {
     int requested = nodeDepth == null ? 0 : nodeDepth;
