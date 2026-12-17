@@ -21,7 +21,10 @@ import pytest
 
 from metadata.generated.schema.entity.data.table import DataType
 from metadata.ingestion.source.dashboard.superset.mixin import SupersetSourceMixin
-from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
+from metadata.ingestion.source.database.column_type_parser import (
+    ColumnTypeParser,
+    create_sqlalchemy_type,
+)
 from metadata.utils.datalake.datalake_utils import GenericDataFrameColumnParser
 
 COLUMN_TYPE_PARSE = [
@@ -116,7 +119,7 @@ class ColumnTypeParseTest(TestCase):
 
 
 def test_check_datalake_type():
-    import pandas as pd  # pylint: disable=import-outside-toplevel
+    import pandas as pd
 
     assert_col_type_dict = {
         "column1": DataType.INT,
@@ -248,3 +251,41 @@ class TestDecimalPrecisionContract:
 
         assert parsed["dataType"] == "ARRAY"
         assert parsed["arrayDataType"] == "DECIMAL"
+
+
+def test_create_sqlalchemy_type_accepts_reflection_arguments():
+    """MetaData.reflect passes typmod args, e.g. GEOMETRY("Point", "4326") for
+    geometry(Point,4326); the placeholder type must accept and ignore them (#40870).
+    """
+    from sqlalchemy import Column, Integer, MetaData, Table
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateTable
+
+    geometry = create_sqlalchemy_type("GEOMETRY")
+
+    assert repr(geometry()) == "GEOMETRY()"
+    assert repr(geometry("Point", "4326")) == "GEOMETRY()"
+    assert repr(geometry("Point", "4326", collation="default")) == "GEOMETRY()"
+
+    dialect = postgresql.dialect()
+    dialect.ischema_names = {**dialect.ischema_names, "geometry": geometry}
+    reflected = dialect._reflect_type(  # pylint: disable=protected-access
+        format_type="geometry(Point,4326)",
+        domains={},
+        enums={},
+        type_description="column b.g",
+        collation="C",
+    )
+    assert isinstance(reflected, geometry)
+
+    reflected_array = dialect._reflect_type(  # pylint: disable=protected-access
+        format_type="geometry(Point,4326)[]",
+        domains={},
+        enums={},
+        type_description="column b.g",
+        collation=None,
+    )
+    assert isinstance(reflected_array.item_type, geometry)
+
+    table = Table("b", MetaData(), Column("id", Integer), Column("g", reflected), schema="public")
+    assert "g GEOMETRY" in str(CreateTable(table))
