@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Badge, Box } from '@openmetadata/ui-core-components';
+import { Badge, Box, FeaturedIcon } from '@openmetadata/ui-core-components';
 import { QueryUsage } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { UsageDetails } from '../../../generated/entity/data/table';
@@ -75,7 +75,14 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
       justify="between"
       wrap="wrap">
       <Box align="center" gap={3} wrap="wrap">
-        <QueryUsage className="tw:shrink-0 tw:text-fg-tertiary" size={20} />
+        <FeaturedIcon
+          className="tw:size-6 tw:shrink-0 tw:text-fg-tertiary"
+          color="gray"
+          icon={QueryUsage}
+          shape="square"
+          size="sm"
+          theme="light"
+        />
         <span className="tw:text-sm tw:font-semibold tw:text-secondary">
           {`${t('label.query-usage')}:`}
         </span>
