@@ -181,6 +181,7 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   salesforce: salesforce,
   data360: data360,
   saphana: saphana,
+  saps4hanaapplication: saphana,
   saperp: saperp,
   pinotdb: pinot,
   datalake: datalake,

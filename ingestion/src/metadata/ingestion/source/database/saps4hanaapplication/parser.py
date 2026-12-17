@@ -1,0 +1,122 @@
+#  Copyright 2025 Collate
+#  Licensed under the Collate Community License, Version 1.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#  https://github.com/open-metadata/OpenMetadata/blob/main/ingestion/LICENSE
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+
+from dataclasses import dataclass, field
+
+from lxml import etree
+
+from metadata.generated.schema.entity.data.table import Column, Constraint, DataType
+
+SAP_LABEL = "{http://www.sap.com/Protocols/SAPData}label"
+EDM_TYPES = {
+    "String": DataType.STRING,
+    "Boolean": DataType.BOOLEAN,
+    "Byte": DataType.SMALLINT,
+    "SByte": DataType.TINYINT,
+    "Int16": DataType.SMALLINT,
+    "Int32": DataType.INT,
+    "Int64": DataType.BIGINT,
+    "Decimal": DataType.DECIMAL,
+    "Single": DataType.FLOAT,
+    "Double": DataType.DOUBLE,
+    "Date": DataType.DATE,
+    "DateTime": DataType.DATETIME,
+    "DateTimeOffset": DataType.TIMESTAMPZ,
+    "Time": DataType.TIME,
+    "TimeOfDay": DataType.TIME,
+    "Guid": DataType.UUID,
+    "Binary": DataType.BINARY,
+}
+
+
+@dataclass
+class Reference:
+    columns: list[str]
+    target: str
+    referred: list[str]
+
+
+@dataclass
+class EntitySet:
+    name: str
+    columns: list[Column]
+    keys: list[str]
+    label: str | None
+    references: list[Reference] = field(default_factory=list)
+
+
+def _column(prop: etree._Element, position: int) -> Column:
+    edm = prop.attrib["Type"]
+
+    def number(key: str) -> int | None:
+        value = prop.get(key, "")
+        return int(value) if value.isdecimal() else None
+
+    return Column(
+        name=prop.attrib["Name"],
+        dataType=EDM_TYPES.get(edm.removeprefix("Edm."), DataType.UNKNOWN),
+        dataTypeDisplay=edm,
+        ordinalPosition=position,
+        description=prop.get(SAP_LABEL),
+        dataLength=number("MaxLength"),
+        precision=number("Precision"),
+        scale=number("Scale"),
+        constraint=Constraint.NOT_NULL if prop.get("Nullable") == "false" else None,
+    )
+
+
+def _add_associations(root: etree._Element, tables: dict[str, EntitySet]) -> None:
+    # Only an AssociationSet binds type-level roles to specific entity sets.
+    constraints = {}
+    for schema in root.iterfind(".//{*}Schema"):
+        for association in schema.iterfind("{*}Association"):
+            for constraint in association.iterfind("{*}ReferentialConstraint"):
+                for prefix in (schema.attrib["Namespace"], schema.get("Alias")):
+                    if prefix:
+                        constraints[f"{prefix}.{association.attrib['Name']}"] = constraint
+    for binding in root.iterfind(".//{*}AssociationSet"):
+        constraint = constraints.get(binding.attrib["Association"])
+        if constraint is None:
+            continue
+        ends = {end.attrib["Role"]: end.attrib["EntitySet"] for end in binding.iterfind("{*}End")}
+        principal = constraint.find("{*}Principal")
+        dependent = constraint.find("{*}Dependent")
+        if principal is None or dependent is None:
+            continue
+        target = ends.get(principal.attrib["Role"])
+        source = ends.get(dependent.attrib["Role"])
+        columns = [p.attrib["Name"] for p in dependent.iterfind("{*}PropertyRef")]
+        referred = [p.attrib["Name"] for p in principal.iterfind("{*}PropertyRef")]
+        if source in tables and target in tables and columns and len(columns) == len(referred):
+            tables[source].references.append(Reference(columns, target, referred))
+
+
+def parse_metadata(document: bytes) -> list[EntitySet]:
+    root = etree.fromstring(document, parser=etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True))
+    if root.getroottree().docinfo.doctype or not root.findall(".//{*}EntityContainer"):
+        raise ValueError("Expected an OData metadata document with an entity container")
+    types = {}
+    for schema in root.iterfind(".//{*}Schema"):
+        for entity in schema.iterfind("{*}EntityType"):
+            for prefix in {schema.attrib["Namespace"], schema.get("Alias")}:
+                if prefix:
+                    types[f"{prefix}.{entity.attrib['Name']}"] = entity
+    tables = []
+    for item in root.iterfind(".//{*}EntityContainer/{*}EntitySet"):
+        entity = types.get(item.attrib["EntityType"])
+        if entity is None:
+            raise ValueError(f"Unknown OData type for {item.attrib['Name']}")
+        keys = [key.attrib["Name"] for key in entity.iterfind("{*}Key/{*}PropertyRef")]
+        columns = [_column(prop, i) for i, prop in enumerate(entity.iterfind("{*}Property"), 1)]
+        if columns:
+            tables.append(EntitySet(item.attrib["Name"], columns, keys, entity.get(SAP_LABEL)))
+    _add_associations(root, {table.name: table for table in tables})
+    return tables

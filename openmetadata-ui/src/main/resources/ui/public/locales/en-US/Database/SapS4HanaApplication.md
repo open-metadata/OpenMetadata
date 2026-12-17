@@ -1,0 +1,37 @@
+# SAP S/4HANA Application
+
+Catalog logical business entities from SAP OData metadata. This connector reads service definitions over HTTPS and never requests business records or connects to the HANA database.
+
+## Requirements
+
+Grant read access to the approved services' `$metadata` documents. For automatic discovery, also grant access to the SAP Gateway catalog at `/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection`. Use an explicit list if catalog discovery is restricted.
+
+Each SAP client appears as a database. Each service appears as a schema, each entity set as an external table and each property as a column. The connector reads primary keys and explicit OData V2 association constraints. Physical tables, SQL lineage, profiling and sampling are outside its scope.
+
+## Connection Details
+
+$$section
+### Host and Port $(id="hostPort")
+
+Enter the HTTPS origin, for example `https://sap.example.com:8443`. The ingestion runner must trust the server certificate.
+$$
+
+$$section
+### Authentication Type $(id="authType")
+
+Use a read-only SAP username and password or OAuth 2.0 client credentials with an absolute HTTPS token endpoint.
+$$
+
+$$section
+### Client Number $(id="clientNumber")
+
+Enter the three-digit SAP client, for example `100`.
+$$
+
+$$section
+### OData Services $(id="services")
+
+Enter approved service names such as `API_BUSINESS_PARTNER` or paths such as `/sap/opu/odata/sap/API_SALES_ORDER_SRV/`. Omit the list to discover services through Gateway. The connection test checks every explicit service or checks catalog access in discovery mode. Schema and table filters apply during ingestion.
+
+Keep deletion detection disabled until you have verified that discovery covers the intended assets.
+$$
