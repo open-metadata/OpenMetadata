@@ -42,6 +42,14 @@ public interface InheritedFieldEntitySearch {
     return getAggregatedCountsByField(fieldPath, queryFilter, size);
   }
 
+  /**
+   * The asset count of each tag or glossary term in {@code tagFqns}, from one aggregation per chunk
+   * of names rather than one search per name. Like {@link InheritedFieldQuery#forTag} it counts
+   * deleted assets too, and it leaves out assets {@code caller}'s search access policies deny. A
+   * name no asset carries, or one the search cannot count, counts 0.
+   */
+  Map<String, Integer> getTagAssetCounts(List<String> tagFqns, SubjectContext caller);
+
   List<GlossaryTermAssetBucket> getAssetBucketsForTerms(
       List<String> termFullyQualifiedNames, int assetPreviewSize, SubjectContext subjectContext);
 

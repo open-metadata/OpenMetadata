@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.search.SearchConstants.GLOSSARY_ASSET_SORT_FIELD;
@@ -19,6 +20,7 @@ import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.StringReader;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -374,6 +376,27 @@ class DefaultInheritedFieldEntitySearchTest {
         inheritedFieldSearch
             .getAggregatedCountsByField("owners.name", "{\"query\":{}}", 5)
             .isEmpty());
+  }
+
+  @Test
+  void shouldCountTheAssetsOfEveryTagFromOneAggregationWithoutASearchPerTag() throws IOException {
+    SubjectContext caller = mock(SubjectContext.class);
+    when(searchRepository.aggregate(any(), any(), any(), any(), same(caller)))
+        .thenReturn(
+            jsonObject(
+                """
+                {"sterms#tag_counts": {"buckets": [
+                  {"key": "commerce.customer", "doc_count": 7},
+                  {"key": "commerce.order", "doc_count": 2}
+                ]}}
+                """));
+
+    var counts =
+        inheritedFieldSearch.getTagAssetCounts(
+            List.of("Commerce.Customer", "Commerce.Order", "Commerce.Unused"), caller);
+
+    assertEquals(Map.of("Commerce.Customer", 7, "Commerce.Order", 2, "Commerce.Unused", 0), counts);
+    verify(searchRepository, never()).getSearchGateway();
   }
 
   @Test

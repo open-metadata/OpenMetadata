@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.collect.Lists;
 import jakarta.json.JsonArray;
 import jakarta.json.JsonNumber;
 import jakarta.json.JsonObject;
@@ -67,6 +68,9 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
   private static final String TYPE_KEY = "type";
   private static final String ONTOLOGY_ASSETS_AGGREGATION = "ontology_assets";
   private static final String ONTOLOGY_TERMS_AGGREGATION = "ontology_terms";
+  private static final String TAG_COUNTS_AGGREGATION = "tag_counts";
+  // Well under the default bucket limit of a search response
+  private static final int TAG_COUNTS_CHUNK_SIZE = 1000;
 
   private static final List<String> ENTITY_REFERENCE_FIELDS;
   private static final ObjectMapper ENTITY_REF_MAPPER;
@@ -318,6 +322,65 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
       LOG.error("Failed to execute aggregated counts query", e);
       return Collections.emptyMap();
     }
+  }
+
+  @Override
+  public Map<String, Integer> getTagAssetCounts(List<String> tagFqns, SubjectContext caller) {
+    Map<String, Integer> counts = new HashMap<>();
+    tagFqns.forEach(fqn -> counts.put(fqn, 0));
+    if (isSearchUnavailable()) {
+      LOG.warn("Search unavailable for tag asset counts");
+      return counts;
+    }
+    List<String> names = List.copyOf(counts.keySet());
+    for (List<String> chunk : Lists.partition(names, TAG_COUNTS_CHUNK_SIZE)) {
+      counts.putAll(countTagAssets(chunk, caller));
+    }
+    return counts;
+  }
+
+  private Map<String, Integer> countTagAssets(List<String> tagFqns, SubjectContext caller) {
+    try {
+      return parseTagCounts(executeTagCountAggregation(tagFqns, caller), tagFqns);
+    } catch (IOException | RuntimeException exception) {
+      LOG.warn("Failed to count the assets of {} tags; counting 0", tagFqns.size(), exception);
+      return Map.of();
+    }
+  }
+
+  private JsonObject executeTagCountAggregation(List<String> tagFqns, SubjectContext caller)
+      throws IOException {
+    SearchAggregation aggregation =
+        SearchAggregation.fromTree(
+            SearchAggregation.terms(
+                TAG_COUNTS_AGGREGATION,
+                TAGS_FQN,
+                tagFqns.size(),
+                tagFqns.stream()
+                    .map(DefaultInheritedFieldEntitySearch::normalizeTermFqn)
+                    .toList()));
+    String filter = QueryFilterBuilder.buildGenericAssetsCountFilter(TAGS_FQN, true);
+    return caller == null
+        ? searchRepository.aggregate(
+            filter, GLOBAL_SEARCH_ALIAS, aggregation, new SearchListFilter())
+        : searchRepository.aggregate(
+            filter, GLOBAL_SEARCH_ALIAS, aggregation, new SearchListFilter(), caller);
+  }
+
+  private static Map<String, Integer> parseTagCounts(JsonObject response, List<String> tagFqns) {
+    JsonObject terms = findObject(response, TAG_COUNTS_AGGREGATION);
+    // The tag field is normalized to lower case, so bucket keys come back in lower case
+    Map<String, String> requested = new HashMap<>();
+    tagFqns.forEach(fqn -> requested.putIfAbsent(normalizeTermFqn(fqn), fqn));
+    Map<String, Integer> counts = new HashMap<>();
+    if (terms != null && terms.containsKey("buckets")) {
+      for (JsonValue bucketValue : terms.getJsonArray("buckets")) {
+        JsonObject bucket = bucketValue.asJsonObject();
+        String key = bucket.getString("key");
+        counts.put(requested.getOrDefault(normalizeTermFqn(key), key), bucket.getInt("doc_count"));
+      }
+    }
+    return counts;
   }
 
   @Override
