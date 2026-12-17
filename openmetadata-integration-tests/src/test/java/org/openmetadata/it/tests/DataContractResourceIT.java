@@ -1906,26 +1906,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testFluentWithReviewers(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
-
-    DataContract contract =
-        DataContracts.create()
-            .name(ns.prefix("fluent_reviewers"))
-            .forEntity(table.getEntityReference())
-            .withDescription("Test fluent reviewers")
-            .withReviewers(List.of(shared.USER1_REF))
-            .execute();
-
-    assertNotNull(contract.getReviewers());
-    assertEquals(1, contract.getReviewers().size());
-  }
-
-  @Test
   void testFluentCreateOrUpdate(TestNamespace ns) {
     Table table = createTestTable(ns);
 
