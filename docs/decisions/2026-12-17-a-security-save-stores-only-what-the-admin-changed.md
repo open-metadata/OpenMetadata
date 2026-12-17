@@ -1,9 +1,9 @@
 # A security configuration save stores only what the admin changed, never the defaults
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-17 (initial, form-side); v2 2026-12-17 (the server stores changes only; no form change)
+- **Revisions:** v1 2026-12-17 (initial, form-side); v2 2026-12-17 (the server stores changes only; no form change; removals leave the row)
 - **Deciders:** @Rohit0301
-- **Guard:** `StoredSettingChangesTest`; `SystemRepositorySecuritySettingsTest` › `aSaveOverStoredRowsStoresOnlyWhatItChanges`, `anAddedObjectStoresOnlyTheFieldsThatDifferFromItsDefaults`, `aFieldTheSaveSetsIsStoredAtItsDefault`; `ConfigSourceIT` › `aSecuritySaveStoresOnlyWhatItChanges`, `aSecurityFieldSetToItsDefaultIsStored`, `aSecurityFieldAddedAtItsDefaultIsNotStored`
+- **Guard:** `StoredSettingChangesTest`; `PatchedPathsTest`; `SystemRepositorySecuritySettingsTest` › `aSaveOverStoredRowsStoresOnlyWhatItChanges`, `anAddedObjectStoresOnlyTheFieldsThatDifferFromItsDefaults`, `aFieldTheSaveSetsIsStoredAtItsDefault`; `ConfigSourceIT` › `aSecuritySaveStoresOnlyWhatItChanges`, `aSecurityFieldSetToItsDefaultIsStored`, `aSecurityFieldAddedAtItsDefaultIsNotStored`, `aRemovedSecurityFieldLeavesTheRow`
 - **Related:** [#38496](https://github.com/open-metadata/OpenMetadata/issues/38496), [#40852](https://github.com/open-metadata/OpenMetadata/pull/40852)
 
 ## Context
@@ -30,9 +30,11 @@ a changed field stores that field. Every object the save holds is kept, even emp
 no default for a nested object (SAML `security`), and the login code reads it.
 
 A `replace` is the admin changing a value the configuration showed, so it is stored even at its
-default. An `add` is stored only where it differs from the default, because a form adds the defaults
-it displays. A PUT has no set paths. A write with no stored row, and every other setting, stores the
-whole value.
+default. A `remove` (or the source of a `move`) leaves the field out of the row, even though the
+generated class fills its default back in, so the deployment's value applies again; a later
+operation that writes the path undoes the removal (`PatchedPaths`). An `add` is stored only where it
+differs from the default, because a form adds the defaults it displays. A PUT has no set or removed
+paths. A write with no stored row, and every other setting, stores the whole value.
 
 ## Consequences
 

@@ -383,6 +383,20 @@ public class ConfigSourceIT {
     assertTrue(stored.path("maxActiveSessionsPerUser").isMissingNode(), stored::toString);
   }
 
+  /** A removed field leaves the row, though the generated class fills its default back in. */
+  @Test
+  void aRemovedSecurityFieldLeavesTheRow() throws Exception {
+    ObjectNode authentication = (ObjectNode) JsonUtils.readTree(originalRow.json());
+    authentication.put("enableSelfSignup", true);
+    dao.insertSettings(AUTH, authentication.toString());
+    reloadSecurity();
+
+    patchSecurity("remove", "/authenticationConfiguration/enableSelfSignup", null);
+
+    JsonNode stored = JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH));
+    assertTrue(stored.path("enableSelfSignup").isMissingNode(), stored::toString);
+  }
+
   private void storeAuthenticationWithout(String field) {
     ObjectNode authentication = (ObjectNode) JsonUtils.readTree(originalRow.json());
     authentication.remove(field);
@@ -665,8 +679,11 @@ public class ConfigSourceIT {
   }
 
   private void patchSecurity(String op, String path, Object value) throws Exception {
-    String patch =
-        MAPPER.writeValueAsString(List.of(Map.of("op", op, "path", path, "value", value)));
+    Map<String, Object> operation =
+        value == null
+            ? Map.of("op", op, "path", path)
+            : Map.of("op", op, "path", path, "value", value);
+    String patch = MAPPER.writeValueAsString(List.of(operation));
     SdkClients.adminClient()
         .getHttpClient()
         .executeForString(

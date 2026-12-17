@@ -110,7 +110,7 @@ import org.openmetadata.service.config.ObjectStorageConfiguration;
 import org.openmetadata.service.config.source.ConfigSources;
 import org.openmetadata.service.config.source.DeploymentSettingPreparer;
 import org.openmetadata.service.config.source.DualSourceSetting;
-import org.openmetadata.service.config.source.JsonPointers;
+import org.openmetadata.service.config.source.PatchedPaths;
 import org.openmetadata.service.config.source.SchemaDefaults;
 import org.openmetadata.service.config.source.SettingsChangeAnnouncer;
 import org.openmetadata.service.config.source.SettingsChangeWatcher;
@@ -399,16 +399,16 @@ public class SystemRepository implements DeploymentSettingPreparer {
    */
   public StoredSecurityConfiguration updateSecurityConfigurationIfCurrent(
       SecurityConfiguration updated, StoredSecurityConfiguration stored) {
-    return updateSecurityConfigurationIfCurrent(updated, stored, Set.of());
+    return updateSecurityConfigurationIfCurrent(updated, stored, PatchedPaths.NONE);
   }
 
   /**
    * Like {@link #updateSecurityConfigurationIfCurrent(SecurityConfiguration,
-   * StoredSecurityConfiguration)}, storing only the fields that change and those at {@code
-   * setPointers}, the JSON pointers into the security configuration a request set explicitly.
+   * StoredSecurityConfiguration)}, storing only the fields that change and those {@code paths}
+   * sets, and leaving out those it removes; the pointers are into the security configuration.
    */
   public StoredSecurityConfiguration updateSecurityConfigurationIfCurrent(
-      SecurityConfiguration updated, StoredSecurityConfiguration stored, Set<String> setPointers) {
+      SecurityConfiguration updated, StoredSecurityConfiguration stored, PatchedPaths paths) {
     Settings authentication =
         new Settings()
             .withConfigType(SettingsType.AUTHENTICATION_CONFIGURATION)
@@ -421,12 +421,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     assertDeploymentFieldsUnchanged(authorizer);
     SecuritySettingsUpdate authenticationUpdate =
         securityUpdate(
-            authentication,
-            stored.authenticationJson(),
-            pointersUnder(setPointers, AUTHENTICATION_ROOT));
+            authentication, stored.authenticationJson(), paths.under(AUTHENTICATION_ROOT));
     SecuritySettingsUpdate authorizerUpdate =
-        securityUpdate(
-            authorizer, stored.authorizerJson(), pointersUnder(setPointers, AUTHORIZER_ROOT));
+        securityUpdate(authorizer, stored.authorizerJson(), paths.under(AUTHORIZER_ROOT));
     dao.updateSecuritySettingsIfCurrent(authenticationUpdate, authorizerUpdate);
     settingUpdated(SettingsType.AUTHENTICATION_CONFIGURATION);
     settingUpdated(SettingsType.AUTHORIZER_CONFIGURATION);
@@ -492,7 +489,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
    * (ADR:2026-12-17-a-security-save-stores-only-what-the-admin-changed).
    */
   private SecuritySettingsUpdate securityUpdate(
-      Settings setting, String expectedJson, Set<String> setPointers) {
+      Settings setting, String expectedJson, PatchedPaths paths) {
     final SettingsType type = setting.getConfigType();
     final JsonNode written =
         JsonUtils.readTree(prepareSettingForUpdate(setting, valueOf(type, expectedJson)));
@@ -501,7 +498,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
         type.value(),
         expectedJson,
         JsonUtils.pojoToJson(
-            StoredSettingChanges.of(stored, asRead(type, stored, written), written, setPointers)));
+            StoredSettingChanges.of(stored, asRead(type, stored, written), written, paths)));
   }
 
   /**
@@ -519,14 +516,6 @@ public class SystemRepository implements DeploymentSettingPreparer {
       value = SchemaDefaults.filledIn(stored, written, AuthorizerConfiguration.class);
     }
     return JsonUtils.valueToTree(value);
-  }
-
-  /** The pointers under {@code root}, made relative to it. */
-  private static Set<String> pointersUnder(final Set<String> pointers, final String root) {
-    return pointers.stream()
-        .filter(pointer -> JsonPointers.isUnder(pointer, root))
-        .map(pointer -> pointer.substring(root.length()))
-        .collect(Collectors.toUnmodifiableSet());
   }
 
   /**

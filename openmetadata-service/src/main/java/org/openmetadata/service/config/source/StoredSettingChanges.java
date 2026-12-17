@@ -22,8 +22,9 @@ import java.util.Set;
 /**
  * The value a write of a setting stores: the stored JSON, changed only where the written value
  * differs from the stored value as the server reads it, schema defaults filled in, or where the
- * request set a field explicitly. Every object the write holds is kept, empty when nothing in it
- * changed: code that reads the setting may need an object whose class has no default for it. A default the generated class fills in is never written back
+ * request set a field explicitly; a field the request removed is left out. Every object the write
+ * holds is kept, empty when nothing in it changed: code that reads the setting may need an object
+ * whose class has no default for it. A default the generated class fills in is never written back
  * unless it changed, so a field the row leaves out keeps taking the deployment's value
  * (ADR:2026-12-17-a-security-save-stores-only-what-the-admin-changed).
  */
@@ -34,14 +35,14 @@ public final class StoredSettingChanges {
    * @param stored the stored JSON; null when nothing is stored
    * @param read {@code stored} as the server reads it, defaults filled in
    * @param written the value the write produces, defaults filled in
-   * @param setPointers pointers, relative to the setting, the request set explicitly
+   * @param paths pointers, relative to the setting, the request set or removed
    */
   public static JsonNode of(
       final JsonNode stored,
       final JsonNode read,
       final JsonNode written,
-      final Set<String> setPointers) {
-    return merged(new Values(stored, read, written), "", setPointers);
+      final PatchedPaths paths) {
+    return merged(new Values(stored, read, written), "", paths);
   }
 
   private record Values(JsonNode stored, JsonNode read, JsonNode written) {
@@ -59,19 +60,21 @@ public final class StoredSettingChanges {
   }
 
   private static JsonNode merged(
-      final Values values, final String pointer, final Set<String> setPointers) {
-    final boolean isSet = setPointers.stream().anyMatch(set -> JsonPointers.isUnder(pointer, set));
+      final Values values, final String pointer, final PatchedPaths paths) {
+    final boolean isSet = paths.set().stream().anyMatch(set -> JsonPointers.isUnder(pointer, set));
     final boolean hasSetInside =
-        setPointers.stream().anyMatch(set -> JsonPointers.isUnder(set, pointer));
+        paths.set().stream().anyMatch(set -> JsonPointers.isUnder(set, pointer));
     final JsonNode result;
-    if (values.written() == null || isSet) {
+    if (paths.removed().contains(pointer)) {
+      result = null;
+    } else if (values.written() == null || isSet) {
       result = values.written();
     } else if (values.written().equals(values.read())
         && !hasSetInside
         && !values.written().isObject()) {
       result = values.stored();
     } else if (values.areObjects()) {
-      result = mergedObject(values, pointer, setPointers);
+      result = mergedObject(values, pointer, paths);
     } else {
       result = values.written();
     }
@@ -79,14 +82,13 @@ public final class StoredSettingChanges {
   }
 
   private static ObjectNode mergedObject(
-      final Values values, final String pointer, final Set<String> setPointers) {
+      final Values values, final String pointer, final PatchedPaths paths) {
     final Set<String> keys = new LinkedHashSet<>();
     values.written().fieldNames().forEachRemaining(keys::add);
     values.read().fieldNames().forEachRemaining(keys::add);
     final ObjectNode result = JsonNodeFactory.instance.objectNode();
     for (final String key : keys) {
-      final JsonNode value =
-          merged(values.child(key), JsonPointers.child(pointer, key), setPointers);
+      final JsonNode value = merged(values.child(key), JsonPointers.child(pointer, key), paths);
       if (value != null) {
         result.set(key, value);
       }

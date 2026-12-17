@@ -68,6 +68,7 @@ import org.openmetadata.service.config.source.DeploymentConfig;
 import org.openmetadata.service.config.source.DeploymentSetting;
 import org.openmetadata.service.config.source.DeploymentTemplate;
 import org.openmetadata.service.config.source.DualSourceSetting;
+import org.openmetadata.service.config.source.PatchedPaths;
 import org.openmetadata.service.config.source.SettingsSecrets;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.exception.SettingsManagedByEnvironmentException;
@@ -299,7 +300,9 @@ class SystemRepositorySecuritySettingsTest {
     repository.updateSecurityConfigurationIfCurrent(
         update,
         before,
-        Set.of("/authenticationConfiguration/samlConfiguration/security/tokenValidity"));
+        new PatchedPaths(
+            Set.of("/authenticationConfiguration/samlConfiguration/security/tokenValidity"),
+            Set.of()));
 
     assertEquals(
         JsonUtils.readTree("{\"tokenValidity\":3600}"),

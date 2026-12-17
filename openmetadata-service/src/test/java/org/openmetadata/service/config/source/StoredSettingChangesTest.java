@@ -31,7 +31,7 @@ class StoredSettingChangesTest {
 
   @Test
   void anUnchangedWriteStoresWhatIsStored() {
-    assertEquals(STORED, StoredSettingChanges.of(STORED, READ, READ, Set.of()));
+    assertEquals(STORED, StoredSettingChanges.of(STORED, READ, READ, PatchedPaths.NONE));
   }
 
   @Test
@@ -41,7 +41,7 @@ class StoredSettingChangesTest {
 
     assertEquals(
         json("{'provider':'google','oidc':{'id':'other','secret':'s'}}"),
-        StoredSettingChanges.of(STORED, READ, written, Set.of()));
+        StoredSettingChanges.of(STORED, READ, written, PatchedPaths.NONE));
   }
 
   @Test
@@ -54,7 +54,7 @@ class StoredSettingChangesTest {
     assertEquals(
         json(
             "{'provider':'google','oidc':{'id':'client','secret':'s'},'security':{'strict':true}}"),
-        StoredSettingChanges.of(STORED, read, written, Set.of()));
+        StoredSettingChanges.of(STORED, read, written, PatchedPaths.NONE));
   }
 
   /** The class may have no default for the object, so a reader would find none. */
@@ -65,21 +65,22 @@ class StoredSettingChangesTest {
 
     assertEquals(
         json("{'provider':'google','oidc':{'id':'client','secret':'s'},'security':{}}"),
-        StoredSettingChanges.of(STORED, read, read, Set.of()));
+        StoredSettingChanges.of(STORED, read, read, PatchedPaths.NONE));
   }
 
   @Test
   void aFieldTheRequestSetIsStoredEvenAtItsDefault() {
     assertEquals(
         json("{'provider':'google','useNonce':'true','oidc':{'id':'client','secret':'s'}}"),
-        StoredSettingChanges.of(STORED, READ, READ, Set.of("/useNonce")));
+        StoredSettingChanges.of(
+            STORED, READ, READ, new PatchedPaths(Set.of("/useNonce"), Set.of())));
   }
 
   @Test
   void aSetObjectIsStoredWhole() {
     assertEquals(
         json("{'provider':'google','oidc':{'id':'client','secret':'s','tokenValidity':3600}}"),
-        StoredSettingChanges.of(STORED, READ, READ, Set.of("/oidc")));
+        StoredSettingChanges.of(STORED, READ, READ, new PatchedPaths(Set.of("/oidc"), Set.of())));
   }
 
   @Test
@@ -91,7 +92,7 @@ class StoredSettingChangesTest {
         json(
             "{'provider':'google','adminEmails':['admin@example.com'],"
                 + "'oidc':{'id':'client','secret':'s'}}"),
-        StoredSettingChanges.of(STORED, READ, written, Set.of()));
+        StoredSettingChanges.of(STORED, READ, written, PatchedPaths.NONE));
   }
 
   @Test
@@ -101,7 +102,20 @@ class StoredSettingChangesTest {
 
     assertEquals(
         json("{'provider':'google','oidc':{'id':'client'}}"),
-        StoredSettingChanges.of(STORED, READ, written, Set.of()));
+        StoredSettingChanges.of(STORED, READ, written, PatchedPaths.NONE));
+  }
+
+  /** The generated class fills the default back in; a removed field still leaves the row. */
+  @Test
+  void aRemovedFieldIsLeftOutEvenWhenItsDefaultIsFilledBackIn() {
+    JsonNode stored = json("{'provider':'google','useNonce':'false'}");
+    JsonNode read = json("{'provider':'google','useNonce':'false'}");
+    JsonNode written = json("{'provider':'google','useNonce':'true'}");
+
+    assertEquals(
+        json("{'provider':'google'}"),
+        StoredSettingChanges.of(
+            stored, read, written, new PatchedPaths(Set.of(), Set.of("/useNonce"))));
   }
 
   @Test
@@ -109,7 +123,7 @@ class StoredSettingChangesTest {
     JsonNode stored = json("{'provider':'google','useNonce':'true'}");
     JsonNode read = json("{'provider':'google','useNonce':'true','adminEmails':[]}");
 
-    assertEquals(stored, StoredSettingChanges.of(stored, read, read, Set.of()));
+    assertEquals(stored, StoredSettingChanges.of(stored, read, read, PatchedPaths.NONE));
   }
 
   private static JsonNode json(String singleQuoted) {

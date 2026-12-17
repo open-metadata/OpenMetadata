@@ -66,7 +66,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.openmetadata.common.utils.CommonUtil;
@@ -113,6 +112,7 @@ import org.openmetadata.service.cache.CacheConfig;
 import org.openmetadata.service.cache.CacheMetrics;
 import org.openmetadata.service.cache.CacheProvider;
 import org.openmetadata.service.config.source.LocalSettingsRefresher;
+import org.openmetadata.service.config.source.PatchedPaths;
 import org.openmetadata.service.config.source.SettingsSecrets;
 import org.openmetadata.service.config.source.SettingsSourceService;
 import org.openmetadata.service.exception.AuthenticationException;
@@ -160,7 +160,6 @@ public class SystemResource {
   public static final String COLLECTION_PATH = "/v1/system";
   private static final long SEARCH_FITNESS_TIMEOUT_SECONDS = 30;
   private static final String ENTITY_RULES_LIST_POINTER = "/entitySemantics";
-  private static final String REPLACE_OPERATION = "replace";
 
   // Settings that hold no secrets and that the UI must read to render entity pages for every
   // authenticated user — glossary term relation types populate the Related Terms dropdown and the
@@ -1231,7 +1230,7 @@ public class SystemResource {
       // Refresh publicKeyUrls from discovery for OIDC confidential clients before saving
       systemRepository.syncPublicKeyUrlsFromDiscovery(authConfig);
 
-      storeAndApply(securityConfig, stored, previous, Set.of());
+      storeAndApply(securityConfig, stored, previous, PatchedPaths.NONE);
 
       return Response.ok(getSecurityConfig(securityContext)).build();
     } catch (PreconditionFailedException e) {
@@ -1271,17 +1270,18 @@ public class SystemResource {
    * refuses the bind or a keystore it cannot read, is put back to {@code previous} and refused
    * with the reason, so no server runs it, now or at its next start
    * (ADR:2026-11-12-a-security-configuration-save-applies-in-full-or-is-refused). Over stored rows,
-   * only the fields that change and those at {@code setPointers} are written.
+   * only the fields that change and those {@code paths} sets are written, and those it removes are
+   * left out.
    */
   private void storeAndApply(
       SecurityConfiguration updated,
       StoredSecurityConfiguration stored,
       SecurityConfiguration previous,
-      Set<String> setPointers) {
+      PatchedPaths paths) {
     StoredSecurityConfiguration written =
         stored == null
             ? systemRepository.storeSecurityConfiguration(updated)
-            : systemRepository.updateSecurityConfigurationIfCurrent(updated, stored, setPointers);
+            : systemRepository.updateSecurityConfigurationIfCurrent(updated, stored, paths);
     SettingsCache.invalidateSettings(AUTHENTICATION_CONFIGURATION.toString());
     SettingsCache.invalidateSettings(AUTHORIZER_CONFIGURATION.toString());
     try {
@@ -1432,7 +1432,7 @@ public class SystemResource {
 
         return Response.status(Response.Status.BAD_REQUEST).entity(validationResponse).build();
       }
-      storeAndApply(updatedConfig, stored, currentConfig, pathsSetBy(filteredPatch));
+      storeAndApply(updatedConfig, stored, currentConfig, PatchedPaths.of(filteredPatch));
       return Response.noContent().build();
     } catch (PreconditionFailedException e) {
       // Another server, the CLI or an administration job changed the configuration since it was
@@ -1445,20 +1445,6 @@ public class SystemResource {
       LOG.error("Failed to patch security configuration", e);
       throw new RuntimeException("Failed to patch security configuration: " + e.getMessage());
     }
-  }
-
-  /**
-   * The paths a patch replaces: the admin changed a value the configuration showed, so it is stored
-   * even when the new value is the default. An {@code add} is stored only when it differs from the
-   * default, since a form adds the defaults it displays
-   * (ADR:2026-12-17-a-security-save-stores-only-what-the-admin-changed).
-   */
-  private static Set<String> pathsSetBy(JsonPatch patch) {
-    return patch.toJsonArray().stream()
-        .map(JsonValue::asJsonObject)
-        .filter(operation -> REPLACE_OPERATION.equals(operation.getString("op")))
-        .map(operation -> operation.getString("path"))
-        .collect(Collectors.toUnmodifiableSet());
   }
 
   /** What is stored, falling back to this server's copy when the rows are missing. */
