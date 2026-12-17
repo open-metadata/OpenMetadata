@@ -109,6 +109,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 public class GlossaryTermApprovedTaggingIT {
+  private static final String UPPERCASE_ID = "ID";
 
   @Test
   void createTableWithDeprecatedTerm_holdsIt(TestNamespace ns) {
@@ -630,6 +631,61 @@ public class GlossaryTermApprovedTaggingIT {
     Table resent = client.tables().updateDataModel(table.getId(), dataModel);
 
     assertTrue(hasTerm(resent.getColumns().get(0).getTags(), term));
+  }
+
+  @Test
+  void dataModelHoldsGlossaryTermOnExactCaseColumn(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    GlossaryTerm term = draftTerm(client, ns);
+    Table table = client.tables().create(dataModelCaseVariantRequest(ns));
+    Column target = new Column().withName(UPPERCASE_ID).withDataType(ColumnDataType.BIGINT);
+    DataModel model =
+        new DataModel()
+            .withModelType(DataModel.ModelType.DBT)
+            .withColumns(List.of(target.withTags(List.of(label(term)))));
+
+    Table updated = client.tables().updateDataModel(table.getId(), model);
+
+    assertHeld(term, 1, updated, reread(client, table));
+    String targetFqn = FullyQualifiedName.add(table.getFullyQualifiedName(), target.getName());
+    assertEquals(List.of(FullyQualifiedName.buildHash(targetFqn)), pendingTargets(term));
+  }
+
+  @Test
+  void dataModelDiscardsUnapprovedGlossaryTermOnAmbiguousColumn(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    GlossaryTerm term = draftTerm(client, ns);
+    Table table = client.tables().create(dataModelCaseVariantRequest(ns));
+    TagLabel classification = SharedEntities.get().PERSONAL_DATA_TAG_LABEL;
+    DataModel model =
+        new DataModel()
+            .withModelType(DataModel.ModelType.DBT)
+            .withColumns(
+                List.of(
+                    new Column()
+                        .withName("Id")
+                        .withDataType(ColumnDataType.BIGINT)
+                        .withTags(List.of(label(term))),
+                    new Column()
+                        .withName("iD")
+                        .withDataType(ColumnDataType.BIGINT)
+                        .withTags(List.of(classification))));
+
+    Table updated = client.tables().updateDataModel(table.getId(), model);
+    Table stored = client.tables().get(table.getId().toString(), "columns,tags,dataModel");
+
+    assertHeld(term, 0, updated, stored);
+    assertEquals(
+        classification.getTagFQN(),
+        stored.getDataModel().getColumns().getLast().getTags().getFirst().getTagFQN());
+  }
+
+  private static CreateTable dataModelCaseVariantRequest(TestNamespace ns) {
+    final CreateTable request = tableRequest(ns, schema(ns), "dbt_case_column");
+    request
+        .getColumns()
+        .add(new Column().withName(UPPERCASE_ID).withDataType(ColumnDataType.BIGINT));
+    return request;
   }
 
   private static APISchema schemaWithField(TagLabel... tags) {

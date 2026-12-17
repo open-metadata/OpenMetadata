@@ -9374,6 +9374,8 @@ public abstract class EntityRepository<T extends EntityInterface> {
     @Setter protected boolean overrideMetadata;
     private final List<Runnable> deferredReactOperations = new ArrayList<>();
     private boolean deferredReactExecuted;
+    // Stored lineage reflects the persisted entity before consolidation replays earlier versions.
+    private boolean indexBaselinePass = true;
 
     // Store the original FQN at construction time, before any modifications or revert.
     // This is needed because during change consolidation, revert() reassigns 'original' to
@@ -9643,6 +9645,7 @@ public abstract class EntityRepository<T extends EntityInterface> {
       // so a deadlock replay does not double-enqueue.
       deferredReactOperations.clear();
       deferredReactExecuted = false;
+      indexBaselinePass = true;
       resetForRetryAttempt();
     }
 
@@ -9656,6 +9659,10 @@ public abstract class EntityRepository<T extends EntityInterface> {
      */
     protected void resetForRetryAttempt() {
       // No subclass guards on the base updater.
+    }
+
+    protected final boolean isIndexBaselinePass() {
+      return indexBaselinePass;
     }
 
     private void overwriteInPlace(T target, String json) {
@@ -9709,6 +9716,7 @@ public abstract class EntityRepository<T extends EntityInterface> {
           try (var ignored = phase("entityUpdateIncrementalChangeImport")) {
             incrementalChangeForImport();
           }
+          indexBaselinePass = false;
           try (var ignored = phase("entityUpdateRevertImport")) {
             revertForImport();
           }
@@ -9716,6 +9724,7 @@ public abstract class EntityRepository<T extends EntityInterface> {
           try (var ignored = phase("entityUpdateIncrementalChange")) {
             incrementalChange();
           }
+          indexBaselinePass = false;
           try (var ignored = phase("entityUpdateRevert")) {
             revert();
           }
@@ -11614,8 +11623,10 @@ public abstract class EntityRepository<T extends EntityInterface> {
       List<Column> deletedColumns = new ArrayList<>();
       List<Column> addedColumns = new ArrayList<>();
       HashMap<String, String> originalUpdatedColumnFqns = new HashMap<>();
+      final BiPredicate<Column, Column> siblingColumnMatch =
+          ColumnUtil.disambiguateColumnMatch(origColumns, updatedColumns, columnMatch);
       recordListChange(
-          fieldName, origColumns, updatedColumns, addedColumns, deletedColumns, columnMatch);
+          fieldName, origColumns, updatedColumns, addedColumns, deletedColumns, siblingColumnMatch);
       // carry forward tags and description if deletedColumns matches added column
       Map<String, Column> addedColumnMap =
           addedColumns.stream().collect(Collectors.toMap(Column::getName, Function.identity()));
@@ -11648,7 +11659,7 @@ public abstract class EntityRepository<T extends EntityInterface> {
           });
 
       // Add tags related to newly added columns
-      for (Column added : addedColumns) {
+      for (Column added : EntityUtil.getFlattenedEntityField(addedColumns)) {
         applyTagsAddInFlush(
             listOrEmpty(added.getTags()).stream()
                 .map(tag -> tag.withAppliedBy(updatingUser.getName()))
@@ -11662,7 +11673,10 @@ public abstract class EntityRepository<T extends EntityInterface> {
       for (Column updated : updatedColumns) {
         // Find stored column matching name, data type and ordinal position
         Column stored =
-            origColumns.stream().filter(c -> columnMatch.test(c, updated)).findAny().orElse(null);
+            origColumns.stream()
+                .filter(c -> siblingColumnMatch.test(c, updated))
+                .findAny()
+                .orElse(null);
         if (stored == null) { // New column added
           continue;
         }
@@ -11705,9 +11719,14 @@ public abstract class EntityRepository<T extends EntityInterface> {
       }
 
       majorVersionChange = majorVersionChange || !deletedColumns.isEmpty();
-      List<String> deletedColumnFqnList =
-          deletedColumns.stream().map(Column::getFullyQualifiedName).toList();
-      handleColumnLineageUpdates(deletedColumnFqnList, originalUpdatedColumnFqns);
+      if (isIndexBaselinePass()) {
+        final List<String> deletedColumnFqns =
+            deletedColumns.stream()
+                .map(Column::getFullyQualifiedName)
+                .filter(Objects::nonNull)
+                .toList();
+        handleColumnLineageUpdates(deletedColumnFqns, originalUpdatedColumnFqns);
+      }
     }
 
     protected void handleColumnLineageUpdates(
