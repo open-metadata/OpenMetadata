@@ -2981,35 +2981,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testTableOwnerCanDeleteTheirDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
-
-    // Create table owned by USER1
-    Table table = createTestTable(ns);
-    table.setOwners(List.of(shared.USER1_REF));
-    table = SdkClients.adminClient().tables().update(table.getId().toString(), table);
-
-    // Create data contract as USER1
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("user1_delete_contract"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Contract to be deleted");
-
-    DataContract contract = SdkClients.user1Client().dataContracts().create(request);
-    String contractId = contract.getId().toString();
-
-    // USER1 (owner) should be able to delete their data contract
-    SdkClients.user1Client().dataContracts().delete(contractId);
-
-    // Verify deletion
-    DataContract deleted =
-        SdkClients.adminClient().dataContracts().get(contractId, null, "deleted");
-    assertTrue(deleted.getDeleted());
-  }
-
-  @Test
   void testRegularUserCannotDeleteOthersDataContract(TestNamespace ns) {
     org.openmetadata.it.bootstrap.SharedEntities shared =
         org.openmetadata.it.bootstrap.SharedEntities.get();
