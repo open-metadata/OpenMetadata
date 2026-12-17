@@ -168,6 +168,8 @@ const BundleSuiteFormDrawer: FC<BundleSuiteFormDrawerProps> = ({
     }
   }, []);
 
+  // Any failed add is rolled back, timeouts included. See
+  // ADR:2026-12-17-a-bundle-suite-is-rolled-back-when-its-test-cases-cannot-be-added
   const rollbackSuite = useCallback(async (testSuite: TestSuite) => {
     // Someone may have added test cases to a leftover suite since it was created.
     if (testSuite === leftoverSuiteRef.current) {
