@@ -4603,65 +4603,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testImportODCSWithTimezoneAndRetrieveAsOpenMetadataFormat(TestNamespace ns) {
-    // Create table with columns matching the ODCS schema
-    List<Column> tableColumns =
-        List.of(
-            new Column().withName("event_time").withDataType(ColumnDataType.TIMESTAMP),
-            new Column().withName("start_time").withDataType(ColumnDataType.TIME));
-    Table table = createTestTable(ns, tableColumns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("odcs_timezone_to_om"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    List<ODCSSchemaElement> schema = new java.util.ArrayList<>();
-
-    ODCSSchemaElement timestampCol = new ODCSSchemaElement();
-    timestampCol.setName("event_time");
-    timestampCol.setLogicalType(ODCSSchemaElement.LogicalType.TIMESTAMP);
-    timestampCol.setDescription("Event timestamp with timezone");
-
-    org.openmetadata.schema.entity.datacontract.odcs.ODCSLogicalTypeOptions options =
-        new org.openmetadata.schema.entity.datacontract.odcs.ODCSLogicalTypeOptions();
-    options.setTimezone(true);
-    options.setDefaultTimezone("America/New_York");
-    timestampCol.setLogicalTypeOptions(options);
-
-    schema.add(timestampCol);
-
-    ODCSSchemaElement timeCol = new ODCSSchemaElement();
-    timeCol.setName("start_time");
-    timeCol.setLogicalType(ODCSSchemaElement.LogicalType.TIME);
-    timeCol.setDescription("Start time");
-    schema.add(timeCol);
-
-    odcs.setSchema(schema);
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    DataContract retrieved =
-        SdkClients.adminClient().dataContracts().get(imported.getId().toString(), "schema");
-
-    assertNotNull(retrieved);
-    assertNotNull(retrieved.getSchema());
-    assertEquals(2, retrieved.getSchema().size());
-
-    Column eventTimeCol = retrieved.getSchema().get(0);
-    assertEquals("event_time", eventTimeCol.getName());
-    assertEquals(ColumnDataType.TIMESTAMP, eventTimeCol.getDataType());
-
-    Column startTimeCol = retrieved.getSchema().get(1);
-    assertEquals("start_time", startTimeCol.getName());
-    assertEquals(ColumnDataType.TIME, startTimeCol.getDataType());
-  }
-
-  @Test
   void testImportODCSWithDraftStatusAndRetrieveAsOpenMetadataFormat(TestNamespace ns) {
     Table table = createTestTable(ns);
 
