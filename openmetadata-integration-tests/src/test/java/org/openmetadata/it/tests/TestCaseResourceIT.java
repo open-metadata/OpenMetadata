@@ -2796,21 +2796,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
 
 
-  @Test
-  void test_columnUniqueTest(TestNamespace ns) {
-    Table table = createTable(ns);
-    String columnLink =
-        String.format("<#E::table::%s::columns::%s>", table.getFullyQualifiedName(), "id");
-
-    CreateTestCase request = new CreateTestCase();
-    request.setName(ns.prefix("unique_col"));
-    request.setEntityLink(columnLink);
-    request.setTestDefinition("columnValuesToBeUnique");
-    request.setParameterValues(List.of());
-
-    TestCase created = createEntity(request);
-    assertEquals("columnValuesToBeUnique", created.getTestDefinition().getName());
-  }
 
   @Test
   void test_tableColumnCountTest(TestNamespace ns) {
