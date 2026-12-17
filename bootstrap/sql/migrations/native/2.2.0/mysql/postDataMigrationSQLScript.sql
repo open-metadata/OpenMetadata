@@ -69,9 +69,9 @@ SET json = JSON_ARRAY_APPEND(
 WHERE JSON_UNQUOTE(JSON_EXTRACT(json, '$.name')) = 'DataStewardPolicy'
   AND NOT JSON_CONTAINS(json, JSON_OBJECT('name', 'DataStewardPolicy-EditPropertyValuesRule'), '$.rules');
 
--- SSO provider calls no longer read the MCP connect and read timeouts, and the schema no longer has
--- them (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). Strip them from the stored MCP
--- setting so it still loads, and from its deployment snapshot, whose previousStored is written back
+-- SSO provider calls no longer read the MCP connect and read timeouts, which are deprecated and go
+-- in a later release (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). Strip them from
+-- the stored MCP setting, so it still loads once they go, and from its deployment snapshot, whose previousStored is written back
 -- when the setting leaves ENV mode. A snapshot whose appliedJsonHash matched the stored value gets
 -- the new value's hash, so servers still see the value as the reconciliation's. MySQL applies SET
 -- assignments in order, so the snapshot is computed from the value before json changes.

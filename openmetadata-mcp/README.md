@@ -255,9 +255,9 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
 - `allowedOrigins` - CORS whitelist for OAuth endpoints (use specific origins, not `*`)
 - `enabled` - Enable/disable MCP server
 
-`connectTimeout` and `readTimeout` were removed in 2.2.0, and a request or YAML file that still
-sets them is rejected. Calls to the SSO identity provider use fixed timeouts of 5000 ms to connect
-and 5000 ms to read (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts).
+`connectTimeout` and `readTimeout` are deprecated and ignored since 2.2.0, and will be removed in
+a later release. Calls to the SSO identity provider use fixed timeouts of 5000 ms to connect and
+5000 ms to read (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts).
 
 **Key Features:**
 - Changes take effect immediately across all cluster instances (10-second polling interval)

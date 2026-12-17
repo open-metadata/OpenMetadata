@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -20,7 +19,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
-import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.MigrationFile;
@@ -30,12 +28,12 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts).
  *
  * <p>Every stored MCP setting carries both fields, because the generated class wrote their
- * defaults, and the schema forbids unknown properties, so the setting stops loading on upgrade
- * until the migration strips them. Its deployment snapshot holds copies too: {@code values}, and
- * {@code meta.previousStored}, which is written back when the setting leaves ENV mode.
+ * defaults. 2.2 keeps them in the schema, deprecated, so the setting still loads, and strips them
+ * so the later removal does not leave rows that no longer load. Its deployment snapshot holds
+ * copies too: {@code values}, and {@code meta.previousStored}, which is written back when the
+ * setting leaves ENV mode.
  *
- * <p>Isolated: the test parks the stored setting in its pre-upgrade shape, which no server can
- * read. The running server may notice the change and reload its MCP settings in between; each case
+ * <p>Isolated: the test parks the stored setting in its pre-upgrade shape. The running server may notice the change and reload its MCP settings in between; each case
  * restores the original row, which it then reloads.
  */
 @Isolated
@@ -75,10 +73,7 @@ public class McpTimeoutFieldsMigrationIT {
     final ObjectNode legacy = withTimeouts(JsonUtils.readTree(original.json()));
     try {
       writeLegacyRow(legacy, shape);
-      assertThrows(
-          JsonParsingException.class,
-          () -> JsonUtils.readValue(readRow().json(), MCPConfiguration.class),
-          "precondition: the stored setting no longer loads before the migration");
+      assertEquals(legacy, JsonUtils.readTree(readRow().json()), "precondition: legacy row stored");
 
       runMigration();
       assertRepaired(original, shape);

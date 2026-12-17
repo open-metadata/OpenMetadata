@@ -65,9 +65,9 @@ SET json = jsonb_set(
 WHERE json->>'name' = 'DataStewardPolicy'
   AND NOT (json->'rules') @> jsonb_build_array(jsonb_build_object('name', 'DataStewardPolicy-EditPropertyValuesRule'));
 
--- SSO provider calls no longer read the MCP connect and read timeouts, and the schema no longer has
--- them (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). Strip them from the stored MCP
--- setting so it still loads, and from its deployment snapshot, whose previousStored is written back
+-- SSO provider calls no longer read the MCP connect and read timeouts, which are deprecated and go
+-- in a later release (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). Strip them from
+-- the stored MCP setting, so it still loads once they go, and from its deployment snapshot, whose previousStored is written back
 -- when the setting leaves ENV mode. A snapshot whose appliedJsonHash matched the stored value gets
 -- the new value's hash, so servers still see the value as the reconciliation's.
 UPDATE openmetadata_settings

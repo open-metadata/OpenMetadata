@@ -1,7 +1,7 @@
 # Calls to the SSO identity provider use fixed timeouts, not the MCP settings
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-17 (the fields stay, deprecated, for 2.2)
 - **Deciders:** Adrià Manero
 - **Guard:** `AuthenticationCodeFlowHandlerTest` (`buildOidcClient_usesFixedProviderTimeouts`),
   `McpTimeoutFieldsMigrationIT`
@@ -29,17 +29,20 @@ which this record leaves alone.
   another region, and deployments on 1.13 or later may have come to rely on a longer connect.
 - There is no setting for these timeouts. Before #25391 there was none and none was asked for;
   adding one would be configuration nobody needs.
-- `mcpConfiguration.connectTimeout` and `readTimeout` are removed from the schema rather than left
-  deprecated, since nothing reads them. Stored MCP settings carry both fields (the generated class
-  wrote its defaults), they are read back with the strict mapper and the schema forbids unknown
-  properties, so the 2.2.0 migration strips them from the stored setting and from its
-  `deployment_snapshot` (`values`, and `meta.previousStored`, which is written back when the
-  setting leaves ENV mode). Where the snapshot's `appliedJsonHash` matched the stored value it gets
-  the new value's hash. `McpTimeoutFieldsMigrationIT` runs the statement on both databases.
-- A YAML file or API request that still sets either field is rejected after the upgrade, as for
-  any unknown property. Neither field was ever editable from the UI.
-- Not for a patch release: the removal breaks such YAML files and API calls, so a backport of the
-  timeout change alone keeps the fields, deprecated and ignored.
+- `mcpConfiguration.connectTimeout` and `readTimeout` stay in the 2.2 schema, deprecated and
+  ignored, with no default, and are removed in a later release. Stored MCP settings are read back
+  with the strict mapper and the schema forbids unknown properties. Removing the fields in 2.2
+  would let a 2.1 server that saves the MCP settings during a rolling upgrade write them back;
+  2.2 servers could then not read the row and would fall back to the YAML MCP configuration, so a
+  stored `readOnly`, `disabledTools` or `enabled` would silently stop applying.
+- Without a default, a 2.2 save no longer writes them. The 2.2.0 migration strips them from the
+  stored setting and from its `deployment_snapshot` (`values`, and `meta.previousStored`, which is
+  written back when the setting leaves ENV mode), where every stored row carries them because the
+  generated class wrote its defaults. Where the snapshot's `appliedJsonHash` matched the stored
+  value it gets the new value's hash. So the later removal only has to handle rows a 2.1 server
+  wrote during the rollout. `McpTimeoutFieldsMigrationIT` runs the statement on both databases.
+- A YAML file or API request that still sets either field keeps working and has no effect.
+  Neither field was ever editable from the UI.
 
 ## Consequences
 Each discovery, token or refresh call to a slow or unreachable identity provider now fails within
