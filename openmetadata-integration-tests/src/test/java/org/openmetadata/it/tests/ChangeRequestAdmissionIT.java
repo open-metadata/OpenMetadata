@@ -282,7 +282,7 @@ class ChangeRequestAdmissionIT {
       throws Exception {
     final Glossary glossary = gated(ns);
     final User botUser = createBotUser(ns, "crlegacy");
-    createBot(ns.prefix("crlegacy_bot"), botUser, true);
+    createBot(ns.shortPrefix("crlegacy_bot"), botUser, true);
     final User human = SdkClients.adminClient().users().getByName("admin");
     final OpenMetadataClient client =
         impersonationClient(generateBotToken(botUser), human.getName());
@@ -297,6 +297,9 @@ class ChangeRequestAdmissionIT {
         """);
     final UUID taskId = awaitOpenApprovalTask(glossary.getFullyQualifiedName()).getId();
     final ChangeRequest legacy = onlyPendingRequest(glossary.getId());
+    Awaitility.await("the legacy review task is linked")
+        .atMost(Duration.ofSeconds(30))
+        .until(() -> taskId.equals(ChangeRequestService.get(legacy.getId()).getTaskId()));
     Entity.getCollectionDAO()
         .changeRequestDAO()
         .updateRow(
@@ -338,7 +341,12 @@ class ChangeRequestAdmissionIT {
         "approve",
         TaskResolutionType.Approved,
         revised.getActiveRevisionNumber());
-    awaitStatus(revised.getId(), ChangeRequestStatus.APPLIED);
+    Awaitility.await("legacy request published")
+        .atMost(Duration.ofSeconds(120))
+        .until(
+            () ->
+                ChangeRequestService.get(revised.getId()).getStatus()
+                    == ChangeRequestStatus.APPLIED);
     final Glossary published = fetch(glossary.getId());
     assertEquals("new description", published.getDescription());
     assertEquals(
