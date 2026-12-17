@@ -1,7 +1,7 @@
 # The Lobster database alias map is one JSON string on the connection
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-17 (initial)
+- **Revisions:** v1 2026-12-17 (initial); v2 2026-12-17 (unmapped aliases logged)
 - **Deciders:** Akash Verma
 - **Guard:** Collate `test_lobster_lineage.py::TestDatabaseAliasMap`
 - **Related:** ADR:2026-12-16-lobster-connection-also-offers-a-lobster-database;
@@ -36,6 +36,8 @@ treats a broken manifest.
 ## Consequences
 
 The field is shared by the export and the database sources. The connection form shows it as a
-one-line text field; a multi-line widget needs a UI change in both repositories and is left out.
-Nothing matches aliases to databases by name automatically, and unmatched aliases are not listed at
-the end of a run; either can be added later without changing the field.
+one-line text field. After each run with lineage, one INFO line names the aliases used by profile
+SQL that the map does not list, so they can be added. Nothing matches aliases to databases by name
+automatically: where Lobster stores its alias definitions is not confirmed for the customer's
+installation, and a guess by database name can pick the wrong one of two same-named databases. It
+can be added later without changing the field.
