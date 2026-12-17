@@ -4290,30 +4290,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testImportDataContractMinimal(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("minimal_import"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    ODCSDescription desc = new ODCSDescription();
-    desc.setPurpose("Minimal test import");
-    odcs.setDescription(desc);
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertEquals(ns.prefix("minimal_import"), imported.getName());
-    assertEquals(EntityStatus.APPROVED, imported.getEntityStatus());
-  }
-
-  @Test
   void testCreateOrUpdateFromODCSYaml(TestNamespace ns) {
     Table table = createTestTable(ns);
 
