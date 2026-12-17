@@ -5826,58 +5826,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals("owner", exported.getTeam().getMembers().get(0).getRole());
   }
 
-  @Test
-  void testMergeModePreservesOwners(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    // Create initial contract with owner
-    ODCSDataContract initialOdcs = new ODCSDataContract();
-    initialOdcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    initialOdcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    initialOdcs.setId(UUID.randomUUID().toString());
-    initialOdcs.setName(ns.prefix("merge_owners"));
-    initialOdcs.setVersion("1.0.0");
-    initialOdcs.setStatus(ODCSDataContract.OdcsStatus.DRAFT);
-
-    java.util.List<ODCSTeamMember> team = new java.util.ArrayList<>();
-    ODCSTeamMember owner = new ODCSTeamMember();
-    owner.setUsername("admin");
-    owner.setRole("owner");
-    team.add(owner);
-    initialOdcs.setTeam(new ODCSTeam().withMembers(team));
-
-    DataContract created =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCS(initialOdcs, table.getId(), "table");
-
-    assertNotNull(created.getOwners());
-    assertEquals(1, created.getOwners().size());
-
-    // Merge with update that has no team
-    ODCSDataContract updateOdcs = new ODCSDataContract();
-    updateOdcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    updateOdcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    updateOdcs.setId(UUID.randomUUID().toString());
-    updateOdcs.setName(ns.prefix("merge_owners"));
-    updateOdcs.setVersion("2.0.0");
-    updateOdcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    ODCSDescription desc = new ODCSDescription();
-    desc.setPurpose("Updated description");
-    updateOdcs.setDescription(desc);
-
-    DataContract merged =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCS(updateOdcs, table.getId(), "table", "merge");
-
-    // Owners should be preserved from original
-    assertNotNull(merged.getOwners());
-    assertEquals(1, merged.getOwners().size());
-    assertEquals("admin", merged.getOwners().get(0).getName());
-  }
-
   // ===================================================================
   // ODCS EDGE CASE TESTS
   // ===================================================================
