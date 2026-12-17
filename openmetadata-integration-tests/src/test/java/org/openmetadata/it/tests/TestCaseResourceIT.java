@@ -1040,20 +1040,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         Exception.class, () -> createEntity(request), "Should fail with invalid parameter name");
   }
 
-  @Test
-  void post_testOnUnsupportedColumnType_4xx(TestNamespace ns) {
-    Table table = createTable(ns);
-    CreateTestCase request = new CreateTestCase();
-    request.setName(ns.prefix("length_on_number"));
-    // createTable's `id` column is INT, which columnValueLengthsToBeBetween does not support.
-    request.setEntityLink("<#E::table::" + table.getFullyQualifiedName() + "::columns::id>");
-    request.setTestDefinition("columnValueLengthsToBeBetween");
-    request.setParameterValues(
-        List.of(new TestCaseParameterValue().withName("minLength").withValue("1")));
-
-    Exception error = assertThrows(Exception.class, () -> createEntity(request));
-    assertTrue(error.getMessage().contains("does not support column type"), error.getMessage());
-  }
 
   @Test
   void post_rejectedForConformance_leavesNoTestSuite(TestNamespace ns) {
@@ -1065,7 +1051,8 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     request.setParameterValues(
         List.of(new TestCaseParameterValue().withName("minLength").withValue("1")));
 
-    assertThrows(Exception.class, () -> createEntity(request));
+    Exception error = assertThrows(Exception.class, () -> createEntity(request));
+    assertTrue(error.getMessage().contains("does not support column type"), error.getMessage());
     assertNull(tableTestSuite(table));
   }
 
