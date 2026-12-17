@@ -208,6 +208,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   private static final String PARENT_OF_RELATION_TYPE = "parentOf";
   private static final String ONTOLOGY_EDGE_ID_NAMESPACE = "ontology:";
   private static final int ONTOLOGY_RELATION_CANDIDATE_MULTIPLIER = 5;
+  private static final int RELATION_ACCESS_BATCH_SIZE = 100;
   private static final int MAX_ONTOLOGY_RELATION_CANDIDATES = 2500;
   private static final Comparator<TermRelation> TERM_RELATION_ORDER =
       Comparator.comparing((TermRelation relation) -> relation.getTerm().getFullyQualifiedName())
@@ -1932,24 +1933,15 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     // Each incident edge introduces at most one new node. Bound the SQL read before
     // resolving endpoints, including when the root has thousands of neighbors.
     int capacity = Math.min(limits.edgeLimit(), limits.nodeLimit() - seeds.size());
-    List<String> ids = seeds.stream().map(term -> term.getId().toString()).toList();
     List<OntologyRelationRow> rows =
-        ids.isEmpty()
-            ? List.of()
-            : daoCollection
-                .ontologyDAO()
-                .listIncidentRelations(ids, ontologyParameters(null, capacity + 1, offset));
+        readableIncidentRelations(securityContext, permissions, seeds, capacity + 1, offset);
     boolean more = rows.size() > capacity;
     List<OntologyRelationRow> page = rows.subList(0, Math.min(capacity, rows.size()));
     List<UUID> neighbors = connectedOntologyTermIds(seeds, page, capacity);
     List<GlossaryTerm> terms = new ArrayList<>(seeds);
     if (!neighbors.isEmpty()) {
-      List<EntityReference> candidates = getReferences(neighbors, Include.NON_DELETED);
-      Set<UUID> allowed =
-          permissions.viewableIds(securityContext, MetadataOperation.VIEW_ALL, candidates);
       List<GlossaryTerm> visibleNeighbors =
-          candidates.stream()
-              .filter(ref -> allowed.contains(ref.getId()))
+          getReferences(neighbors, Include.NON_DELETED).stream()
               .map(
                   ref ->
                       new GlossaryTerm()
@@ -1977,6 +1969,70 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         .withTruncated(more)
         .withTruncationReason(reason)
         .withNextEdgeOffset(more ? Math.addExact(offset, capacity) : null);
+  }
+
+  private List<OntologyRelationRow> readableIncidentRelations(
+      SecurityContext context,
+      ViewPermissionFilter permissions,
+      List<GlossaryTerm> seeds,
+      int limit,
+      int offset) {
+    List<String> ids = seeds.stream().map(term -> term.getId().toString()).toList();
+    List<OntologyRelationRow> result = List.of();
+    if (!ids.isEmpty()) {
+      OntologyDAO dao = daoCollection.ontologyDAO();
+      result =
+          DefaultAuthorizer.getSubjectContext(context).isAdmin()
+              ? dao.listIncidentRelations(ids, ontologyParameters(null, limit, offset))
+              : scanReadableRelations(context, permissions, ids, limit, offset);
+    }
+    return result;
+  }
+
+  private List<OntologyRelationRow> scanReadableRelations(
+      SecurityContext context,
+      ViewPermissionFilter permissions,
+      List<String> ids,
+      int limit,
+      int offset) {
+    Set<UUID> seeds = ids.stream().map(UUID::fromString).collect(Collectors.toSet());
+    List<OntologyRelationRow> result = new ArrayList<>();
+    // Only readable rows consume the public offset, including on requests for later pages.
+    int scanned = 0;
+    int remaining = offset;
+    List<OntologyRelationRow> batch;
+    do {
+      batch =
+          daoCollection
+              .ontologyDAO()
+              .listIncidentRelations(
+                  ids, ontologyParameters(null, RELATION_ACCESS_BATCH_SIZE, scanned));
+      scanned = Math.addExact(scanned, batch.size());
+      List<OntologyRelationRow> readable = readableBatch(context, permissions, seeds, batch);
+      int skip = Math.min(remaining, readable.size());
+      remaining -= skip;
+      result.addAll(
+          readable.subList(skip, Math.min(readable.size(), skip + limit - result.size())));
+    } while (result.size() < limit && batch.size() == RELATION_ACCESS_BATCH_SIZE);
+    return result;
+  }
+
+  private static List<OntologyRelationRow> readableBatch(
+      SecurityContext context,
+      ViewPermissionFilter permissions,
+      Set<UUID> seeds,
+      List<OntologyRelationRow> rows) {
+    List<EntityReference> neighbors =
+        rows.stream()
+            .flatMap(row -> Stream.of(row.fromId(), row.toId()))
+            .map(UUID::fromString)
+            .filter(id -> !seeds.contains(id))
+            .distinct()
+            .map(id -> new EntityReference().withId(id).withType(GLOSSARY_TERM))
+            .toList();
+    Set<UUID> visible = new HashSet<>(seeds);
+    visible.addAll(permissions.viewableIds(context, MetadataOperation.VIEW_ALL, neighbors));
+    return rows.stream().filter(row -> isVisibleOntologyRelation(row, visible)).toList();
   }
 
   private static GlossaryTermRelationGraphNode relationPageNode(GlossaryTerm term) {

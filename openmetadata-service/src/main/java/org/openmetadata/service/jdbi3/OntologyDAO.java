@@ -94,7 +94,10 @@ public interface OntologyDAO {
 
   @SqlQuery(
       "SELECT relation.fromId, relation.toId, relation.relation, relation.json "
-          + "FROM entity_relationship relation WHERE "
+          + "FROM entity_relationship relation "
+          + "JOIN glossary_term_entity sourceTerm ON sourceTerm.id = relation.fromId "
+          + "JOIN glossary_term_entity targetTerm ON targetTerm.id = relation.toId "
+          + "WHERE sourceTerm.deleted = FALSE AND targetTerm.deleted = FALSE AND "
           + ACTIVE_TERM_RELATION
           + " AND (relation.fromId IN (<termIds>) OR relation.toId IN (<termIds>)) "
           + "ORDER BY relation.fromId, relation.toId, relation.relation, relation.relationType "
