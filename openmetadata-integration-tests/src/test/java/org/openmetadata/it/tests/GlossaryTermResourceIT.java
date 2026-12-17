@@ -1487,24 +1487,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermStatusTransitions(TestNamespace ns) {
-    Glossary glossary = GlossaryTestFactory.createForStatusTests(ns);
-
-    // Create term
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_status_transition"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term for status transition test");
-
-    GlossaryTerm term = createEntity(request);
-    assertNotNull(term.getEntityStatus());
-    term.setEntityStatus(EntityStatus.DEPRECATED);
-    GlossaryTerm updated = patchEntity(term.getId().toString(), term);
-    assertEquals(EntityStatus.DEPRECATED, updated.getEntityStatus());
-  }
-
-  @Test
   void test_glossaryTermStatusTransitionUpdatesSearchIndex(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     ObjectMapper mapper = new ObjectMapper();
