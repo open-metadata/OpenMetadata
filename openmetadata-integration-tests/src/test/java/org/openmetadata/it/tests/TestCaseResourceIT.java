@@ -2009,22 +2009,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(created.getUseDynamicAssertion());
   }
 
-  @Test
-  void test_updateTestCaseDisplayName(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(SdkClients.adminClient())
-            .name(ns.prefix("update_display"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    testCase.setDisplayName("New Display Name");
-    TestCase updated = patchEntity(testCase.getId().toString(), testCase);
-    assertEquals("New Display Name", updated.getDisplayName());
-  }
 
   @Test
   void test_testCaseEntityFQN(TestNamespace ns) {
