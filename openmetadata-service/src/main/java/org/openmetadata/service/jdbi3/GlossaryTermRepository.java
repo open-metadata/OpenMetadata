@@ -1920,6 +1920,78 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
   }
 
+  public GlossaryTermRelationGraph relationPage(
+      SecurityContext securityContext,
+      ViewPermissionFilter permissions,
+      List<GlossaryTerm> seeds,
+      GraphLimits limits,
+      int offset) {
+    if (seeds.size() >= limits.nodeLimit()) {
+      throw new IllegalArgumentException("nodeLimit must leave room for at least one neighbor");
+    }
+    // Each incident edge introduces at most one new node. Bound the SQL read before
+    // resolving endpoints, including when the root has thousands of neighbors.
+    int capacity = Math.min(limits.edgeLimit(), limits.nodeLimit() - seeds.size());
+    List<String> ids = seeds.stream().map(term -> term.getId().toString()).toList();
+    List<OntologyRelationRow> rows =
+        ids.isEmpty()
+            ? List.of()
+            : daoCollection
+                .ontologyDAO()
+                .listIncidentRelations(ids, ontologyParameters(null, capacity + 1, offset));
+    boolean more = rows.size() > capacity;
+    List<OntologyRelationRow> page = rows.subList(0, Math.min(capacity, rows.size()));
+    List<UUID> neighbors = connectedOntologyTermIds(seeds, page, capacity);
+    List<GlossaryTerm> terms = new ArrayList<>(seeds);
+    if (!neighbors.isEmpty()) {
+      List<EntityReference> candidates = getReferences(neighbors, Include.NON_DELETED);
+      Set<UUID> allowed =
+          permissions.viewableIds(securityContext, MetadataOperation.VIEW_ALL, candidates);
+      List<GlossaryTerm> visibleNeighbors =
+          candidates.stream()
+              .filter(ref -> allowed.contains(ref.getId()))
+              .map(
+                  ref ->
+                      new GlossaryTerm()
+                          .withId(ref.getId())
+                          .withName(ref.getName())
+                          .withDisplayName(ref.getDisplayName())
+                          .withFullyQualifiedName(ref.getFullyQualifiedName()))
+              .toList();
+      populateParentAndGlossaryReferencesInBulk(visibleNeighbors);
+      terms.addAll(visibleNeighbors);
+    }
+    Set<UUID> visible = terms.stream().map(GlossaryTerm::getId).collect(Collectors.toSet());
+    OntologyGraphTruncationReason reason = OntologyGraphTruncationReason.NONE;
+    if (more) {
+      reason =
+          capacity == limits.edgeLimit()
+              ? OntologyGraphTruncationReason.EDGE_LIMIT
+              : OntologyGraphTruncationReason.NODE_LIMIT;
+    }
+    return new GlossaryTermRelationGraph()
+        .withNodes(terms.stream().map(GlossaryTermRepository::relationPageNode).toList())
+        .withEdges(page.isEmpty() ? List.of() : ontologyEdges(page, visible))
+        .withNodeLimit(limits.nodeLimit())
+        .withEdgeLimit(limits.edgeLimit())
+        .withTruncated(more)
+        .withTruncationReason(reason)
+        .withNextEdgeOffset(more ? Math.addExact(offset, capacity) : null);
+  }
+
+  private static GlossaryTermRelationGraphNode relationPageNode(GlossaryTerm term) {
+    GlossaryTermRelationGraphNode node = toOntologyGraphNode(term);
+    EntityReference glossary = term.getGlossary();
+    if (glossary != null) {
+      node.withGlossaryId(glossary.getId())
+          .withGlossaryName(
+              nullOrEmpty(glossary.getDisplayName())
+                  ? glossary.getName()
+                  : glossary.getDisplayName());
+    }
+    return node;
+  }
+
   public GlossaryTermRelationGraph getTermRelationGraph(
       UUID id, int depth, List<String> relationTypes) {
     return getTermRelationGraph(id, depth, relationTypes, GraphLimits.defaults());
