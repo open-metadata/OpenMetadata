@@ -197,6 +197,22 @@ export const getGroupRowFields = (
   getGroupDrillFields(config, field ?? undefined) ??
   getGroupSubfieldChoices(config, field);
 
+// A lone rule under such a group on a subfield other than the default (a Source rule left after its Tags sibling was
+// removed) must name its subfield, or the row reads as a Tags rule. A lone rule on the default subfield stays one row.
+const getLoneRuleSubfieldChoices = (
+  config: unknown,
+  field: string | undefined,
+  rule: QueryBuilderNode
+): Record<string, unknown> | undefined => {
+  const choices = getGroupSubfieldChoices(config, field);
+  const defaultField = field
+    ? configUtils.getFieldConfig(config, field)?.defaultField
+    : undefined;
+  const isOnDefault = rule.properties?.field === `${field}.${defaultField}`;
+
+  return isOnDefault ? undefined : choices;
+};
+
 // A lone rule under such a group (a plain Tags rule) shows as one row, so the row is where its sibling is added.
 export const isLoneSubfieldGroupRow = (
   config: unknown,
@@ -309,8 +325,10 @@ const consumeDrillLevels = (
     }
 
     const field = fieldOf(walk.current);
-    const drill = getGroupDrillFields(config, field);
     const [only = {}] = walk.current.children1 ?? [];
+    const drill =
+      getGroupDrillFields(config, field) ??
+      getLoneRuleSubfieldChoices(config, field, only);
 
     walk.isChoice = Boolean(drill);
     walk.available = drill;

@@ -534,6 +534,53 @@ describe('QueryBuilderCanvas – component contracts', () => {
       );
     });
 
+    it('should name the subfield of a lone row that is not on the default one', () => {
+      const loneSourceRow = {
+        ...loneTagsRow,
+        children1: [
+          {
+            ...loneTagsRow.children1[0],
+            children1: [
+              { id: 'r1', properties: { field: 'tags.source' }, type: 'rule' },
+            ],
+          },
+        ],
+      };
+      const { unmount } = render(
+        <QueryBuilderGroupCard
+          canRemove
+          context={{ ...context, config: tagsWithSource }}
+          depth={0}
+          group={loneSourceRow}
+          path={['root']}
+        />
+      );
+
+      // A Source rule left on its own reads as Tags → Source, not as a Tags rule.
+      expect(
+        screen.getByTestId('advanced-search-field-select')
+      ).toHaveTextContent('tags');
+      expect(
+        screen.getByTestId('advanced-search-field-select-1')
+      ).toHaveTextContent('tags.source');
+
+      unmount();
+      render(
+        <QueryBuilderGroupCard
+          canRemove
+          context={{ ...context, config: tagsWithSource }}
+          depth={0}
+          group={loneTagsRow}
+          path={['root']}
+        />
+      );
+
+      // A lone rule on the default subfield stays a single Tags control.
+      expect(
+        screen.queryByTestId('advanced-search-field-select-1')
+      ).not.toBeInTheDocument();
+    });
+
     it('should let a lone row add its sibling inside the group', () => {
       render(
         <QueryBuilderGroupCard
