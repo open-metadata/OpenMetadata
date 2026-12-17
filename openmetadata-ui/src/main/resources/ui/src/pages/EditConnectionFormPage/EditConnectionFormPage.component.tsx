@@ -67,7 +67,7 @@ import { getEntityName } from '../../utils/EntityNameUtils';
 import { translateWithNestedKeys } from '../../utils/i18next/LocalUtil';
 import {
   getPipelineFilterPatternPatch,
-  hasPipelineFilterPatterns,
+  getSyncedFilterFields,
 } from '../../utils/IngestionConfigUtils';
 import {
   getFilteredSchema,
@@ -135,6 +135,9 @@ function EditConnectionFormPage() {
   const [isApplyFiltersToPipelines, setIsApplyFiltersToPipelines] =
     useState(false);
   const [selectedPipelineIds, setSelectedPipelineIds] = useState<string[]>([]);
+  const [connectionFilterFields, setConnectionFilterFields] = useState<
+    string[]
+  >([]);
 
   const translatedSteps = useMemo(
     () =>
@@ -158,16 +161,6 @@ function EditConnectionFormPage() {
   const applyFiltersToSelectedPipelines = async (
     connectionConfig: Record<string, unknown>
   ) => {
-    const connectionSchema = await loadConnectionSchema(
-      serviceCategory,
-      serviceDetails?.serviceType ?? ''
-    );
-    const connectionFilterFields = Object.keys(
-      getFilteredSchema(
-        (connectionSchema.schema.properties ?? {}) as Record<string, unknown>,
-        false
-      )
-    );
     const selectedPipelines = filterPipelines.filter((pipeline) =>
       selectedPipelineIds.includes(pipeline.id ?? '')
     );
@@ -343,41 +336,58 @@ function EditConnectionFormPage() {
     fetchServiceDetail();
   }, [serviceFQN, serviceCategory]);
 
+  const serviceType = serviceDetails?.serviceType;
+
   // Keyed on the service: a response for a service the page has left is dropped.
   useEffect(() => {
     let isCurrentService = true;
     setFilterPipelines([]);
+    setConnectionFilterFields([]);
     setIsApplyFiltersToPipelines(false);
     setSelectedPipelineIds([]);
 
-    const fetchFilterPipelines = async () => {
+    const fetchFilterPipelines = async (type: string) => {
       try {
-        const pipelines = await getAllIngestionPipelines({
-          arrQueryFields: [],
-          serviceFilter: serviceFQN,
-        });
-        if (isCurrentService) {
-          setFilterPipelines(
-            pipelines.filter((pipeline) =>
-              hasPipelineFilterPatterns(pipeline, serviceCategory)
-            )
-          );
+        const [connectionSchema, pipelines] = await Promise.all([
+          loadConnectionSchema(serviceCategory, type),
+          getAllIngestionPipelines({
+            arrQueryFields: [],
+            serviceFilter: serviceFQN,
+          }),
+        ]);
+        if (!isCurrentService) {
+          return;
         }
-      } catch (error) {
-        if (isCurrentService) {
-          showErrorToast(error as AxiosError);
-        }
+        const fields = Object.keys(
+          getFilteredSchema(
+            (connectionSchema.schema.properties ?? {}) as Record<
+              string,
+              unknown
+            >,
+            false
+          )
+        );
+        setConnectionFilterFields(fields);
+        setFilterPipelines(
+          pipelines.filter(
+            (pipeline) =>
+              !isEmpty(getSyncedFilterFields(pipeline, serviceCategory, fields))
+          )
+        );
+      } catch {
+        // The option is optional: without the list (e.g. no permission to
+        // view pipelines) it is not offered, and the connection still saves.
       }
     };
 
-    if (!isOpenMetadataService) {
-      fetchFilterPipelines();
+    if (!isOpenMetadataService && serviceType) {
+      fetchFilterPipelines(serviceType);
     }
 
     return () => {
       isCurrentService = false;
     };
-  }, [serviceFQN, serviceCategory, isOpenMetadataService]);
+  }, [serviceFQN, serviceCategory, serviceType, isOpenMetadataService]);
 
   useEffect(() => {
     serviceUtilClassBase.setEditServiceDetails(serviceDetails);

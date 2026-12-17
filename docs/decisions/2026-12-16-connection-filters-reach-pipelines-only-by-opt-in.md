@@ -18,7 +18,10 @@ Saving filters on Edit Connection still writes them to the connection. The page 
 pipelines the user picks are patched. In them, each filter field the connection sets, and both the
 connection form and the pipeline's schema carry, is **replaced whole** (one JSON Patch `add` per
 field, so a stale copy never edits single array entries). A filter the connection does not set, or
-one its form does not offer, keeps the pipeline's value: nothing is removed. The UI sends no
+one its form does not offer, keeps the pipeline's value: nothing is removed. A connection filter
+with no include and no exclude counts as not set, because the filters form holds every field and
+an empty one would otherwise wipe a filter tuned on the pipeline. Only pipelines that share a
+filter field with the connection form are offered. The UI sends no
 deploy of its own: the server's update already redeploys a deployed pipeline whose `sourceConfig`
 changes, and fails the PATCH if that deploy fails. Nothing on the server copies connection filters
 to pipelines.

@@ -23,7 +23,7 @@ import {
   getIngestionStatusCountData,
   getPipelineFilterPatternPatch,
   getSettingsPathFromPipelineType,
-  hasPipelineFilterPatterns,
+  getSyncedFilterFields,
 } from './IngestionConfigUtils';
 
 const valueByType = (summary: StepSummary | undefined, type: string) =>
@@ -184,7 +184,32 @@ describe('getPipelineFilterPatternPatch', () => {
     expect(patch).toEqual([]);
   });
 
-  it('should send nothing for a filter that already matches', () => {
+  it('should keep a tuned pipeline filter when the connection leaves it empty', () => {
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      schemaFilterPattern: { includes: ['public'], excludes: [] },
+    });
+
+    const patch = getPipelineFilterPatternPatch({
+      pipeline,
+      connectionConfig: {
+        schemaFilterPattern: { includes: [], excludes: [] },
+        tableFilterPattern: { includes: [], excludes: ['^tmp_'] },
+      },
+      connectionFilterFields,
+      serviceCategory: ServiceCategory.DATABASE_SERVICES,
+    });
+
+    expect(patch).toEqual([
+      {
+        op: 'add',
+        path: '/sourceConfig/config/tableFilterPattern',
+        value: { includes: [], excludes: ['^tmp_'] },
+      },
+    ]);
+  });
+
+  it('should still send a filter the page sees as already matching', () => {
     const tableFilterPattern = { includes: [], excludes: ['tmp'] };
     const pipeline = buildPipeline({
       type: 'DatabaseMetadata',
@@ -198,7 +223,38 @@ describe('getPipelineFilterPatternPatch', () => {
       serviceCategory: ServiceCategory.DATABASE_SERVICES,
     });
 
-    expect(patch).toEqual([]);
+    expect(patch).toEqual([
+      {
+        op: 'add',
+        path: '/sourceConfig/config/tableFilterPattern',
+        value: tableFilterPattern,
+      },
+    ]);
+  });
+
+  it('should add the whole config to a pipeline that has none', () => {
+    const pipeline = {
+      id: 'pipeline-id',
+      name: 'metadata_pipeline',
+      pipelineType: IngestionPipelineType.Metadata,
+      sourceConfig: {},
+    } as unknown as IngestionPipeline;
+    const tableFilterPattern = { includes: [], excludes: ['^tmp_'] };
+
+    const patch = getPipelineFilterPatternPatch({
+      pipeline,
+      connectionConfig: { tableFilterPattern },
+      connectionFilterFields,
+      serviceCategory: ServiceCategory.DATABASE_SERVICES,
+    });
+
+    expect(patch).toEqual([
+      {
+        op: 'add',
+        path: '/sourceConfig/config',
+        value: { tableFilterPattern },
+      },
+    ]);
   });
 
   it('should leave a pipeline filter the connection form does not offer', () => {
@@ -218,26 +274,35 @@ describe('getPipelineFilterPatternPatch', () => {
   });
 });
 
-describe('hasPipelineFilterPatterns', () => {
-  it('should be true for a database metadata pipeline', () => {
+describe('getSyncedFilterFields', () => {
+  const connectionFilterFields = ['schemaFilterPattern', 'tableFilterPattern'];
+
+  it('should keep only the fields the connection form also offers', () => {
     expect(
-      hasPipelineFilterPatterns(
-        {
-          pipelineType: IngestionPipelineType.Metadata,
-        } as IngestionPipeline,
-        ServiceCategory.DATABASE_SERVICES
+      getSyncedFilterFields(
+        { pipelineType: IngestionPipelineType.Metadata } as IngestionPipeline,
+        ServiceCategory.DATABASE_SERVICES,
+        connectionFilterFields
       )
-    ).toBe(true);
+    ).toEqual(expect.arrayContaining(connectionFilterFields));
+    expect(
+      getSyncedFilterFields(
+        { pipelineType: IngestionPipelineType.Metadata } as IngestionPipeline,
+        ServiceCategory.DATABASE_SERVICES,
+        connectionFilterFields
+      )
+    ).not.toContain('storedProcedureFilterPattern');
   });
 
-  it('should be false for a pipeline type with no filter patterns', () => {
+  it('should be empty for a pipeline type with no filter patterns', () => {
     expect(
-      hasPipelineFilterPatterns(
+      getSyncedFilterFields(
         {
           pipelineType: IngestionPipelineType.DataInsight,
         } as IngestionPipeline,
-        ServiceCategory.DATABASE_SERVICES
+        ServiceCategory.DATABASE_SERVICES,
+        connectionFilterFields
       )
-    ).toBe(false);
+    ).toEqual([]);
   });
 });

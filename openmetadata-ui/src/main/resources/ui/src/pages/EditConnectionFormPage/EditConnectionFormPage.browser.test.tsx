@@ -21,6 +21,7 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
+  ConfigType,
   IngestionPipeline,
   PipelineType,
 } from '../../generated/entity/services/ingestionPipelines/ingestionPipeline';
@@ -172,7 +173,10 @@ describe(
       fullyQualifiedName: `${SERVICE.name}.${name}`,
       pipelineType: PipelineType.Metadata,
       sourceConfig: {
-        config: { type: 'DatabaseMetadata', tableFilterPattern: EMPTY_FILTER },
+        config: {
+          type: ConfigType.DatabaseMetadata,
+          tableFilterPattern: EMPTY_FILTER,
+        },
       },
       airflowConfig: {},
       enabled: true,
@@ -327,6 +331,12 @@ describe(
 
       const [{ ops }] = pipelinePatches;
 
+      // The databases filter is left empty on the form, so it never overwrites the pipeline's.
+      expect(ops).not.toContainEqual(
+        expect.objectContaining({
+          path: '/sourceConfig/config/databaseFilterPattern',
+        })
+      );
       // Every filter the connection sets is written whole, as an `add` of that field.
       expect(ops).toContainEqual({
         op: 'add',

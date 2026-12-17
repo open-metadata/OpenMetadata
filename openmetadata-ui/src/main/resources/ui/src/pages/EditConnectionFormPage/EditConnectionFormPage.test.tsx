@@ -494,7 +494,8 @@ describe('EditConnectionFormPage component', () => {
     });
 
     afterEach(() => {
-      (getAllIngestionPipelines as jest.Mock).mockResolvedValue([]);
+      // mockReset drops any one-off value a test queued but did not use.
+      (getAllIngestionPipelines as jest.Mock).mockReset().mockResolvedValue([]);
       (getEntityName as jest.Mock).mockReset();
       (useFqn as jest.Mock).mockImplementation(() => ({ fqn: '' }));
     });
@@ -521,6 +522,10 @@ describe('EditConnectionFormPage component', () => {
         .mockResolvedValueOnce([]);
 
       const { rerender } = render(<EditConnectionFormPage {...mockProps} />);
+      // The list is requested once the service, and so its type, has loaded.
+      await waitFor(() =>
+        expect(getAllIngestionPipelines).toHaveBeenCalledTimes(1)
+      );
       (useFqn as jest.Mock).mockImplementation(() => ({ fqn: 'other' }));
       await act(async () => {
         rerender(<EditConnectionFormPage {...mockProps} />);
@@ -536,6 +541,19 @@ describe('EditConnectionFormPage component', () => {
       expect(
         screen.queryByTestId('apply-filters-to-pipelines')
       ).not.toBeInTheDocument();
+    });
+
+    it('should hide the option without a toast when the pipelines cannot be listed', async () => {
+      (getAllIngestionPipelines as jest.Mock).mockRejectedValueOnce(
+        new Error(ERROR)
+      );
+
+      await goToFiltersStep();
+
+      expect(
+        screen.queryByTestId('apply-filters-to-pipelines')
+      ).not.toBeInTheDocument();
+      expect(mockShowErrorToast).not.toHaveBeenCalled();
     });
 
     it('should leave every pipeline alone unless the user opts in', async () => {

@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Checkbox } from '@openmetadata/ui-core-components';
+import { Box, Checkbox, Typography } from '@openmetadata/ui-core-components';
 import { isEmpty } from 'lodash';
 import { useTranslation } from 'react-i18next';
 import { PIPELINE_TYPE_LOCALIZATION } from '../../../../constants/Ingestions.constant';
@@ -65,28 +65,35 @@ function ApplyFiltersToPipelines({
         onChange={onEnabledChange}
       />
       {isEnabled && (
-        <fieldset className="tw:flex tw:flex-col tw:gap-2 tw:pl-6">
-          <legend className="tw:mb-2 tw:text-sm tw:font-medium tw:text-secondary">
+        <fieldset className="tw:pl-6">
+          <Typography
+            as="legend"
+            className="tw:mb-2"
+            color="secondary"
+            size="text-sm"
+            weight="medium">
             {t('label.select-entity', { entity: t('label.pipeline-plural') })}
-          </legend>
-          {pipelines.map((pipeline) => (
-            <Checkbox
-              data-testid={`apply-filters-pipeline-${pipeline.name}`}
-              hint={t(
-                `label.${
-                  PIPELINE_TYPE_LOCALIZATION[
-                    pipeline.pipelineType as keyof typeof PIPELINE_TYPE_LOCALIZATION
-                  ]
-                }`
-              )}
-              isSelected={selectedPipelineIds.includes(pipeline.id ?? '')}
-              key={pipeline.id}
-              label={getEntityName(pipeline)}
-              onChange={(isSelected) =>
-                handlePipelineChange(pipeline.id ?? '', isSelected)
-              }
-            />
-          ))}
+          </Typography>
+          <Box direction="col" gap={2}>
+            {pipelines.map((pipeline) => (
+              <Checkbox
+                data-testid={`apply-filters-pipeline-${pipeline.name}`}
+                hint={t(
+                  `label.${
+                    PIPELINE_TYPE_LOCALIZATION[
+                      pipeline.pipelineType as keyof typeof PIPELINE_TYPE_LOCALIZATION
+                    ]
+                  }`
+                )}
+                isSelected={selectedPipelineIds.includes(pipeline.id ?? '')}
+                key={pipeline.id}
+                label={getEntityName(pipeline)}
+                onChange={(isSelected) =>
+                  handlePipelineChange(pipeline.id ?? '', isSelected)
+                }
+              />
+            ))}
+          </Box>
         </fieldset>
       )}
     </Box>
