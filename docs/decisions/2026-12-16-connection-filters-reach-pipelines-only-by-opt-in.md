@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** UI team, in review of #32971
-- **Guard:** `EditConnectionFormPage.test.tsx` ("should leave every pipeline alone unless the user opts in"), `IngestionConfigUtils.test.ts` ("should keep a pipeline filter the connection does not set") and `ApplyFiltersToPipelines.test.tsx`
+- **Guard:** `EditConnectionFormPage.browser.test.tsx` ("Edit connection: applying filters to pipelines"), `EditConnectionFormPage.test.tsx` ("should leave every pipeline alone unless the user opts in"), `IngestionConfigUtils.test.ts` ("should keep a pipeline filter the connection does not set") and `ApplyFiltersToPipelines.test.tsx`
 - **Related:** #32971, open-metadata/openmetadata-collate#6460
 
 ## Context
