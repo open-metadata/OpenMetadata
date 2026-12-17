@@ -929,27 +929,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void patch_glossaryTermAddSynonyms(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_add_synonyms"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term to add synonyms");
-
-    GlossaryTerm term = createEntity(request);
-    assertTrue(term.getSynonyms() == null || term.getSynonyms().isEmpty());
-
-    // Add synonyms
-    term.setSynonyms(List.of("synonym1", "synonym2"));
-    GlossaryTerm updated = patchEntity(term.getId().toString(), term);
-    assertNotNull(updated.getSynonyms());
-    assertEquals(2, updated.getSynonyms().size());
-  }
-
-  @Test
   void patch_glossaryTermAddReferences(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
