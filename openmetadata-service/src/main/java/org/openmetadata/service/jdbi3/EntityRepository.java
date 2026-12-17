@@ -14331,8 +14331,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       List<Column> deletedColumns = new ArrayList<>();
       List<Column> addedColumns = new ArrayList<>();
       HashMap<String, String> originalUpdatedColumnFqns = new HashMap<>();
+      final BiPredicate<Column, Column> siblingColumnMatch =
+          ColumnUtil.disambiguateColumnMatch(origColumns, updatedColumns, columnMatch);
       recordListChange(
-          fieldName, origColumns, updatedColumns, addedColumns, deletedColumns, columnMatch);
+          fieldName, origColumns, updatedColumns, addedColumns, deletedColumns, siblingColumnMatch);
       // carry forward tags and description if deletedColumns matches added column
       Map<String, Column> addedColumnMap =
           addedColumns.stream().collect(Collectors.toMap(Column::getName, Function.identity()));
@@ -14377,7 +14379,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // Carry forward the user generated metadata from existing columns to new columns
       for (Column updated : updatedColumns) {
         Column stored =
-            origColumns.stream().filter(c -> columnMatch.test(c, updated)).findAny().orElse(null);
+            origColumns.stream()
+                .filter(c -> siblingColumnMatch.test(c, updated))
+                .findAny()
+                .orElse(null);
         if (stored == null) { // New column added
           continue;
         }
