@@ -32,23 +32,38 @@ const ONTOLOGY_CATALOGUE_STALE_TIME = 5 * 60 * 1000;
 // Terms tab, which does not invalidate this cache, so they go stale sooner.
 const ONTOLOGY_TERMS_STALE_TIME = 60 * 1000;
 
+// Every search query and neighbour id set gets its own entry, so entries are
+// dropped as soon as they go stale and unused rather than after the app-wide
+// 30 minutes. A failed request is not retried: a retry would keep sending
+// requests after the explorer is left. ADR:2026-12-17-relations-graph-pages-100-terms-and-searches-on-the-server
+const ONTOLOGY_CATALOGUE_CACHE = {
+  staleTime: ONTOLOGY_CATALOGUE_STALE_TIME,
+  gcTime: ONTOLOGY_CATALOGUE_STALE_TIME,
+  retry: false,
+};
+const ONTOLOGY_TERMS_CACHE = {
+  staleTime: ONTOLOGY_TERMS_STALE_TIME,
+  gcTime: ONTOLOGY_TERMS_STALE_TIME,
+  retry: false,
+};
+
 export const ontologyGlossaryPageQuery = (after?: string) => ({
   queryKey: [...ONTOLOGY_GRAPH_QUERY_KEY, 'glossaries', after ?? null],
   queryFn: () =>
     getGlossariesList({ fields: 'owners,tags,termCount', limit: 100, after }),
-  staleTime: ONTOLOGY_CATALOGUE_STALE_TIME,
+  ...ONTOLOGY_CATALOGUE_CACHE,
 });
 
 export const ontologyMetricsQuery = {
   queryKey: [...ONTOLOGY_GRAPH_QUERY_KEY, 'metrics'],
   queryFn: () => getMetrics({ fields: 'tags', limit: 300 }),
-  staleTime: ONTOLOGY_CATALOGUE_STALE_TIME,
+  ...ONTOLOGY_CATALOGUE_CACHE,
 };
 
 export const ontologyTermPageQuery = (params: ListGlossaryTermsParams) => ({
   queryKey: [...ONTOLOGY_GRAPH_QUERY_KEY, 'terms', params],
   queryFn: () => getGlossaryTerms(params),
-  staleTime: ONTOLOGY_TERMS_STALE_TIME,
+  ...ONTOLOGY_TERMS_CACHE,
 });
 
 export const ontologyTermsByIdsQuery = (
@@ -57,13 +72,13 @@ export const ontologyTermsByIdsQuery = (
 ) => ({
   queryKey: [...ONTOLOGY_GRAPH_QUERY_KEY, 'termsByIds', ids, fields],
   queryFn: () => getGlossaryTermsByIds(ids, { fields }),
-  staleTime: ONTOLOGY_TERMS_STALE_TIME,
+  ...ONTOLOGY_TERMS_CACHE,
 });
 
 export const ontologyTermSearchQuery = (params: SearchGlossaryTermsParams) => ({
   queryKey: [...ONTOLOGY_GRAPH_QUERY_KEY, 'termSearch', params],
   queryFn: () => searchGlossaryTermsPaginated(params),
-  staleTime: ONTOLOGY_TERMS_STALE_TIME,
+  ...ONTOLOGY_TERMS_CACHE,
 });
 
 /** Call after the graph is edited, so the next load reads the saved terms. */

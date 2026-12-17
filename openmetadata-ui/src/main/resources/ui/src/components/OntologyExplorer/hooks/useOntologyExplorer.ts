@@ -101,6 +101,8 @@ const MODEL_TERM_FIELDS = [
 
 const DATA_MODE_TERM_FIELDS = [TabSpecificField.PARENT];
 
+const SCROLL_LOAD_MORE_COOLDOWN_MS = 2000;
+
 const toPartialGlossaryState = (
   glossary: Glossary,
   nextCursor?: string
@@ -469,6 +471,7 @@ export function useOntologyExplorer({
     afterCursor: string;
   } | null>(null);
   const isLoadingMoreRef = useRef(false);
+  const lastLoadMoreCompletedRef = useRef(0);
   const modelLoadGenerationRef = useRef(0);
   // Owned by the latest model load; aborted when a newer load starts or the
   // explorer unmounts, so leaving the page stops its term-page and byIds loops.
@@ -1638,6 +1641,7 @@ export function useOntologyExplorer({
       .catch(() => {})
       .finally(() => {
         isLoadingMoreRef.current = false;
+        lastLoadMoreCompletedRef.current = Date.now();
         setIsLoadingMore(false);
       });
   }, [
@@ -1651,6 +1655,17 @@ export function useOntologyExplorer({
     performDataModeLoadMore,
     t,
   ]);
+
+  // Scrolling fires continuously near an edge; the cooldown stops pages from
+  // loading back to back while the user pans there.
+  const handleScrollNearEdge = useCallback(() => {
+    if (
+      Date.now() - lastLoadMoreCompletedRef.current >=
+      SCROLL_LOAD_MORE_COOLDOWN_MS
+    ) {
+      performLoadMore();
+    }
+  }, [performLoadMore]);
 
   const handleLoadMore = useCallback(() => {
     performLoadMore();
@@ -1821,7 +1836,7 @@ export function useOntologyExplorer({
     handleRefresh,
     handleLoadMore,
     /** @deprecated Collate's Studio canvas loads the next page on scroll; use handleLoadMore. */
-    handleScrollNearEdge: handleLoadMore,
+    handleScrollNearEdge,
     handleSettingsChange,
     handleFiltersChange,
     handleGraphNodeClick,

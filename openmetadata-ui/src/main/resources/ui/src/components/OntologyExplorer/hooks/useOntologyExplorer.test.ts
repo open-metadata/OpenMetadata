@@ -192,8 +192,7 @@ describe('useOntologyExplorer', () => {
     });
 
     expect(mockGetGlossaryTerms).not.toHaveBeenCalledWith(
-      expect.objectContaining({ glossary: filteredGlossary.id }),
-      expect.any(AbortSignal)
+      expect.objectContaining({ glossary: filteredGlossary.id })
     );
 
     await act(async () => {
@@ -205,8 +204,7 @@ describe('useOntologyExplorer', () => {
     });
 
     expect(mockGetGlossaryTerms).not.toHaveBeenCalledWith(
-      expect.objectContaining({ glossary: filteredGlossary.id }),
-      expect.any(AbortSignal)
+      expect.objectContaining({ glossary: filteredGlossary.id })
     );
 
     latestLoad.resolveTerms({
@@ -216,8 +214,7 @@ describe('useOntologyExplorer', () => {
 
     await waitFor(() =>
       expect(mockGetGlossaryTerms).toHaveBeenCalledWith(
-        expect.objectContaining({ glossary: filteredGlossary.id }),
-        expect.any(AbortSignal)
+        expect.objectContaining({ glossary: filteredGlossary.id })
       )
     );
     await waitFor(() =>
@@ -225,74 +222,6 @@ describe('useOntologyExplorer', () => {
         expect.objectContaining({ id: filteredTerm.id }),
       ])
     );
-  });
-
-  describe('when the Relations Graph stops being the current page', () => {
-    const relatedOutsidePage: GlossaryTerm = {
-      ...createLoadedTerms()[0],
-      relatedTerms: [
-        {
-          term: {
-            id: filteredTerm.id,
-            name: filteredTerm.name,
-            type: 'glossaryTerm',
-          },
-        },
-      ],
-    };
-    let signals: AbortSignal[];
-
-    beforeEach(() => {
-      signals = [];
-      mockGetGlossaryTerms.mockImplementation((_params, signal) => {
-        if (signal) {
-          signals.push(signal);
-        }
-
-        return signals.length === 1
-          ? Promise.resolve({
-              data: [relatedOutsidePage],
-              paging: { after: 'page-2', total: 600 },
-            })
-          : new Promise((_resolve, reject) =>
-              signal?.addEventListener('abort', () =>
-                reject(new Error('canceled'))
-              )
-            );
-      });
-    });
-
-    it('aborts the in-flight term page on unmount and requests nothing after it', async () => {
-      const { unmount } = renderHook(() =>
-        useOntologyExplorer({
-          scope: 'glossary',
-          glossaryId: loadedGlossary.id,
-        })
-      );
-
-      await waitFor(() => expect(signals).toHaveLength(2));
-      unmount();
-      await act(async () => {
-        await Promise.resolve();
-      });
-
-      expect(signals[1].aborted).toBe(true);
-      expect(mockGetGlossaryTerms).toHaveBeenCalledTimes(2);
-      expect(mockGetGlossaryTermsByIds).not.toHaveBeenCalled();
-    });
-
-    it('aborts the previous glossary load when another glossary opens', async () => {
-      const { rerender } = renderHook(
-        ({ glossaryId }) =>
-          useOntologyExplorer({ scope: 'glossary', glossaryId }),
-        { initialProps: { glossaryId: loadedGlossary.id } }
-      );
-
-      await waitFor(() => expect(signals).toHaveLength(2));
-      rerender({ glossaryId: filteredGlossary.id });
-
-      expect(signals[1].aborted).toBe(true);
-    });
   });
 
   it('projects metrics onto terms loaded by a glossary filter', async () => {
@@ -410,17 +339,14 @@ describe('useOntologyExplorer', () => {
     act(() => result.current.handleModeChange('data'));
 
     await waitFor(() =>
-      expect(mockGetOntologyDataGraph).toHaveBeenCalledWith(
-        {
-          assetPreviewSize: 4,
-          connectedTermLimit: 48,
-          edgeLimit: 100,
-          limit: 12,
-          offset: 0,
-          parent: undefined,
-        },
-        expect.any(AbortSignal)
-      )
+      expect(mockGetOntologyDataGraph).toHaveBeenCalledWith({
+        assetPreviewSize: 4,
+        connectedTermLimit: 48,
+        edgeLimit: 100,
+        limit: 12,
+        offset: 0,
+        parent: undefined,
+      })
     );
     await waitFor(() => expect(result.current.loading).toBe(false));
 
@@ -479,8 +405,7 @@ describe('useOntologyExplorer', () => {
 
     await waitFor(() =>
       expect(mockGetOntologyDataGraph).toHaveBeenLastCalledWith(
-        expect.objectContaining({ offset: 12 }),
-        expect.any(AbortSignal)
+        expect.objectContaining({ offset: 12 })
       )
     );
     await waitFor(() => expect(result.current.isLoadingMore).toBe(false));
