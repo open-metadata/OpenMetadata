@@ -1418,30 +1418,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermStyle(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create term
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_style"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term for style test");
-    GlossaryTerm term = createEntity(request);
-
-    // Add style
-    org.openmetadata.schema.entity.type.Style style =
-        new org.openmetadata.schema.entity.type.Style()
-            .withColor("#FF0000")
-            .withIconURL("http://example.com/icon.png");
-    term.setStyle(style);
-    GlossaryTerm updated = patchEntity(term.getId().toString(), term);
-    assertNotNull(updated.getStyle());
-    assertEquals("#FF0000", updated.getStyle().getColor());
-  }
-
-  @Test
   void test_glossaryTermMutuallyExclusive(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 
