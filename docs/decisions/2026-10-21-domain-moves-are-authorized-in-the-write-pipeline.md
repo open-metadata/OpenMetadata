@@ -49,4 +49,5 @@ from its parent, so the clear is authorized as a move into those, each on its ow
 parent has no domain is checked against the empty list, as before. The inherited domains are read
 only for a write that clears the entity's own, so no other write pays for the parent read. A CSV
 row with an empty domain column clears the entity's own domains, so the batch checks it too: one
-query per batch finds which of those entities hold domains of their own.
+query per batch finds which of those entities hold domains of their own. A refused CSV row fails on
+its own, before the batch is written, and the other rows of the batch are written.

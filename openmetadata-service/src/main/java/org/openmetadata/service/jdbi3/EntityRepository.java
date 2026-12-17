@@ -11180,18 +11180,38 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   public final void authorizeImportedDomains(
       final List<T> originals, final List<T> updates, final ChangeActor actor) {
+    refusedImportedDomains(originals, updates, actor).values().stream()
+        .findFirst()
+        .ifPresent(
+            refusal -> {
+              throw refusal;
+            });
+  }
+
+  /**
+   * The rows {@link #authorizeImportedDomains} refuses, by index, with the reason for each, so a
+   * caller can fail those rows and write the rest (e.g. a CSV import reporting each row's result).
+   */
+  public final Map<Integer, RuntimeException> refusedImportedDomains(
+      final List<T> originals, final List<T> updates, final ChangeActor actor) {
+    final Map<Integer, RuntimeException> refused = new LinkedHashMap<>();
     final List<Integer> rows =
         checksDomainsWrittenBy(actor) ? rowsMovingDomains(originals, updates) : List.of();
     if (!rows.isEmpty()) {
       final Map<UUID, T> stored = storedEntities(originals, rows);
       for (final int row : rows) {
-        authorizeDomainWrite(
-            storedEntity(stored, originals.get(row).getId()),
-            updates.get(row),
-            actor,
-            Edit.Kind.IMPORT_UPDATE);
+        try {
+          authorizeDomainWrite(
+              storedEntity(stored, originals.get(row).getId()),
+              updates.get(row),
+              actor,
+              Edit.Kind.IMPORT_UPDATE);
+        } catch (AuthorizationException | EntityNotFoundException e) {
+          refused.put(row, e);
+        }
       }
     }
+    return refused;
   }
 
   private List<Integer> rowsMovingDomains(final List<T> originals, final List<T> updates) {
