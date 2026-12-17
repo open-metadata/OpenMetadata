@@ -7270,6 +7270,7 @@
     "test-connection-view-details": "Esamina i controlli e i log grezzi di questa connessione.",
     "test-definition-parameters-description": "Definisce i parametri di input configurabili per i test case. Ogni parametro include un nome, un tipo di dato (string, int, date, ecc.), un nome visualizzato e regole di convalida facoltative. I parametri possono essere richiamati nelle espressioni SQL con la sintassi {{paramName}} e permettono agli utenti di personalizzare il comportamento del test quando creano i test case.",
     "test-definition-sql-query-help": "Template di espressione SQL per le definizioni di test personalizzate basate su SQL. Il template viene elaborato con Jinja2, quindi ogni variabile di sostituzione deve usare le doppie parentesi graffe: {{ table_name }} e {{ column_name }} per i riferimenti alle entità a runtime, e {{ paramName }} per i parametri definiti dall'utente. I segnaposto con parentesi singole non vengono sostituiti e producono SQL non valido. Questo campo si applica solo alle definizioni di test con testPlatforms impostato su '{{brandName}}' e serve a eseguire query SQL personalizzate per la convalida della qualità dei dati.",
+    "test-suite-created-without-test-cases": "La test suite \"{{name}}\" è stata creata senza i suoi test case. Riprova per aggiungerli.",
     "test-your-connection-before-creating-service": "Testa le tue connessioni prima di creare il servizio",
     "test-your-connection-to-continue": "Testa la connessione per continuare",
     "testing-connection": "Test della connessione in corso",

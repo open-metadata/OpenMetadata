@@ -7270,6 +7270,7 @@
     "test-connection-view-details": "查看此连接的检查和原始日志。",
     "test-definition-parameters-description": "定义测试用例的可配置输入参数。每个参数包括名称、数据类型（字符串、整数、日期等）、显示名称和可选的验证规则。可以在 SQL 表达式中使用 {{paramName}} 语法引用参数，并允许用户在创建测试用例时自定义测试行为。",
     "test-definition-sql-query-help": "用于自定义 SQL 测试定义的 SQL 表达式模板。该模板使用 Jinja2 渲染，因此所有替换变量都必须使用双大括号：{{ table_name }} 和 {{ column_name }} 用于运行时实体引用，{{ paramName }} 用于用户自定义参数。单大括号占位符不会被替换，会生成无效的 SQL。此字段仅适用于 testPlatforms 设置为 '{{brandName}}' 的测试定义，用于执行数据质量验证的自定义 SQL 查询。",
+    "test-suite-created-without-test-cases": "测试套件“{{name}}”已创建，但未包含其测试用例。请重试以添加它们。",
     "test-your-connection-before-creating-service": "在创建服务之前测试您的连接",
     "test-your-connection-to-continue": "测试您的连接以继续",
     "testing-connection": "正在测试连接",
