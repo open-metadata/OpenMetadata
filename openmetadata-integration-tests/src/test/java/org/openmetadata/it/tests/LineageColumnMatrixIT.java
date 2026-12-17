@@ -86,10 +86,11 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
  * lineage edge); every other pair crosses services.
  *
  * <p>Each pair adds the edge with one column mapping, as the lineage page does, and reads it back
- * from {@code /getLineage}. Removing the mapping by re-saving the edge without it does not depend on
- * the entity types, so one table pair checks it. The CSV export of column rows and the edge delete do not depend on the entity types:
- * {@code LineageImpactAnalysisIT} exports column rows and every entity IT with lineage exports and
- * deletes an edge of its own type ({@code BaseEntityIT#testLineagePipelineExportAndRemoval}).
+ * from {@code /searchLineage}, which the lineage page draws. Removing the mapping by re-saving the
+ * edge without it does not depend on the entity types, so one table pair checks it. Nor do the CSV
+ * export of column rows and the edge delete: {@code LineageImpactAnalysisIT} exports column rows,
+ * and every entity IT with lineage exports and deletes an edge of its own type
+ * ({@code BaseEntityIT#testLineagePipelineExportAndRemoval}).
  */
 @Execution(ExecutionMode.CONCURRENT)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
