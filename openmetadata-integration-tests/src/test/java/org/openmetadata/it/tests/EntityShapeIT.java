@@ -17,8 +17,6 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -31,20 +29,23 @@ import org.openmetadata.it.search.shape.ShapeResult;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.search.SearchRepository;
 
 /**
  * Every indexed entity's served search mapping accepts, stores and returns a document of ordinary
  * and boundary shape: a 1 MB description, 1k tags, owners, followers, custom properties past the
- * total-fields limit (the shape that caught five mappings without an {@code extension} block), and
- * each entity's child collections at 1k, table struct columns 25 levels deep. Each case builds the document with the server's own index
- * builder and writes it to a throwaway copy of the live index, so no case sees another's mapping.
+ * total-fields limit (the shape that caught five mappings without an {@code extension} block),
+ * each entity's child collections at 1k, and table struct columns 25 levels deep.
+ *
+ * <p>Each case builds the document with the server's own index builder and writes it to its own
+ * throwaway copy of the live index, so cases share nothing and run concurrently. One index per case
+ * because a dynamically mapped field cannot be removed from an index once a document added it.
  * Capacity shapes (50k elements, 16 MB, the nested-objects limit) are measured in {@code
  * EntityShapeScaleIT}.
  */
-@Execution(ExecutionMode.SAME_THREAD)
 class EntityShapeIT {
-  private static ShapeCanary canary;
+  private final ShapeCanary canary =
+      new ShapeCanary(
+          Entity.getSearchRepository(), new SearchClient(OssTestServer.defaultHandle()));
 
   @BeforeAll
   static void setupAll() {
@@ -52,8 +53,6 @@ class EntityShapeIT {
         OssTestServer.isExternalMode(),
         "EntityShapeIT builds throwaway shadow indices via raw engine writes, unsupported in external mode");
     SdkClients.adminClient();
-    final SearchRepository searchRepository = Entity.getSearchRepository();
-    canary = new ShapeCanary(searchRepository, new SearchClient(OssTestServer.defaultHandle()));
   }
 
   static Stream<Arguments> cases() {
