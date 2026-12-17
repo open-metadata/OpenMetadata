@@ -17,63 +17,18 @@ import {
   Input,
   Typography,
 } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useEntityTypeCustomProperties } from '../../../../hooks/useEntityTypeCustomProperties';
 import Loader from '../../Loader/Loader';
+import { SettingsStep } from '../../WidgetSettings/SettingsStep';
 import { CUSTOM_PROPERTIES_WIDGET_TITLE_MAX_LENGTH } from './CustomPropertiesWidget.constants';
 import { CustomPropertiesWidgetStyle } from './CustomPropertiesWidget.interface';
 import { withWidgetStyle } from './CustomPropertiesWidget.utils';
-import {
-  CustomPropertiesWidgetSettingsFormProps,
-  SettingsStepProps,
-  StepState,
-} from './CustomPropertiesWidgetSettingsForm.interface';
+import { CustomPropertiesWidgetSettingsFormProps } from './CustomPropertiesWidgetSettingsForm.interface';
 import { CustomPropertiesWidgetStylePicker } from './CustomPropertiesWidgetStylePicker';
 import { CustomPropertyPicker } from './CustomPropertyPicker';
 
-const STEP_BADGE_CLASS: Record<StepState, string> = {
-  disabled: 'tw:bg-secondary tw:text-quaternary',
-  active: 'tw:bg-brand-primary tw:text-brand-secondary',
-  done: 'tw:bg-brand-solid tw:text-primary_on-brand',
-};
-
-const SettingsStep = ({
-  step,
-  state,
-  title,
-  description,
-  children,
-}: SettingsStepProps) => (
-  <Box
-    className={classNames({ 'tw:opacity-60': state === 'disabled' })}
-    direction="col"
-    gap={4}>
-    <Box align="start" gap={3}>
-      <span
-        aria-hidden
-        className={classNames(
-          'tw:flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:text-xs tw:font-semibold',
-          STEP_BADGE_CLASS[state]
-        )}>
-        {step}
-      </span>
-      <Box direction="col" gap={1}>
-        {/* Plain heading: Typography's prose styles size h3 at 20px. */}
-        <h3 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary">
-          {title}
-        </h3>
-        <Typography className="tw:text-tertiary" size="text-sm">
-          {description}
-        </Typography>
-      </Box>
-    </Box>
-    <div className="tw:pl-9">{children}</div>
-  </Box>
-);
-
-/** Two steps: how the widget sits on the tab, then which properties it shows. */
 export const CustomPropertiesWidgetSettingsForm = ({
   entityType,
   style,
