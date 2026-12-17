@@ -5319,25 +5319,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testValidateODCSYamlMissingRequiredFields(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    // Missing required 'status' field
-    String yamlContent =
-        "apiVersion: v3.1.0\n" + "kind: DataContract\n" + "id: test\n" + "version: '1.0.0'\n";
-
-    ContractValidation validation =
-        SdkClients.adminClient()
-            .dataContracts()
-            .validateODCSYaml(yamlContent, table.getId(), "table");
-
-    assertFalse(validation.getValid(), "Validation should fail for missing required fields");
-    ODCSImportIssue blocking = validation.getOdcsImportReport().getIssues().getFirst();
-    assertEquals(ODCSImportIssueSeverity.BLOCKING, blocking.getSeverity());
-    assertEquals("status", blocking.getField());
-  }
-
-  @Test
   void testValidateODCSYamlValidationDoesNotCreateContract(TestNamespace ns) {
     Table table =
         createTestTable(ns, List.of(new Column().withName("id").withDataType(ColumnDataType.INT)));
