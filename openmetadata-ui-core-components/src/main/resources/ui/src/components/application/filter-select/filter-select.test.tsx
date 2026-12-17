@@ -932,19 +932,24 @@ describe('FilterSelect', () => {
     expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 
-  it('keeps an open chips filter open when a late scroll event left its field in place', () => {
-    renderFilter({
-      isOpen: undefined,
-      'data-testid': 'chips-trigger',
-      triggerDisplay: 'chips',
-      triggerVariant: 'input',
-    });
-    fireEvent.click(screen.getByTestId('chips-trigger'));
+  it.each<[string, Partial<FilterSelectProps>]>([
+    ['chips', { triggerDisplay: 'chips', triggerVariant: 'input' }],
+    ['default', {}],
+  ])(
+    'keeps an open %s filter open when a late scroll event left its field in place',
+    (_, triggerProps) => {
+      renderFilter({
+        isOpen: undefined,
+        'data-testid': 'filter-trigger',
+        ...triggerProps,
+      });
+      fireEvent.click(screen.getByTestId('filter-trigger'));
 
-    fireEvent.scroll(document.body);
+      fireEvent.scroll(document.body);
 
-    expect(screen.getByRole('menu')).toBeInTheDocument();
-  });
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+    }
+  );
 
   it('closes an open chips filter when a scroll moves its field', () => {
     const onOpenChange = vi.fn();
