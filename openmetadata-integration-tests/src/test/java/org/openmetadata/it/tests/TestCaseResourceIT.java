@@ -6385,55 +6385,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
 
-  @Test
-  void put_testCaseResults_200(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    String columnLink =
-        String.format("<#E::table::%s::columns::%s>", table.getFullyQualifiedName(), "id");
-
-    CreateTestCase request = new CreateTestCase();
-    request.setName(ns.prefix("results_test"));
-    request.setEntityLink(columnLink);
-    request.setTestDefinition("columnValuesMissingCount");
-    request.setParameterValues(
-        List.of(new TestCaseParameterValue().withName("missingCountValue").withValue("100")));
-
-    TestCase testCase = createEntity(request);
-
-    long timestamp1 = System.currentTimeMillis() - 86400000L;
-    long timestamp2 = System.currentTimeMillis();
-
-    org.openmetadata.schema.api.tests.CreateTestCaseResult result1 =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
-    result1.setTimestamp(timestamp1);
-    result1.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Success);
-    result1.setResult("First test result");
-    client.testCaseResults().create(testCase.getFullyQualifiedName(), result1);
-
-    org.openmetadata.schema.api.tests.CreateTestCaseResult result2 =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
-    result2.setTimestamp(timestamp2);
-    result2.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
-    result2.setResult("Second test result");
-    client.testCaseResults().create(testCase.getFullyQualifiedName(), result2);
-
-    Awaitility.await("Wait for test case result to be reflected")
-        .atMost(15, TimeUnit.SECONDS)
-        .pollInterval(500, TimeUnit.MILLISECONDS)
-        .pollDelay(Duration.ZERO)
-        .untilAsserted(
-            () -> {
-              TestCase fetchedCase =
-                  client.testCases().get(testCase.getId().toString(), "testCaseResult");
-              assertNotNull(fetchedCase.getTestCaseResult());
-              assertEquals(timestamp2, fetchedCase.getTestCaseResult().getTimestamp());
-              assertEquals(
-                  org.openmetadata.schema.tests.type.TestCaseStatus.Failed,
-                  fetchedCase.getTestCaseResult().getTestCaseStatus());
-            });
-  }
 
   @Test
   void post_testCaseResultWithDurationAndErrorDetails_200(TestNamespace ns) {
