@@ -10,8 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Button, Dropdown } from '@openmetadata/ui-core-components';
-import { Clock } from '@openmetadata/ui-core-components/icons';
+import { Button, ButtonUtility } from '@openmetadata/ui-core-components';
+import { Clock, XClose } from '@openmetadata/ui-core-components/icons';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -37,7 +37,7 @@ interface PendingRequestMenuProps {
   onWithdraw?: () => void | Promise<void>;
 }
 
-/** The pending request's badge: opens the request, or withdraws it once confirmed. */
+/** The pending request's badge: opens the request; its requester can withdraw it once confirmed. */
 export const PendingRequestMenu = ({
   status,
   requestedStage,
@@ -59,47 +59,45 @@ export const PendingRequestMenu = ({
         )}?${INBOX_TASK_ID_PARAM}=${encodeURIComponent(taskId)}`
       : ROUTES.TASK_DETAIL.replace(PLACEHOLDER_TASK_ID, taskId);
 
+  const label = STAGE_REQUESTED[requestedStage]
+    ? t(STAGE_REQUESTED[requestedStage])
+    : t('label.stage-requested', { stage: requestedStage });
+  // The target stage's own colour, with a clock for "not there yet".
+  const pill = (
+    <StagePill
+      dataTestId="lifecycle-request-badge"
+      icon={Clock}
+      showChevron={false}
+      status={getEntityStatusClass(requestedStage)}>
+      {label}
+    </StagePill>
+  );
+
   return (
     <>
-      <Dropdown.Root>
+      {requestTaskId ? (
         <Button
           noTextPadding
-          aria-label={t('label.view-entity', { entity: t('label.request') })}
           className={STAGE_TRIGGER_CLASS}
           color="tertiary"
           data-testid="lifecycle-request-trigger"
-          size="sm">
-          {/* The target stage's own colour, with a clock for "not there yet". */}
-          <StagePill
-            dataTestId="lifecycle-request-badge"
-            icon={Clock}
-            status={getEntityStatusClass(requestedStage)}>
-            {STAGE_REQUESTED[requestedStage]
-              ? t(STAGE_REQUESTED[requestedStage])
-              : t('label.stage-requested', { stage: requestedStage })}
-          </StagePill>
+          size="sm"
+          onPress={() => navigate(getRequestTaskPath(requestTaskId))}>
+          {pill}
         </Button>
-        <Dropdown.Popover placement="bottom start">
-          <Dropdown.Menu data-testid="lifecycle-request-menu">
-            {requestTaskId ? (
-              <Dropdown.Item
-                data-testid="view-lifecycle-request"
-                id="view"
-                label={t('label.view-entity', { entity: t('label.request') })}
-                onAction={() => navigate(getRequestTaskPath(requestTaskId))}
-              />
-            ) : null}
-            {onWithdraw ? (
-              <Dropdown.Item
-                data-testid="withdraw-lifecycle-request"
-                id="withdraw"
-                label={t('label.withdraw-request')}
-                onAction={() => setIsConfirmingWithdraw(true)}
-              />
-            ) : null}
-          </Dropdown.Menu>
-        </Dropdown.Popover>
-      </Dropdown.Root>
+      ) : (
+        pill
+      )}
+      {onWithdraw && (
+        <ButtonUtility
+          color="tertiary"
+          data-testid="withdraw-lifecycle-request"
+          icon={XClose}
+          size="xs"
+          tooltip={t('label.withdraw-request')}
+          onClick={() => setIsConfirmingWithdraw(true)}
+        />
+      )}
       {onWithdraw && (
         <WithdrawRequestModal
           requestedStage={requestedStage}

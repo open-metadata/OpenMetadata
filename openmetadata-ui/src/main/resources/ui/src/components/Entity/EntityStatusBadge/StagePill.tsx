@@ -24,6 +24,8 @@ export interface StagePillProps {
   icon?: IconComponent;
   children: ReactNode;
   dataTestId?: string;
+  /** Off when the pill opens no menu, such as a link straight to its request. */
+  showChevron?: boolean;
 }
 
 /**
@@ -35,6 +37,7 @@ export const StagePill = ({
   icon: Icon,
   children,
   dataTestId,
+  showChevron = true,
 }: StagePillProps) => (
   <Badge
     className="tw:gap-1"
@@ -44,6 +47,8 @@ export const StagePill = ({
     type="color">
     {Icon && <Icon aria-hidden="true" className="tw:size-3.5 tw:shrink-0" />}
     <span className="tw:truncate">{children}</span>
-    <ChevronDown aria-hidden="true" className="tw:size-3 tw:shrink-0" />
+    {showChevron && (
+      <ChevronDown aria-hidden="true" className="tw:size-3 tw:shrink-0" />
+    )}
   </Badge>
 );

@@ -384,8 +384,7 @@ describe('EntityStatusBadge', () => {
       />
     );
 
-    await user.click(screen.getByTestId('lifecycle-request-trigger'));
-    await user.click(await screen.findByTestId('withdraw-lifecycle-request'));
+    await user.click(screen.getByTestId('withdraw-lifecycle-request'));
 
     expect(await screen.findByTestId('confirmation-modal')).toHaveTextContent(
       'message.withdraw-stage-request-confirm'
@@ -396,14 +395,12 @@ describe('EntityStatusBadge', () => {
 
     expect(onWithdraw).not.toHaveBeenCalled();
 
-    await user.click(screen.getByTestId('lifecycle-request-trigger'));
-    await user.click(await screen.findByTestId('withdraw-lifecycle-request'));
+    await user.click(screen.getByTestId('withdraw-lifecycle-request'));
     await user.click(await screen.findByTestId('save-button'));
 
     expect(onWithdraw).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByTestId('lifecycle-request-trigger'));
-    await user.click(await screen.findByTestId('view-lifecycle-request'));
 
     expect(mockNavigate).toHaveBeenCalledWith('/tasks/task-id');
   });
@@ -421,14 +418,13 @@ describe('EntityStatusBadge', () => {
     );
 
     await user.click(screen.getByTestId('lifecycle-request-trigger'));
-    await user.click(await screen.findByTestId('view-lifecycle-request'));
 
     expect(mockNavigate).toHaveBeenCalledWith(
       '/dataProduct/Finance.Invoices/activity_feed/tasks?taskId=task-id'
     );
   });
 
-  it('offers no withdraw on a request someone else raised', async () => {
+  it('offers no withdraw on a request someone else raised', () => {
     render(
       <EntityStatusBadge
         requestTaskId="task-id"
@@ -438,13 +434,26 @@ describe('EntityStatusBadge', () => {
       />
     );
 
-    await user.click(screen.getByTestId('lifecycle-request-trigger'));
-
-    expect(
-      await screen.findByTestId('view-lifecycle-request')
-    ).toBeInTheDocument();
+    expect(screen.getByTestId('lifecycle-request-trigger')).toHaveTextContent(
+      'label.deprecation-requested'
+    );
     expect(
       screen.queryByTestId('withdraw-lifecycle-request')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the pending request as a plain badge until its task is known', () => {
+    render(
+      <EntityStatusBadge
+        requestedStage={EntityStatus.Deprecated}
+        showDivider={false}
+        status={EntityStatus.Approved}
+      />
+    );
+
+    expect(screen.getByTestId('lifecycle-request-badge')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('lifecycle-request-trigger')
     ).not.toBeInTheDocument();
   });
 

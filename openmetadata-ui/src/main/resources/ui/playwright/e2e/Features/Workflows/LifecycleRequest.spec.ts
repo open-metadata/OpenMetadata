@@ -255,11 +255,6 @@ const submitRequestFromChip = async (
   await expect(page.getByTestId('lifecycle-request-badge')).toBeVisible();
 };
 
-const openPendingRequestMenu = async (page: Page) => {
-  await page.getByTestId('lifecycle-request-trigger').click();
-  await expect(page.getByTestId('lifecycle-request-menu')).toBeVisible();
-};
-
 test.describe('Lifecycle request', () => {
   const suffix = uuid();
   let offered: Domain;
@@ -445,16 +440,14 @@ test.describe('Lifecycle request', () => {
     await afterAction();
 
     await openDomain(dataStewardPage, offered);
-    await openPendingRequestMenu(dataStewardPage);
     await expect(
-      dataStewardPage.getByTestId('view-lifecycle-request')
+      dataStewardPage.getByTestId('lifecycle-request-trigger')
     ).toBeVisible();
     await expect(
       dataStewardPage.getByTestId('withdraw-lifecycle-request')
     ).toHaveCount(0);
 
     await openDomain(page, offered);
-    await openPendingRequestMenu(page);
     const withdrawn = page.waitForResponse(
       (response) =>
         response.url().includes(`/api/v1/tasks/${request.id}`) && response.ok()
