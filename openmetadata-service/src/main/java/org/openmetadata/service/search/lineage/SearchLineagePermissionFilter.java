@@ -71,7 +71,8 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  * filter's ceiling ({@link #MAX_FILTERED_REFERENCES} unless built with {@link #forWholeLineage}) is
  * hidden unchecked. Nodes are authorized in order of distance from the root, so the ceiling leaves
  * out the farthest ones. Admins see everything.
- * ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view
+ * ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view,
+ * ADR:2026-12-17-lineage-counts-cover-only-the-assets-the-caller-can-view
  */
 @Slf4j
 public class SearchLineagePermissionFilter {
