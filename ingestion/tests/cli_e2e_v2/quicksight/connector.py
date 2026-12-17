@@ -69,6 +69,8 @@ def _athena_connection() -> dict[str, Any]:
         "s3StagingDir": Env(STAGING_DIR_ENV).ref(),
         "workgroup": Env(WORKGROUP_ENV).ref(),
         "databaseName": ATHENA_DATABASE,
+        # pyathena defaults to "awsdatacatalog"; IAM matches catalog ARNs case-sensitively.
+        "connectionArguments": {"catalog_name": "AwsDataCatalog"},
     }
 
 
