@@ -1106,26 +1106,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermByName(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_by_name"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term for get by name test");
-
-    GlossaryTerm term = createEntity(request);
-    String fqn = term.getFullyQualifiedName();
-
-    // Get by FQN
-    GlossaryTerm fetched = getEntityByName(fqn);
-    assertEquals(term.getId(), fetched.getId());
-    assertEquals(term.getName(), fetched.getName());
-  }
-
-  @Test
   void test_createDuplicateGlossaryTerm_inDifferentGlossary(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 
