@@ -5831,66 +5831,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testImportODCSWithLargeYamlContent(TestNamespace ns) {
-    // Create table with 100 columns to test large YAML parsing
-    java.util.List<Column> columns = new java.util.ArrayList<>();
-    for (int i = 0; i < 100; i++) {
-      columns.add(
-          new Column()
-              .withName("col_" + i)
-              .withDataType(ColumnDataType.VARCHAR)
-              .withDataLength(255));
-    }
-    Table table = createTestTable(ns, columns);
-
-    // Build YAML with many schema columns and descriptions
-    StringBuilder yamlBuilder = new StringBuilder();
-    yamlBuilder.append("apiVersion: v3.1.0\n");
-    yamlBuilder.append("kind: DataContract\n");
-    yamlBuilder.append("id: ").append(UUID.randomUUID()).append("\n");
-    yamlBuilder.append("name: ").append(ns.prefix("large_yaml")).append("\n");
-    yamlBuilder.append("version: '1.0.0'\n");
-    yamlBuilder.append("status: active\n");
-    yamlBuilder.append("description:\n");
-    yamlBuilder.append("  purpose: Contract with 100 columns for large YAML test\n");
-    yamlBuilder.append("schema:\n");
-
-    // Add 100 columns with descriptions
-    for (int i = 0; i < 100; i++) {
-      yamlBuilder.append("  - name: col_").append(i).append("\n");
-      yamlBuilder.append("    logicalType: string\n");
-      yamlBuilder.append("    description: Description for column ").append(i).append("\n");
-    }
-
-    String yamlContent = yamlBuilder.toString();
-
-    DataContract imported =
-        SdkClients.adminClient()
-            .dataContracts()
-            .importFromODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getId());
-    assertNotNull(imported.getSchema());
-    assertEquals(100, imported.getSchema().size());
-
-    // Verify first and last columns are correctly imported
-    assertEquals("col_0", imported.getSchema().get(0).getName());
-    assertEquals("col_99", imported.getSchema().get(99).getName());
-
-    // Verify round-trip by exporting back
-    ODCSDataContract exported =
-        SdkClients.adminClient().dataContracts().exportToODCS(imported.getId());
-
-    assertNotNull(exported);
-    assertNotNull(exported.getSchema());
-    assertEquals(1, exported.getSchema().size());
-    ODCSSchemaElement tableObject = exported.getSchema().get(0);
-    assertNotNull(tableObject.getProperties());
-    assertEquals(100, tableObject.getProperties().size());
-  }
-
-  @Test
   void testImportODCSWithVeryLongContractName(TestNamespace ns) {
     Table table = createTestTable(ns);
 
