@@ -119,6 +119,7 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.analytics.ReportData;
@@ -246,10 +247,8 @@ public class SearchRepository {
       InheritedReferenceReconciler.forServer(this::reconcileInheritedReferences);
   // The lookup of the repository of an entity type that the inherited reference work reads the
   // catalog through; one provider for the reconcile, the moved assets and the list propagation.
-  private final Function<String, EntityRepository<?>> inheritedReferenceRepositories =
-      Entity::getEntityRepository;
-  private final InheritedReferenceListPropagation inheritedReferenceLists =
-      new InheritedReferenceListPropagation(this, inheritedReferenceRepositories);
+  private final Function<String, EntityRepository<?>> inheritedReferenceRepositories;
+  private final InheritedReferenceListPropagation inheritedReferenceLists;
   private final Cache<String, Boolean> mappedFieldCache =
       Caffeine.newBuilder()
           .maximumSize(MAPPED_FIELD_CACHE_MAX_SIZE)
@@ -657,6 +656,8 @@ public class SearchRepository {
           + " if (!ctx._source.followers.contains(follower)) { ctx._source.followers.add(follower); } }";
 
   private static final String TESTS = "tests";
+  private static final String PROPAGATE_INHERITED_DOMAINS = "propagateInheritedDomainsToChildren";
+  private static final String RECONCILE_MOVED_ASSETS = "reconcileMovedAssets";
   private static final String TEST_SUITES_REVISION = "testSuitesRevision";
   private static final String TESTS_REVISION = "testsRevision";
   private static final RelationshipRevisionSpec TEST_CASE_RELATIONSHIP_REVISION =
@@ -689,6 +690,21 @@ public class SearchRepository {
   private volatile boolean vectorServiceInitialized = false;
 
   public SearchRepository(ElasticSearchConfiguration config, int maxDBConnections) {
+    this(config, maxDBConnections, Entity::getEntityRepository);
+  }
+
+  /**
+   * @param inheritedReferenceRepositories the repository of an entity type, through which the
+   *     reconcile of inherited owners and domains and the moves of assets between domains read the
+   *     catalog
+   */
+  public SearchRepository(
+      final ElasticSearchConfiguration config,
+      final int maxDBConnections,
+      final Function<String, EntityRepository<?>> inheritedReferenceRepositories) {
+    this.inheritedReferenceRepositories = inheritedReferenceRepositories;
+    this.inheritedReferenceLists =
+        new InheritedReferenceListPropagation(this, inheritedReferenceRepositories);
     this.maxDBConnections = maxDBConnections;
     searchConfiguration = config;
     searchClient = buildSearchClient(searchConfiguration);
@@ -4352,32 +4368,62 @@ public class SearchRepository {
       String entityType) {
     deferIfFlushScopeActive(
         () -> {
-          final List<String> ids = parentIds.stream().map(UUID::toString).toList();
-          try {
-            reconcileMovedAssets(entityType, parentIds);
-            if (!childAliases.isEmpty()) {
-              searchClient.updateChildren(
-                  childAliases,
-                  parentField,
-                  ids,
-                  Pair.of(
-                      generateAddListScript(FIELD_DOMAINS),
-                      Map.of("updatedDomains", inheritedDomains)));
-            }
-          } catch (IOException e) {
-            String reason =
-                SearchIndexRetryQueue.failureReason("propagateInheritedDomainsToChildren", e);
-            final ChangeDescription change = domainChangeForReplay();
-            parentIds.forEach(
-                id ->
-                    SearchIndexRetryQueue.enqueueWithPropagation(
-                        new EntityReference().withId(id).withType(entityType), change, reason));
-          }
+          reconcileMovedAssetsOrRequeue(entityType, parentIds);
+          writeMovedAssetChildDomains(
+              childAliases, parentField, parentIds, inheritedDomains, entityType);
         },
-        "propagateInheritedDomainsToChildren",
+        PROPAGATE_INHERITED_DOMAINS,
         null,
         null,
         entityType);
+  }
+
+  // A database error reading the moved assets leaves the children's direct domain write to run,
+  // and queues each moved asset: the deferred write carries no entity to queue on its own.
+  private void reconcileMovedAssetsOrRequeue(final String entityType, final List<UUID> parentIds) {
+    try {
+      reconcileMovedAssets(entityType, parentIds);
+    } catch (JdbiException e) {
+      LOG.warn(
+          "Could not read the {} {} assets a move re-homed; they go to the search retry queue: {}",
+          parentIds.size(),
+          entityType,
+          e.getMessage());
+      requeueMovedAssets(
+          entityType, parentIds, SearchIndexRetryQueue.failureReason(RECONCILE_MOVED_ASSETS, e));
+    }
+  }
+
+  private void writeMovedAssetChildDomains(
+      final List<String> childAliases,
+      final String parentField,
+      final List<UUID> parentIds,
+      final List<EntityReference> inheritedDomains,
+      final String entityType) {
+    try {
+      if (!childAliases.isEmpty()) {
+        searchClient.updateChildren(
+            childAliases,
+            parentField,
+            parentIds.stream().map(UUID::toString).toList(),
+            Pair.of(
+                generateAddListScript(FIELD_DOMAINS), Map.of("updatedDomains", inheritedDomains)));
+      }
+    } catch (IOException e) {
+      requeueMovedAssets(
+          entityType,
+          parentIds,
+          SearchIndexRetryQueue.failureReason(PROPAGATE_INHERITED_DOMAINS, e));
+    }
+  }
+
+  private static void requeueMovedAssets(
+      final String entityType, final List<UUID> parentIds, final String reason) {
+    final ChangeDescription change = domainChangeForReplay();
+    parentIds.forEach(
+        id ->
+            SearchIndexRetryQueue.enqueueWithPropagation(
+                new EntityReference().withId(id).withType(entityType), change, reason));
   }
 
   private static InheritedReferenceReconciler.Parent movedParent(final EntityReference parent) {

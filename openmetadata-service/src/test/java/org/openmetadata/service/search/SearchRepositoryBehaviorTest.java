@@ -49,6 +49,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URI;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -65,10 +66,12 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.ConnectionException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -174,6 +177,7 @@ class SearchRepositoryBehaviorTest {
   private static final String UPDATE_CHILDREN = "updateChildren";
   private static final String UPDATE_CHILDREN_IN_BACKGROUND = "updateChildrenInBackground";
   private static final String TEST_CASE_INDEX = "cluster_test_case_search_index";
+  private static final String CLUSTER = "cluster";
   private static final String TABLE_INDEX = "cluster_table_search_index";
   private static final int MOVED_TABLES_OF_THREE_PAGES = 300;
   private static final String TABLE_ID_FIELD = "table.id";
@@ -3662,6 +3666,70 @@ class SearchRepositoryBehaviorTest {
     verify(services, never()).get(isNull(), anyList(), isNull(), eq(Include.ALL));
   }
 
+  /**
+   * The moves of assets read the catalog through the repository lookup the search repository was
+   * built with, not through the global registry.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void aMoveReadsTheMovedAssetsThroughTheRepositoryLookupItWasGiven() throws Exception {
+    final EntityRepository<?> given = mock(EntityRepository.class);
+    final EntityDAO<?> givenDao = mock(EntityDAO.class);
+    doReturn(givenDao).when(given).getDao();
+    final SearchRepository repo =
+        newRepository(Map.of(Entity.TABLE, TABLE_MAPPING), CLUSTER, type -> given);
+    final UUID tableId = UUID.randomUUID();
+
+    repo.propagateInheritedDomainsToChildren(
+        List.of(new EntityReference().withId(tableId).withType(Entity.TABLE)),
+        List.of(domain("Sales")));
+
+    verify(givenDao).findReferencesByIds(List.of(tableId), Include.ALL);
+    verify(Entity.getEntityRepository(Entity.TABLE).getDao(), never())
+        .findReferencesByIds(anyList(), any(Include.class));
+  }
+
+  /**
+   * A database error while the move reads its assets from the catalog does not skip the move's
+   * domain write to the assets' children, and queues each moved asset for a replay of its domain
+   * change, as an engine error of that write does.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void aDatabaseErrorReadingTheMovedAssetsQueuesEachOfThemAndKeepsTheChildWrite() throws Exception {
+    final List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID());
+    when(Entity.getEntityRepository(Entity.TABLE)
+            .getDao()
+            .findReferencesByIds(anyList(), eq(Include.ALL)))
+        .thenThrow(new ConnectionException(new SQLException("pool exhausted")));
+
+    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class)) {
+      repository.propagateInheritedDomainsToChildren(
+          ids.stream().map(id -> new EntityReference().withId(id).withType(Entity.TABLE)).toList(),
+          List.of(domain("Sales")));
+
+      for (final UUID id : ids) {
+        retryQueue.verify(
+            () ->
+                SearchIndexRetryQueue.enqueueWithPropagation(
+                    argThat(
+                        (EntityReference queued) ->
+                            id.equals(queued.getId()) && Entity.TABLE.equals(queued.getType())),
+                    argThat(
+                        (ChangeDescription change) ->
+                            Entity.FIELD_DOMAINS.equals(
+                                change.getFieldsUpdated().getFirst().getName())),
+                    nullable(String.class)));
+      }
+    }
+    verify(searchClient)
+        .updateChildren(
+            eq(List.of(CLUSTER + "_" + Entity.TABLE_COLUMN)),
+            eq(TABLE_ID_FIELD),
+            eq(ids.stream().map(UUID::toString).toList()),
+            any(Pair.class));
+  }
+
   // One test case under each table, which the catalog reads back with the given domain.
   @SuppressWarnings("unchecked")
   private List<UUID> oneTestCaseUnder(
@@ -6651,6 +6719,14 @@ class SearchRepositoryBehaviorTest {
   }
 
   private SearchRepository newRepository(
+      final Map<String, IndexMapping> entityIndexMap,
+      final String clusterAlias,
+      final Function<String, EntityRepository<?>> repositories) {
+    TestSearchRepository.overrideRepositories(repositories);
+    return newRepository(entityIndexMap, clusterAlias);
+  }
+
+  private SearchRepository newRepository(
       Map<String, IndexMapping> entityIndexMap,
       String clusterAlias,
       ElasticSearchConfiguration.SearchType searchType,
@@ -6669,7 +6745,7 @@ class SearchRepositoryBehaviorTest {
         var dispatcherMock = mockStatic(EntityLifecycleEventDispatcher.class)) {
       loaderMock.when(IndexMappingLoader::getInstance).thenReturn(mappingLoader);
       dispatcherMock.when(EntityLifecycleEventDispatcher::getInstance).thenReturn(dispatcher);
-      return new TestSearchRepository(config, 4);
+      return new TestSearchRepository(config, 4, TestSearchRepository.repositories());
     } finally {
       TestSearchRepository.clearOverrides();
     }
@@ -6759,8 +6835,23 @@ class SearchRepositoryBehaviorTest {
     private static final ThreadLocal<SearchIndexFactory> INDEX_FACTORY_OVERRIDE =
         new ThreadLocal<>();
 
-    private TestSearchRepository(ElasticSearchConfiguration config, int maxDBConnections) {
-      super(config, maxDBConnections);
+    private static final ThreadLocal<Function<String, EntityRepository<?>>> REPOSITORIES_OVERRIDE =
+        new ThreadLocal<>();
+
+    private TestSearchRepository(
+        final ElasticSearchConfiguration config,
+        final int maxDBConnections,
+        final Function<String, EntityRepository<?>> repositories) {
+      super(config, maxDBConnections, repositories);
+    }
+
+    static void overrideRepositories(final Function<String, EntityRepository<?>> repositories) {
+      REPOSITORIES_OVERRIDE.set(repositories);
+    }
+
+    static Function<String, EntityRepository<?>> repositories() {
+      final Function<String, EntityRepository<?>> override = REPOSITORIES_OVERRIDE.get();
+      return override == null ? Entity::getEntityRepository : override;
     }
 
     static void overrideSearchClient(SearchClient searchClient) {
@@ -6774,6 +6865,7 @@ class SearchRepositoryBehaviorTest {
     static void clearOverrides() {
       SEARCH_CLIENT_OVERRIDE.remove();
       INDEX_FACTORY_OVERRIDE.remove();
+      REPOSITORIES_OVERRIDE.remove();
     }
 
     @Override
