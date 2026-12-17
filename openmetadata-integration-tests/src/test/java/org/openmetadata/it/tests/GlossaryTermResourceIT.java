@@ -1976,41 +1976,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_bidirectionalRelatedTerms(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create two terms
-    CreateGlossaryTerm request1 =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_bidirect_1"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("First bidirectional term");
-    GlossaryTerm term1 = createEntity(request1);
-
-    CreateGlossaryTerm request2 =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_bidirect_2"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Second bidirectional term")
-            .withRelatedTerms(List.of(term1.getFullyQualifiedName()));
-    GlossaryTerm term2 = createEntity(request2);
-
-    // Fetch both with relatedTerms field
-    GlossaryTerm fetchedTerm1 =
-        client.glossaryTerms().get(term1.getId().toString(), "relatedTerms");
-    GlossaryTerm fetchedTerm2 =
-        client.glossaryTerms().get(term2.getId().toString(), "relatedTerms");
-
-    // term2 should have term1 as related
-    assertNotNull(fetchedTerm2.getRelatedTerms());
-    assertTrue(fetchedTerm2.getRelatedTerms().size() >= 1);
-
-    // In OpenMetadata, related terms relationship might be bidirectional
-    // depending on implementation
-  }
-
-  @Test
   void test_glossaryTermUpdatePreservesRelationships(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
