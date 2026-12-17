@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
@@ -1561,6 +1562,84 @@ class SearchRepositoryBehaviorTest {
     assertEquals(
         TagLabel.LabelType.DERIVED.value(),
         columnDoc.path("tags").path(0).path("labelType").asText());
+  }
+
+  /**
+   * A column cannot be followed, so a follow or unfollow of its table writes nothing to the column
+   * documents. They used to copy the table's followers, which listed the columns among a user's
+   * followed assets and rewrote every column document on each follow.
+   */
+  @Test
+  void tableFollowOnlyChangeLeavesColumnDocsAlone() throws Exception {
+    SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    EntityReference follower =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER);
+    Table table = followedTableWithOneColumn(follower);
+
+    invokePrivateMethod(
+        repo,
+        "syncTableColumns",
+        new Class<?>[] {Table.class, ChangeDescription.class},
+        table,
+        changeDescription(
+            List.of(
+                new FieldChange().withName(Entity.FIELD_FOLLOWERS).withNewValue(List.of(follower))),
+            List.of(),
+            List.of()));
+
+    verify(searchClient, never()).updateChildren(anyList(), any(Pair.class), any(Pair.class));
+    verify(searchClient, never()).deleteEntityByFields(anyList(), anyList());
+    verify(searchClient, never()).createEntities(anyString(), anyList());
+  }
+
+  /** The inherited fields a table change writes to its column documents leave out followers. */
+  @Test
+  @SuppressWarnings("unchecked")
+  void tableColumnsInheritedFieldUpdateCarriesNoFollowers() throws Exception {
+    SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    Table table =
+        followedTableWithOneColumn(
+            new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER));
+
+    invokePrivateMethod(
+        repo,
+        "syncTableColumns",
+        new Class<?>[] {Table.class, ChangeDescription.class},
+        table,
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_DESCRIPTION)
+                    .withOldValue("old")
+                    .withNewValue("new")),
+            List.of()));
+
+    ArgumentCaptor<Pair<String, Map<String, Object>>> update = ArgumentCaptor.forClass(Pair.class);
+    verify(searchClient)
+        .updateChildren(
+            eq(List.of("cluster_column_search_index")),
+            eq(new ImmutablePair<>("table.id", table.getId().toString())),
+            update.capture());
+    assertTrue(update.getValue().getValue().containsKey("table"));
+    assertFalse(update.getValue().getValue().containsKey(Entity.FIELD_FOLLOWERS));
+  }
+
+  private static Table followedTableWithOneColumn(EntityReference follower) {
+    return new Table()
+        .withId(UUID.randomUUID())
+        .withName("orders")
+        .withFullyQualifiedName("svc.db.schema.orders")
+        .withFollowers(List.of(follower))
+        .withColumns(
+            List.of(
+                new Column()
+                    .withName("amount")
+                    .withFullyQualifiedName("svc.db.schema.orders.amount")));
   }
 
   @Test
@@ -4678,11 +4757,13 @@ class SearchRepositoryBehaviorTest {
     SearchRepository spyRepository = spy(openSearchRepository);
     OpenSearchClient openSearchClient = mock(OpenSearchClient.class);
     os.org.opensearch.client.opensearch.OpenSearchClient rawClient =
-        mock(os.org.opensearch.client.opensearch.OpenSearchClient.class);
+        mock(os.org.opensearch.client.opensearch.OpenSearchClient.class, RETURNS_DEEP_STUBS);
     EmbeddingClient embeddingClient = mock(EmbeddingClient.class);
     OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
 
     when(openSearchClient.getNewClient()).thenReturn(rawClient);
+    when(rawClient._transport().options())
+        .thenThrow(new IllegalStateException("inspection unavailable"));
     lenient()
         .when(openSearchClient.getBulkConnectionBudget())
         .thenReturn(BulkConnectionBudget.forPoolCapacity(1_000));
@@ -4709,6 +4790,28 @@ class SearchRepositoryBehaviorTest {
     assertSame(embeddingClient, spyRepository.getEmbeddingClient());
     assertSame(vectorService, spyRepository.getVectorIndexService());
     assertNotNull(spyRepository.getVectorEmbeddingHandler());
+  }
+
+  @Test
+  void registerStagedIndexStillRoutesWritesWhenTheEmbeddingMappingCheckFails() throws Exception {
+    SearchRepository repository =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING),
+            "cluster",
+            ElasticSearchConfiguration.SearchType.OPENSEARCH,
+            new NaturalLanguageSearchConfiguration());
+    OpenSearchClient openSearchClient = mock(OpenSearchClient.class);
+    when(openSearchClient.getNewClient()).thenThrow(new IllegalStateException("no client"));
+    EmbeddingClient embeddingClient = mock(EmbeddingClient.class);
+    when(embeddingClient.getDimension()).thenReturn(384);
+    setPrivateField(repository, "searchClient", openSearchClient);
+    setPrivateField(repository, "embeddingClient", embeddingClient);
+
+    repository.registerStagedIndex(Entity.TABLE, "table_search_index_rebuild_1");
+
+    assertEquals(
+        "table_search_index_rebuild_1",
+        repository.routeToStagedIfActive(TABLE_MAPPING.getIndexName("cluster")));
   }
 
   @Test
@@ -4765,6 +4868,7 @@ class SearchRepositoryBehaviorTest {
 
     assertSame(embeddingClient, spyRepository.getEmbeddingClient());
     assertSame(vectorService, spyRepository.getVectorIndexService());
+    assertTrue(spyRepository.reconcileEmbeddingMappings().isEmpty());
     assertNotNull(spyRepository.getVectorEmbeddingHandler());
   }
 

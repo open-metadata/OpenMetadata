@@ -110,6 +110,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.Getter;
@@ -190,6 +191,7 @@ import org.openmetadata.service.search.lineage.LineageFilterClassifier;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
+import org.openmetadata.service.search.opensearch.OpenSearchEmbeddingMappings;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
@@ -1038,9 +1040,9 @@ public class SearchRepository {
       this.embeddingClient = createEmbeddingClient(llmConfig);
 
       if (cfg.getSearchType() == ElasticSearchConfiguration.SearchType.OPENSEARCH) {
-        os.org.opensearch.client.opensearch.OpenSearchClient osClient =
-            ((OpenSearchClient) getSearchClient()).getNewClient();
-        OpenSearchVectorService.init(osClient, embeddingClient);
+        OpenSearchClient openSearch = (OpenSearchClient) getSearchClient();
+        reconcileEmbeddingMappings().ifPresent(LOG::error);
+        OpenSearchVectorService.init(openSearch.getNewClient(), embeddingClient);
         this.vectorIndexService = OpenSearchVectorService.getInstance();
       } else {
         var esClient = ((ElasticSearchClient) getSearchClient()).getNewClient();
@@ -1063,6 +1065,48 @@ public class SearchRepository {
       this.vectorServiceInitError = e.toString();
       LOG.error("Failed to initialize vector search service: {}", e.getMessage(), e);
     }
+  }
+
+  public Optional<String> reconcileEmbeddingMappings() {
+    return reconcileEmbeddingMappings(this::embeddingMappingTargets);
+  }
+
+  void reconcileStagedEmbeddingMapping(String index) {
+    reconcileEmbeddingMappings(() -> List.of(index))
+        .ifPresent(
+            error ->
+                LOG.error(
+                    "Continuing with staged index {} despite an embedding mapping problem: {}",
+                    index,
+                    error));
+  }
+
+  private Optional<String> reconcileEmbeddingMappings(Supplier<List<String>> targets) {
+    Optional<String> error = Optional.empty();
+    try {
+      if (embeddingClient != null && getSearchClient() instanceof OpenSearchClient openSearch) {
+        error =
+            new OpenSearchEmbeddingMappings(
+                    openSearch.getNewClient(), targets.get(), embeddingClient.getDimension())
+                .reconcile();
+      }
+    } catch (RuntimeException failure) {
+      LOG.warn("Could not prepare OpenSearch embedding mapping inspection", failure);
+      error =
+          Optional.of(
+              "Could not inspect OpenSearch embedding mappings. Check the server logs and rerun Semantic Search validation.");
+    }
+    return error;
+  }
+
+  private List<String> embeddingMappingTargets() {
+    return Stream.concat(
+            managedIndexMappings().values().stream()
+                .map(mapping -> mapping.getIndexName(clusterAlias)),
+            activeStagedIndices.values().stream())
+        .distinct()
+        .sorted()
+        .toList();
   }
 
   private static int resolveKnnNumCandidatesMultiplier(ElasticSearchConfiguration cfg) {
@@ -1147,6 +1191,7 @@ public class SearchRepository {
           entityType);
       return;
     }
+    reconcileStagedEmbeddingMapping(stagedIndex);
     activeStagedIndices.put(canonical, stagedIndex);
     LOG.info(
         "Routing live writes for canonical index '{}' (entity '{}') to staged index '{}' until reindex promotes it",
@@ -1813,8 +1858,11 @@ public class SearchRepository {
       // Rebuilt from the table: the column tree, the inherited fields and the inherited terms
       deleteTableColumns(table);
       indexTableColumns(table);
-    } else if (!isTagsOnlyChange(changeDescription)) {
-      // Only inherited fields changed - use efficient update
+    } else if (!isTagsOnlyChange(changeDescription)
+        && !changesOnly(changeDescription, Entity.FIELD_FOLLOWERS)) {
+      // Only inherited fields changed - use efficient update. A column cannot be followed and its
+      // entry carries no followers, so a follow or unfollow leaves the column entries alone
+      // (ADR:2026-12-16-column-search-documents-carry-no-followers).
       updateTableColumnsInheritedFields(table);
     } else {
       written = false;
@@ -1859,10 +1907,13 @@ public class SearchRepository {
    * the next column-affecting change or reindex refreshes.
    */
   private boolean isTagsOnlyChange(ChangeDescription changeDescription) {
+    return changesOnly(changeDescription, Entity.FIELD_TAGS);
+  }
+
+  private boolean changesOnly(ChangeDescription changeDescription, String field) {
     return changeDescription != null
         && changedFieldNames(changeDescription).findAny().isPresent()
-        && changedFieldNames(changeDescription)
-            .allMatch(fieldName -> fieldName.startsWith(Entity.FIELD_TAGS));
+        && changedFieldNames(changeDescription).allMatch(fieldName -> fieldName.startsWith(field));
   }
 
   /**
@@ -1938,9 +1989,6 @@ public class SearchRepository {
       }
       if (table.getDomains() != null) {
         inheritedFields.put("domains", buildEntityRefListWithDisplayName(table.getDomains()));
-      }
-      if (table.getFollowers() != null) {
-        inheritedFields.put("followers", SearchIndexUtils.parseFollowers(table.getFollowers()));
       }
 
       int totalVotes =

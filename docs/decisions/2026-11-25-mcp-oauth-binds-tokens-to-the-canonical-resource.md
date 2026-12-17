@@ -10,7 +10,7 @@
   `everyEntryPointOfTheApiStillAcceptsOpenMetadataTokensWithoutAnAudience` and the
   `theMcpEntryPoint*` tests),
   `SocketAddressFilterTest#realValidatorRejectsATokenIssuedForTheMcpResource`, `McpTokenAudienceIT`,
-  `SsoMcpSignInChecksIT#resourceParameterIsEnforcedAcrossAuthorizeTokenAndResourceServer`
+  `SsoMcpSignInChecksIT`
 - **Related:** #38479,
   ADR:2026-10-19-mcp-oauth-discovery-stays-inside-the-base-path,
   ADR:2026-10-29-mcp-access-tokens-are-stored-so-revoke-reaches-every-server,
