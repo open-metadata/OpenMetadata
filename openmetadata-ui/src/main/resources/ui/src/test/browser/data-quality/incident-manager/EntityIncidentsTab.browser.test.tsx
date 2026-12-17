@@ -12,12 +12,14 @@
  */
 /**
  * The Incidents tab of a table's profiler (`/table/<fqn>/profiler/incidents`):
- * the table's incidents, its date range filter, and the lineage node flyout
- * that counts them and links back to the tab.
+ * the table's incidents, its date range filter, the empty state of a filter that
+ * matches nothing, and the lineage node flyout that counts them and links back
+ * to the tab.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { TestCaseResolutionStatusTypes } from '../../../../generated/tests/testCaseResolutionStatus';
 import {
   makeIncident,
   makeTestCase,
@@ -155,6 +157,35 @@ describe('Table Incidents tab', suiteTimeout(120_000), () => {
     await expect
       .element(page.getByTestId('incident-clear-filters'))
       .not.toBeInTheDocument();
+  });
+
+  test('a status no incident has says so, and its Clear Filters brings the incidents back', async () => {
+    const { sent } = await openIncidentsTab();
+
+    await userEvent.click(page.getByTestId('status-select'));
+    await userEvent.click(
+      page.getByTestId(TestCaseResolutionStatusTypes.Resolved)
+    );
+
+    const placeholder = page.getByTestId('empty-placeholder');
+
+    await expect
+      .element(placeholder)
+      .toHaveTextContent('No results for these filters');
+    await expect
+      .element(placeholder)
+      .not.toHaveTextContent('No active incidents');
+
+    expect(sent().get('testCaseResolutionStatusType')).toBe('Resolved');
+
+    await userEvent.click(
+      placeholder.getByRole('button', { name: 'Clear Filters', exact: true })
+    );
+
+    await expectAllIncidents();
+
+    expect(sent().has('testCaseResolutionStatusType')).toBe(false);
+    expect(urlParam('testCaseResolutionStatusType')).toBeNull();
   });
 
   test('a date range survives a reload of the tab', async () => {
