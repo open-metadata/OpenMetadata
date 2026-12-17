@@ -13,7 +13,6 @@
 
 import argparse
 import html
-import json
 import os
 import re
 import shutil
@@ -145,15 +144,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--uv", default=os.environ.get("OM_UV_EXECUTABLE") or "uv")
-    parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     status, changes = check(args.root.resolve(), args.uv)
-    # Keep package names and requirements in the report, with URLs and source values in uv's log.
-    lines = [
-        re.sub(r"[^ -~]", " ", line)[:MAX_LINE_LENGTH] for line in changes[:MAX_CHANGES]
-    ]
-    report = {"status": status, "changes": lines, "omitted": len(changes) - len(lines)}
-    args.report.write_text(json.dumps(report), encoding="utf-8")
 
     summary = {
         "current": "The Airflow API dependency lock is current.",
@@ -161,10 +153,15 @@ def main():
         "stale": "The Airflow API dependency lock is stale.",
     }[status]
     if status == "stale":
+        lines = [
+            re.sub(r"[^ -~]", " ", line)[:MAX_LINE_LENGTH]
+            for line in changes[:MAX_CHANGES]
+        ]
         details = html.escape("\n".join(lines)).replace("@", "&#64;")
         summary += f"\n\n<pre>{details}</pre>\n\n"
-        if report["omitted"]:
-            summary += f"{report['omitted']} additional changes. Refresh locally to see the full diff.\n\n"
+        omitted = len(changes) - len(lines)
+        if omitted:
+            summary += f"{omitted} additional changes. Refresh locally to see the full diff.\n\n"
         summary += f"Refresh and commit `{PROJECT}/{LOCK}`.\n\n```bash\n{REFRESH}\n```"
     print(summary)
     if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):

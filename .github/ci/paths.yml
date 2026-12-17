@@ -245,7 +245,6 @@ ci-rules:
   - ".github/workflows/**"
   - ".github/scripts/check_pr_workflow_security.py"
   - ".github/scripts/check_airflow_api_lock.py"
-  - ".github/scripts/publish_airflow_api_lock_comment.cjs"
   - ".github/scripts/configure_docker_storage.sh"
   - ".github/scripts/nightly_summary.py"
   - ".github/scripts/prune_ghcr_package.py"

@@ -215,14 +215,5 @@ The Airflow API action checks the lock with the pinned uv before starting the te
 environment. A stale lock fails the workload and `py-tests-status` before API test setup.
 In the merge queue, the shared backend image build precedes the Airflow API job.
 
-PR CI publishes the result as `airflow-api-lock-<run_id>-<run_attempt>` containing
-`airflow-api-lock.json`. Its fields are `status` (`current`, `stale`, or `error`),
-`changes` (up to 30 printable ASCII lines of 300 characters each), and `omitted`
-(the count of additional changes). The publisher accepts reports up to 16 KiB.
-
-The `workflow_run` publisher runs default-branch code and reads the report as data.
-It updates one comment per matching open PR, including forks, after checking the current
-head and the run ID and attempt on any existing comment. A stale report creates or
-updates the comment, a current report clears the stale result in place, and resolver
-errors stay in the CI diagnostics. The producer and publisher can run from different
-revisions, so changes to the report contract need to keep those revisions compatible.
+The workflow run summary lists the stale lock changes and the command to refresh the lock.
+The job log carries uv's resolver diagnostics if validation fails during resolution.
