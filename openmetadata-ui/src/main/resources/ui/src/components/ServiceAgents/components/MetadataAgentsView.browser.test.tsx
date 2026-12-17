@@ -21,6 +21,7 @@ import {
   PipelineState,
   PipelineType,
 } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
+import { UsePagingInterface } from '../../../hooks/paging/usePaging';
 import { worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
 import { renderWithApp } from '../../../test/browser/renderWithApp';
@@ -56,11 +57,23 @@ const pipeline = (state: PipelineState, total?: number): IngestionPipeline => ({
   ],
 });
 
+const pagingInfo: UsePagingInterface = {
+  paging: { total: 1 },
+  handlePagingChange: () => undefined,
+  currentPage: 1,
+  handlePageChange: () => undefined,
+  pageSize: 15,
+  handlePageSizeChange: () => undefined,
+  showPagination: false,
+  pagingCursor: {},
+};
+
 const mount = (input: IngestionPipeline, fields: Partial<Agent> = {}) =>
   renderWithApp(
     <MetadataAgentsView
       agents={[{ ...mapPipelineToAgent(input), ...fields }]}
       ingestionPipelineList={[input]}
+      pagingInfo={pagingInfo}
       serviceCategory={ServiceCategory.DATABASE_SERVICES}
       serviceDetails={{
         id: '00000000-0000-4000-8000-000000000002',
