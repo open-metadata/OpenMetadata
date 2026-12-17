@@ -57,7 +57,6 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -3296,7 +3295,12 @@ public class TableRepository extends EntityRepository<Table> {
       List<EntityReference> piiOwners,
       Authorizer authorizer,
       SecurityContext securityContext) {
-
+    boolean isColumnSpecificSort = ColumnSortOrder.isColumnSpecific(sortBy);
+    if (isColumnSpecificSort && !nullOrEmpty(table.getColumns())) {
+      Map<String, Double> profileValues =
+          profileSortValues(table, sortBy, piiOwners, authorizer, securityContext);
+      table.getColumns().sort(ColumnSortOrder.comparator(sortBy, sortOrder, profileValues));
+    }
     ResultList<FieldInterface> page =
         new ChildFieldPageReader(this, ChildFieldResolver.specFor(Entity.TABLE))
             .read(
@@ -3304,7 +3308,7 @@ public class TableRepository extends EntityRepository<Table> {
                 limit,
                 offset,
                 fieldsParam,
-                sortBy,
+                isColumnSpecificSort ? null : sortBy,
                 sortOrder,
                 (parent, columns, requestedFields) ->
                     enrichColumnPage(
@@ -3359,6 +3363,33 @@ public class TableRepository extends EntityRepository<Table> {
         ? PIIMasker.getTableProfile(piiOwners, columns, authorizer, securityContext)
         : PIIMasker.getTableProfile(
             table.getFullyQualifiedName(), columns, authorizer, securityContext);
+  }
+
+  /**
+   * Each top-level column's value for a profile-metric sort, by FQN, read from its latest profile
+   * after this caller's PII masking: a masked column sorts as one with no profile, so its position
+   * reveals nothing. Works on copies, so neither the profiles nor the tags masking hydrates reach
+   * the response.
+   */
+  private Map<String, Double> profileSortValues(
+      Table table,
+      String sortBy,
+      List<EntityReference> piiOwners,
+      Authorizer authorizer,
+      SecurityContext securityContext) {
+    Map<String, Double> values = new HashMap<>();
+    if (ColumnSortOrder.isProfileMetric(sortBy) && !nullOrEmpty(table.getColumns())) {
+      List<Column> copies = JsonUtils.deepCopyList(table.getColumns(), Column.class);
+      addMaskedProfile(table, copies, "profile", piiOwners, authorizer, securityContext)
+          .forEach(
+              column -> {
+                Double value = ColumnSortOrder.profileMetric(sortBy, column.getProfile());
+                if (value != null) {
+                  values.put(column.getFullyQualifiedName(), value);
+                }
+              });
+    }
+    return values;
   }
 
   /** Narrows a generic child page back to the Column-typed result this API has always returned. */
@@ -3725,7 +3756,9 @@ public class TableRepository extends EntityRepository<Table> {
 
     List<Column> matchingTree =
         pruneColumnsToMatches(allColumns, searchTerm, columnFilter, tagsByHash);
-    matchingTree.sort(columnComparator(sortBy, sortOrder));
+    Map<String, Double> profileValues =
+        profileSortValues(table, sortBy, null, authorizer, securityContext);
+    matchingTree.sort(ColumnSortOrder.comparator(sortBy, sortOrder, profileValues));
 
     int total = matchingTree.size();
     int startIndex = Math.min(offset, total);
@@ -3824,23 +3857,6 @@ public class TableRepository extends EntityRepository<Table> {
 
   // The UI mirrors this order to find a deep-linked column's page (getColumnPageForFqn); change
   // both together. ADR:2026-11-24-column-deep-link-page-mirrors-server-column-sort
-  private Comparator<Column> columnComparator(String sortBy, String sortOrder) {
-    Comparator<Column> comparator;
-    if ("ordinalPosition".equals(sortBy)) {
-      comparator =
-          Comparator.comparing(
-              Column::getOrdinalPosition, Comparator.nullsLast(Comparator.naturalOrder()));
-    } else {
-      comparator =
-          Comparator.comparing(
-              Column::getName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
-    }
-    if ("desc".equalsIgnoreCase(sortOrder)) {
-      comparator = comparator.reversed();
-    }
-    return comparator;
-  }
-
   /**
    * Column-level filters. {@code tagFQNs}, {@code glossaryTermFQNs} and {@code hasDescription}
    * mirror the independent column filters in the UI. Values within each tag group are OR-ed; the
