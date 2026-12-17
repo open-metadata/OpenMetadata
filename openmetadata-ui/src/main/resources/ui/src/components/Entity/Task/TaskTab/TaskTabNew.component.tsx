@@ -154,6 +154,7 @@ import {
   hasVotedInCurrentStage,
   isTaskPendingFurtherApproval,
   isTaskTerminalStatus,
+  resolveTaskLink,
 } from '../../../../utils/TaskNavigationUtils';
 import { getNormalizedTaskPayload } from '../../../../utils/TaskPayloadUtils';
 import {
@@ -717,7 +718,7 @@ export const TaskTabNew = ({
     }));
 
   const handleTaskLinkClick = useCallback(() => {
-    navigate(getTaskDetailPathFromTask(task));
+    navigate(resolveTaskLink(getTaskDetailPathFromTask(task)));
   }, [navigate, task]);
 
   const taskLinkTitleElement = useMemo(

@@ -72,6 +72,9 @@ URLs alive as a second way in, and the redirect needed its own permission rules.
   classic-only paths in `AppModeRoutes`, so a
   direct load (bookmark, reload, an emailed or stored link) lands on the AI not-found page instead of rendering the
   classic page inside the AI shell. No redirect, for the same reasons as settings. Classic mode keeps the pages.
+  Task paths stay pure too: `getEntityTasksPath(USER)` returns `/users/<n>/activity_feed/tasks`, and the call sites
+  AI mode reaches resolve it with `resolveTaskLink` (`getSettingsLink` without the unmapped-path warning) at click or
+  render time.
   The standalone `/custom-properties/<entityType>/add-field` page is gone in both modes: classic adds a property in
   the custom-properties settings page's drawer, AI mode in the modal, and the CSV editor links that settings page. `/customize-page/*` stays: the shared home page's
   Customize button and Collate's Ask Collate sidebar editor open it in both modes.

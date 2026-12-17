@@ -27,7 +27,10 @@ import {
   getTestCaseDetailPagePath,
   getUserPath,
 } from './RouterUtils';
-import { getSettingsLink } from './SettingsModalLinkUtils';
+import {
+  getSettingsHashForHref,
+  getSettingsLink,
+} from './SettingsModalLinkUtils';
 import { getEncodedFqn } from './StringUtils';
 import { getTaskDetailPath, isOntologyReviewTask } from './TaskUtils';
 
@@ -70,9 +73,10 @@ export const getEntityTasksPath = (
   if (entityType === EntityType.TEST_CASE) {
     return getTestCaseDetailPagePath(entityFqn, TestCasePageTabs.ISSUES);
   } else if (entityType === EntityType.USER) {
-    // AI mode serves no `/users/*` page; the settings modal hosts the user.
-    return getSettingsLink(
-      getUserPath(entityFqn, EntityTabs.ACTIVITY_FEED, ActivityFeedTabs.TASKS)
+    return getUserPath(
+      entityFqn,
+      EntityTabs.ACTIVITY_FEED,
+      ActivityFeedTabs.TASKS
     );
   } else if (
     [EntityType.GLOSSARY, EntityType.GLOSSARY_TERM].includes(entityType)
@@ -262,3 +266,16 @@ export const getUpdateTagsPath = (
 
   return { pathname, search: searchParams.toString() };
 };
+
+/**
+ * A task path (`getEntityTasksPath`, `getTaskDetailPathFromTask`,
+ * `getTaskAboutPath`) as a link for the current mode: a task about a user
+ * opens the settings modal in AI mode, which serves no `/users` page; every
+ * other path is returned unchanged. Reads the mode and search, so call it at
+ * click or render time, never inside a memo.
+ * ADR:2026-10-21-settings-pages-are-classic-only
+ */
+export const resolveTaskLink = (path: string): string =>
+  path && getSettingsHashForHref(path) !== undefined
+    ? getSettingsLink(path)
+    : path;

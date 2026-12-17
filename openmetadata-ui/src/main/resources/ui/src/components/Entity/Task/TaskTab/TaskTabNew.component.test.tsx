@@ -14,10 +14,15 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import {
+  AI_APP_MODE,
+  DEFAULT_APP_MODE,
+} from '../../../../constants/appMode.constants';
 import { EntityType } from '../../../../enums/entity.enum';
 import { ReviewVoteDecision } from '../../../../generated/entity/tasks/task';
 import { TestCaseResolutionStatusTypes } from '../../../../generated/tests/testCaseResolutionStatus';
 import { AccessType } from '../../../../generated/type/dataAccessRequestPayload';
+import { useAppModeStore } from '../../../../hooks/useAppMode';
 import APIClient from '../../../../rest/axiosClient';
 import {
   Task,
@@ -608,9 +613,9 @@ describe('TaskTabNew Component', () => {
     );
   });
 
-  // A task about a user resolves to a settings-modal link in AI mode; it must
-  // reach navigate() whole, not as a pathname that drops the hash.
-  it('should navigate to the task link as given when the title is clicked', async () => {
+  // AI mode serves no `/users` page: a task about a user opens the settings
+  // modal, resolved when the title is clicked.
+  it('should open a task about a user in the settings modal in AI mode', async () => {
     const mockNavigate = jest.fn();
     const { useNavigate } = require('react-router-dom');
     const {
@@ -618,17 +623,22 @@ describe('TaskTabNew Component', () => {
     } = require('../../../../utils/TaskNavigationUtils');
     useNavigate.mockReturnValue(mockNavigate);
     getTaskDetailPathFromTask.mockReturnValueOnce(
-      '?a=1#members/user/alice/tasks'
+      '/users/alice/activity_feed/tasks'
     );
+    useAppModeStore.getState().setMode(AI_APP_MODE);
 
-    await act(async () => {
-      render(<TaskTabNew {...mockProps} />, {
-        wrapper: MemoryRouter,
+    try {
+      await act(async () => {
+        render(<TaskTabNew {...mockProps} />, {
+          wrapper: MemoryRouter,
+        });
       });
-    });
-    fireEvent.click(screen.getByTestId('task-title'));
+      fireEvent.click(screen.getByTestId('task-title'));
 
-    expect(mockNavigate).toHaveBeenCalledWith('?a=1#members/user/alice/tasks');
+      expect(mockNavigate).toHaveBeenCalledWith('#members/user/alice/tasks');
+    } finally {
+      useAppModeStore.getState().setMode(DEFAULT_APP_MODE);
+    }
   });
 
   it('should display created by information', async () => {
