@@ -33,9 +33,7 @@ import { waitForAllLoadersToDisappear } from './entity';
 import { addExternalDestination } from './observabilityAlert';
 
 export const visitNotificationAlertPage = async (page: Page) => {
-  // Opened by URL: the home page plus three settings routes loaded several
-  // times the JS chunks, and one of them failing under CI load left the page on
-  // the boot shell or the "Refresh page" fallback, with no sidebar to click.
+  // By URL: one app boot instead of four means fewer JS chunks that can fail to load under CI load.
   await installServerLoadReducers(page.context());
   const alertsResponse = page.waitForResponse('/api/v1/events/subscriptions?*');
   const activityFeedAlertResponse = page.waitForResponse(
