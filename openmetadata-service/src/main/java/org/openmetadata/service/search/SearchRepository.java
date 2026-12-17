@@ -3361,10 +3361,11 @@ public class SearchRepository {
   }
 
   /**
-   * Copies of {@code entities} carrying every field their index reads. Only the fields the import
-   * did not load are read (e.g. a table's usage, not its columns). A type with such a field that has
-   * no fetcher is reloaded as a reindex loads it, keeping what the import loaded (e.g. a user's
-   * personas), which that reload clears.
+   * {@code entities}, carrying every field their index reads. Only the fields the import did not
+   * load are read, onto the entities themselves (e.g. a table's usage, not its columns): the import
+   * has recorded its change events and drops them after this write. A type with such a field that
+   * has no fetcher is reloaded as a reindex loads it, on copies, keeping what the import loaded (e.g.
+   * a user's personas), which that reload clears.
    */
   @SuppressWarnings("unchecked")
   private List<EntityInterface<?>> withEveryIndexedField(
@@ -3375,21 +3376,19 @@ public class SearchRepository {
     } else {
       EntityRepository<EntityInterface<?>> repository =
           (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(entityType);
-      List<EntityInterface<?>> copies =
-          entities.stream().<EntityInterface<?>>map(SearchRepository::copyOf).toList();
       result =
           repository.loadUnsetFieldsForSearchIndex(
-                  copies, searchIndexFactory.getFieldsLoadedOnWriteFor(entityType))
-              ? copies
-              : withEveryFieldReloaded(repository, entities, copies);
+                  entities, searchIndexFactory.getFieldsLoadedOnWriteFor(entityType))
+              ? entities
+              : withEveryFieldReloaded(repository, entities);
     }
     return result;
   }
 
   private static List<EntityInterface<?>> withEveryFieldReloaded(
-      EntityRepository<EntityInterface<?>> repository,
-      List<EntityInterface<?>> entities,
-      List<EntityInterface<?>> copies) {
+      EntityRepository<EntityInterface<?>> repository, List<EntityInterface<?>> entities) {
+    List<EntityInterface<?>> copies =
+        entities.stream().<EntityInterface<?>>map(SearchRepository::copyOf).toList();
     repository.hydrateForSearchIndex(copies);
     return IntStream.range(0, copies.size())
         .<EntityInterface<?>>mapToObj(i -> withLoadedFields(copies.get(i), entities.get(i)))

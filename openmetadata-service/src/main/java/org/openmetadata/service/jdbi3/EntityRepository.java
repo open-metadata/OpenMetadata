@@ -9887,8 +9887,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   /**
    * Loads the indexed fields {@code entities} do not carry, and {@code alwaysLoaded}, keeping what
    * they carry. A write after a narrow read (e.g. a CSV import) then keeps the rest of its search
-   * document without reloading what it holds (e.g. a table's columns). Returns false, loading
-   * nothing, when a field to load has no fetcher.
+   * document without reloading what it holds (e.g. a table's columns). An unset field the read
+   * covers (a patch field) is stored as written, so it is not read again. Returns false, loading
+   * nothing, when an unset field is neither a patch field nor has a fetcher.
    */
   public final boolean loadUnsetFieldsForSearchIndex(List<T> entities, Set<String> alwaysLoaded) {
     Set<String> indexed =
@@ -9896,11 +9897,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                 String.join(
                     ",", searchRepository.getSearchIndexFactory().getReindexFieldsFor(entityType)))
             .getFieldList();
+    Set<String> unset =
+        indexed.stream()
+            .filter(field -> entities.stream().anyMatch(entity -> isUnset(entity, field)))
+            .collect(Collectors.toCollection(TreeSet::new));
     Set<String> toLoad = new TreeSet<>(alwaysLoaded);
-    indexed.stream()
-        .filter(field -> entities.stream().anyMatch(entity -> isUnset(entity, field)))
-        .forEach(toLoad::add);
-    boolean loadable = fieldFetchers.keySet().containsAll(toLoad);
+    unset.stream().filter(fieldFetchers::containsKey).forEach(toLoad::add);
+    boolean loadable =
+        fieldFetchers.keySet().containsAll(alwaysLoaded)
+            && unset.stream()
+                .allMatch(
+                    field ->
+                        fieldFetchers.containsKey(field)
+                            || patchFields.getFieldList().contains(field));
     if (loadable && !entities.isEmpty()) {
       loadFieldsForSearchIndex(entities, toLoad);
       // Owners and domains an entity has none of come from its parent, as a read fills them in

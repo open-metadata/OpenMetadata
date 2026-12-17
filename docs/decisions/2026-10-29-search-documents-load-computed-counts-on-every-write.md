@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-29 (initial) · v2 2026-11-14 (folders index no `childrenCount`) ·
-  v3 2026-12-16 (CSV imports load every indexed field)
+  v3 2026-12-16 (CSV imports load the indexed fields they did not read)
 - **Deciders:** Vishnu Jain
 - **Guard:** `SearchIndexFactoryTest#fieldsLoadedOnWriteAreAlsoReindexFields`,
   `SearchIndexFactoryTest#computedCountsAreLoadedOnWrite`,
@@ -61,11 +61,19 @@ indexed value is right for every reader. `FolderIndex` no longer writes it, and 
 no field loaded on write. Documents indexed earlier keep the old value until the folder is next
 written or reindexed.
 
-### v3 2026-12-16 — CSV imports load every indexed field
+### v3 2026-12-16 — CSV imports load the indexed fields they did not read
 
 A CSV import loads only the fields it can write back, so its search documents lost the rest, such as
-`usageSummary`. `SearchRepository#updateEntitiesBulk`, which only imports call, now loads every field
-the index reads (`getRequiredReindexFields()`) onto copies of the written entities, once per batch,
-with the same `EntityRepository#hydrateForSearchIndex` the bulk restore and delete paths use. Other
-live writes still load only `getFieldsLoadedOnWrite()`. Guard:
-`DatabaseHierarchyCsvImportIT#test_importKeepsUsageInSearch`.
+`usageSummary`. `SearchRepository#updateEntitiesBulk`, which only imports call, now loads, once per
+batch and onto copies of the written entities, the fields the index reads
+(`getRequiredReindexFields()`) that those entities do not carry, plus `getFieldsLoadedOnWrite()`, and
+fills in the owners and domains they inherit (`EntityRepository#loadUnsetFieldsForSearchIndex`). What
+the import holds, such as a table's columns, is not read again, so the import keeps the narrow reads
+that make it fast. An unset patch field without a fetcher (e.g. `tableConstraints`) is stored in the
+entity's JSON as the import wrote it, so it is not read either. The fields are loaded onto the
+written entities, not copies: the import has already recorded their change events and drops them
+after this write. A type with an unset field that is neither falls back to the full reload of
+`EntityRepository#hydrateForSearchIndex`, on copies. On a local stack this load took about 1.5 ms
+per edited table and 20 ms per 1,000-column table, against 1.8 ms and 56 ms for the full reload. Other live writes still load only
+`getFieldsLoadedOnWrite()`. Guards: `DatabaseHierarchyCsvImportIT#test_importKeepsUsageInSearch`,
+`UserResourceIT` (an imported user keeps its personas).
