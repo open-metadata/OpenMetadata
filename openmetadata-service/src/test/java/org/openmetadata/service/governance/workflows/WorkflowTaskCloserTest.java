@@ -151,16 +151,10 @@ class WorkflowTaskCloserTest {
   }
 
   @Test
-  void aTaskAReviewerDecidedWhileTheCloseWaitedForItsLockKeepsTheDecision() {
-    Task openWhenRead = storedTask(TaskEntityStatus.Open).withCategory(TaskCategory.Approval);
-    Task decided =
-        new Task()
-            .withId(openWhenRead.getId())
-            .withStatus(TaskEntityStatus.Approved)
-            .withCategory(TaskCategory.Approval);
-    when(taskRepository.lockForWorkflow(openWhenRead.getId())).thenReturn(decided);
+  void aTaskAReviewerDecidedBeforeTheCallerHeldItKeepsTheDecision() {
+    Task decided = storedTask(TaskEntityStatus.Approved).withCategory(TaskCategory.Approval);
 
-    closer.closeTasks(List.of(openWhenRead.getId()), CLOSED_BY, COMMENT);
+    closer.closeTasks(List.of(decided.getId()), CLOSED_BY, COMMENT);
 
     verify(taskRepository, never()).closeTask(any(), anyString(), anyString());
   }
@@ -168,7 +162,6 @@ class WorkflowTaskCloserTest {
   private Task storedTask(TaskEntityStatus status) {
     Task task = new Task().withId(UUID.randomUUID()).withStatus(status);
     when(taskRepository.findCommittedTask(task.getId())).thenReturn(task);
-    when(taskRepository.lockForWorkflow(task.getId())).thenReturn(task);
     return task;
   }
 

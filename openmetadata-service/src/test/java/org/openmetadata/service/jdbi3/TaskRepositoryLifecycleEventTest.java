@@ -27,6 +27,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.withSettings;
 
 import jakarta.ws.rs.core.Response;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -118,7 +119,7 @@ class TaskRepositoryLifecycleEventTest {
         .executeInTransaction(any());
     Fields allFields = new Fields(Set.of());
     doReturn(allFields).when(repository).getFields("*");
-    doNothing().when(repository).lockAllForWorkflow(any());
+    doReturn(List.of()).when(repository).lockAllForWorkflow(any());
     doReturn(task).when(repository).lockCurrentTask(task);
     doReturn(new PutResponse<>(Response.Status.OK, task, EventType.ENTITY_UPDATED))
         .when(repository)

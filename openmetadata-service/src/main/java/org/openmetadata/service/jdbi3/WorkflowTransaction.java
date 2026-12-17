@@ -18,11 +18,8 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
-import org.flowable.common.engine.impl.context.Context;
 import org.jdbi.v3.core.Handle;
-import org.jdbi.v3.core.extension.HandleSupplier;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
-import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
 
 /**
@@ -38,9 +35,9 @@ public final class WorkflowTransaction {
   /** Well above a resolution's own work; below MySQL's 50 s default, and Postgres has none. */
   public static final Duration LOCK_WAIT = Duration.ofSeconds(10);
 
-  private static final String MYSQL_SESSION_LOCK_WAIT_SQL =
-      "SELECT @@SESSION.innodb_lock_wait_timeout";
   private static final String MYSQL_SET_LOCK_WAIT_SQL = "SET SESSION innodb_lock_wait_timeout = %d";
+  private static final String MYSQL_RESET_LOCK_WAIT_SQL =
+      "SET SESSION innodb_lock_wait_timeout = DEFAULT";
   private static final String POSTGRES_SET_LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '%dms'";
 
   private static final AtomicLong SAVEPOINT_IDS = new AtomicLong();
@@ -52,51 +49,43 @@ public final class WorkflowTransaction {
    * {@code work} returns. Post-commit actions queued inside run after that commit.
    */
   public static <R> R run(final Supplier<R> work) {
-    final EntityRepository<?> boundary = Entity.getEntityRepository(Entity.TASK);
-    return openHandle().isPresent()
-        ? boundary.executeInTransaction(work)
-        : boundary.executeInTransaction(
+    return DeadlockRetry.inOpenTransaction()
+        ? EntityRepository.inTransaction(TransactionIsolationLevel.UNKNOWN, work)
+        : EntityRepository.inTransaction(
             TransactionIsolationLevel.READ_COMMITTED, () -> withBoundedLockWait(work));
   }
 
   /** The connection of the transaction open on this thread, if any. Never opens one. */
   public static Optional<Connection> currentConnection() {
-    return openHandle().map(Handle::getConnection);
+    return DeadlockRetry.openTransaction().map(Handle::getConnection);
   }
 
   /**
-   * Joins the open transaction for a repository write nested in it: in a savepoint while a workflow
-   * engine command runs on this thread, as Spring's NESTED does, because a step there catches its
-   * own failure to take its failure path. Other nested writes join plainly: their failure fails the
-   * whole unit, and a savepoint each would cost a bulk operation one Postgres subtransaction per
-   * write.
+   * Runs {@code work} in a savepoint of the open transaction, for a caller that catches its failure
+   * and carries on: a workflow step that takes its failure path, or one entity of a batch. When it
+   * fails, its writes are undone and the transaction stays usable (Postgres aborts it otherwise),
+   * so the caller commits none of them. A failure that rolled back the whole transaction (a MySQL
+   * deadlock) leaves no savepoint, and the outermost boundary still fails the attempt. Outside a
+   * transaction {@code work} runs as it is.
    */
-  static <R> R joinNested(final Supplier<R> work) {
-    return Context.getCommandContext() != null ? inSavepoint(work) : work.get();
+  public static <R> R inSavepoint(final Supplier<R> work) {
+    // Not map().orElseGet(): a step returns null, which would run it a second time.
+    final Optional<Handle> handle = DeadlockRetry.openTransaction();
+    return handle.isPresent() ? inSavepoint(handle.get(), work) : work.get();
   }
 
-  /**
-   * Runs {@code work} in a savepoint of the open transaction. When it fails, its writes are undone
-   * and the transaction stays usable (Postgres aborts it otherwise), so a caller that handles the
-   * failure commits none of them. A failure that rolled back the whole transaction (a MySQL
-   * deadlock) leaves no savepoint, and the outermost boundary still fails the attempt.
-   */
-  private static <R> R inSavepoint(final Supplier<R> work) {
-    return Entity.getJdbi()
-        .inTransaction(
-            handle -> {
-              final String savepoint = "om_nested_" + SAVEPOINT_IDS.incrementAndGet();
-              handle.savepoint(savepoint);
-              final R result;
-              try {
-                result = work.get();
-              } catch (RuntimeException failure) {
-                rollBackToSavepoint(handle, savepoint, failure);
-                throw failure;
-              }
-              handle.releaseSavepoint(savepoint);
-              return result;
-            });
+  private static <R> R inSavepoint(final Handle handle, final Supplier<R> work) {
+    final String savepoint = "om_step_" + SAVEPOINT_IDS.incrementAndGet();
+    handle.savepoint(savepoint);
+    final R result;
+    try {
+      result = work.get();
+    } catch (RuntimeException failure) {
+      rollBackToSavepoint(handle, savepoint, failure);
+      throw failure;
+    }
+    handle.releaseSavepoint(savepoint);
+    return result;
   }
 
   private static void rollBackToSavepoint(
@@ -111,14 +100,8 @@ public final class WorkflowTransaction {
     }
   }
 
-  private static Optional<Handle> openHandle() {
-    return Optional.ofNullable(Entity.getJdbi().getHandleScope().get())
-        .map(HandleSupplier::getHandle)
-        .filter(Handle::isInTransaction);
-  }
-
   private static <R> R withBoundedLockWait(final Supplier<R> work) {
-    final Handle handle = openHandle().orElseThrow();
+    final Handle handle = DeadlockRetry.openTransaction().orElseThrow();
     return switch (DatasourceConfig.getConnectionType()) {
       case MYSQL -> withMySqlLockWait(handle, work);
       case POSTGRES -> {
@@ -129,28 +112,25 @@ public final class WorkflowTransaction {
     };
   }
 
-  /** MySQL has no transaction-scoped lock wait: set the session's, and put it back before release. */
+  /** MySQL has no transaction-scoped lock wait: set the session's, and reset it before release. */
   private static <R> R withMySqlLockWait(final Handle handle, final Supplier<R> work) {
-    final long sessionSeconds =
-        handle.createQuery(MYSQL_SESSION_LOCK_WAIT_SQL).mapTo(Long.class).one();
     handle.execute(MYSQL_SET_LOCK_WAIT_SQL.formatted(LOCK_WAIT.toSeconds()));
     final R result;
     try {
       result = work.get();
     } catch (RuntimeException failure) {
-      restoreLockWait(handle, sessionSeconds, failure);
+      resetLockWait(handle, failure);
       throw failure;
     }
-    handle.execute(MYSQL_SET_LOCK_WAIT_SQL.formatted(sessionSeconds));
+    handle.execute(MYSQL_RESET_LOCK_WAIT_SQL);
     return result;
   }
 
-  private static void restoreLockWait(
-      final Handle handle, final long sessionSeconds, final RuntimeException failure) {
+  private static void resetLockWait(final Handle handle, final RuntimeException failure) {
     try {
-      handle.execute(MYSQL_SET_LOCK_WAIT_SQL.formatted(sessionSeconds));
-    } catch (RuntimeException restoreFailure) {
-      failure.addSuppressed(restoreFailure);
+      handle.execute(MYSQL_RESET_LOCK_WAIT_SQL);
+    } catch (RuntimeException resetFailure) {
+      failure.addSuppressed(resetFailure);
     }
   }
 }

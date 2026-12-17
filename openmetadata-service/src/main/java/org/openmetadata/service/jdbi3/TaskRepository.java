@@ -1017,8 +1017,12 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   private EntityReference getAboutEntity(Task task) {
+    return getAboutEntity(task.getId());
+  }
+
+  private EntityReference getAboutEntity(UUID taskId) {
     List<EntityReference> refs =
-        findFromRecordsByRelationship(task.getId(), Entity.TASK, Relationship.MENTIONED_IN);
+        findFromRecordsByRelationship(taskId, Entity.TASK, Relationship.MENTIONED_IN);
     return nullOrEmpty(refs) ? null : refs.get(0);
   }
 
@@ -1316,25 +1320,11 @@ public class TaskRepository extends EntityRepository<Task> {
 
   /** In the close's transaction: a failure to end the process leaves the task open too. */
   private void endWorkflowProcess(Task closed, String user) {
-    boolean endedRun =
-        WorkflowInstanceTerminator.forCurrentEngine(
-                (WorkflowInstanceRepository)
-                    Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
-            .endClosedTaskProcess(
-                new TaskCloseRequest(closed.getId(), closed.getWorkflowInstanceId(), user));
-    if (endedRun) {
-      closeOtherOpenTasksOfRun(closed, user);
-    }
-  }
-
-  /**
-   * Closes the tasks the ended run still had open about the same entity, such as an approval in a
-   * parallel branch. Each is held and closed only while still open, so a reviewer's decision on it
-   * stands.
-   */
-  private void closeOtherOpenTasksOfRun(Task closed, String user) {
-    String comment = "Task %s was closed by %s".formatted(closed.getId(), user);
-    listOtherOpenTasksOfRun(closed).forEach(task -> closeIfStillOpen(task.getId(), user, comment));
+    WorkflowInstanceTerminator.forCurrentEngine(
+            (WorkflowInstanceRepository)
+                Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
+        .endClosedTaskProcess(
+            new TaskCloseRequest(closed.getId(), closed.getWorkflowInstanceId(), user));
   }
 
   /**
@@ -2160,19 +2150,20 @@ public class TaskRepository extends EntityRepository<Task> {
    * {@link WorkflowTransaction}. Null for a task that does not exist.
    */
   public Task lockForWorkflow(UUID taskId) {
-    lockAllForWorkflow(List.of(taskId));
-    return findCommittedTask(taskId);
+    return lockAllForWorkflow(List.of(taskId)).stream().findFirst().orElse(null);
   }
 
-  /** Locks the subjects of {@code taskIds}, then the tasks, in the workflow lock order. */
-  public void lockAllForWorkflow(Collection<UUID> taskIds) {
-    List<UUID> existing = taskIds.stream().filter(id -> findCommittedTask(id) != null).toList();
-    WorkflowLocks.lock(
-        existing.stream()
-            .map(id -> get(null, id, getFields("about"), Include.ALL, false).getAbout())
-            .filter(Objects::nonNull)
-            .toList(),
-        existing);
+  /**
+   * Locks the subjects of {@code taskIds}, then the tasks, in the workflow lock order, and returns
+   * the tasks that exist as committed now. A task's subject never changes, so it is read before the
+   * lock.
+   */
+  public List<Task> lockAllForWorkflow(Collection<UUID> taskIds) {
+    return WorkflowLocks.lock(
+            taskIds.stream().map(this::getAboutEntity).filter(Objects::nonNull).toList(), taskIds)
+        .stream()
+        .map(json -> JsonUtils.readValue(json, Task.class))
+        .toList();
   }
 
   /**

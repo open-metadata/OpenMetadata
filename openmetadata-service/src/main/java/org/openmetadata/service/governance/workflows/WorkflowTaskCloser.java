@@ -58,9 +58,9 @@ public class WorkflowTaskCloser {
   }
 
   /**
-   * Cancels each of {@code taskIds} that is not already decided, holding it first so a reviewer's
-   * decision recorded meanwhile is kept, not overwritten
-   * (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
+   * Cancels each of {@code taskIds} that is not already decided. The caller holds them since it
+   * listed them ({@link TaskRepository#lockAllForWorkflow}), so a reviewer's decision recorded before
+   * is kept, not overwritten (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
    */
   public void closeTasks(List<UUID> taskIds, String closedBy, String comment) {
     WorkflowTransaction.run(
@@ -80,7 +80,7 @@ public class WorkflowTaskCloser {
   }
 
   private void closeUnlessDecided(UUID taskId, String closedBy, String comment) {
-    Task task = taskRepository.lockForWorkflow(taskId);
+    Task task = taskRepository.findCommittedTask(taskId);
     if (task != null && isUndecided(task)) {
       taskRepository.closeTask(task, closedBy, comment);
     }

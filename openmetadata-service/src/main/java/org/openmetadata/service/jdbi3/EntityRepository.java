@@ -6783,87 +6783,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return new ResultList<>(entities, errors, beforeCursor, afterCursor, total);
   }
 
-  /**
-   * Run {@code flushBody} as a single JDBI transaction, wrapped in deadlock retry. The
-   * {@code DeadlockRetry.execute} layer is OUTER (each replay opens a fresh handle) and
-   * {@code inTransaction} is INNER, matching the {@code DeadlockRetry} contract that the operation
-   * opens its own transaction. The handle-bound {@link CollectionDAO} is exposed through {@link
-   * RepositoryTransactionContext} for mutations that must share this transaction.
-   *
-   * <p>No network side effect (RDF/SPARQL, Elasticsearch, Redis L2) may run inside {@code flushBody}
-   * — a pooled connection is held for the whole body, so a network round trip there would pin the
-   * connection and starve the pool. The domain/data-product lineage-ES leaf is deferred via {@link
-   * LineageUtil#beginLineageDeferral()}, and the Redis-L2 cache invalidation issued by {@code
-   * addRelationship}/{@code deleteRelationship}/{@code invalidateCacheForEntity} via {@link
-   * #beginCacheInvalidationDeferral()} — the lineage writes drained post-commit on the request
-   * thread, the cache keys once the transaction commits or rolls back. Only the cheap local
-   * Guava-L1 eviction stays inline. The writer's Redis eviction likewise happens on the request
-   * thread after the transaction ends (read-your-write safe).
-   *
-   * <p>The {@link RdfTagUpdater#beginDeferral()} scope opened/drained alongside these is now
-   * vestigial: it used to defer inline tag-RDF SPARQL writes, but that writer was removed (#33474)
-   * in favor of the async snapshot writer ({@code RdfUpdater.updateEntity}), so the scope always
-   * drains an empty closure list today. Left in place rather than torn out here — see the PR
-   * description for the follow-up to remove it along with {@code ownsRdf}/{@code rdfCheckpoint}.
-   */
-  private void runInTransactionWithRetry(Runnable flushBody) {
-    boolean ownsRetry = enterRetryableBoundary();
-    try {
-      if (ownsRetry) {
-        DeadlockRetry.execute(
-            () ->
-                Entity.getJdbi()
-                    .inTransaction(
-                        handle ->
-                            TransactionRollbackTracker.runAttempt(
-                                () -> {
-                                  RepositoryTransactionContext.runWith(
-                                      handle.attach(CollectionDAO.class), flushBody);
-                                  return null;
-                                })));
-      } else {
-        WorkflowTransaction.joinNested(
-            () -> {
-              flushBody.run();
-              return null;
-            });
-      }
-    } finally {
-      exitRetryableBoundary(ownsRetry);
-    }
-  }
-
-  /**
-   * True while a retryable transaction boundary is already open on this thread.
-   *
-   * <p>JDBI joins a nested {@code inTransaction} to the handle already bound to the thread instead
-   * of opening a savepoint, so the inner and outer boundaries are one database transaction. A
-   * deadlock rolls that whole transaction back, which makes a nested {@link DeadlockRetry} actively
-   * harmful: it would replay only the inner body against a transaction the database has already
-   * discarded, committing a fragment of the unit of work while the outer writes stay lost. Only the
-   * outermost boundary retries, and it replays everything. Nesting is reachable — a hard delete runs
-   * {@link #entitySpecificCleanup} inside its own boundary, and those hooks cascade into full entity
-   * deletes of their own (ingestion pipelines for an app, residual test cases for a table).
-   */
-  private static final ThreadLocal<Boolean> RETRYABLE_BOUNDARY_OPEN =
-      ThreadLocal.withInitial(() -> Boolean.FALSE);
-
-  /** {@code true} when this call opened the outermost boundary and therefore owns the retry. */
-  static boolean enterRetryableBoundary() {
-    if (Boolean.TRUE.equals(RETRYABLE_BOUNDARY_OPEN.get())) {
-      return false;
-    }
-    RETRYABLE_BOUNDARY_OPEN.set(Boolean.TRUE);
-    return true;
-  }
-
-  /** Package-private so a test can reset a boundary stranded by an earlier failure. */
-  static void exitRetryableBoundary(boolean ownsRetry) {
-    if (ownsRetry) {
-      RETRYABLE_BOUNDARY_OPEN.remove();
-    }
-  }
-
   protected T createNewEntity(T entity) {
     evaluateRulesDeferredUntilInherited(entity);
     setCreationAudit(entity);
@@ -7011,29 +6930,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
-  /**
-   * Run {@code flushBody} as one wrapped DB transaction with the post-commit side-effect collectors
-   * (tag RDF + domain/data-product lineage-ES + rename-cascade search + post-commit actions) opened
-   * fresh for each deadlock-retry attempt and drained exactly once, synchronously on the request
-   * thread, after the final successful commit — so search/lineage stay read-your-write visible by
-   * the time the request returns. A rolled-back attempt clears them so a replay never
-   * double-enqueues, and they are (re-)opened inside the transactional runnable so each replay
-   * starts empty. The Redis-L2 cache collector instead keeps every attempt's keys and is drained
-   * whether the transaction commits or rolls back (see {@link DeferralScope}).
-   */
+  /** {@link #inTransaction} for one entity flush. */
   protected void flushInOneTransaction(Runnable flushBody) {
-    DeferralScope scope = new DeferralScope();
-    boolean committed = false;
-    try {
-      runInTransactionWithRetry(
-          () -> {
-            scope.reopenForAttempt();
-            flushBody.run();
-          });
-      committed = true;
-    } finally {
-      scope.finish(committed);
-    }
+    inTransaction(
+        TransactionIsolationLevel.UNKNOWN,
+        () -> {
+          flushBody.run();
+          return null;
+        });
   }
 
   /** Adds entity-specific locking around a complete mutation, including cascades and imports. */
@@ -7050,62 +6954,63 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         });
   }
 
-  /**
-   * Runs multi-repository work through the retained SQL-object root so every child DAO joins the
-   * callback handle. Opening this boundary directly on {@link Entity#getJdbi()} does not bind the
-   * on-demand DAO graph, allowing nested repository writes to commit independently of the outer
-   * unit of work.
-   */
+  /** {@link #inTransaction} for multi-repository work. */
   public final <R> R executeInTransaction(final Supplier<R> work) {
-    return executeInTransaction(TransactionIsolationLevel.UNKNOWN, work);
+    return inTransaction(TransactionIsolationLevel.UNKNOWN, work);
   }
 
   /**
-   * {@link #executeInTransaction(Supplier)} at {@code isolation} when this call opens the
-   * transaction. JDBI refuses to join one already open at another level, so a caller that may run
-   * inside one passes {@link TransactionIsolationLevel#UNKNOWN}.
+   * Runs {@code work} as one database transaction, or as part of the one already open on this
+   * thread. JDBI joins an open transaction instead of opening a nested one, so only the outermost
+   * boundary retries a deadlock, replaying everything (see {@link DeadlockRetry#execute}); {@code
+   * isolation} applies when this call opens the transaction, and a caller that may run inside one
+   * passes {@link TransactionIsolationLevel#UNKNOWN}, because JDBI refuses to join at another level.
+   * The handle-bound {@link CollectionDAO} is exposed through {@link RepositoryTransactionContext}
+   * for mutations that must share the transaction.
+   *
+   * <p>The post-commit side-effect collectors (tag RDF, domain/data-product lineage-ES,
+   * rename-cascade search, post-commit actions) are opened fresh for each attempt and drained once,
+   * synchronously on the request thread, after the final commit, so search and lineage stay
+   * read-your-write visible when the request returns. A rolled-back attempt clears them so a replay
+   * never double-enqueues. The Redis-L2 cache collector instead keeps every attempt's keys and is
+   * drained whether the transaction commits or rolls back (see {@link DeferralScope}).
+   *
+   * <p>No network side effect (RDF/SPARQL, Elasticsearch, Redis L2) may run inside {@code work}: a
+   * pooled connection is held for the whole body, so a network round trip there would pin it and
+   * starve the pool. Only the cheap local Guava-L1 eviction stays inline.
    */
-  public final <R> R executeInTransaction(
+  public static <R> R inTransaction(
       final TransactionIsolationLevel isolation, final Supplier<R> work) {
     final DeferralScope scope = new DeferralScope();
     boolean committed = false;
-    final boolean ownsRetry = enterRetryableBoundary();
     try {
       final R result =
-          ownsRetry
-              ? retryingInTransaction(isolation, scope, work)
-              : joinOpenTransaction(scope, work);
+          DeadlockRetry.execute(
+              () ->
+                  Entity.getCollectionDAO()
+                      .inTransaction(
+                          isolation,
+                          dao ->
+                              TransactionRollbackTracker.runAttempt(
+                                  () ->
+                                      RepositoryTransactionContext.callWith(
+                                          handleBound(dao),
+                                          () -> {
+                                            scope.reopenForAttempt();
+                                            return work.get();
+                                          }))));
       committed = true;
       return result;
     } finally {
-      exitRetryableBoundary(ownsRetry);
       scope.finish(committed);
     }
   }
 
-  private <R> R retryingInTransaction(
-      final TransactionIsolationLevel isolation,
-      final DeferralScope scope,
-      final Supplier<R> work) {
-    return DeadlockRetry.execute(
-        () ->
-            daoCollection.inTransaction(
-                isolation,
-                ignored ->
-                    TransactionRollbackTracker.runAttempt(
-                        () -> {
-                          scope.reopenForAttempt();
-                          return work.get();
-                        })));
-  }
-
-  /** Nested boundary: the outermost one owns the retry, so this only joins its transaction. */
-  private <R> R joinOpenTransaction(final DeferralScope scope, final Supplier<R> work) {
-    return WorkflowTransaction.joinNested(
-        () -> {
-          scope.reopenForAttempt();
-          return work.get();
-        });
+  /** The DAO bound to the transaction's handle; the callback's own one where there is no Jdbi. */
+  private static CollectionDAO handleBound(final CollectionDAO callbackDao) {
+    return DeadlockRetry.openTransaction()
+        .map(handle -> handle.attach(CollectionDAO.class))
+        .orElse(callbackDao);
   }
 
   /**
@@ -7122,7 +7027,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * leaves draining to the outer owner, so a retried inner flush never double-enqueues into the outer
    * collector.
    */
-  private final class DeferralScope {
+  private static final class DeferralScope {
     private boolean opened;
     private boolean ownsRdf;
     private boolean ownsLineageEs;
@@ -7261,7 +7166,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * SearchRepository.update*} method already self-enqueues on failure carry a {@code null} locator,
    * so the catch only logs and the inner enqueue stands.
    */
-  private void runSearchWriteClosures(List<SearchRepository.DeferredSearchWrite> closures) {
+  private static void runSearchWriteClosures(List<SearchRepository.DeferredSearchWrite> closures) {
     for (SearchRepository.DeferredSearchWrite closure : closures) {
       try {
         closure.run();
@@ -7271,12 +7176,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
-  private void enqueueSearchWriteRetry(
+  private static void enqueueSearchWriteRetry(
       SearchRepository.DeferredSearchWrite closure, Exception failure) {
     LOG.warn(
         "Deferred search-index cascade {} failed for {}; enqueuing retry",
         closure.operation(),
-        entityType,
+        closure.entityType(),
         failure);
     if (closure.entityId() != null || !nullOrEmpty(closure.entityFqn())) {
       SearchIndexRetryQueue.enqueue(
@@ -7287,7 +7192,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
-  private void runLineageEsClosures(List<LineageUtil.DeferredLineageEsWrite> closures) {
+  private static void runLineageEsClosures(List<LineageUtil.DeferredLineageEsWrite> closures) {
     for (LineageUtil.DeferredLineageEsWrite closure : closures) {
       try {
         closure.run();
@@ -7304,8 +7209,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * source-of-truth DB rows on retry — matching the direct entity-index recovery path — instead of
    * losing the edge with only a log line.
    */
-  private void enqueueLineageEsRetry(EntityReference toEntity, Exception failure) {
-    LOG.warn("Deferred lineage-ES update failed for {}; enqueuing retry", entityType, failure);
+  private static void enqueueLineageEsRetry(EntityReference toEntity, Exception failure) {
+    LOG.warn(
+        "Deferred lineage-ES update failed for {}; enqueuing retry",
+        toEntity == null ? null : toEntity.getType(),
+        failure);
     if (toEntity != null) {
       String toId = toEntity.getId() != null ? toEntity.getId().toString() : null;
       SearchIndexRetryQueue.enqueue(

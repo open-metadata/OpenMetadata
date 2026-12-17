@@ -14,7 +14,6 @@
 package org.openmetadata.service.jdbi3;
 
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
@@ -37,12 +36,8 @@ final class LineageWriteTransaction {
   private LineageWriteTransaction() {}
 
   static <R> R run(final Supplier<R> work) {
-    final boolean ownsRetry = Entity.getJdbi() != null && EntityRepository.enterRetryableBoundary();
-    try {
-      return ownsRetry ? DeadlockRetry.execute(() -> attempt(work)) : work.get();
-    } finally {
-      EntityRepository.exitRetryableBoundary(ownsRetry);
-    }
+    final boolean joins = Entity.getJdbi() == null || DeadlockRetry.inOpenTransaction();
+    return joins ? work.get() : DeadlockRetry.execute(() -> attempt(work));
   }
 
   private static <R> R attempt(final Supplier<R> work) {
@@ -69,10 +64,7 @@ final class LineageWriteTransaction {
   }
 
   private static <R> R bound(final Handle handle, final Supplier<R> work) {
-    final AtomicReference<R> result = new AtomicReference<>();
-    RepositoryTransactionContext.runWith(
-        handle.attach(CollectionDAO.class), () -> result.set(work.get()));
-    return result.get();
+    return RepositoryTransactionContext.callWith(handle.attach(CollectionDAO.class), work);
   }
 
   private static void drain(final boolean ownsSearchWrites, final boolean ownsActions) {

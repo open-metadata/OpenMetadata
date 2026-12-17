@@ -14,6 +14,7 @@
 package org.openmetadata.service.governance.workflows;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,6 +36,7 @@ import javax.sql.DataSource;
 import org.apache.ibatis.transaction.Transaction;
 import org.apache.ibatis.transaction.jdbc.JdbcTransaction;
 import org.apache.ibatis.transaction.managed.ManagedTransaction;
+import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.common.engine.impl.cfg.TransactionContext;
 import org.flowable.common.engine.impl.cfg.TransactionPropagation;
 import org.flowable.common.engine.impl.cfg.TransactionState;
@@ -44,10 +46,12 @@ import org.flowable.common.engine.impl.interceptor.CommandConfig;
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.common.engine.impl.interceptor.CommandExecutor;
 import org.flowable.common.engine.impl.interceptor.CommandInterceptor;
+import org.flowable.common.engine.impl.query.AbstractQuery;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.openmetadata.service.jdbi3.DeadlockRetry;
 import org.openmetadata.service.jdbi3.TransactionRollbackTracker;
 import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.util.PostCommitActionQueue;
@@ -201,6 +205,65 @@ class OmTransactionBridgeTest {
 
       tracker.verify(() -> TransactionRollbackTracker.recordRollback(failure));
     }
+  }
+
+  @Test
+  void anEnclosedCommandsOptimisticConflictReplaysTheWholeUnit() {
+    omTransactionOpen = true;
+    FlowableOptimisticLockingException conflict =
+        new FlowableOptimisticLockingException("updated by another transaction");
+
+    Throwable recorded = rollBackWith(conflict);
+
+    assertTrue(DeadlockRetry.isDeadlock(recorded), "the outermost boundary replays it");
+    assertSame(conflict, recorded.getCause());
+  }
+
+  @Test
+  void anOptimisticConflictInATransactionTheBridgeOpenedGoesBackToTheEngine() {
+    FlowableOptimisticLockingException jobTaken =
+        new FlowableOptimisticLockingException("job locked by another server");
+
+    Throwable recorded = rollBackWith(jobTaken);
+
+    assertSame(jobTaken, recorded);
+    assertFalse(DeadlockRetry.isDeadlock(recorded));
+  }
+
+  @Test
+  void aQueryWithNoTransactionOpenReadsOnItsOwnConnection() {
+    bridge.execute(new CommandConfig(), mock(AbstractQuery.class), executor);
+
+    assertTrue(workflowTransactions.isEmpty());
+    assertInstanceOf(JdbcTransaction.class, sessionTransaction.get());
+  }
+
+  @Test
+  void aQueryInsideTheOmTransactionJoinsItToSeeItsWrites() {
+    omTransactionOpen = true;
+
+    bridge.execute(new CommandConfig(), mock(AbstractQuery.class), executor);
+
+    assertInstanceOf(ManagedTransaction.class, sessionTransaction.get());
+  }
+
+  private Throwable rollBackWith(Throwable failure) {
+    CommandContext commandContext = mock(CommandContext.class);
+    when(commandContext.getException()).thenReturn(failure);
+    TransactionContext joined = joinedContext(commandContext);
+    AtomicReference<Throwable> recorded = new AtomicReference<>();
+    try (MockedStatic<TransactionRollbackTracker> tracker =
+        mockStatic(TransactionRollbackTracker.class)) {
+      tracker
+          .when(() -> TransactionRollbackTracker.recordRollback(any()))
+          .thenAnswer(
+              invocation -> {
+                recorded.set(invocation.getArgument(0));
+                return null;
+              });
+      joined.rollback();
+    }
+    return recorded.get();
   }
 
   /** The context a joined command gets: opened while the bridge marks the command joined. */

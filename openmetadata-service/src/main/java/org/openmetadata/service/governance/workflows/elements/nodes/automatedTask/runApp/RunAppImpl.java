@@ -86,7 +86,9 @@ public class RunAppImpl {
                 internal
                     ? appRunOutcome(app, startedAt)
                     : RunIngestionPipelineImpl.outcome(
-                        app.getPipelines().get(0).getId(), startedAt, timeoutMillis));
+                        app.getPipelines().get(0).getFullyQualifiedName(),
+                        startedAt,
+                        timeoutMillis));
     if (!internal && pass instanceof Pass.Done) {
       deployIngestionPipeline(app);
     }

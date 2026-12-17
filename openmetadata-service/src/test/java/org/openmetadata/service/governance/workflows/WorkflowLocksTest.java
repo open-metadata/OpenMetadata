@@ -80,7 +80,7 @@ class WorkflowLocksTest {
     order.verify(tables).lockIdsForUpdate("table_entity", List.of(table.toString()));
     order
         .verify(tasks)
-        .lockIdsForUpdate("task_entity", List.of(first.toString(), second.toString()));
+        .lockJsonForUpdate("task_entity", List.of(first.toString(), second.toString()));
   }
 
   @Test
@@ -91,7 +91,7 @@ class WorkflowLocksTest {
             "lock refused",
             new SQLException(
                 "Lock wait timeout exceeded; try restarting transaction", "40001", 1205));
-    doThrow(refused).when(tasks).lockIdsForUpdate(any(), any());
+    doThrow(refused).when(tasks).lockJsonForUpdate(any(), any());
 
     try (MockedStatic<TransactionRollbackTracker> tracker =
         mockStatic(TransactionRollbackTracker.class)) {
@@ -106,7 +106,7 @@ class WorkflowLocksTest {
   void noTasksLockNothing() {
     WorkflowLocks.lock(List.of(), List.of());
 
-    verify(tasks, never()).lockIdsForUpdate(any(), any());
+    verify(tasks, never()).lockJsonForUpdate(any(), any());
   }
 
   private static EntityDAO<?> daoOn(String table) {

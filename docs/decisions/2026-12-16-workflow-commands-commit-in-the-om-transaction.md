@@ -5,7 +5,8 @@
 - **Deciders:** Adrià Manero
 - **Guard:** `WorkflowCommandTransactionIT`; `WorkflowLifecycleTransactionIT`;
   `WorkflowStartupDeployIT`; `WorkflowTransactionTest`; `OmTransactionBridgeTest`;
-  `WorkflowLocksTest`; `RetryableBoundaryTest`; `DeadlockRetryTest`; `RunWaitTest`;
+  `WorkflowLocksTest`; `StepSavepointsTest`; `RetryableBoundaryTest`; `DeadlockRetryTest`;
+  `RunWaitTest`;
   `SinkTaskDelegateTest`; `WebhookSinkProviderTest`;
   `WorkflowDefinitionResourceIT.test_aStepWaitingForAnAppRunWaitsOnATimerUntilTheRunEnds`;
   `WorkflowDefinitionResourceIT.test_batchSinkWritesTheEntitiesItFailedAgainAfterATimer`;
@@ -32,12 +33,15 @@ transaction-pooling proxies.
   delegate or listener makes joins it, and one commit saves the engine's tables and OpenMetadata's
   rows together. This is how Flowable's Spring integration behaves. Two exceptions follow
   Flowable's own command configuration: `REQUIRES_NEW` commands (the id generator) commit on their
-  own, and `NOT_SUPPORTED` commands run without a transaction, as before.
-- The bridge, `governance/workflows/OmTransactionBridge`, is three engine hooks: a pre-command
+  own, and `NOT_SUPPORTED` commands run without a transaction, as before. A query run with no
+  OpenMetadata transaction open writes nothing and reads on its own connection, as before; inside
+  one it joins, to see that transaction's writes.
+- The bridge, `governance/workflows/OmTransactionBridge`, is four engine hooks: a pre-command
   interceptor that decides join or not per command, a MyBatis transaction factory that hands a
-  joined command the OpenMetadata connection without letting Flowable commit or close it, and a
-  transaction context whose after-commit listeners run after the OpenMetadata commit. Flowable's
-  engine-wide `transactionsExternallyManaged` flag is not used.
+  joined command the OpenMetadata connection without letting Flowable commit or close it, a
+  transaction context whose after-commit listeners run after the OpenMetadata commit, and a
+  delegate interceptor that runs each step in a savepoint (below). Flowable's engine-wide
+  `transactionsExternallyManaged` flag is not used.
 - `WorkflowTransaction` is the boundary: READ COMMITTED (Flowable's MySQL inserts deadlock under
   REPEATABLE READ, and polling nodes must see other commits), row-lock waits bounded to
   `WorkflowTransaction.LOCK_WAIT` (10 seconds, well above a resolution and below MySQL's 50 second
@@ -58,22 +62,26 @@ transaction-pooling proxies.
   fails the attempt even where a node catches the error, so the boundary replays the unit instead
   of the run taking its failure path.
 - **No catch-and-continue inside a workflow transaction**, and **retry only at the outermost
-  boundary**, the whole unit, on a deadlock, a lock-wait timeout or an engine optimistic-lock
-  conflict (another transaction committed the same engine row first). A command the engine starts
-  itself (a job, a job acquisition) hands that conflict back to the engine, which answers it. A
-  failed engine command marks the whole transaction rollback-only, as under Spring, even when its
+  boundary**, the whole unit, on a deadlock, a lock-wait timeout or a serialization failure. The
+  outermost boundary is the one that opened the transaction, read from the JDBI handle open on the
+  thread, whichever way it was opened; `DeadlockRetry` runs an operation once inside an open
+  transaction. An engine optimistic-lock conflict (another transaction committed the same engine
+  row first) in a command that joined an enclosing transaction is recorded as a serialization
+  failure, so that transaction's boundary replays the whole unit. In a transaction the bridge opened
+  for the command, as for a job or a job acquisition, the conflict goes back to the engine, which
+  answers it. `jdbi3` therefore knows nothing of Flowable. A failed engine command marks the whole transaction rollback-only, as under Spring, even when its
   caller catches the error: a delegate inside it may already have written. A caller that expects a
   command to fail checks first instead of catching. Code that catches a deadlock and throws its own
   error, such as a 409, still fails the attempt with the deadlock, so the boundary replays it.
-- **A repository write nested in an open transaction runs in a savepoint when an engine command
-  runs on the thread**, as Spring's NESTED does. A workflow step catches its own failure to take
-  its failure path; when its write fails, the savepoint undoes that write and leaves the
-  transaction usable (Postgres aborts it otherwise), so the run continues without any of it. Any
-  other nested write joins plainly, as before: its failure fails the whole unit, and a bulk
-  operation, such as an ontology change set of a thousand writes, would otherwise hold one
-  Postgres subtransaction per write, past the 64 a backend caches. An engine command that joins an
-  open transaction takes none either: its failure fails the attempt anyway, and a hard delete
-  ending hundreds of runs would otherwise hold one subtransaction per run.
+- **A savepoint is taken only where a failure is caught and the transaction carries on: each
+  workflow step**, a service task's delegate or a user task's listener (`StepSavepoints`), and each
+  entity of a batch run on the calling thread. A step that fails with a BPMN error takes its node's
+  error path in the same transaction; its savepoint undoes every write it made and leaves the
+  transaction usable (Postgres aborts it otherwise), so the run continues without any of them.
+  Execution listeners take no error path and get none. Nested repository writes and joined engine
+  commands join plainly: their failure fails the whole unit, and a bulk operation, such as an
+  ontology change set of a thousand writes or a hard delete ending hundreds of runs, would
+  otherwise hold one Postgres subtransaction per write, past the 64 a backend caches.
 - **Side effects leave after the commit:** WebSocket notifications and the end of a superseded run
   go through `PostCommitActionQueue`, as does the approval close an entity's status change makes.
   The one exception is a call that is the step's own work: starting a pipeline or app run, or a

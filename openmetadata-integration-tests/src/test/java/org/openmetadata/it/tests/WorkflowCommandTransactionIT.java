@@ -157,7 +157,7 @@ public class WorkflowCommandTransactionIT {
         approval.task(), WorkflowInstance.WorkflowStatus.FINISHED);
   }
 
-  // The probe fails the term write after it ran, so only the write's savepoint can undo it.
+  // The probe fails the term write after it ran, so only the step's savepoint can undo it.
   @Test
   void aTermWriteTheStepCatchesLeavesNothingOfItAndTheRunTakesItsFailurePath(TestNamespace ns)
       throws Exception {

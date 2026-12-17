@@ -37,6 +37,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
+import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Start;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
@@ -47,6 +48,7 @@ class RunIngestionPipelineImplTest {
   @Mock private PipelineServiceClientInterface mockPipelineServiceClient;
   @Mock private IngestionPipelineRepository mockRepository;
   @Mock private ServiceEntityInterface mockService;
+  @Mock private WorkflowVariableHandler variables;
 
   private RunIngestionPipelineImpl runIngestionPipelineImpl;
   private IngestionPipeline testPipeline;
@@ -118,7 +120,9 @@ class RunIngestionPipelineImplTest {
     when(mockPipelineServiceClient.runPipeline(any(), any()))
         .thenReturn(new PipelineServiceClientResponse().withCode(200));
 
-    assertEquals(Start.STARTED, runIngestionPipelineImpl.start(testPipeline.getId()));
+    assertEquals(Start.STARTED, runIngestionPipelineImpl.start(variables, testPipeline.getId()));
+    verify(variables)
+        .setNodeRunVariable(RunIngestionPipelineImpl.PIPELINE_VARIABLE, "test.pipeline");
 
     verify(mockPipelineServiceClient, times(1)).runPipeline(any(), any());
     verify(mockRepository).recordQueuedPipelineStatus(any(), eq("test.pipeline"), any());
@@ -133,7 +137,7 @@ class RunIngestionPipelineImplTest {
         .when(mockPipelineServiceClient)
         .runPipeline(any(), any());
 
-    assertEquals(Start.NOT_YET, runIngestionPipelineImpl.start(testPipeline.getId()));
+    assertEquals(Start.NOT_YET, runIngestionPipelineImpl.start(variables, testPipeline.getId()));
 
     verify(mockPipelineServiceClient, times(1)).runPipeline(any(), any());
     verify(mockRepository, never()).recordQueuedPipelineStatus(any(), anyString(), any());
@@ -151,7 +155,7 @@ class RunIngestionPipelineImplTest {
         refused,
         assertThrows(
             IngestionPipelineDeploymentException.class,
-            () -> runIngestionPipelineImpl.start(testPipeline.getId())));
+            () -> runIngestionPipelineImpl.start(variables, testPipeline.getId())));
     verify(mockRepository, never()).recordQueuedPipelineStatus(any(), anyString(), any());
   }
 
@@ -188,7 +192,6 @@ class RunIngestionPipelineImplTest {
 
   @Test
   void theLatestStatusSinceTheRunStartedDecides() {
-    when(mockRepository.get(any(), any(UUID.class), any())).thenReturn(testPipeline);
     when(mockRepository.listPipelineStatus("test.pipeline", 1_000L, 61_000L))
         .thenReturn(
             createStatusResult(
@@ -196,13 +199,12 @@ class RunIngestionPipelineImplTest {
                 createPipelineStatus(PipelineStatusType.SUCCESS)));
 
     assertEquals(
-        Optional.of(true), RunIngestionPipelineImpl.outcome(testPipeline.getId(), 1_000L, 60_000L));
+        Optional.of(true), RunIngestionPipelineImpl.outcome("test.pipeline", 1_000L, 60_000L));
   }
 
   @Test
   void aStatusReadThatFailsFailsTheCheck() {
     IllegalStateException readFailure = new IllegalStateException("status read failed");
-    when(mockRepository.get(any(), any(UUID.class), any())).thenReturn(testPipeline);
     when(mockRepository.listPipelineStatus(anyString(), anyLong(), anyLong()))
         .thenThrow(readFailure);
 
@@ -210,13 +212,11 @@ class RunIngestionPipelineImplTest {
   }
 
   private void givenTheLatestStatusIs(PipelineStatusType state) {
-    when(mockRepository.get(any(), any(UUID.class), any())).thenReturn(testPipeline);
     when(mockRepository.listPipelineStatus(anyString(), anyLong(), anyLong()))
         .thenReturn(createStatusResult(createPipelineStatus(state)));
   }
 
   private Optional<Boolean> outcome() {
-    return RunIngestionPipelineImpl.outcome(
-        testPipeline.getId(), System.currentTimeMillis(), 60_000L);
+    return RunIngestionPipelineImpl.outcome("test.pipeline", System.currentTimeMillis(), 60_000L);
   }
 }

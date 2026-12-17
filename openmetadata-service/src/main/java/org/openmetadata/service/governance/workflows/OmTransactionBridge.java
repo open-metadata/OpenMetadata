@@ -14,20 +14,20 @@
 package org.openmetadata.service.governance.workflows;
 
 import java.sql.Connection;
+import java.sql.SQLTransactionRollbackException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.TransactionIsolationLevel;
 import org.apache.ibatis.transaction.Transaction;
 import org.apache.ibatis.transaction.TransactionFactory;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.apache.ibatis.transaction.managed.ManagedTransaction;
-import org.flowable.common.engine.impl.AbstractEngineConfiguration;
+import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.common.engine.impl.cfg.TransactionContext;
 import org.flowable.common.engine.impl.cfg.TransactionContextFactory;
 import org.flowable.common.engine.impl.cfg.TransactionListener;
@@ -40,7 +40,8 @@ import org.flowable.common.engine.impl.interceptor.Command;
 import org.flowable.common.engine.impl.interceptor.CommandConfig;
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.common.engine.impl.interceptor.CommandExecutor;
-import org.openmetadata.service.jdbi3.DeadlockRetry;
+import org.flowable.common.engine.impl.query.AbstractQuery;
+import org.flowable.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.openmetadata.service.jdbi3.TransactionRollbackTracker;
 import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.util.PostCommitActionQueue;
@@ -59,19 +60,31 @@ import org.openmetadata.service.util.PostCommitActionQueue;
 final class OmTransactionBridge extends AbstractCommandInterceptor
     implements TransactionFactory, TransactionContextFactory {
 
-  /** Per thread, innermost first: did each command with its own context join? */
-  private static final ThreadLocal<Deque<Boolean>> JOINED =
-      ThreadLocal.withInitial(ArrayDeque::new);
+  /** Per thread, innermost first: how each command with its own context runs. */
+  private static final ThreadLocal<Deque<Join>> JOINED = ThreadLocal.withInitial(ArrayDeque::new);
+
+  /** How a command with its own context relates to the OpenMetadata transaction. */
+  private enum Join {
+    /** Its own connection and transaction from the engine's pool. */
+    OWN,
+    /** The bridge opened the OpenMetadata transaction for it; the engine answers its conflicts. */
+    OPENED,
+    /** It joined a transaction OpenMetadata had open; a conflict replays that whole unit. */
+    ENCLOSED
+  }
+
+  private static final String SERIALIZATION_FAILURE = "40001";
 
   private final TransactionFactory ownTransactions = new JdbcTransactionFactory();
   private final TransactionContextFactory ownContexts =
       new StandaloneMybatisTransactionContextFactory();
 
-  static void install(AbstractEngineConfiguration configuration) {
+  static void install(ProcessEngineConfigurationImpl configuration) {
     OmTransactionBridge bridge = new OmTransactionBridge();
     configuration.addCustomPreCommandInterceptor(bridge);
     configuration.setTransactionFactory(bridge);
     configuration.setTransactionContextFactory(bridge);
+    configuration.setDelegateInterceptor(new StepSavepoints());
   }
 
   @Override
@@ -81,23 +94,23 @@ final class OmTransactionBridge extends AbstractCommandInterceptor
         : next.execute(config, command, executor);
   }
 
+  /**
+   * A {@code REQUIRED} command joins the transaction open on this thread as it is, or opens one. A
+   * joined command takes no savepoint: its failure fails the whole attempt, so a savepoint would
+   * undo nothing the attempt keeps. A query with no transaction open reads on its own connection,
+   * as it did before the bridge: it writes nothing, so it needs no OpenMetadata transaction.
+   */
   private <T> T runInOwnContext(
       CommandConfig config, Command<T> command, CommandExecutor executor) {
-    return config.getTransactionPropagation() == TransactionPropagation.REQUIRED
-        ? DeadlockRetry.leavingConflictsToTheEngine(
-            () -> inOmTransaction(() -> runMarked(true, config, command, executor)))
-        : runMarked(false, config, command, executor);
-  }
-
-  /**
-   * Joins the transaction open on this thread as it is, or opens one. A joined command takes no
-   * savepoint: its failure fails the whole attempt, so a savepoint would undo nothing the attempt
-   * keeps, and a delete ending hundreds of runs would hold one Postgres subtransaction per run.
-   */
-  private static <T> T inOmTransaction(Supplier<T> command) {
-    return WorkflowTransaction.currentConnection().isPresent()
-        ? command.get()
-        : WorkflowTransaction.run(command);
+    boolean required = config.getTransactionPropagation() == TransactionPropagation.REQUIRED;
+    boolean enclosed = WorkflowTransaction.currentConnection().isPresent();
+    Join join =
+        !required || (!enclosed && command instanceof AbstractQuery<?, ?>)
+            ? Join.OWN
+            : enclosed ? Join.ENCLOSED : Join.OPENED;
+    return join == Join.OPENED
+        ? WorkflowTransaction.run(() -> runMarked(join, config, command, executor))
+        : runMarked(join, config, command, executor);
   }
 
   /** The rule {@code CommandContextInterceptor} applies next in the chain. */
@@ -107,9 +120,9 @@ final class OmTransactionBridge extends AbstractCommandInterceptor
   }
 
   private <T> T runMarked(
-      boolean joined, CommandConfig config, Command<T> command, CommandExecutor executor) {
-    Deque<Boolean> decisions = JOINED.get();
-    decisions.push(joined);
+      Join join, CommandConfig config, Command<T> command, CommandExecutor executor) {
+    Deque<Join> decisions = JOINED.get();
+    decisions.push(join);
     try {
       return next.execute(config, command, executor);
     } finally {
@@ -118,7 +131,8 @@ final class OmTransactionBridge extends AbstractCommandInterceptor
   }
 
   private static boolean joined() {
-    return Boolean.TRUE.equals(JOINED.get().peek());
+    Join join = JOINED.get().peek();
+    return join != null && join != Join.OWN;
   }
 
   @Override
@@ -137,18 +151,20 @@ final class OmTransactionBridge extends AbstractCommandInterceptor
   @Override
   public TransactionContext openTransactionContext(CommandContext commandContext) {
     return joined()
-        ? new JoinedTransactionContext(commandContext)
+        ? new JoinedTransactionContext(commandContext, JOINED.get().peek() == Join.ENCLOSED)
         : ownContexts.openTransactionContext(commandContext);
   }
 
   /** A joined command's transaction, which OpenMetadata commits or rolls back at its boundary. */
   private static final class JoinedTransactionContext implements TransactionContext {
     private final CommandContext commandContext;
+    private final boolean enclosed;
     private final Map<TransactionState, List<TransactionListener>> listeners =
         new EnumMap<>(TransactionState.class);
 
-    private JoinedTransactionContext(CommandContext commandContext) {
+    private JoinedTransactionContext(CommandContext commandContext, boolean enclosed) {
       this.commandContext = commandContext;
+      this.enclosed = enclosed;
     }
 
     @Override
@@ -181,8 +197,22 @@ final class OmTransactionBridge extends AbstractCommandInterceptor
     @Override
     public void rollback() {
       fire(TransactionState.ROLLINGBACK);
-      TransactionRollbackTracker.recordRollback(commandContext.getException());
+      TransactionRollbackTracker.recordRollback(replayable(commandContext.getException()));
       fire(TransactionState.ROLLED_BACK);
+    }
+
+    /**
+     * An optimistic-lock conflict means another transaction committed the same engine row first.
+     * The engine's answer is to run the command again; in an enclosing OpenMetadata transaction that
+     * is the whole unit, so it is recorded as the serialization failure ({@code 40001}) the
+     * outermost boundary replays. In a transaction the bridge opened it stays as it is and goes back
+     * to the engine, which retries its own job or acquisition.
+     */
+    private Throwable replayable(Throwable failure) {
+      return enclosed && failure instanceof FlowableOptimisticLockingException
+          ? new SQLTransactionRollbackException(
+              failure.getMessage(), SERIALIZATION_FAILURE, failure)
+          : failure;
     }
 
     private void fire(TransactionState state) {

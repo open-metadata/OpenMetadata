@@ -710,6 +710,10 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   @SqlQuery("SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR UPDATE")
   List<String> lockIdsForUpdate(@Define("table") String table, @BindList("ids") List<String> ids);
 
+  /** {@link #lockIdsForUpdate}, returning each row it locked as committed now. */
+  @SqlQuery("SELECT json FROM <table> WHERE id IN (<ids>) ORDER BY id FOR UPDATE")
+  List<String> lockJsonForUpdate(@Define("table") String table, @BindList("ids") List<String> ids);
+
   @SqlQuery("SELECT json FROM <table> WHERE <nameColumnHash> = :name <cond>")
   String findByName(
       @Define("table") String table,

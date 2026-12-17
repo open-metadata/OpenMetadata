@@ -37,8 +37,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
-import org.flowable.common.engine.impl.context.Context;
-import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.transaction.TransactionException;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
@@ -47,12 +45,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
-import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
-import org.openmetadata.service.util.EntityUtil.Fields;
-import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
 /**
  * The boundary every workflow command runs in, through the production {@link
@@ -66,28 +61,6 @@ class WorkflowTransactionTest {
   private MockedStatic<DatasourceConfig> datasource;
   private Connection connection;
 
-  /** Lets {@link WorkflowTransaction} reach the boundary; it persists nothing of its own. */
-  private static class BoundaryRepo extends EntityRepository<Pipeline> {
-    BoundaryRepo() {
-      super("tasks", Entity.TASK, Pipeline.class, mock(CollectionDAO.PipelineDAO.class), "", "");
-    }
-
-    @Override
-    protected void setFields(Pipeline entity, Fields fields, RelationIncludes includes) {}
-
-    @Override
-    protected void clearFields(Pipeline entity, Fields fields) {}
-
-    @Override
-    protected void prepare(Pipeline entity, boolean update) {}
-
-    @Override
-    protected void storeEntity(Pipeline entity, boolean update) {}
-
-    @Override
-    protected void storeRelationships(Pipeline entity) {}
-  }
-
   @BeforeEach
   void setUp() throws SQLException {
     previousJdbi = Entity.getJdbi();
@@ -99,7 +72,6 @@ class WorkflowTransactionTest {
     Jdbi jdbi = Jdbi.create(dataSource).installPlugin(new SqlObjectPlugin());
     Entity.setJdbi(jdbi);
     Entity.setCollectionDAO(jdbi.onDemand(CollectionDAO.class));
-    new BoundaryRepo();
   }
 
   @AfterEach
@@ -107,8 +79,6 @@ class WorkflowTransactionTest {
     datasource.close();
     Entity.cleanup();
     Entity.setJdbi(previousJdbi);
-    // Hygiene only: a boundary stranded by a failing test would confuse the next one.
-    EntityRepository.exitRetryableBoundary(true);
   }
 
   @Test
@@ -142,27 +112,52 @@ class WorkflowTransactionTest {
   }
 
   @Test
-  void aFailedNestedRunInAnEngineCommandRollsBackAndReleasesItsSavepoint() throws SQLException {
-    Context.setCommandContext(mock(CommandContext.class));
-    try {
-      WorkflowTransaction.run(
-          () -> {
-            assertThrows(
-                IllegalStateException.class,
-                () ->
-                    WorkflowTransaction.run(
-                        () -> {
-                          throw new IllegalStateException("nested write failed");
-                        }));
-            return null;
-          });
-    } finally {
-      Context.removeCommandContext();
-    }
+  void aFailedStepRollsBackAndReleasesItsSavepoint() throws SQLException {
+    WorkflowTransaction.run(
+        () -> {
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  WorkflowTransaction.inSavepoint(
+                      () -> {
+                        throw new IllegalStateException("a step's write failed");
+                      }));
+          return null;
+        });
 
     verify(connection).rollback(any(Savepoint.class));
-    assertTrue(statements.stream().anyMatch(sql -> sql.startsWith("RELEASE SAVEPOINT om_nested_")));
+    assertTrue(statements.stream().anyMatch(sql -> sql.startsWith("RELEASE SAVEPOINT om_step_")));
     verify(connection).commit();
+  }
+
+  @Test
+  void aStepThatReturnsNothingRunsOnceInItsSavepoint() throws SQLException {
+    AtomicInteger runs = new AtomicInteger();
+
+    WorkflowTransaction.run(
+        () ->
+            WorkflowTransaction.inSavepoint(
+                () -> {
+                  runs.incrementAndGet();
+                  return null;
+                }));
+
+    assertEquals(1, runs.get());
+    verify(connection).setSavepoint(anyString());
+  }
+
+  @Test
+  void aNestedRunTakesNoSavepoint() throws SQLException {
+    WorkflowTransaction.run(() -> WorkflowTransaction.run(() -> null));
+
+    verify(connection, never()).setSavepoint(anyString());
+  }
+
+  @Test
+  void aStepOutsideATransactionRunsAsItIs() throws SQLException {
+    assertEquals("done", WorkflowTransaction.inSavepoint(() -> "done"));
+
+    verify(connection, never()).setSavepoint(anyString());
   }
 
   @Test
@@ -227,21 +222,20 @@ class WorkflowTransactionTest {
   }
 
   @Test
-  void boundsTheMySqlLockWaitAndRestoresTheSessionValue() {
+  void boundsTheMySqlLockWaitAndResetsIt() {
     datasource.when(DatasourceConfig::getConnectionType).thenReturn(ConnectionType.MYSQL);
 
     WorkflowTransaction.run(() -> null);
 
     assertEquals(
         List.of(
-            "SELECT @@SESSION.innodb_lock_wait_timeout",
             "SET SESSION innodb_lock_wait_timeout = 10",
-            "SET SESSION innodb_lock_wait_timeout = 50"),
+            "SET SESSION innodb_lock_wait_timeout = DEFAULT"),
         statements);
   }
 
   @Test
-  void restoresTheMySqlLockWaitWhenTheWorkFails() {
+  void resetsTheMySqlLockWaitWhenTheWorkFails() {
     datasource.when(DatasourceConfig::getConnectionType).thenReturn(ConnectionType.MYSQL);
 
     assertThrows(
@@ -252,10 +246,10 @@ class WorkflowTransactionTest {
                   throw new IllegalStateException("work failed");
                 }));
 
-    assertEquals("SET SESSION innodb_lock_wait_timeout = 50", statements.getLast());
+    assertEquals("SET SESSION innodb_lock_wait_timeout = DEFAULT", statements.getLast());
   }
 
-  /** Records every statement; a query returns the MySQL default lock wait, 50. */
+  /** Records every statement. */
   private Connection recordingConnection() throws SQLException {
     ResultSet resultSet = mock(ResultSet.class);
     when(resultSet.next()).thenReturn(true, false);

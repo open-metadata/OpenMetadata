@@ -2,8 +2,6 @@ package org.openmetadata.service.governance.workflows;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
-import java.sql.SQLException;
-import java.sql.SQLTransactionRollbackException;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.LinkedHashSet;
@@ -13,7 +11,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.engine.ManagementService;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
@@ -73,7 +70,6 @@ import org.openmetadata.service.jdbi3.WorkflowTransaction;
 public class WorkflowInstanceTerminator {
 
   /** Postgres {@code lock_not_available}, raised when a lock_timeout expires. */
-  static final String POSTGRES_LOCK_NOT_AVAILABLE = "55P03";
 
   /** Why a process that reads no stop request is not terminated while a job of it executes. */
   static final String JOB_EXECUTING_MESSAGE =
@@ -141,13 +137,9 @@ public class WorkflowInstanceTerminator {
             workflowHandler.getManagementService(),
             workflowHandler.getRepositoryService(),
             asyncExecutor == null ? null : asyncExecutor.getLockOwner());
-    WorkflowTaskCloser taskCloser =
-        new WorkflowTaskCloser(
-            workflowHandler.getProcessEngineConfiguration().getTaskService(),
-            (TaskRepository) Entity.getEntityRepository(Entity.TASK));
     return new WorkflowInstanceTerminator(
         engine,
-        taskCloser,
+        workflowHandler.taskCloser(),
         workflowInstanceRepository,
         (WorkflowInstanceStateRepository)
             Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE));
@@ -159,7 +151,7 @@ public class WorkflowInstanceTerminator {
       outcome = WorkflowTransaction.run(() -> terminateInTransaction(request));
     } catch (RuntimeException e) {
       // Translated at the boundary, after the transaction rolled back: nothing was changed.
-      if (!isLockConflict(e)) {
+      if (!DeadlockRetry.isDeadlock(e)) {
         throw e;
       }
       outcome = stopInsteadOfDeleting(request, e);
@@ -410,34 +402,9 @@ public class WorkflowInstanceTerminator {
             .sum();
   }
 
-  /**
-   * {@code true} when {@code failure}, or any of its causes, is the database refusing a lock: a
-   * MySQL or Postgres deadlock or lock wait timeout, a serialization failure, or a Postgres lock
-   * that was not available.
-   */
-  static boolean isLockConflict(Throwable failure) {
-    return DeadlockRetry.isDeadlock(failure)
-        || ExceptionUtils.getThrowableList(failure).stream()
-            .anyMatch(WorkflowInstanceTerminator::isLockRefusal);
-  }
-
-  private static boolean isLockRefusal(Throwable cause) {
-    // Causes are typed as Throwable; only SQL errors carry a SQLState.
-    return cause instanceof SQLTransactionRollbackException
-        || (cause instanceof SQLException sqlException
-            && POSTGRES_LOCK_NOT_AVAILABLE.equals(sqlException.getSQLState()));
-  }
-
-  /**
-   * Checked first, not caught: a failed engine command rolls back the whole workflow transaction.
-   */
   private void deleteProcessInstance(String processInstanceId, String deleteReason) {
-    boolean exists =
-        runtimeService.createProcessInstanceQuery().processInstanceId(processInstanceId).count()
-            > 0;
-    if (exists) {
-      runtimeService.deleteProcessInstance(processInstanceId, deleteReason);
-    }
+    WorkflowHandler.deleteIfRunning(
+        managementService, runtimeService, processInstanceId, deleteReason);
   }
 
   private static TaskRepository taskRepository() {

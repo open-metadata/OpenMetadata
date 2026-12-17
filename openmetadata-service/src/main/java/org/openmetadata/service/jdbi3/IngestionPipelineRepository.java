@@ -1548,7 +1548,10 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
             .withTriggeredBy(triggeredBy);
     try {
       // A savepoint, so a failed write leaves the caller's transaction usable.
-      executeInTransaction(() -> addPipelineStatus(uriInfo, pipelineFQN, queuedStatus));
+      executeInTransaction(
+          () ->
+              WorkflowTransaction.inSavepoint(
+                  () -> addPipelineStatus(uriInfo, pipelineFQN, queuedStatus)));
     } catch (RuntimeException e) {
       LOG.warn(
           "Failed to record queued status for pipeline [{}] run [{}]: {}",

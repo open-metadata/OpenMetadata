@@ -16,12 +16,18 @@ import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
+import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Pass;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Start;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 
 @Slf4j
 public class RunIngestionPipelineImpl {
+  /** The node-run variable holding the name of the pipeline the node runs. */
+  static final String PIPELINE_VARIABLE = "ingestionPipeline";
+
   private final PipelineServiceClientInterface pipelineServiceClient;
 
   public RunIngestionPipelineImpl(PipelineServiceClientInterface pipelineServiceClient) {
@@ -29,13 +35,37 @@ public class RunIngestionPipelineImpl {
   }
 
   /**
-   * Asks the pipeline service once to run the pipeline and records the run as queued. A service
-   * that cannot be reached is asked again on the node's next pass.
+   * One pass of the node, see {@link RunWait#runStep}: asks the pipeline service to run the pipeline
+   * until it takes the run, then reads how the run went since.
    */
-  public Start start(UUID ingestionPipelineId) {
+  public Pass step(
+      WorkflowVariableHandler variables,
+      UUID ingestionPipelineId,
+      boolean shouldRun,
+      boolean waitForCompletion,
+      long timeoutMillis) {
+    return RunWait.runStep(
+        variables,
+        timeoutMillis,
+        waitForCompletion,
+        () -> shouldRun ? start(variables, ingestionPipelineId) : Start.NOT_NEEDED,
+        startedAt ->
+            outcome(
+                (String) variables.getNodeRunVariable(PIPELINE_VARIABLE),
+                startedAt,
+                timeoutMillis));
+  }
+
+  /**
+   * Asks the pipeline service once to run the pipeline and records the run as queued. A service
+   * that cannot be reached is asked again on the node's next pass. Keeps the pipeline's name for
+   * the passes that read how the run went.
+   */
+  public Start start(WorkflowVariableHandler variables, UUID ingestionPipelineId) {
     IngestionPipelineRepository repository =
         (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
     IngestionPipeline ingestionPipeline = getIngestionPipeline(repository, ingestionPipelineId);
+    variables.setNodeRunVariable(PIPELINE_VARIABLE, ingestionPipeline.getFullyQualifiedName());
     LOG.info(
         "[GovernanceWorkflows] '{}' running for '{}'",
         ingestionPipeline.getDisplayName(),
@@ -47,12 +77,9 @@ public class RunIngestionPipelineImpl {
    * How the pipeline's latest run since {@code startedAt} ended: empty while it has reported no end,
    * else whether it succeeded. A failed status read fails the check.
    */
-  public static Optional<Boolean> outcome(
-      UUID ingestionPipelineId, long startedAt, long timeoutMillis) {
+  public static Optional<Boolean> outcome(String pipelineFqn, long startedAt, long timeoutMillis) {
     IngestionPipelineRepository repository =
         (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
-    String pipelineFqn =
-        repository.get(null, ingestionPipelineId, EMPTY_FIELDS).getFullyQualifiedName();
     List<PipelineStatus> statuses =
         repository.listPipelineStatus(pipelineFqn, startedAt, startedAt + timeoutMillis).getData();
     return statuses.isEmpty() ? Optional.empty() : outcome(statuses.getLast().getPipelineState());

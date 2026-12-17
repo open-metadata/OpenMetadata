@@ -141,9 +141,11 @@ public class WorkflowHandler {
 
   // Headroom above the async executor's worker pool for Flowable's three standing background
   // threads (async job acquisition, timer job acquisition, reset-expired-jobs) plus the history
-  // cleanup job. Commands that join the OpenMetadata transaction use OpenMetadata's pool; this one
-  // serves the rest: the id generator, after-commit listeners and any command run with no
-  // OpenMetadata transaction to join
+  // cleanup job. Every command that writes runs in the OpenMetadata transaction, on OpenMetadata's
+  // pool; this one serves only commands with a connection of their own: the id generator and
+  // after-commit listeners (REQUIRES_NEW), NOT_SUPPORTED commands, and queries run with no
+  // OpenMetadata transaction open, as every engine command did before the bridge. A worker holds
+  // at most one of these at a time, so the executor's size still bounds what jobs take from it
   // (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction).
   private static final int RUNTIME_POOL_HEADROOM = 4;
 
@@ -2023,7 +2025,7 @@ public class WorkflowHandler {
       for (ProcessInstance pi : instances) {
         endWorkflowInstanceForBusinessKey(
             pi.getBusinessKey(), WorkflowInstance.WorkflowStatus.CANCELLED, reason);
-        deleteIfRunning(runtimeService, pi.getId(), reason);
+        deleteIfRunning(processEngine.getManagementService(), runtimeService, pi.getId(), reason);
       }
     }
   }
@@ -2034,18 +2036,19 @@ public class WorkflowHandler {
    * a run another transaction ends meanwhile is then an engine conflict the boundary replays, not a
    * missing run that fails the delete.
    */
-  private void deleteIfRunning(
-      RuntimeService runtimeService, String processInstanceId, String reason) {
-    processEngine
-        .getManagementService()
-        .executeCommand(
-            context -> {
-              if (CommandContextUtil.getExecutionEntityManager(context).findById(processInstanceId)
-                  != null) {
-                runtimeService.deleteProcessInstance(processInstanceId, reason);
-              }
-              return null;
-            });
+  static void deleteIfRunning(
+      ManagementService managementService,
+      RuntimeService runtimeService,
+      String processInstanceId,
+      String reason) {
+    managementService.executeCommand(
+        context -> {
+          if (CommandContextUtil.getExecutionEntityManager(context).findById(processInstanceId)
+              != null) {
+            runtimeService.deleteProcessInstance(processInstanceId, reason);
+          }
+          return null;
+        });
   }
 
   private static List<ProcessInstance> findProcessInstancesByVariable(
@@ -2632,8 +2635,11 @@ public class WorkflowHandler {
         .list()
         .forEach(
             instance ->
-                runtimeService.deleteProcessInstance(
-                    instance.getId(), "Terminating all instances due to user request."));
+                deleteIfRunning(
+                    processEngine.getManagementService(),
+                    runtimeService,
+                    instance.getId(),
+                    "Terminating all instances due to user request."));
   }
 
   /**
@@ -2659,7 +2665,7 @@ public class WorkflowHandler {
             .processDefinitionKey(mainWorkflowName)
             .singleResult();
     if (mainInstance != null) {
-      getRuntimeService().deleteProcessInstance(mainInstance.getId(), reason);
+      deleteIfRunning(getManagementService(), getRuntimeService(), mainInstance.getId(), reason);
     }
   }
 
@@ -2717,6 +2723,13 @@ public class WorkflowHandler {
       }
     }
     return null;
+  }
+
+  /** Closes the OpenMetadata tasks of this engine's user tasks. */
+  public WorkflowTaskCloser taskCloser() {
+    return new WorkflowTaskCloser(
+        getProcessEngineConfiguration().getTaskService(),
+        (TaskRepository) Entity.getEntityRepository(Entity.TASK));
   }
 
   public ManagementService getManagementService() {

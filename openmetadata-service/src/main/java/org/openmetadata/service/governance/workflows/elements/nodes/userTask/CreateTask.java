@@ -923,9 +923,9 @@ public class CreateTask implements TaskListener {
           WorkflowHandler.getInstance()
               .terminateWorkflowInstance(
                   prior.getWorkflowInstanceId(), mainWorkflowName, SUPERSEDED_BY_NEWER_RUN);
-          otherOpenTaskIds.forEach(
-              taskId ->
-                  taskRepository.closeIfStillOpen(taskId, GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN));
+          WorkflowHandler.getInstance()
+              .taskCloser()
+              .closeTasks(otherOpenTaskIds, GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
           return null;
         });
   }

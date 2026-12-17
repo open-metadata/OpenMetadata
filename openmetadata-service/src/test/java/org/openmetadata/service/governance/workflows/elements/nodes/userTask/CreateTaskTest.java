@@ -75,6 +75,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.WorkflowTaskCloser;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
@@ -1166,14 +1167,14 @@ class CreateTaskTest {
 
     SupersededRun run = runSupersededRunTermination(!DELETE_FAILS, List.of(sibling));
 
-    InOrder order = Mockito.inOrder(run.tasks(), run.workflows());
+    InOrder order = Mockito.inOrder(run.tasks(), run.workflows(), run.closer());
     order.verify(run.tasks()).lockAllForWorkflow(List.of(sibling.getId()));
     order
         .verify(run.workflows())
         .terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
     order
-        .verify(run.tasks())
-        .closeIfStillOpen(sibling.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
+        .verify(run.closer())
+        .closeTasks(List.of(sibling.getId()), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
   }
 
   @Test
@@ -1186,14 +1187,14 @@ class CreateTaskTest {
         runSupersededRunTermination(
             !DELETE_FAILS, List.of(decidedMeanwhile), List.of(openedMeanwhile));
 
-    InOrder order = Mockito.inOrder(run.tasks(), run.workflows());
+    InOrder order = Mockito.inOrder(run.tasks(), run.workflows(), run.closer());
     order.verify(run.tasks()).lockAllForWorkflow(List.of(openedMeanwhile.getId()));
     order
         .verify(run.workflows())
         .terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
     order
-        .verify(run.tasks())
-        .closeIfStillOpen(openedMeanwhile.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
+        .verify(run.closer())
+        .closeTasks(List.of(openedMeanwhile.getId()), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
   }
 
   @Test
@@ -1210,13 +1211,13 @@ class CreateTaskTest {
     SupersededRun run = runSupersededRunTermination(DELETE_FAILS, List.of(sibling));
 
     verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
-    verify(run.tasks(), never())
-        .closeIfStillOpen(sibling.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
+    verify(run.closer(), never()).closeTasks(any(), any(), any());
   }
 
   private static final boolean DELETE_FAILS = true;
 
-  private record SupersededRun(WorkflowHandler workflows, TaskRepository tasks) {}
+  private record SupersededRun(
+      WorkflowHandler workflows, TaskRepository tasks, WorkflowTaskCloser closer) {}
 
   // Supersedes an open prior, then runs the async termination the supersede dispatches, with the
   // prior's run holding otherOpenTasks (laterReads once its tasks are held) and its process delete
@@ -1245,6 +1246,8 @@ class CreateTaskTest {
               return CompletableFuture.completedFuture(null);
             });
     WorkflowHandler workflows = Mockito.mock(WorkflowHandler.class);
+    WorkflowTaskCloser closer = Mockito.mock(WorkflowTaskCloser.class);
+    when(workflows.taskCloser()).thenReturn(closer);
     if (doesDeleteFail) {
       doThrow(new FlowableException("process locked"))
           .when(workflows)
@@ -1271,7 +1274,7 @@ class CreateTaskTest {
       }
     }
     assertEquals(1, dispatched.size());
-    return new SupersededRun(workflows, taskRepository);
+    return new SupersededRun(workflows, taskRepository, closer);
   }
 
   private static Task openApprovalOf(UUID workflowDefinitionId) {

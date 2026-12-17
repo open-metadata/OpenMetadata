@@ -21,6 +21,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
@@ -50,27 +51,33 @@ public final class WorkflowLocks {
 
   /**
    * Locks each subject's own row, ordered by entity type, then id; then the task rows, ordered by
-   * id. One call takes both, so no caller can lock a task before its subject.
+   * id. One call takes both, so no caller can lock a task before its subject. Returns the task rows
+   * it locked, as committed now.
    */
-  public static void lock(Collection<EntityReference> subjects, Collection<UUID> taskIds) {
+  public static List<String> lock(Collection<EntityReference> subjects, Collection<UUID> taskIds) {
     subjects.stream()
         .collect(
             groupingBy(
                 EntityReference::getType,
                 TreeMap::new,
                 mapping(subject -> subject.getId().toString(), toList())))
-        .forEach((type, ids) -> lockRows(Entity.getEntityRepository(type).getDao(), ids));
+        .forEach((type, ids) -> lockSubjects(Entity.getEntityRepository(type).getDao(), ids));
     List<String> tasks = taskIds.stream().map(UUID::toString).toList();
-    if (!tasks.isEmpty()) {
-      lockRows(Entity.getEntityRepository(Entity.TASK).getDao(), tasks);
-    }
+    EntityDAO<?> taskDao = Entity.getEntityRepository(Entity.TASK).getDao();
+    return tasks.isEmpty()
+        ? List.of()
+        : lockRows(() -> taskDao.lockJsonForUpdate(taskDao.getTableName(), tasks));
+  }
+
+  private static void lockSubjects(EntityDAO<?> dao, List<String> ids) {
+    lockRows(() -> dao.lockIdsForUpdate(dao.getTableName(), ids));
   }
 
   // A lock refused past LOCK_WAIT fails the attempt, so the boundary replays the whole unit even
   // where a workflow node catches the error and routes the run to its failure path.
-  private static void lockRows(EntityDAO<?> dao, List<String> ids) {
+  private static List<String> lockRows(Supplier<List<String>> lock) {
     try {
-      dao.lockIdsForUpdate(dao.getTableName(), ids);
+      return lock.get();
     } catch (RuntimeException refused) {
       TransactionRollbackTracker.recordRollback(refused);
       throw refused;

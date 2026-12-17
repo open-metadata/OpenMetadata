@@ -15,27 +15,32 @@ import io.github.resilience4j.core.IntervalFunction;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
 import java.sql.SQLException;
+import java.util.Optional;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
-import org.flowable.common.engine.api.FlowableOptimisticLockingException;
+import org.jdbi.v3.core.Handle;
+import org.jdbi.v3.core.HandleScope;
+import org.jdbi.v3.core.Jdbi;
+import org.jdbi.v3.core.extension.HandleSupplier;
+import org.openmetadata.service.Entity;
 
 /**
- * Retry wrapper for a self-contained unit of work that can lose a deadlock race on hot rows.
+ * Retry for a unit of work that can lose a deadlock race on hot rows.
  *
- * <p>The retry scope is the whole enclosing unit of work — a JDBI {@code @Transaction}-annotated
- * method, or a single self-contained Flowable command (e.g. {@code taskService.complete(...)},
- * {@code runtimeService.startProcessInstanceById(...)}). When the database rolls the transaction
- * back on a deadlock it has already released every lock it held, so re-invoking the enclosing
- * operation replays it atomically in a fresh transaction. Do not push this down into
- * {@code CollectionDAO} — retrying one DAO statement outside its original transaction context
- * would leave earlier writes in that txn lost.
+ * <p>The retry scope is the outermost transaction on the thread. When the database rolls a
+ * transaction back on a deadlock it has already released every lock it held, so re-invoking the
+ * operation that opened it replays the whole unit atomically in a fresh transaction. Inside a
+ * transaction that is already open, {@link #execute} runs the operation once: replaying only the
+ * inner part against a transaction the database discarded would commit a fragment of the unit, so
+ * the error goes up to the boundary that opened it. Workflow engine commands join that transaction
+ * too (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction). Do not push this down into
+ * {@code CollectionDAO}: retrying one statement outside its transaction would lose the earlier
+ * writes in it.
  *
- * <p>Backoff: retries are synchronous when invoked via {@link Retry#executeSupplier(Supplier)} —
- * the calling thread waits between attempts according to the configured interval. This matches
- * the existing retry pattern in {@code SearchRetryUtil} so operators see consistent behaviour
- * across subsystems. Exponential base 50 ms × 2^(attempt-1) with 50% jitter — attempt 1 ≈ 25-75
- * ms, attempt 2 ≈ 50-150 ms, attempt 3 ≈ 100-300 ms. The wait is bounded and happens after the
- * transaction has been rolled back, so no database lock is held while the thread backs off.
+ * <p>Backoff is synchronous: the calling thread waits between attempts, after the transaction has
+ * been rolled back, so no database lock is held while it backs off. Exponential base 50 ms ×
+ * 2^(attempt-1) with 50% jitter: attempt 1 about 25-75 ms, attempt 2 about 50-150 ms, attempt 3
+ * about 100-300 ms.
  */
 @Slf4j
 public final class DeadlockRetry {
@@ -53,8 +58,6 @@ public final class DeadlockRetry {
   private static final String POSTGRES_DEADLOCK = "40P01";
   private static final String POSTGRES_LOCK_NOT_AVAILABLE = "55P03";
   private static final String DEADLOCK_MESSAGE = "Deadlock found when trying to get lock";
-  private static final ThreadLocal<Boolean> ENGINE_ANSWERS_CONFLICTS =
-      ThreadLocal.withInitial(() -> Boolean.FALSE);
 
   static {
     RETRY
@@ -69,43 +72,41 @@ public final class DeadlockRetry {
 
   private DeadlockRetry() {}
 
-  /** Execute {@code operation} with deadlock retry. {@code operation} must open its own
-   * transaction (a JDBI {@code @Transaction} method, or a self-contained Flowable command that
-   * commits on its own) so each retry runs in a fresh, atomic unit of work. */
+  /**
+   * Runs {@code operation} with deadlock retry when it opens the transaction, or once as part of
+   * the transaction already open on this thread. {@code operation} must open its own transaction
+   * (a JDBI {@code inTransaction} or {@code @Transaction} method) so each retry is a fresh, atomic
+   * unit of work.
+   */
   public static <T> T execute(Supplier<T> operation) {
-    return RETRY.executeSupplier(operation);
+    return inOpenTransaction() ? operation.get() : RETRY.executeSupplier(operation);
   }
 
-  /** Run a void {@code operation} with deadlock retry — the {@link Runnable} equivalent of
-   * {@link #execute(Supplier)} for a self-contained command with no return value. */
+  /** The {@link Runnable} equivalent of {@link #execute(Supplier)}. */
   public static void run(Runnable operation) {
-    RETRY.executeSupplier(
+    execute(
         () -> {
           operation.run();
           return null;
         });
   }
 
-  /**
-   * Runs a command the workflow engine started itself, such as a job or a job acquisition. The
-   * engine answers an optimistic-lock conflict on those (another server took the job), so the
-   * conflict goes back to it on the first attempt; database deadlocks are still replayed.
-   */
-  public static <T> T leavingConflictsToTheEngine(Supplier<T> command) {
-    Boolean enclosing = ENGINE_ANSWERS_CONFLICTS.get();
-    ENGINE_ANSWERS_CONFLICTS.set(Boolean.TRUE);
-    try {
-      return command.get();
-    } finally {
-      ENGINE_ANSWERS_CONFLICTS.set(enclosing);
-    }
+  /** {@code true} while a database transaction is open on this thread. Never opens one. */
+  public static boolean inOpenTransaction() {
+    return openTransaction().isPresent();
   }
 
-  /** {@code true} if {@code throwable} (or any cause in its chain) is a MySQL/Postgres deadlock or
-   * lock-wait timeout that is safe to retry as a fresh transaction. A workflow engine optimistic
-   * lock conflict counts too, unless the engine started the command: another transaction committed
-   * the same engine row first, and the engine's own answer is to run the command again, which here
-   * is the whole unit. */
+  /** The handle of the transaction open on this thread, if any. Never opens one. */
+  static Optional<Handle> openTransaction() {
+    return Optional.ofNullable(Entity.getJdbi())
+        .map(Jdbi::getHandleScope)
+        .map(HandleScope::get)
+        .map(HandleSupplier::getHandle)
+        .filter(Handle::isInTransaction);
+  }
+
+  /** {@code true} if {@code throwable} (or any cause in its chain) is a MySQL/Postgres deadlock,
+   * lock-wait timeout or serialization failure that is safe to retry as a fresh transaction. */
   public static boolean isDeadlock(Throwable throwable) {
     // Walk every link — JDBI wraps SQLException in UnableToExecuteStatementException, and some
     // drivers wrap the deadlock further with a connection-release or cleanup exception that
@@ -124,7 +125,6 @@ public final class DeadlockRetry {
   private static boolean isDeadlockLink(Throwable link) {
     String message = link.getMessage();
     return link instanceof SQLException sqlException && isDeadlockSqlException(sqlException)
-        || link instanceof FlowableOptimisticLockingException && !ENGINE_ANSWERS_CONFLICTS.get()
         || message != null && message.contains(DEADLOCK_MESSAGE);
   }
 

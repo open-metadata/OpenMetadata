@@ -33,12 +33,18 @@ import org.flowable.bpmn.model.Process;
 import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.common.engine.api.FlowableException;
 import org.flowable.common.engine.api.FlowableOptimisticLockingException;
+import org.flowable.common.engine.impl.interceptor.Command;
+import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.engine.ManagementService;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
+import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
+import org.flowable.engine.impl.persistence.entity.ExecutionEntityManager;
+import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.engine.runtime.ProcessInstanceQuery;
 import org.flowable.job.api.JobQuery;
+import org.jdbi.v3.core.transaction.TransactionException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,6 +58,7 @@ import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TerminationOutcome;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TerminationRequest;
 import org.openmetadata.service.governance.workflows.elements.triggers.impl.FetchEntitiesImpl;
+import org.openmetadata.service.jdbi3.DeadlockRetry;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
@@ -93,6 +100,7 @@ class WorkflowInstanceTerminatorTest {
   private MockedStatic<Entity> entity;
 
   private WorkflowInstanceTerminator terminator;
+  private MockedStatic<CommandContextUtil> commandContextUtil;
 
   @BeforeEach
   void setUp() {
@@ -131,6 +139,23 @@ class WorkflowInstanceTerminatorTest {
             })
         .when(runtimeService)
         .deleteProcessInstance(anyString(), anyString());
+    // A delete checks the run is still there in the command that deletes it.
+    ExecutionEntityManager executions = mock(ExecutionEntityManager.class);
+    when(executions.findById(anyString()))
+        .thenAnswer(
+            invocation ->
+                runningProcessInstanceIds.contains(invocation.<String>getArgument(0))
+                        && !endedBeforeTheDelete.contains(invocation.<String>getArgument(0))
+                    ? mock(ExecutionEntity.class)
+                    : null);
+    commandContextUtil = mockStatic(CommandContextUtil.class);
+    commandContextUtil
+        .when(() -> CommandContextUtil.getExecutionEntityManager(any()))
+        .thenReturn(executions);
+    when(managementService.executeCommand(any(Command.class)))
+        .thenAnswer(
+            invocation ->
+                invocation.<Command<?>>getArgument(0).execute(mock(CommandContext.class)));
     when(instanceRepository.getByIdOrNotFound(workflowInstanceId))
         .thenAnswer(invocation -> storedInstance.get());
     doAnswer(
@@ -166,6 +191,7 @@ class WorkflowInstanceTerminatorTest {
   void tearDown() {
     workflowTransaction.close();
     entity.close();
+    commandContextUtil.close();
   }
 
   @Test
@@ -340,8 +366,15 @@ class WorkflowInstanceTerminatorTest {
   void aConcurrentChangeToTheProcessThatPersistsFailsTheWholeTerminationAsAConflict() {
     givenRunningTree();
     isRootAPeriodicBatchTrigger = false;
-    FlowableOptimisticLockingException revisionChanged =
-        new FlowableOptimisticLockingException("revision changed");
+    // What the boundary throws once its replays are spent: the engine conflict, recorded as the
+    // serialization failure that replays the unit.
+    TransactionException revisionChanged =
+        new TransactionException(
+            "rolled back",
+            new SQLTransactionRollbackException(
+                "revision changed",
+                "40001",
+                new FlowableOptimisticLockingException("revision changed")));
     doAnswer(
             invocation -> {
               throw revisionChanged;
@@ -495,7 +528,6 @@ class WorkflowInstanceTerminatorTest {
 
   @Test
   void lockConflictsAreRecognisedAnywhereInTheCauseChain() {
-    assertTrue(isLockConflict(new SQLTransactionRollbackException("rollback")));
     assertTrue(isLockConflict(new SQLException("lock wait timeout", "HY000", 1205)));
     assertTrue(isLockConflict(new SQLException("deadlock", "HY000", 1213)));
     assertTrue(isLockConflict(new SQLException("serialization failure", "40001")));
@@ -503,16 +535,16 @@ class WorkflowInstanceTerminatorTest {
     assertTrue(isLockConflict(new SQLException("lock not available", "55P03")));
     assertFalse(isLockConflict(new SQLException("duplicate key", "23000", 1062)));
     assertFalse(isLockConflict(new IllegalStateException("engine is closed")));
-    assertFalse(WorkflowInstanceTerminator.isLockConflict(null));
+    assertFalse(DeadlockRetry.isDeadlock(null));
   }
 
   private static boolean isLockConflict(SQLException sqlError) {
-    return WorkflowInstanceTerminator.isLockConflict(
+    return DeadlockRetry.isDeadlock(
         new RuntimeException("JDBI", new FlowableException("Flowable", sqlError)));
   }
 
   private static boolean isLockConflict(RuntimeException failure) {
-    return WorkflowInstanceTerminator.isLockConflict(failure);
+    return DeadlockRetry.isDeadlock(failure);
   }
 
   private void givenRunningTree() {

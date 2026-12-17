@@ -68,24 +68,7 @@ class DeadlockRetryTest {
   }
 
   @Test
-  void executeReplaysAWorkflowEngineOptimisticLockConflict() {
-    AtomicInteger calls = new AtomicInteger();
-    String result =
-        DeadlockRetry.execute(
-            () -> {
-              if (calls.incrementAndGet() == 1) {
-                throw new RuntimeException(
-                    "delete failed",
-                    new FlowableOptimisticLockingException("updated by another transaction"));
-              }
-              return "ok";
-            });
-    assertEquals("ok", result);
-    assertEquals(2, calls.get());
-  }
-
-  @Test
-  void aCommandTheEngineStartedHandsItsOptimisticLockConflictBackOnTheFirstAttempt() {
+  void aWorkflowEngineOptimisticLockConflictIsLeftToTheEngine() {
     AtomicInteger calls = new AtomicInteger();
     FlowableOptimisticLockingException jobTaken =
         new FlowableOptimisticLockingException("job locked by another server");
@@ -94,17 +77,14 @@ class DeadlockRetryTest {
         assertThrows(
             FlowableOptimisticLockingException.class,
             () ->
-                DeadlockRetry.leavingConflictsToTheEngine(
-                    () ->
-                        DeadlockRetry.execute(
-                            () -> {
-                              calls.incrementAndGet();
-                              throw jobTaken;
-                            })));
+                DeadlockRetry.execute(
+                    () -> {
+                      calls.incrementAndGet();
+                      throw jobTaken;
+                    }));
 
     assertSame(jobTaken, thrown);
     assertEquals(1, calls.get());
-    assertTrue(DeadlockRetry.isDeadlock(jobTaken), "outside the engine's command it is replayed");
   }
 
   @Test

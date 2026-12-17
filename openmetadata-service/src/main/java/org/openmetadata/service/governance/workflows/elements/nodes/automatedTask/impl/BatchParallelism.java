@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.OpenMetadataApplicationConfigHolder;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.util.PerRequestContextCleaner;
 
 /**
@@ -195,10 +196,15 @@ final class BatchParallelism {
     }
   }
 
+  /**
+   * One entity's work, whose failure is its outcome. On the calling thread it runs in the job's
+   * transaction, so a savepoint undoes a failed entity's writes and the batch carries on; a pool
+   * thread has no transaction open, and runs it as it is.
+   */
   private static <T> Outcome<T> attempt(String entityLink, Function<String, T> work) {
     Outcome<T> outcome;
     try {
-      outcome = new Outcome<>(work.apply(entityLink), null);
+      outcome = new Outcome<>(WorkflowTransaction.inSavepoint(() -> work.apply(entityLink)), null);
     } catch (RuntimeException exception) {
       outcome = new Outcome<>(null, exception);
     }
