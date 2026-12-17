@@ -216,6 +216,54 @@ class InheritedReferenceReconcilerTest {
     assertEquals(id, ran.getFirst().id());
   }
 
+  /** A parent named twice, by changes that neither write it, is requeued with the first change. */
+  @Test
+  void aParentNamedTwiceIsRequeuedWithTheChangeThatNamedItFirst() {
+    final List<String> requeuedWith = new CopyOnWriteArrayList<>();
+    final InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              throw new IOException("version conflicts left after retries");
+            },
+            Runnable::run,
+            Duration.ZERO);
+
+    InheritedReferenceReconciler.batch(
+        () -> {
+          reconciler.schedule(namedBy("svc.db.s.a", "first", requeuedWith));
+          reconciler.schedule(namedBy("svc.db.s.a", "second", requeuedWith));
+        });
+
+    assertEquals(List.of("first"), requeuedWith);
+  }
+
+  @Test
+  void aParentThatOnlyTheLaterChangeWritesIsRequeuedWithTheLaterChange() {
+    final List<String> requeuedWith = new CopyOnWriteArrayList<>();
+    final InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              throw new IOException("version conflicts left after retries");
+            },
+            Runnable::run,
+            Duration.ZERO);
+
+    InheritedReferenceReconciler.batch(
+        () -> {
+          reconciler.schedule(namedBy("svc.db.s.a", "first", requeuedWith));
+          reconciler.schedule(
+              new Reconcile(
+                  Entity.DATABASE,
+                  List.of(
+                      new Parent(
+                          "svc.db.s.a", UUID.randomUUID(), () -> requeuedWith.add("second"))),
+                  Set.of(Entity.FIELD_OWNERS),
+                  Set.of()));
+        });
+
+    assertEquals(List.of("second"), requeuedWith);
+  }
+
   @Test
   void aMergedChangeThatFailsRequeuesEachOfItsParents() {
     final InheritedReferenceReconciler reconciler =
@@ -293,6 +341,16 @@ class InheritedReferenceReconcilerTest {
 
     assertEquals(
         List.of(List.of("svc.db.s.full")), ran.stream().map(Reconcile::parentFqns).toList());
+  }
+
+  private static Reconcile namedBy(
+      final String fqn, final String change, final List<String> requeuedWith) {
+    return new Reconcile(
+        Entity.DATABASE,
+        fqn,
+        Set.of(Entity.FIELD_OWNERS),
+        Set.of(),
+        () -> requeuedWith.add(change));
   }
 
   private Reconcile change(final String fqn) {

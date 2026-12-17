@@ -3440,15 +3440,12 @@ class SearchRepositoryBehaviorTest {
   private static List<String> pageWrite(
       final UUID childId, final Map<String, Object> params, final List<String> current) {
     final JsonNode child = JsonUtils.valueToTree(params.get("children")).path(childId.toString());
-    if (!child.has("fields")) {
-      return current;
-    }
     final List<String> written = new ArrayList<>();
     child
         .path("fields")
         .path(Entity.FIELD_DOMAINS)
         .forEach(ref -> written.add(ref.path("id").asText()));
-    return written;
+    return child.has("fields") ? written : current;
   }
 
   // The domain ids a document ends with, applying the child writes in the order they were made:

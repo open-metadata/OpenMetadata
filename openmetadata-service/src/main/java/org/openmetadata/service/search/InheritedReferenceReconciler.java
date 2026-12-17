@@ -256,8 +256,8 @@ final class InheritedReferenceReconciler {
     return groups.values().stream().map(InheritedReferenceReconciler::merge).toList();
   }
 
-  // A parent named twice is reconciled and requeued once, with the change that named it first;
-  // one that also writes itself is kept over one that does not.
+  // A parent named twice is reconciled and requeued once, with the change that named it first,
+  // unless only a later change writes the parent itself: that one is kept.
   private static Reconcile merge(final List<Reconcile> group) {
     final Reconcile first = group.getFirst();
     return group.size() == 1
@@ -270,7 +270,8 @@ final class InheritedReferenceReconciler {
                         Collectors.toMap(
                             Parent::fqn,
                             parent -> parent,
-                            (kept, other) -> kept.writesItself() ? kept : other,
+                            (kept, other) ->
+                                !kept.writesItself() && other.writesItself() ? other : kept,
                             LinkedHashMap::new))
                     .values()));
   }

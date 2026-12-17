@@ -2936,17 +2936,18 @@ public class SearchRepository {
 
   private void updateEntitiesIndexInternal(
       List<? extends EntityInterface<?>> entities, Map<UUID, Long> suppliedRelationshipRevisions) {
-    if (entities == null || entities.isEmpty()) {
-      return;
+    if (entities != null && !entities.isEmpty()) {
+      Map<String, EntityInterface<?>> dedupedEntities = latestStatePerEntity(entities);
+      if (!dedupedEntities.isEmpty()) {
+        writeEntitiesBulk(dedupedEntities, suppliedRelationshipRevisions);
+      }
     }
+  }
 
-    Map<UUID, Long> relationshipRevisions =
-        suppliedRelationshipRevisions == null
-            ? Map.of()
-            : Map.copyOf(suppliedRelationshipRevisions);
-
-    // Keep only the latest state per (entityType, entityId) within the same bulk call.
-    // This avoids repeated writes/propagation for duplicates in a single request.
+  // Keep only the latest state per (entityType, entityId) within the same bulk call.
+  // This avoids repeated writes/propagation for duplicates in a single request.
+  private static Map<String, EntityInterface<?>> latestStatePerEntity(
+      List<? extends EntityInterface<?>> entities) {
     Map<String, EntityInterface<?>> dedupedEntities = new LinkedHashMap<>();
     for (EntityInterface<?> entity : entities) {
       if (entity == null || entity.getId() == null || entity.getEntityReference() == null) {
@@ -2960,9 +2961,16 @@ public class SearchRepository {
       dedupedEntities.remove(key);
       dedupedEntities.put(key, entity);
     }
-    if (dedupedEntities.isEmpty()) {
-      return;
-    }
+    return dedupedEntities;
+  }
+
+  private void writeEntitiesBulk(
+      Map<String, EntityInterface<?>> dedupedEntities,
+      Map<UUID, Long> suppliedRelationshipRevisions) {
+    Map<UUID, Long> relationshipRevisions =
+        suppliedRelationshipRevisions == null
+            ? Map.of()
+            : Map.copyOf(suppliedRelationshipRevisions);
 
     // Group entities by their actual type to ensure each goes to the correct index
     Map<String, List<EntityInterface<?>>> entitiesByType = new HashMap<>();
