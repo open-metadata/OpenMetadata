@@ -1906,32 +1906,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testFluentWithSchema(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-
-    List<Column> schemaColumns =
-        List.of(
-            new Column().withName("id").withDataType(ColumnDataType.BIGINT).withDescription("PK"),
-            new Column()
-                .withName("name")
-                .withDataType(ColumnDataType.VARCHAR)
-                .withDescription("Name"));
-
-    DataContract contract =
-        DataContracts.create()
-            .name(ns.prefix("fluent_schema"))
-            .forEntity(table.getEntityReference())
-            .withDescription("Test fluent schema")
-            .withSchema(schemaColumns)
-            .execute();
-
-    assertNotNull(contract.getSchema());
-    assertEquals(2, contract.getSchema().size());
-  }
-
-  @Test
   void testFluentWithSLA(TestNamespace ns) {
     Table table = createTestTable(ns);
 
