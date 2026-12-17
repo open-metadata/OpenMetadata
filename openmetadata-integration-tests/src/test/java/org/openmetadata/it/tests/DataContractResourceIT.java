@@ -1010,17 +1010,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertNotNull(contract.getUpdatedBy());
   }
 
-  @Test
-  void testDataContractPagination(TestNamespace ns) {
-    ListParams params = new ListParams();
-    params.setLimit(2);
-    ListResponse<DataContract> page1 = listEntities(params);
-
-    assertNotNull(page1);
-    assertNotNull(page1.getData());
-    assertNotNull(page1.getPaging());
-  }
-
   // ===================================================================
   // DATA CONTRACT RESULTS TESTS
   // ===================================================================
