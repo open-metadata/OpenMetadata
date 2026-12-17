@@ -115,7 +115,8 @@ const WidgetCard = ({
               {title && (
                 <Typography
                   as="span"
-                  className="tw:truncate tw:text-quaternary"
+                  className="tw:text-quaternary"
+                  ellipsis={{ tooltip: true, excludeTriggerFromTabOrder: true }}
                   size="text-sm"
                   weight="semibold">
                   {title}

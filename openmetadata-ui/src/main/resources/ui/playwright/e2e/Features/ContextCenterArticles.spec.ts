@@ -14,6 +14,7 @@
 import { expect } from '@playwright/test';
 import cryptoRandomString from 'crypto-random-string-with-promisify-polyfill';
 import { EXTENDED_TEST_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
@@ -27,7 +28,6 @@ import { TagClass } from '../../support/tag/TagClass';
 import { UserClass } from '../../support/user/UserClass';
 import { okJson } from '../../utils/apiResponse';
 import {
-  clickIgnoringToasts,
   createNewPage,
   getApiContext,
   redirectToHomePage,
@@ -42,14 +42,11 @@ import {
   cleanupCurrentArticle,
   createArticleFromButton,
   createArticleViaApi,
-  createMemoryViaApi,
   deleteArticleByFqn,
   expectMemoryExtractionOff,
   expectMemoryExtractionOffTooltip,
   getArticleFqnFromUrl,
   getLoggedInUser,
-  getMemoryStatus,
-  MEMORIES_API,
   navigateToArticle,
   navigateToArticles,
   navigateToDashboard,
@@ -85,7 +82,6 @@ import {
 } from '../../utils/KnowledgeCenter';
 import { waitForSearchIndexed } from '../../utils/polling';
 import { sidebarClick } from '../../utils/sidebar';
-import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 import { test } from '../fixtures/pages';
 import { navigateToKCEntity } from '../Utils/ExplorePageRightPanelUtils';
 import {
@@ -116,8 +112,6 @@ let quickLinkTitle = '';
 let quickLinkName = '';
 let listKnowledgeCenter: KnowledgeCenterClass;
 let editorKnowledgeCenter: KnowledgeCenterClass;
-let dataConsumerEditorKnowledgeCenter: KnowledgeCenterClass;
-let dataStewardEditorKnowledgeCenter: KnowledgeCenterClass;
 let relatedKnowledgeCenter: KnowledgeCenterClass;
 let dataAsset: TopicClass;
 let tableAsset: TableClass;
@@ -195,8 +189,6 @@ test.describe('Context Center Articles', () => {
 
     listKnowledgeCenter = new KnowledgeCenterClass();
     editorKnowledgeCenter = new KnowledgeCenterClass();
-    dataConsumerEditorKnowledgeCenter = new KnowledgeCenterClass();
-    dataStewardEditorKnowledgeCenter = new KnowledgeCenterClass();
     tableAsset = new TableClass();
     dataAsset = new TopicClass();
     user = new UserClass();
@@ -215,8 +207,6 @@ test.describe('Context Center Articles', () => {
     await dataProduct.create(apiContext);
     await listKnowledgeCenter.create(apiContext, MIN_CARDS);
     await editorKnowledgeCenter.create(apiContext, 6);
-    await dataConsumerEditorKnowledgeCenter.create(apiContext, 6);
-    await dataStewardEditorKnowledgeCenter.create(apiContext, 6);
     await relatedKnowledgeCenter.create(apiContext, 15);
 
     draftArticleA = await createArticleViaApi(apiContext, {
@@ -339,39 +329,43 @@ test.describe('Context Center Articles', () => {
     });
   });
 
-  test('Article listing search filters, clears, and shows empty state', async ({
-    page,
-  }) => {
-    await navigateToArticles(page);
+  test(
+    'Article listing search filters, clears, and shows empty state',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.list.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await navigateToArticles(page);
 
-    const searchInput = await verifyArticleSearch(
-      page,
-      articleEntity.responseData.displayName,
-      articleSearchTerm
-    );
-    await scrollListingToCard(page, articleEntity.responseData.displayName);
+      const searchInput = await verifyArticleSearch(
+        page,
+        articleEntity.responseData.displayName,
+        articleSearchTerm
+      );
+      await scrollListingToCard(page, articleEntity.responseData.displayName);
 
-    const noMatchTerm = 'zzznomatchzzz_playwright';
-    const noMatchSearchResPromise = waitForArticleSearchResponse(
-      page,
-      noMatchTerm
-    );
-    await searchInput.fill(noMatchTerm);
-    const noMatchSearchRes = await noMatchSearchResPromise;
-    expect(noMatchSearchRes.status()).toBe(200);
-    await expect(page.getByText('No matching results')).toBeVisible();
+      const noMatchTerm = 'zzznomatchzzz_playwright';
+      const noMatchSearchResPromise = waitForArticleSearchResponse(
+        page,
+        noMatchTerm
+      );
+      await searchInput.fill(noMatchTerm);
+      const noMatchSearchRes = await noMatchSearchResPromise;
+      expect(noMatchSearchRes.status()).toBe(200);
+      await expect(page.getByText('No matching results')).toBeVisible();
 
-    await searchInput.clear();
-    await waitForAllLoadersToDisappear(page);
-    await expect(searchInput).toHaveValue('');
-    await expect(page.getByText('No matching results')).not.toBeVisible();
-    await expect(
-      page
-        .getByTestId('knowledge-page-listing')
-        .locator('[data-testid^="knowledge-card-"]')
-        .filter({ visible: true })
-    ).not.toHaveCount(0);
-  });
+      await searchInput.clear();
+      await waitForAllLoadersToDisappear(page);
+      await expect(searchInput).toHaveValue('');
+      await expect(page.getByText('No matching results')).not.toBeVisible();
+      await expect(
+        page
+          .getByTestId('knowledge-page-listing')
+          .locator('[data-testid^="knowledge-card-"]')
+          .filter({ visible: true })
+      ).not.toHaveCount(0);
+    }
+  );
 
   test('Global search and Explore Knowledge Center filter navigate to articles', async ({
     page,
@@ -544,19 +538,23 @@ test.describe('Context Center Articles', () => {
     await expect(updatedCard).not.toBeVisible();
   });
 
-  test('Quick link card opens the configured url in a new tab', async ({
-    page,
-  }) => {
-    test.slow();
-    await navigateToArticles(page);
-    await verifyArticleSearch(page, quickLinkTitle);
+  test(
+    'Quick link card opens the configured url in a new tab',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.list.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.slow();
+      await navigateToArticles(page);
+      await verifyArticleSearch(page, quickLinkTitle);
 
-    const card = await scrollListingToCard(page, quickLinkTitle);
+      const card = await scrollListingToCard(page, quickLinkTitle);
 
-    const link = card.getByTestId('knowledge-link');
-    await expect(link).toHaveAttribute('href', QUICK_LINK_URL);
-    await expect(link).toHaveAttribute('target', '_blank');
-  });
+      const link = card.getByTestId('knowledge-link');
+      await expect(link).toHaveAttribute('href', QUICK_LINK_URL);
+      await expect(link).toHaveAttribute('target', '_blank');
+    }
+  );
 
   test('Article card metadata, widgets, and listing search update from UI edits', async ({
     page,
@@ -846,415 +844,335 @@ test.describe('Context Center Articles', () => {
     }
   });
 
-  test('Recently viewed widget shows viewed articles', async ({ page }) => {
-    await navigateToArticles(page);
-    await page.waitForLoadState('domcontentloaded');
+  test(
+    'Recently viewed widget shows viewed articles',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.list.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await navigateToArticles(page);
+      await page.waitForLoadState('domcontentloaded');
 
-    await verifyArticleSearch(
-      page,
-      articleEntity.responseData.displayName,
-      articleSearchTerm
-    );
-    const viewedCard = page
-      .getByTestId('knowledge-page-listing')
-      .getByTestId(`knowledge-card-${articleEntity.responseData.displayName}`);
-    await expect(viewedCard.getByTestId('knowledge-card-title')).toBeVisible();
-    // Description span is hidden when empty — wait for text to hydrate from the search index
-    await expect(
-      viewedCard.getByTestId('knowledge-card-description')
-    ).toContainText(ARTICLE_DESCRIPTION, { timeout: 10000 });
-    await expect(viewedCard.getByTestId('updated-at')).toBeVisible();
+      await verifyArticleSearch(
+        page,
+        articleEntity.responseData.displayName,
+        articleSearchTerm
+      );
+      const viewedCard = page
+        .getByTestId('knowledge-page-listing')
+        .getByTestId(
+          `knowledge-card-${articleEntity.responseData.displayName}`
+        );
+      await expect(
+        viewedCard.getByTestId('knowledge-card-title')
+      ).toBeVisible();
+      // Description span is hidden when empty — wait for text to hydrate from the search index
+      await expect(
+        viewedCard.getByTestId('knowledge-card-description')
+      ).toContainText(ARTICLE_DESCRIPTION, { timeout: 10000 });
+      await expect(viewedCard.getByTestId('updated-at')).toBeVisible();
 
-    const articleResponse = page.waitForResponse((response) =>
-      response.url().includes('/api/v1/contextCenter/pages/name/')
-    );
-    await viewedCard.getByTestId('knowledge-page-link').click();
-    await page.waitForURL((url) =>
-      url.pathname.includes('/context-center/articles/')
-    );
-    await articleResponse;
-    await waitForAllLoadersToDisappear(page);
-    await waitForRecentlyViewed(
-      page,
-      articleEntity.responseData.displayName as string
-    );
-
-    await navigateToArticles(page);
-    const rightPanel = page.getByTestId('knowledge-center-right-panel');
-    await expect(rightPanel.getByText('Recently Viewed')).toBeVisible();
-
-    const recentlyViewedItem = rightPanel.getByTestId(
-      `recent-viewed-${articleEntity.responseData.displayName}`
-    );
-    await expect(async () => {
-      if (!(await recentlyViewedItem.isVisible())) {
-        await page.reload();
-        await waitForAllLoadersToDisappear(page);
-      }
-      await expect(recentlyViewedItem).toBeVisible();
-    }).toPass({ timeout: 30000 });
-
-    await recentlyViewedItem.click();
-    await page.waitForURL((url) =>
-      url.pathname.includes('/context-center/articles/')
-    );
-
-    await expect(page.getByTestId('entity-header-display-name')).toHaveValue(
-      articleEntity.responseData.displayName
-    );
-  });
-
-  test('Pagination works for article listing', async ({ page }) => {
-    await navigateToArticles(page);
-
-    const listing = page.getByTestId('knowledge-page-listing');
-    const cards = listing.locator('[data-testid^="knowledge-card-"]');
-    const initialCardCount = await cards.count();
-
-    const observerElement = page.getByTestId('observer-element');
-    const paginationResponse = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/contextCenter/pages') &&
-        response.url().includes('offset=')
-    );
-
-    await observerElement.scrollIntoViewIfNeeded();
-    const resp = await paginationResponse;
-
-    expect(resp.status()).toBe(200);
-
-    const paginationLoader = page.getByTestId('knowledge-page-loader');
-    await expect(paginationLoader)
-      .toBeVisible({ timeout: 3000 })
-      .catch(() => null);
-    await paginationLoader.waitFor({ state: 'hidden' });
-
-    await expect.poll(() => cards.count()).toBeGreaterThan(initialCardCount);
-  });
-
-  test('Left hierarchy pagination and expand collapse actions work', async ({
-    page,
-  }) => {
-    test.slow();
-    await navigateToArticles(page);
-
-    const targetArticle =
-      listKnowledgeCenter.knowledgePages[MIN_CARDS - 1].displayName;
-    const node = await scrollHierarchyToNode(page, targetArticle);
-    const articleLoaded = page.waitForResponse((resp) =>
-      resp.url().includes('/api/v1/contextCenter/pages/name/')
-    );
-    await node.click();
-    const articleResponse = await articleLoaded;
-
-    expect(articleResponse.status()).toBe(200);
-    await expect(
-      page.getByTestId('article-detail-header-skeleton')
-    ).not.toBeVisible();
-
-    await expect(page.getByTestId('entity-header-display-name')).toHaveValue(
-      targetArticle
-    );
-
-    const { apiContext, afterAction } = await getApiContext(page);
-    // A fresh parent sorts first (hierarchy is updatedAt desc); a beforeAll
-    // article can fall past the first 100-row page once other workers add
-    // articles.
-    const parent = await createArticleViaApi(apiContext, {
-      displayName: `CC Hierarchy Parent ${uuid()}`,
-      name: `cc_hierarchy_parent_${uuid()}`,
-    });
-    try {
-      const child = await createArticleViaApi(apiContext, {
-        displayName: `CC Hierarchy Child ${uuid()}`,
-        name: `cc_hierarchy_child_${uuid()}`,
-      });
-
-      await apiContext.patch(`/api/v1/contextCenter/pages/${child.id}`, {
-        data: [
-          {
-            op: 'add',
-            path: '/parent',
-            value: {
-              id: parent.id,
-              type: 'page',
-              fullyQualifiedName: parent.fullyQualifiedName,
-              displayName: parent.displayName,
-
-              name: parent.name,
-            },
-          },
-        ],
-        headers: { 'Content-Type': 'application/json-patch+json' },
-      });
-      await afterAction();
+      const articleResponse = page.waitForResponse((response) =>
+        response.url().includes('/api/v1/contextCenter/pages/name/')
+      );
+      await viewedCard.getByTestId('knowledge-page-link').click();
+      await page.waitForURL((url) =>
+        url.pathname.includes('/context-center/articles/')
+      );
+      await articleResponse;
+      await waitForAllLoadersToDisappear(page);
+      await waitForRecentlyViewed(
+        page,
+        articleEntity.responseData.displayName as string
+      );
 
       await navigateToArticles(page);
-      await scrollHierarchyToNode(page, parent.displayName);
-      const ExpandIcon = page.getByRole('button', {
-        name: `Expand ${parent.displayName}`,
-      });
-      await expect(ExpandIcon).toBeVisible();
-      // Expanding lazy-loads the parent's children via a separate
-      // /search/hierarchy fetch; the child node only enters the DOM once it
-      // resolves. Hoist the listener before the click so scrollHierarchyToNode
-      // below does not race (and conclude end-of-list against) an empty tree.
-      const childrenLoaded = page.waitForResponse(
-        (resp) =>
-          resp.url().includes('/search/hierarchy') &&
-          resp
-            .url()
-            .includes(
-              `parent=${encodeURIComponent(parent.fullyQualifiedName)}`
-            ) &&
-          resp.request().method() === 'GET'
-      );
-      await ExpandIcon.click();
-      const childrenResponse = await childrenLoaded;
+      const rightPanel = page.getByTestId('knowledge-center-right-panel');
+      await expect(rightPanel.getByText('Recently Viewed')).toBeVisible();
 
-      expect(childrenResponse.status()).toBe(200);
-      // Scroll to the child as well, not just the parent. The hierarchy is an
-      // infinite-scroll list, so expanding a node does not guarantee its child
-      // is inside the rendered window -- and the more articles the Context
-      // Center holds, the further down it lands.
-      await scrollHierarchyToNode(page, child.displayName);
+      const recentlyViewedItem = rightPanel.getByTestId(
+        `recent-viewed-${articleEntity.responseData.displayName}`
+      );
+      await expect(async () => {
+        if (!(await recentlyViewedItem.isVisible())) {
+          await page.reload();
+          await waitForAllLoadersToDisappear(page);
+        }
+        await expect(recentlyViewedItem).toBeVisible();
+      }).toPass({ timeout: 30000 });
+
+      await recentlyViewedItem.click();
+      await page.waitForURL((url) =>
+        url.pathname.includes('/context-center/articles/')
+      );
+
+      await expect(page.getByTestId('entity-header-display-name')).toHaveValue(
+        articleEntity.responseData.displayName
+      );
+    }
+  );
+
+  test(
+    'Pagination works for article listing',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.list.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await navigateToArticles(page);
+
+      const listing = page.getByTestId('knowledge-page-listing');
+      const cards = listing.locator('[data-testid^="knowledge-card-"]');
+      const initialCardCount = await cards.count();
+
+      const observerElement = page.getByTestId('observer-element');
+      const paginationResponse = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/contextCenter/pages') &&
+          response.url().includes('offset=')
+      );
+
+      await observerElement.scrollIntoViewIfNeeded();
+      const resp = await paginationResponse;
+
+      expect(resp.status()).toBe(200);
+
+      const paginationLoader = page.getByTestId('knowledge-page-loader');
+      await expect(paginationLoader)
+        .toBeVisible({ timeout: 3000 })
+        .catch(() => null);
+      await paginationLoader.waitFor({ state: 'hidden' });
+
+      await expect.poll(() => cards.count()).toBeGreaterThan(initialCardCount);
+    }
+  );
+
+  test(
+    'Left hierarchy pagination and expand collapse actions work',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.list.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.slow();
+      await navigateToArticles(page);
+
+      const targetArticle =
+        listKnowledgeCenter.knowledgePages[MIN_CARDS - 1].displayName;
+      const node = await scrollHierarchyToNode(page, targetArticle);
+      const articleLoaded = page.waitForResponse((resp) =>
+        resp.url().includes('/api/v1/contextCenter/pages/name/')
+      );
+      await node.click();
+      const articleResponse = await articleLoaded;
+
+      expect(articleResponse.status()).toBe(200);
+      await expect(
+        page.getByTestId('article-detail-header-skeleton')
+      ).not.toBeVisible();
+
+      await expect(page.getByTestId('entity-header-display-name')).toHaveValue(
+        targetArticle
+      );
+
+      const { apiContext, afterAction } = await getApiContext(page);
+      // A fresh parent sorts first (hierarchy is updatedAt desc); a beforeAll
+      // article can fall past the first 100-row page once other workers add
+      // articles.
+      const parent = await createArticleViaApi(apiContext, {
+        displayName: `CC Hierarchy Parent ${uuid()}`,
+        name: `cc_hierarchy_parent_${uuid()}`,
+      });
+      try {
+        const child = await createArticleViaApi(apiContext, {
+          displayName: `CC Hierarchy Child ${uuid()}`,
+          name: `cc_hierarchy_child_${uuid()}`,
+        });
+
+        await apiContext.patch(`/api/v1/contextCenter/pages/${child.id}`, {
+          data: [
+            {
+              op: 'add',
+              path: '/parent',
+              value: {
+                id: parent.id,
+                type: 'page',
+                fullyQualifiedName: parent.fullyQualifiedName,
+                displayName: parent.displayName,
+
+                name: parent.name,
+              },
+            },
+          ],
+          headers: { 'Content-Type': 'application/json-patch+json' },
+        });
+        await afterAction();
+
+        await navigateToArticles(page);
+        await scrollHierarchyToNode(page, parent.displayName);
+        const ExpandIcon = page.getByRole('button', {
+          name: `Expand ${parent.displayName}`,
+        });
+        await expect(ExpandIcon).toBeVisible();
+        // Expanding lazy-loads the parent's children via a separate
+        // /search/hierarchy fetch; the child node only enters the DOM once it
+        // resolves. Hoist the listener before the click so scrollHierarchyToNode
+        // below does not race (and conclude end-of-list against) an empty tree.
+        const childrenLoaded = page.waitForResponse(
+          (resp) =>
+            resp.url().includes('/search/hierarchy') &&
+            resp
+              .url()
+              .includes(
+                `parent=${encodeURIComponent(parent.fullyQualifiedName)}`
+              ) &&
+            resp.request().method() === 'GET'
+        );
+        await ExpandIcon.click();
+        const childrenResponse = await childrenLoaded;
+
+        expect(childrenResponse.status()).toBe(200);
+        // Scroll to the child as well, not just the parent. The hierarchy is an
+        // infinite-scroll list, so expanding a node does not guarantee its child
+        // is inside the rendered window -- and the more articles the Context
+        // Center holds, the further down it lands.
+        await scrollHierarchyToNode(page, child.displayName);
+        await expect(
+          page.getByTestId(`page-node-${child.displayName}`)
+        ).toBeVisible();
+        const collapseIcon = page.getByRole('button', {
+          name: `Collapse ${parent.displayName}`,
+        });
+        await collapseIcon.click();
+        await expect(
+          page.getByTestId(`page-node-${child.displayName}`)
+        ).not.toBeVisible();
+
+        await page.getByLabel('Expand All').click();
+        await expect(page.getByLabel('Collapse All')).toBeVisible();
+        await expect(
+          page.getByTestId(`page-node-${child.displayName}`)
+        ).toBeVisible();
+        await page.getByLabel('Collapse All').click();
+        await expect(
+          page.getByTestId(`page-node-${child.displayName}`)
+        ).not.toBeVisible();
+      } finally {
+        const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
+          await getApiContext(page);
+        // Recursive delete also removes the child.
+        await deleteArticleByFqn(cleanupContext, parent.fullyQualifiedName);
+        await cleanupAfterAction();
+      }
+    }
+  );
+
+  test(
+    'Expanding a multi-level hierarchy does not throw and renders no duplicate nodes',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.list.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.slow();
+      const { apiContext, afterAction } = await getApiContext(page);
+
+      const grandparent = await createArticleViaApi(apiContext, {
+        displayName: `CC Deep Grandparent ${uuid()}`,
+        name: `cc_deep_grandparent_${uuid()}`,
+      });
+      const parent = await createArticleViaApi(apiContext, {
+        displayName: `CC Deep Parent ${uuid()}`,
+        name: `cc_deep_parent_${uuid()}`,
+      });
+      const child = await createArticleViaApi(apiContext, {
+        displayName: `CC Deep Child ${uuid()}`,
+        name: `cc_deep_child_${uuid()}`,
+      });
+
+      const patchParent = async (
+        pageId: string,
+        parentEntity: KnowledgeCenterResponseDataType
+      ) => {
+        await apiContext.patch(`/api/v1/contextCenter/pages/${pageId}`, {
+          data: [
+            {
+              op: 'add',
+              path: '/parent',
+              value: {
+                id: parentEntity.id,
+                type: 'page',
+                fullyQualifiedName: parentEntity.fullyQualifiedName,
+                displayName: parentEntity.displayName,
+                name: parentEntity.name,
+              },
+            },
+          ],
+          headers: { 'Content-Type': 'application/json-patch+json' },
+        });
+      };
+
+      await patchParent(parent.id, grandparent);
+      await patchParent(child.id, parent);
+      await afterAction();
+
+      const pageErrors: string[] = [];
+      page.on('pageerror', (error) =>
+        pageErrors.push(error.stack ?? error.message)
+      );
+
+      await navigateToArticles(page);
+      await scrollHierarchyToNode(page, grandparent.displayName);
+
+      // Use the stable data-testid on the expand button rather than its aria-name,
+      // which depends on accessibility-tree hydration timing and can miss in CI.
+      const expandNode = async (displayName: string) => {
+        const hierarchy = page.getByTestId('knowledge-pages-hierarchy');
+        const row = hierarchy.locator(
+          `[role="row"]:has([data-testid="page-node-${displayName}"])`
+        );
+        const expandBtn = row.getByTestId('tree-expand-btn');
+        const childrenLoaded = page.waitForResponse(
+          (res) =>
+            res.url().includes('/api/v1/contextCenter') &&
+            res.request().method() === 'GET',
+          { timeout: 30_000 }
+        );
+        await expect(expandBtn).toBeVisible({ timeout: 10_000 });
+        await expandBtn.click();
+        await childrenLoaded;
+      };
+
+      await expandNode(grandparent.displayName);
+      await expect(
+        page.getByTestId(`page-node-${parent.displayName}`)
+      ).toBeVisible();
+
+      await expandNode(parent.displayName);
       await expect(
         page.getByTestId(`page-node-${child.displayName}`)
       ).toBeVisible();
-      const collapseIcon = page.getByRole('button', {
-        name: `Collapse ${parent.displayName}`,
-      });
-      await collapseIcon.click();
-      await expect(
-        page.getByTestId(`page-node-${child.displayName}`)
-      ).not.toBeVisible();
 
+      await page.getByLabel('Expand All').click();
+      await expect(page.getByLabel('Collapse All')).toBeVisible();
+      await page.getByLabel('Collapse All').click();
+      await expect(page.getByLabel('Expand All')).toBeVisible();
       await page.getByLabel('Expand All').click();
       await expect(page.getByLabel('Collapse All')).toBeVisible();
       await expect(
         page.getByTestId(`page-node-${child.displayName}`)
       ).toBeVisible();
-      await page.getByLabel('Collapse All').click();
-      await expect(
-        page.getByTestId(`page-node-${child.displayName}`)
-      ).not.toBeVisible();
-    } finally {
-      const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
-        await getApiContext(page);
-      // Recursive delete also removes the child.
-      await deleteArticleByFqn(cleanupContext, parent.fullyQualifiedName);
-      await cleanupAfterAction();
-    }
-  });
 
-  test('Expanding a multi-level hierarchy does not throw and renders no duplicate nodes', async ({
-    page,
-  }) => {
-    test.slow();
-    const { apiContext, afterAction } = await getApiContext(page);
-
-    const grandparent = await createArticleViaApi(apiContext, {
-      displayName: `CC Deep Grandparent ${uuid()}`,
-      name: `cc_deep_grandparent_${uuid()}`,
-    });
-    const parent = await createArticleViaApi(apiContext, {
-      displayName: `CC Deep Parent ${uuid()}`,
-      name: `cc_deep_parent_${uuid()}`,
-    });
-    const child = await createArticleViaApi(apiContext, {
-      displayName: `CC Deep Child ${uuid()}`,
-      name: `cc_deep_child_${uuid()}`,
-    });
-
-    const patchParent = async (
-      pageId: string,
-      parentEntity: KnowledgeCenterResponseDataType
-    ) => {
-      await apiContext.patch(`/api/v1/contextCenter/pages/${pageId}`, {
-        data: [
-          {
-            op: 'add',
-            path: '/parent',
-            value: {
-              id: parentEntity.id,
-              type: 'page',
-              fullyQualifiedName: parentEntity.fullyQualifiedName,
-              displayName: parentEntity.displayName,
-              name: parentEntity.name,
-            },
-          },
-        ],
-        headers: { 'Content-Type': 'application/json-patch+json' },
-      });
-    };
-
-    await patchParent(parent.id, grandparent);
-    await patchParent(child.id, parent);
-    await afterAction();
-
-    const pageErrors: string[] = [];
-    page.on('pageerror', (error) =>
-      pageErrors.push(error.stack ?? error.message)
-    );
-
-    await navigateToArticles(page);
-    await scrollHierarchyToNode(page, grandparent.displayName);
-
-    // Use the stable data-testid on the expand button rather than its aria-name,
-    // which depends on accessibility-tree hydration timing and can miss in CI.
-    const expandNode = async (displayName: string) => {
-      const hierarchy = page.getByTestId('knowledge-pages-hierarchy');
-      const row = hierarchy.locator(
-        `[role="row"]:has([data-testid="page-node-${displayName}"])`
-      );
-      const expandBtn = row.getByTestId('tree-expand-btn');
-      const childrenLoaded = page.waitForResponse(
-        (res) =>
-          res.url().includes('/api/v1/contextCenter') &&
-          res.request().method() === 'GET',
-        { timeout: 30_000 }
-      );
-      await expect(expandBtn).toBeVisible({ timeout: 10_000 });
-      await expandBtn.click();
-      await childrenLoaded;
-    };
-
-    await expandNode(grandparent.displayName);
-    await expect(
-      page.getByTestId(`page-node-${parent.displayName}`)
-    ).toBeVisible();
-
-    await expandNode(parent.displayName);
-    await expect(
-      page.getByTestId(`page-node-${child.displayName}`)
-    ).toBeVisible();
-
-    await page.getByLabel('Expand All').click();
-    await expect(page.getByLabel('Collapse All')).toBeVisible();
-    await page.getByLabel('Collapse All').click();
-    await expect(page.getByLabel('Expand All')).toBeVisible();
-    await page.getByLabel('Expand All').click();
-    await expect(page.getByLabel('Collapse All')).toBeVisible();
-    await expect(
-      page.getByTestId(`page-node-${child.displayName}`)
-    ).toBeVisible();
-
-    for (const displayName of [
-      grandparent.displayName,
-      parent.displayName,
-      child.displayName,
-    ]) {
-      await expect(page.getByTestId(`page-node-${displayName}`)).toHaveCount(1);
-    }
-
-    expect(pageErrors).toEqual([]);
-  });
-
-  test('approving extracted memories from an article persists their approved status', async ({
-    page,
-    browser,
-  }) => {
-    test.slow();
-    const { apiContext, afterAction } = await createNewPage(browser);
-    const articleName = `cc_approval_article_${uuid()}`;
-    const memoryName = `cc_article_memory_${uuid()}`;
-    try {
-      const article = await createArticleViaApi(apiContext, {
-        name: articleName,
-        displayName: `Article approval ${uuid()}`,
-      });
-      const source = { id: article.id, type: 'page' };
-      const memory = await createMemoryViaApi(apiContext, {
-        name: memoryName,
-        title: 'Article refund policy',
-        question: 'What is the refund window?',
-        answer: '30 days',
-        sourceType: 'PageExtraction',
-        sourceEntity: source,
-        primaryEntity: source,
-        entityStatus: 'Unprocessed',
-        shareConfig: { visibility: 'Entity' },
-      });
-
-      await navigateToArticle(page, article.fullyQualifiedName);
-      const card = page
-        .getByTestId('knowledge-page-right-panel')
-        .getByTestId('extracted-memories-card');
-      await expect(
-        card.getByTestId(`extracted-memory-${memory.id}`)
-      ).toBeVisible();
-      const approve = card.getByTestId('approve-extracted-memories-btn');
-      await expect(approve).toHaveText(/\b1 pending\b/);
-      const nextApprovalPreview = () =>
-        waitForResponseWithStatus(
-          page,
-          (response) => {
-            const url = new URL(response.url());
-
-            return (
-              response.request().method() === 'GET' &&
-              url.pathname === `${MEMORIES_API}/extractedApproval` &&
-              url.searchParams.get('sourceId') === article.id
-            );
-          },
-          200
-        ).then((response) => response.json());
-      const refreshedApproval = nextApprovalPreview();
-      const approved = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'PUT' &&
-          new URL(response.url()).pathname ===
-            `${MEMORIES_API}/extractedApproval`,
-        200
-      );
-      await clickIgnoringToasts(approve);
-
-      expect(await (await approved).json()).toMatchObject({
-        approved: 1,
-        failed: 0,
-        needsDecision: [],
-      });
-      expect(await getMemoryStatus(apiContext, memory.id)).toBe('Approved');
-      // Finish the mutation's refresh before a reload can discard its response body.
-      expect(await refreshedApproval).toMatchObject({
-        approved: 0,
-        approvable: [],
-      });
-      const reloadedApproval = nextApprovalPreview();
-      await page.reload();
-      expect(await reloadedApproval).toMatchObject({
-        approved: 0,
-        approvable: [],
-      });
-      await expect(
-        card.getByTestId(`extracted-memory-${memory.id}`)
-      ).toBeVisible();
-      await expect(approve).toHaveCount(0);
-    } finally {
-      try {
-        const results = [
-          ...(await Promise.allSettled([
-            apiContext
-              .delete(`${MEMORIES_API}/name/${memoryName}?hardDelete=true`)
-              .then(async (response) => {
-                expect([200, 404], await response.text()).toContain(
-                  response.status()
-                );
-              }),
-          ])),
-          ...(await Promise.allSettled([
-            deleteArticleByFqn(apiContext, articleName),
-          ])),
-        ];
-        expect(
-          results.filter((result) => result.status === 'rejected')
-        ).toEqual([]);
-      } finally {
-        await afterAction();
+      for (const displayName of [
+        grandparent.displayName,
+        parent.displayName,
+        child.displayName,
+      ]) {
+        await expect(page.getByTestId(`page-node-${displayName}`)).toHaveCount(
+          1
+        );
       }
+
+      expect(pageErrors).toEqual([]);
     }
-  });
+  );
 
   // A Collate server runs with memory extraction on, so these states exist only on OSS.
   if (process.env.PLAYWRIGHT_IS_OSS) {
@@ -1820,30 +1738,54 @@ test.describe('Context Center Articles', () => {
   });
 
   test.describe('Rich Text Editor - Admin Role', () => {
-    test('Slash commands and basic blocks', async ({ page }) => {
-      await runSlashCommandsAndBasicBlocksTest(
-        page,
-        editorKnowledgeCenter.knowledgePages[0]
-      );
-    });
+    test(
+      'Slash commands and basic blocks',
+      migratedTo.browser(
+        'src/components/BlockEditor/BlockEditor.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await runSlashCommandsAndBasicBlocksTest(
+          page,
+          editorKnowledgeCenter.knowledgePages[0]
+        );
+      }
+    );
 
-    test('Text formatting', async ({ page }) => {
-      await runTextFormattingTest(
-        page,
-        editorKnowledgeCenter.knowledgePages[1]
-      );
-    });
+    test(
+      'Text formatting',
+      migratedTo.browser(
+        'src/components/BlockEditor/BlockEditor.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await runTextFormattingTest(
+          page,
+          editorKnowledgeCenter.knowledgePages[1]
+        );
+      }
+    );
 
-    test('Editor operations', async ({ page }) => {
-      await runEditorOperationsTest(
-        page,
-        editorKnowledgeCenter.knowledgePages[2]
-      );
-    });
+    test(
+      'Editor operations',
+      migratedTo.browser(
+        'src/components/BlockEditor/BlockEditor.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await runEditorOperationsTest(
+          page,
+          editorKnowledgeCenter.knowledgePages[2]
+        );
+      }
+    );
 
-    test('Nested lists', async ({ page }) => {
-      await runNestedListsTest(page, editorKnowledgeCenter.knowledgePages[3]);
-    });
+    test(
+      'Nested lists',
+      migratedTo.browser(
+        'src/components/BlockEditor/BlockEditor.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await runNestedListsTest(page, editorKnowledgeCenter.knowledgePages[3]);
+      }
+    );
 
     test('Content persistence', async ({ page }) => {
       await runContentPersistenceTest(
@@ -1852,100 +1794,18 @@ test.describe('Context Center Articles', () => {
       );
     });
 
-    test('Advanced blocks', async ({ page }) => {
-      await runAdvancedBlocksTest(
-        page,
-        editorKnowledgeCenter.knowledgePages[5]
-      );
-    });
-  });
-
-  test.describe('Rich Text Editor - Data Consumer Role', () => {
-    test('Slash commands and basic blocks', async ({ dataConsumerPage }) => {
-      await runSlashCommandsAndBasicBlocksTest(
-        dataConsumerPage,
-        dataConsumerEditorKnowledgeCenter.knowledgePages[0]
-      );
-    });
-
-    test('Text formatting', async ({ dataConsumerPage }) => {
-      await runTextFormattingTest(
-        dataConsumerPage,
-        dataConsumerEditorKnowledgeCenter.knowledgePages[1]
-      );
-    });
-
-    test('Editor operations', async ({ dataConsumerPage }) => {
-      await runEditorOperationsTest(
-        dataConsumerPage,
-        dataConsumerEditorKnowledgeCenter.knowledgePages[2]
-      );
-    });
-
-    test('Nested lists', async ({ dataConsumerPage }) => {
-      await runNestedListsTest(
-        dataConsumerPage,
-        dataConsumerEditorKnowledgeCenter.knowledgePages[3]
-      );
-    });
-
-    test('Content persistence', async ({ dataConsumerPage }) => {
-      await runContentPersistenceTest(
-        dataConsumerPage,
-        dataConsumerEditorKnowledgeCenter.knowledgePages[4]
-      );
-    });
-
-    test('Advanced blocks', async ({ dataConsumerPage }) => {
-      await runAdvancedBlocksTest(
-        dataConsumerPage,
-        dataConsumerEditorKnowledgeCenter.knowledgePages[5]
-      );
-    });
-  });
-
-  test.describe('Rich Text Editor - Data Steward Role', () => {
-    test('Slash commands and basic blocks', async ({ dataStewardPage }) => {
-      await runSlashCommandsAndBasicBlocksTest(
-        dataStewardPage,
-        dataStewardEditorKnowledgeCenter.knowledgePages[0]
-      );
-    });
-
-    test('Text formatting', async ({ dataStewardPage }) => {
-      await runTextFormattingTest(
-        dataStewardPage,
-        dataStewardEditorKnowledgeCenter.knowledgePages[1]
-      );
-    });
-
-    test('Editor operations', async ({ dataStewardPage }) => {
-      await runEditorOperationsTest(
-        dataStewardPage,
-        dataStewardEditorKnowledgeCenter.knowledgePages[2]
-      );
-    });
-
-    test('Nested lists', async ({ dataStewardPage }) => {
-      await runNestedListsTest(
-        dataStewardPage,
-        dataStewardEditorKnowledgeCenter.knowledgePages[3]
-      );
-    });
-
-    test('Content persistence', async ({ dataStewardPage }) => {
-      await runContentPersistenceTest(
-        dataStewardPage,
-        dataStewardEditorKnowledgeCenter.knowledgePages[4]
-      );
-    });
-
-    test('Advanced blocks', async ({ dataStewardPage }) => {
-      await runAdvancedBlocksTest(
-        dataStewardPage,
-        dataStewardEditorKnowledgeCenter.knowledgePages[5]
-      );
-    });
+    test(
+      'Advanced blocks',
+      migratedTo.browser(
+        'src/components/BlockEditor/BlockEditor.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await runAdvancedBlocksTest(
+          page,
+          editorKnowledgeCenter.knowledgePages[5]
+        );
+      }
+    );
   });
 
   test.describe('Draft Persistence', () => {
@@ -2030,7 +1890,9 @@ test.describe('Context Center Articles', () => {
           .fill(newDisplayName);
         // The 'Unsaved' badge is the editor's own signal that the edit has been
         // registered, so it is the thing to wait on before navigating away.
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await expect
           .poll(async () => {
             const drafts = await readDraftStore(page);
@@ -2105,7 +1967,9 @@ test.describe('Context Center Articles', () => {
         // and bump the server version out from under the stashed draft.
         unblockAutoSave = await blockArticleAutoSave(page, draftArticleA.id);
         await page.fill('.om-block-editor', reloadDescription);
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await waitForDraftPersisted(page, draftArticleA.id, reloadDescription);
       });
 
@@ -2182,7 +2046,9 @@ test.describe('Context Center Articles', () => {
       await test.step('Navigate to the article and type content to create a draft', async () => {
         await navigateToArticle(page, articleToDelete.fullyQualifiedName);
         await page.fill('.om-block-editor', 'This draft should be deleted');
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await waitForDraftPersisted(
           page,
           articleToDelete.id,
@@ -2234,14 +2100,18 @@ test.describe('Context Center Articles', () => {
       await test.step('Type in draft article A without saving', async () => {
         await navigateToArticle(page, draftArticleA.fullyQualifiedName);
         await page.fill('.om-block-editor', contentA);
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await waitForDraftPersisted(page, draftArticleA.id, contentA);
       });
 
       await test.step('Navigate to draft article B and type without saving', async () => {
         await navigateToArticle(page, draftArticleB.fullyQualifiedName);
         await page.fill('.om-block-editor', contentB);
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await waitForDraftPersisted(page, draftArticleB.id, contentB);
       });
 

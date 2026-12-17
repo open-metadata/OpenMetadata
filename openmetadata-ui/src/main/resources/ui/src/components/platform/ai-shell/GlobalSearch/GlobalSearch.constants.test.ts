@@ -32,7 +32,7 @@ describe('GlobalSearch shortcut labels', () => {
     const { KEY_HINT, OPEN_SEARCH_SHORTCUT, OPEN_SCOPED_SEARCH_SHORTCUT } =
       loadConstants(true);
 
-    expect(KEY_HINT.mod).toBe('⌘');
+    expect(KEY_HINT.mod.displayName).toBe('KeyboardCommand');
     expect(OPEN_SEARCH_SHORTCUT).toBe('⌘K');
     expect(OPEN_SCOPED_SEARCH_SHORTCUT).toBe('⌥⌘K');
   });
@@ -41,7 +41,7 @@ describe('GlobalSearch shortcut labels', () => {
     const { KEY_HINT, OPEN_SEARCH_SHORTCUT, OPEN_SCOPED_SEARCH_SHORTCUT } =
       loadConstants(false);
 
-    expect(KEY_HINT.mod).toBe('Ctrl');
+    expect(KEY_HINT.mod.displayName).toBe('KeyboardControl');
     expect(OPEN_SEARCH_SHORTCUT).toBe('Ctrl+K');
     expect(OPEN_SCOPED_SEARCH_SHORTCUT).toBe('Ctrl+Alt+K');
   });

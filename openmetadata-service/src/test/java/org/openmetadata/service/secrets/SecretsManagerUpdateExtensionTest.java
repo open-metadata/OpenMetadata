@@ -42,6 +42,14 @@ class SecretsManagerUpdateExtensionTest {
   }
 
   @Test
+  void anExtensionThatDoesNotMoveItsSecretsSaysSo() {
+    assertEquals(
+        SecretsManagerUpdateExtension.PathMigration.UNSUPPORTED,
+        extension("legacy", () -> {})
+            .migrateSecretPaths(new SecretNamespace("prefix", "old"), true));
+  }
+
+  @Test
   void aFailingExtensionDoesNotStopTheOthersButFailsTheUpdate() {
     List<String> ran = new ArrayList<>();
     Iterator<SecretsManagerUpdateExtension> extensions =

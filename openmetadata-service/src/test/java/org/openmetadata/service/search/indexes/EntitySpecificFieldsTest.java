@@ -36,6 +36,7 @@ import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.FieldDataType;
 import org.openmetadata.schema.type.MessageSchema;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.TypeRegistry;
 import org.openmetadata.service.search.SearchRepository;
 
 /**
@@ -300,6 +301,39 @@ class EntitySpecificFieldsTest {
     Map<String, Object> result = new TopicIndex(topic).buildSearchIndexDocInternal(doc);
 
     assertFalse(result.containsKey("fieldNames"));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void testTopicIndex_schemaFieldCustomPropertiesAreTyped() {
+    Field field =
+        new Field()
+            .withName("orderId")
+            .withDataType(FieldDataType.STRING)
+            .withExtension(Map.of("owner", "payments"));
+    Topic topic =
+        new Topic()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withFullyQualifiedName("svc.orders")
+            .withMessageSchema(new MessageSchema().withSchemaFields(List.of(field)));
+
+    try (MockedStatic<TypeRegistry> typeRegistry = Mockito.mockStatic(TypeRegistry.class)) {
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyType(Entity.TOPIC_FIELD, "owner"))
+          .thenReturn("string");
+
+      Map<String, Object> result =
+          new TopicIndex(topic).buildSearchIndexDocInternal(new HashMap<>());
+
+      Map<String, Object> messageSchema = (Map<String, Object>) result.get("messageSchema");
+      Map<String, Object> indexedField =
+          ((List<Map<String, Object>>) messageSchema.get("schemaFields")).getFirst();
+      List<Map<String, Object>> typed =
+          (List<Map<String, Object>>) indexedField.get("customPropertiesTyped");
+      assertEquals("owner", typed.getFirst().get("name"));
+      assertEquals("payments", typed.getFirst().get("stringValue"));
+    }
   }
 
   // ==================== Nested field-name search (children no longer indexed) ====================

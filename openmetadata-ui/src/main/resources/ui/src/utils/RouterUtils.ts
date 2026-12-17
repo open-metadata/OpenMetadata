@@ -678,6 +678,12 @@ export const getVersionPath = (
   return path;
 };
 
+export const getDataContractVersionPath = (fqn: string, version: string) =>
+  ROUTES.DATA_CONTRACT_VERSION.replace(
+    PLACEHOLDER_ROUTE_FQN,
+    getEncodedFqn(fqn)
+  ).replace(PLACEHOLDER_ROUTE_VERSION, version);
+
 export const getServiceDetailsPath = (
   serviceFQN: string,
   serviceCat: string,

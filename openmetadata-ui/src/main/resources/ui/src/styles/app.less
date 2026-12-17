@@ -216,10 +216,6 @@ a[href].link-text-grey,
   text-wrap: wrap;
 }
 
-.text-no-wrap {
-  text-wrap: nowrap;
-}
-
 .text-underline {
   text-decoration: underline;
 }
@@ -265,14 +261,6 @@ a[href].link-text-grey,
 
 .border-primary {
   border-color: @primary-color;
-}
-
-.border-gray {
-  border-color: @border-color;
-}
-
-.border-light-gray {
-  border-color: @light-border-color;
 }
 
 .border-warning {
@@ -365,20 +353,8 @@ a[href].link-text-grey,
   background-color: transparent;
 }
 
-.bg-body-main {
-  background: var(--tw-color-utility-gray-blue-50);
-}
-
-.bg-primary-lite {
-  background: @primary-1;
-}
-
 .bg-primary {
   background: @primary-color;
-}
-
-.bg-primary-hover-lite {
-  background-color: @primary-1;
 }
 
 .bg-grey {
@@ -463,10 +439,6 @@ a[href].link-text-grey,
 
 .z-10 {
   z-index: var(--om-z-10);
-}
-
-.z-400 {
-  z-index: var(--om-z-400);
 }
 
 .entity-details-container {
@@ -573,16 +545,9 @@ a[href].link-text-grey,
 }
 
 // Rotate
-.rotate-inverse {
-  transform: rotate(180deg);
-}
 
 .rotate-90 {
   transform: rotate(90deg);
-}
-
-.rotate--90 {
-  transform: rotate(-90deg);
 }
 
 .whitespace-nowrap {
@@ -680,10 +645,6 @@ a[href].link-text-grey,
   padding: var(--om-space-12) var(--om-space-8) 0 var(--om-space-8);
 }
 
-.global-border-radius {
-  border-radius: var(--om-radius-10);
-}
-
 .full-height {
   height: calc(100vh - @om-navbar-height); // removing only navbar height
 }
@@ -779,21 +740,6 @@ a[href].link-text-grey,
 /* Page title */
 .page-title {
   font-weight: var(--om-font-weight-semibold);
-}
-
-/* Style for Antd Form Item Extra */
-.help-text {
-  box-decoration-break: clone;
-}
-
-/* Feed text pre tag CSS */
-.activity-feed-card-text {
-  padding-top: var(--om-space-6);
-}
-
-.activity-feed-card-text pre {
-  white-space: pre-wrap;
-  /* Since CSS 2.1 */
 }
 
 .table-query-editor .cm-line {
@@ -973,26 +919,10 @@ a[href].link-text-grey,
   width: calc(100% - 330px);
 }
 
-// ****  Feed message  ******
-
-.feed-message > div > p:last-child {
-  margin-bottom: 0;
-}
-
 // **********  Sample Data  ***********
 
 .topic-sample-data .cm-editor {
   height: auto !important;
-}
-
-.topic-sample-data-message {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  line-height: 18px;
-  max-height: 54px;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
 
 .custom-entity-schema .cm-editor {
@@ -1056,30 +986,6 @@ a[href].link-text-grey,
 .alert-icon {
   .anticon {
     font-size: var(--om-font-size-lg);
-  }
-}
-
-.reserve-right-sidebar {
-  .feed-editor {
-    // Right side padding 20 + 64 width of sidebar
-    margin-right: var(--om-space-84);
-  }
-
-  .test-case-table-container,
-  .test-suite-pipeline-tab {
-    margin-right: var(--om-space-64);
-  }
-
-  .appearance-cta-buttons {
-    padding-right: var(--om-space-64);
-  }
-
-  .activity-feed-editor-drawer,
-  .policies-list-table,
-  .roles-list-table,
-  .list-table,
-  .kpi-table {
-    margin-right: var(--om-space-64);
   }
 }
 

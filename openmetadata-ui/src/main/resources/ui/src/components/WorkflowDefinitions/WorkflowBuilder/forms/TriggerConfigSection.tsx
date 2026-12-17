@@ -350,7 +350,9 @@ export const TriggerConfigSection: React.FC<TriggerConfigSectionProps> = ({
             type="number"
             value={batchSize === 0 ? '' : String(batchSize)}
             onChange={(value) =>
-              onBatchSizeChange?.(value === '' ? 0 : parseInt(value) || 100)
+              onBatchSizeChange?.(
+                value === '' ? 0 : Number.parseInt(value) || 100
+              )
             }
           />
         </div>

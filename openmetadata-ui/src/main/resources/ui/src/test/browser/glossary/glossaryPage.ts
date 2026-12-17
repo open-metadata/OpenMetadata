@@ -179,15 +179,19 @@ export const serveGlossaryPage = (
       )
     ),
     http.get('/api/v1/glossaryTerms/byIds', ({ request }) => {
-      const ids = (new URL(request.url).searchParams.get('ids') ?? '').split(
-        ','
+      const ids = new Set(
+        (new URL(request.url).searchParams.get('ids') ?? '').split(',')
       );
 
       // A plain array, unlike the paged listings.
-      return HttpResponse.json(terms.filter((t) => ids.includes(t.id)));
+      return HttpResponse.json(terms.filter((t) => ids.has(t.id)));
     }),
     http.get('/api/v1/glossaryTerms/name/:fqn', ({ params }) =>
       HttpResponse.json(byFqn(String(params.fqn)))
+    ),
+    // A move is allowed unless a test serves problems for it.
+    http.post('/api/v1/glossaryTerms/:id/moveCheck', () =>
+      HttpResponse.json({ problems: [], total: 0 })
     ),
     http.post('/api/v1/glossaryTerms', async ({ request }) => {
       const body = (await request.json()) as CreateGlossaryTerm;

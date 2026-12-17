@@ -20,9 +20,11 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -91,6 +93,7 @@ import os.org.opensearch.client.opensearch.core.UpdateRequest;
 import os.org.opensearch.client.opensearch.core.bulk.BulkOperation;
 import os.org.opensearch.client.opensearch.core.search.Hit;
 import os.org.opensearch.client.opensearch.tasks.GetTasksResponse;
+import os.org.opensearch.client.opensearch.tasks.TaskResponse;
 
 /**
  * OpenSearch implementation of entity management operations.
@@ -556,8 +559,9 @@ public class OpenSearchEntityManager implements EntityManagementClient {
     return childUpdateStatusOf(client.tasks().get(g -> g.taskId(taskId)));
   }
 
-  // A task that ran to the end can still have failed: the engine reports a refused scroll as the
-  // task's error, and per-document failures in its response.
+  // A task that ran to the end can still have left children behind: the engine reports a refused
+  // scroll as the task's error, and per-document failures, a timeout, the documents it skipped on
+  // version conflicts and a cancellation in its response.
   static ChildUpdateStatus childUpdateStatusOf(GetTasksResponse task) {
     ChildUpdateStatus status = ChildUpdateStatus.running();
     if (task.completed()) {
@@ -566,17 +570,37 @@ public class OpenSearchEntityManager implements EntityManagementClient {
         failures.add(describe(task.error()));
       }
       if (task.response() != null) {
-        task.response().failures().forEach(failure -> failures.add(failure.toString()));
-        if (task.response().timedOut()) {
-          failures.add("timed out");
-        }
+        failures.addAll(incompleteResponseReasons(task.response()));
       }
       status =
           failures.isEmpty()
               ? ChildUpdateStatus.succeeded()
-              : new ChildUpdateStatus(true, String.join("; ", failures));
+              : ChildUpdateStatus.failedWith(String.join("; ", failures), errorTypes(task.error()));
     }
     return status;
+  }
+
+  private static List<String> incompleteResponseReasons(TaskResponse response) {
+    List<String> reasons = new ArrayList<>();
+    response.failures().forEach(failure -> reasons.add(failure.toString()));
+    if (response.timedOut()) {
+      reasons.add("timed out");
+    }
+    if (response.versionConflicts() > 0) {
+      reasons.add(ChildUpdateStatus.skippedOnVersionConflicts(response.versionConflicts()));
+    }
+    if (response.canceled() != null) {
+      reasons.add(ChildUpdateStatus.cancelled(response.canceled()));
+    }
+    return reasons;
+  }
+
+  private static Set<String> errorTypes(ErrorCause error) {
+    Set<String> types = new HashSet<>();
+    for (ErrorCause cause = error; cause != null; cause = cause.causedBy()) {
+      types.add(cause.type());
+    }
+    return types;
   }
 
   // The engine wraps the reason a task stopped, e.g. too_many_scroll_contexts_exception, inside a

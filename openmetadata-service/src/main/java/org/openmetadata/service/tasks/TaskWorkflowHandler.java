@@ -183,9 +183,51 @@ public class TaskWorkflowHandler {
   /**
    * Resolve a task, first recording the resolver's decision in the catalog when the task reviews a
    * change request. {@code review} names the revision the resolver reviewed and, when they decided
-   * change by change, their decision on each.
+   * change by change, their decision on each. The entity change the resolution causes cannot cancel
+   * the task (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
    */
   public Task resolveTask(
+      Task task,
+      String transitionId,
+      TaskResolutionType requestedResolutionType,
+      String newValue,
+      Object resolvedPayload,
+      String comment,
+      String user,
+      ChangeRequestReview review) {
+    Task resolved;
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
+      requireNotCancelled(task);
+      resolved =
+          resolveInScope(
+              task,
+              transitionId,
+              requestedResolutionType,
+              newValue,
+              resolvedPayload,
+              comment,
+              user,
+              review);
+    }
+    return resolved;
+  }
+
+  /**
+   * Refuses a task that is Cancelled as committed now: before this request read it, or since, when
+   * a newer run of its workflow superseded it. Checked once the scope holds the task, so no newer
+   * run on any server can cancel it from here on, and before anything records the resolver's
+   * decision or drives the cancelled run.
+   */
+  private static void requireNotCancelled(Task task) {
+    TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    Task committed = taskRepository.findCommittedTask(task.getId());
+    if (committed != null && committed.getStatus() == TaskEntityStatus.Cancelled) {
+      throw TaskStateConflictException.of(
+          "Task '%s' is already in status '%s'".formatted(task.getId(), committed.getStatus()));
+    }
+  }
+
+  private Task resolveInScope(
       Task task,
       String transitionId,
       TaskResolutionType requestedResolutionType,

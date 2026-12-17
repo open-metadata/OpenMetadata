@@ -78,6 +78,7 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.IntakeFormValidator;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 @Slf4j
 public class DomainRepository extends EntityRepository<Domain> {
@@ -711,9 +712,8 @@ public class DomainRepository extends EntityRepository<Domain> {
     }
   }
 
-  // Evicts users' cached selections once the delete has committed (cleanup() drops their
-  // DEFAULTS_TO
-  // rows after deleteChildren), so a concurrent read can't re-cache a deleted domain.
+  // Cached domains and defaultDomain are matched by FQN, so a same-named domain created later would
+  // otherwise grant a former member its assets.
   @Override
   protected DeleteLifecycle beginDeleteLifecycle(Domain domain, String deletedBy) {
     DeleteLifecycle usersLifecycle = evictingUsersLifecycle(domain, deletedBy);
@@ -733,30 +733,24 @@ public class DomainRepository extends EntityRepository<Domain> {
 
   private DeleteLifecycle evictingUsersLifecycle(Domain domain, String deletedBy) {
     // A sub-domain deleted through its parent's cascade is covered by the parent's lifecycle
-    List<String> usersToEvict =
-        domainHardDeleteSubtree.get() == null ? usersDefaultingToSubtree(domain) : List.of();
+    boolean cascaded = domainHardDeleteSubtree.get() != null;
     DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(domain, deletedBy);
-    if (usersToEvict.isEmpty()) {
+    if (cascaded) {
       return parentLifecycle;
     }
     return () -> {
       try (parentLifecycle) {
-        usersToEvict.forEach(
-            user ->
-                UserRepository.evictNowAndAfterCommit(
-                    () -> SubjectCache.invalidateUserContext(user)));
+        dropUserContextsNowAndEverywhereAfterCommit();
       }
     };
   }
 
-  private List<String> usersDefaultingToSubtree(Domain domain) {
-    String fqnHash = FullyQualifiedName.buildHash(domain.getFullyQualifiedName());
-    List<UUID> subtreeIds =
-        daoCollection.domainDAO().listSubtreeIds(fqnHash, fqnHash + Entity.SEPARATOR + "%").stream()
-            .map(UUID::fromString)
-            .toList();
-    return ((UserRepository) Entity.getEntityRepository(Entity.USER))
-        .listUsersDefaultingTo(subtreeIds);
+  // Cached user contexts hold domain FQNs, which a rename or delete changes. This pod drops them
+  // now; every pod drops them once the change commits, as a peer told earlier could reload the
+  // old rows. See ADR:2026-10-13-domain-rename-or-delete-drops-every-cached-user-context
+  private static void dropUserContextsNowAndEverywhereAfterCommit() {
+    SubjectCache.invalidateAllUserContexts();
+    PostCommitActionQueue.runOrDefer(SubjectCache::invalidateAllUserContextsEverywhere);
   }
 
   @Override
@@ -1085,6 +1079,8 @@ public class DomainRepository extends EntityRepository<Domain> {
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.DOMAIN, renamedDomains);
       EntityRepository.finishInvalidateCacheForRenameCascade(
           Entity.DATA_PRODUCT, renamedDataProducts);
+      // Cached authorization contexts hold the old FQN that hasDomain() matches on
+      dropUserContextsNowAndEverywhereAfterCommit();
     }
 
     private void invalidateDomainReferencers(UUID domainId) {

@@ -28,6 +28,7 @@ import {
 } from '../../../../utils/executionUtils';
 import { formatNumberWithComma } from '../../../../utils/NumberUtils';
 import NoSearchResultsPlaceholder from '../../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
+import { TableComponentProps } from '../../../common/Table/Table.interface';
 import Table from '../../../common/Table/TableV2';
 import {
   LIST_VIEW_SCROLL,
@@ -36,10 +37,12 @@ import {
 
 interface ListViewProps {
   executions: Array<PipelineStatus> | undefined;
-  status: string;
   loading: boolean;
   searchString: string | undefined;
   handleSearch: (value: string) => void;
+  pagination: NonNullable<
+    TableComponentProps<ViewDataInterface>['customPaginationProps']
+  >;
 }
 
 const renderCount = (value?: number) => (
@@ -54,17 +57,14 @@ const renderNoWrap = (value?: string) => (
 
 const ListView = ({
   executions,
-  status,
   loading,
   searchString,
   handleSearch,
+  pagination,
 }: ListViewProps) => {
   const { t } = useTranslation();
 
-  const tableData = useMemo(
-    () => getTableViewData(executions, status, searchString),
-    [executions, status, searchString]
-  );
+  const tableData = useMemo(() => getTableViewData(executions), [executions]);
 
   const searchProps = useMemo(
     () => ({
@@ -182,6 +182,7 @@ const ListView = ({
     <Table
       className="h-full"
       columns={columns}
+      customPaginationProps={pagination}
       data-testid="list-view-table"
       dataSource={tableData}
       loading={loading}

@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -73,6 +74,7 @@ import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnect
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
+import org.openmetadata.schema.type.ClassificationLanguage;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
@@ -105,10 +107,12 @@ import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManager.SecretInventory;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
+import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.TimezoneUtil;
@@ -122,9 +126,19 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   private static final String PATCH_FIELDS =
       "sourceConfig,airflowConfig,loggerLevel,enabled,deployed,processingEngine";
   private static final String SOURCE_CONFIG_TYPE = "type";
+  private static final String SOURCE_CONFIG_CLASSIFICATION_LANGUAGE = "classificationLanguage";
+  private static final String SOURCE_CONFIG_SPACY_MODEL = "spacyModel";
+  private static final int MAX_SPACY_MODEL_LENGTH = 128;
+  private static final Pattern SPACY_MODEL_PATTERN = Pattern.compile("^[A-Za-z][A-Za-z0-9_]*$");
   private static final String SOURCE_CONFIG_TYPE_REQUIRED = "sourceConfig.config.type is required";
   private static final String SOURCE_CONFIG_OBJECT_REQUIRED =
       "sourceConfig.config must be an object with type";
+  private static final String INVALID_SPACY_MODEL =
+      "sourceConfig.config.spacyModel must be an installed spaCy model package name matching"
+          + " ^[A-Za-z][A-Za-z0-9_]*$ (max 128 characters)";
+  private static final String SPACY_MODEL_NOT_ALLOWED_FOR_ANY_LANGUAGE =
+      "sourceConfig.config.spacyModel cannot be set when"
+          + " sourceConfig.config.classificationLanguage is 'any'";
 
   private static final String PIPELINE_STATUS_JSON_SCHEMA = "ingestionPipelineStatus";
   public static final String PIPELINE_STATUS_EXTENSION = "ingestionPipeline.pipelineStatus";
@@ -572,6 +586,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     ingestionPipeline.setService(service.getEntityReference());
     validateSourceConfigHasType(ingestionPipeline);
     validateTestSuiteConfig(ingestionPipeline, service);
+    validateAutoClassificationConfig(ingestionPipeline);
     if (ingestionPipeline.getAirflowConfig() != null
         && ingestionPipeline.getAirflowConfig().getPipelineTimezone() != null) {
       String timezone =
@@ -615,6 +630,48 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     if (!hasSourceConfigType(config, configMap)) {
       throw new BadRequestException(SOURCE_CONFIG_TYPE_REQUIRED);
     }
+  }
+
+  static void validateAutoClassificationConfig(IngestionPipeline pipeline) {
+    if (PipelineType.AUTO_CLASSIFICATION.equals(pipeline.getPipelineType())) {
+      final Object rawConfig = getRequiredSourceConfig(pipeline);
+      final Map<?, ?> config = getSourceConfigMap(rawConfig);
+      final Object spacyModel = config.get(SOURCE_CONFIG_SPACY_MODEL);
+      if (spacyModel == null) {
+        removeNullSpacyModel(pipeline, rawConfig);
+      } else {
+        validateConfiguredSpacyModel(config, spacyModel);
+      }
+    }
+  }
+
+  private static void removeNullSpacyModel(IngestionPipeline pipeline, Object rawConfig) {
+    if (rawConfig instanceof Map<?, ?> rawMap && rawMap.containsKey(SOURCE_CONFIG_SPACY_MODEL)) {
+      final Map<Object, Object> normalized = new LinkedHashMap<>(rawMap);
+      normalized.remove(SOURCE_CONFIG_SPACY_MODEL);
+      pipeline.getSourceConfig().setConfig(normalized);
+    }
+  }
+
+  private static void validateConfiguredSpacyModel(Map<?, ?> config, Object spacyModel) {
+    if (isAnyClassificationLanguage(config)) {
+      throw new BadRequestException(SPACY_MODEL_NOT_ALLOWED_FOR_ANY_LANGUAGE);
+    }
+    if (!(spacyModel instanceof String modelName)
+        || modelName.length() > MAX_SPACY_MODEL_LENGTH
+        || !SPACY_MODEL_PATTERN.matcher(modelName).matches()) {
+      throw new BadRequestException(INVALID_SPACY_MODEL);
+    }
+  }
+
+  private static boolean isAnyClassificationLanguage(Map<?, ?> config) {
+    final Object language = config.get(SOURCE_CONFIG_CLASSIFICATION_LANGUAGE);
+    final String languageCode =
+        language instanceof ClassificationLanguage enumLanguage
+            ? enumLanguage.value()
+            : language instanceof String stringLanguage ? stringLanguage : null;
+    return languageCode != null
+        && ClassificationLanguage.ANY.value().equalsIgnoreCase(languageCode.trim());
   }
 
   private static Object getRequiredSourceConfig(IngestionPipeline ingestionPipeline) {
@@ -1157,6 +1214,86 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
             deleted.getFullyQualifiedName(),
             e.getMessage());
       }
+    }
+  }
+
+  /**
+   * A deployed agent keeps the bot token of its last deploy (e.g. in a CronWorkflow or a ConfigMap),
+   * so a token issued to its bot reaches it only through a redeploy. Runs after the token is
+   * committed and off the request thread (ADR:2026-12-07-a-new-bot-token-redeploys-the-bots-agents).
+   */
+  public void redeployPipelinesOfBotUser(UUID botUserId) {
+    if (pipelineServiceClient != null) {
+      PostCommitActionQueue.runOrDefer(
+          () ->
+              AsyncService.getInstance()
+                  .executeDatabaseTask(
+                      AsyncService.DatabaseOperation.PIPELINE_REDEPLOY,
+                      botUserId.toString(),
+                      () -> redeployDeployedPipelinesOfBotUser(botUserId)));
+    }
+  }
+
+  void redeployDeployedPipelinesOfBotUser(UUID botUserId) {
+    try {
+      findFrom(botUserId, Entity.USER, Relationship.CONTAINS, Entity.BOT, Include.ALL).stream()
+          .findFirst()
+          .ifPresent(bot -> redeployDeployedPipelinesOf(bot.getName()));
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not redeploy the agents of bot user {} with its new token: {} ({})",
+          botUserId,
+          extractErrorContext(e.getMessage()),
+          e.getClass().getSimpleName());
+    }
+  }
+
+  void redeployDeployedPipelinesOf(String botName) {
+    Set<String> bots = listBotNames();
+    listAll(new Fields(Set.of(Entity.FIELD_SERVICE)), new ListFilter(Include.NON_DELETED)).stream()
+        .filter(pipeline -> Boolean.TRUE.equals(pipeline.getDeployed()))
+        .filter(pipeline -> botName.equals(botOf(pipeline, bots)))
+        .map(pipeline -> stillDeployed(pipeline.getId()))
+        .flatMap(Optional::stream)
+        .forEach(this::redeployWithCurrentToken);
+  }
+
+  // Re-read just before deploying: an agent deleted, undeployed or edited since the list was taken
+  // must not get its old state back on the runner
+  private static Optional<IngestionPipeline> stillDeployed(UUID pipelineId) {
+    IngestionPipeline current =
+        Entity.getEntityOrNull(
+            Entity.INGESTION_PIPELINE, pipelineId, Entity.FIELD_SERVICE, Include.NON_DELETED);
+    return Optional.ofNullable(current)
+        .filter(pipeline -> Boolean.TRUE.equals(pipeline.getDeployed()));
+  }
+
+  private static Set<String> listBotNames() {
+    return Entity.getEntityRepository(Entity.BOT)
+        .listAll(Fields.EMPTY_FIELDS, new ListFilter(Include.NON_DELETED))
+        .stream()
+        .map(EntityInterface::getName)
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  // As OpenMetadataConnectionBuilder does, a pipeline type without a bot of its own runs as the
+  // ingestion bot
+  private static String botOf(IngestionPipeline pipeline, Set<String> bots) {
+    String typeBot = OpenMetadataConnectionBuilder.getBotFromPipeline(pipeline);
+    return bots.contains(typeBot) ? typeBot : Entity.INGESTION_BOT_NAME;
+  }
+
+  // One agent's failure must not keep the others on the old token. The reason is cut down by
+  // extractErrorContext, so a runner echoing the config cannot put the token in the log.
+  private void redeployWithCurrentToken(IngestionPipeline pipeline) {
+    try {
+      deployPipelineBeforeUpdate(pipeline);
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not redeploy '{}' with the new token of its bot; redeploy it by hand: {} ({})",
+          pipeline.getFullyQualifiedName(),
+          extractErrorContext(e.getMessage()),
+          e.getClass().getSimpleName());
     }
   }
 

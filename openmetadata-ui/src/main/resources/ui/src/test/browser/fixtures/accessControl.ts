@@ -14,6 +14,7 @@ import { applyPatch, deepClone, Operation as JsonPatch } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { CreatePolicy } from '../../../generated/api/policies/createPolicy';
 import { CreateRole } from '../../../generated/api/teams/createRole';
+import { RbacPreferences } from '../../../generated/configuration/rbacPreferences';
 import {
   Effect,
   Operation,
@@ -25,7 +26,7 @@ import { Team } from '../../../generated/entity/teams/team';
 import { User } from '../../../generated/entity/teams/user';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { worker } from '../msw';
-import { cursorPage } from './paging';
+import { cursorPage, offsetPage } from './paging';
 import { CLAIMABLE_DATA_ASSETS } from './personas';
 import { ORGANIZATION } from './teams';
 
@@ -253,6 +254,47 @@ export interface AccessControlServer {
   deletes: string[];
 }
 
+/** Every surface of `/v1/rbac/preferences` present and off, as a fresh server answers. */
+export const RBAC_PREFERENCES_OFF: RbacPreferences = {
+  policyEnforcement: {
+    search: { enabled: false },
+    knowledgeGraph: { enabled: false },
+    listApis: { enabled: false },
+  },
+};
+
+export interface RbacPreferencesServer {
+  current: () => RbacPreferences;
+  /** JSON patch bodies, in order. */
+  patches: JsonPatch[][];
+}
+
+/**
+ * `/v1/rbac/preferences` the way RbacPreferencesResource answers it: GET returns the stored
+ * document, PATCH applies the JSON patch and returns the result.
+ */
+export const serveRbacPreferences = (
+  initial: RbacPreferences = RBAC_PREFERENCES_OFF
+): RbacPreferencesServer => {
+  let stored = deepClone(initial);
+  const server: RbacPreferencesServer = {
+    current: () => stored,
+    patches: [],
+  };
+  worker.use(
+    http.get('/api/v1/rbac/preferences', () => HttpResponse.json(stored)),
+    http.patch('/api/v1/rbac/preferences', async ({ request }) => {
+      const ops = (await request.json()) as JsonPatch[];
+      server.patches.push(ops);
+      stored = applyPatch(deepClone(stored), ops).newDocument;
+
+      return HttpResponse.json(stored);
+    })
+  );
+
+  return server;
+};
+
 /**
  * Roles, policies, users and teams the way RoleResource, PolicyResource,
  * UserResource and TeamResource answer them: lists page by cursor, lookups go
@@ -264,6 +306,19 @@ export interface AccessControlServer {
  * without rules are rejected, on create and on PATCH (RoleRepository and
  * PolicyRepository `prepare`).
  */
+// Mirrors EntityResource.searchInternal: a case-insensitive substring of the
+// name or display name.
+const nameMatches = (
+  entity: { name: string; displayName?: string },
+  url: URL
+) => {
+  const query = (url.searchParams.get('q') ?? '').toLowerCase();
+
+  return [entity.name, entity.displayName ?? ''].some((value) =>
+    value.toLowerCase().includes(query)
+  );
+};
+
 export const serveAccessControl = ({
   roles = [],
   policies = SEEDED_POLICIES,
@@ -373,6 +428,18 @@ export const serveAccessControl = ({
         )
       )
     ),
+    http.get('/api/v1/roles/search', ({ request }) => {
+      const url = new URL(request.url);
+
+      return HttpResponse.json(
+        offsetPage(
+          [...roleStore.values()]
+            .filter((r) => nameMatches(r, url))
+            .map((r) => withFields(withRoleRelations(r), ROLE_RELATIONS, url)),
+          url
+        )
+      );
+    }),
     http.get('/api/v1/roles/name/:fqn', ({ params, request }) => {
       const found = byFqn(roleStore, String(params.fqn));
 
@@ -437,6 +504,20 @@ export const serveAccessControl = ({
         )
       )
     ),
+    http.get('/api/v1/policies/search', ({ request }) => {
+      const url = new URL(request.url);
+
+      return HttpResponse.json(
+        offsetPage(
+          [...policyStore.values()]
+            .filter((p) => nameMatches(p, url))
+            .map((p) =>
+              withFields(withPolicyRelations(p), POLICY_RELATIONS, url)
+            ),
+          url
+        )
+      );
+    }),
     http.get('/api/v1/policies/name/:fqn', ({ params, request }) => {
       const found = byFqn(policyStore, String(params.fqn));
 
@@ -534,6 +615,7 @@ export const serveAccessControl = ({
       return HttpResponse.json(next);
     })
   );
+  serveRbacPreferences();
 
   return server;
 };

@@ -115,6 +115,17 @@ describe('Test the User Page', () => {
     expect(userComponent).toBeInTheDocument();
   });
 
+  it("leaves a followed table's columns out of the Following tab", async () => {
+    const { container } = render(<UserPage />, { wrapper: MemoryRouter });
+    await findByText(container, /User Component/i);
+
+    const { queryFilters } = (Users as jest.Mock).mock.lastCall[0];
+
+    expect(queryFilters.following).toHaveProperty('query.bool.must_not', [
+      { term: { entityType: 'tableColumn' } },
+    ]);
+  });
+
   it('Should render error placeholder if api fails', async () => {
     (getUserByName as jest.Mock).mockImplementationOnce(() =>
       Promise.reject({

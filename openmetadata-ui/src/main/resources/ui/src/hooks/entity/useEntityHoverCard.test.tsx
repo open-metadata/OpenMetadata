@@ -20,6 +20,7 @@ import {
 } from '../../rest/tableAPI';
 import { getTagByFqn } from '../../rest/tagAPI';
 import { getTestCaseExecutionSummary } from '../../rest/testAPI';
+import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import { useEntityHoverCard } from './useEntityHoverCard';
 
 jest.mock('../../rest/tableAPI', () => ({
@@ -78,6 +79,58 @@ describe('useEntityHoverCard', () => {
 
   afterEach(() => {
     queryClient.clear();
+    jest.restoreAllMocks();
+  });
+
+  it('loads a type config once and reuses it for every card of that type', async () => {
+    // The app's client retries failed queries; the config query must opt out.
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: 2 } },
+    });
+    const loadConfig = jest.spyOn(entityUtilClassBase, 'getHoverCardConfig');
+
+    const first = renderHook(
+      () => useEntityHoverCard(EntityType.TABLE, TABLE_FQN),
+      { wrapper }
+    );
+    await waitFor(() =>
+      expect(first.result.current.viewMoreHref).toBeDefined()
+    );
+    renderHook(() => useEntityHoverCard(EntityType.TABLE, `${TABLE_FQN}_v2`), {
+      wrapper,
+    });
+
+    await waitFor(() => expect(getTableDetailsByFQN).toHaveBeenCalledTimes(2));
+
+    expect(loadConfig).toHaveBeenCalledTimes(1);
+    expect(
+      cachedOptions(['entity-hover-card', 'config', EntityType.TABLE])
+    ).toEqual(
+      // No retry: a chunk that failed to load would keep the first card on
+      // skeletons through the app client's backoff before the minimal card.
+      expect.objectContaining({ staleTime: Infinity, retry: false })
+    );
+  });
+
+  it('falls back to the minimal card when the config fails to load', async () => {
+    jest
+      .spyOn(entityUtilClassBase, 'getHoverCardConfig')
+      .mockRejectedValueOnce(new Error('chunk failed to load'));
+
+    const { result } = renderHook(
+      () => useEntityHoverCard(EntityType.TABLE, TABLE_FQN),
+      { wrapper }
+    );
+
+    await waitFor(() =>
+      expect(getTableDetailsByFQN).toHaveBeenCalledWith(TABLE_FQN, {
+        fields: 'tags,owners',
+      })
+    );
+    await waitFor(() => expect(result.current.view.title).toBe('dim_address'));
+
+    expect(getTestCaseExecutionSummary).not.toHaveBeenCalled();
+    expect(result.current.view.pills).toEqual([]);
   });
 
   // ADR:2026-12-03-hover-card-data-lives-in-react-query: these keys are what a

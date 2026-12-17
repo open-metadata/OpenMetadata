@@ -14,7 +14,7 @@
 import { Card } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { isUndefined } from 'lodash';
-import { FC, useCallback } from 'react';
+import { FC, memo, useCallback } from 'react';
 import ActivityFeedCardNew from '../ActivityFeedCardNew/ActivityFeedcardNew.component';
 import {
   CARD_CONTAINER_CLASS_NAME,
@@ -53,16 +53,16 @@ const FeedPanelBodyV1: FC<FeedPanelBodyPropV1> = ({
   const isActivityEvent = !isUndefined(activity);
 
   const handleFeedClick = useCallback(() => {
-    if (feed) {
+    if (feed && !isActive) {
       onFeedClick?.(feed);
     }
-  }, [onFeedClick, feed]);
+  }, [onFeedClick, feed, isActive]);
 
   const handleActivityClick = useCallback(() => {
-    if (activity) {
+    if (activity && !isActive) {
       onActivityClick?.(activity);
     }
-  }, [onActivityClick, activity]);
+  }, [onActivityClick, activity, isActive]);
 
   if (isActivityEvent) {
     return (
@@ -124,4 +124,4 @@ const FeedPanelBodyV1: FC<FeedPanelBodyPropV1> = ({
   );
 };
 
-export default FeedPanelBodyV1;
+export default memo(FeedPanelBodyV1);

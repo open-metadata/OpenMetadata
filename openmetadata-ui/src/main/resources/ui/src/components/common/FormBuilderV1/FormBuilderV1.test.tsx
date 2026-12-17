@@ -84,6 +84,7 @@ jest.mock('@rjsf/core', () => {
   return {
     __esModule: true,
     default: MockForm,
+    getDefaultRegistry: () => ({ fields: { ArrayField: jest.fn() } }),
   };
 });
 

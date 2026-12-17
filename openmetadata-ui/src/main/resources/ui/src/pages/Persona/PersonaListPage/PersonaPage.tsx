@@ -42,6 +42,10 @@ import { getSettingPageEntityBreadCrumb } from '../../../utils/GlobalSettingsUti
 import { showErrorToast } from '../../../utils/ToastUtils';
 import './persona-page.less';
 
+// Three cards per row (two 8px gaps shared across three), wrapping below 300px.
+const PERSONA_CARD_CLASS =
+  'tw:h-30 tw:min-w-75 tw:flex-[0_0_calc(33.333%-6px)]';
+
 export const PersonaPage = ({ pageTitle }: { pageTitle: string }) => {
   const { isAdminUser } = useAuth();
   const { t } = useTranslation();
@@ -197,11 +201,11 @@ export const PersonaPage = ({ pageTitle }: { pageTitle: string }) => {
         {/* Main content area with flex-grow to take remaining space */}
         <div className="d-flex flex-col justify-between flex-1">
           {/* Persona cards section */}
-          <div className="persona-cards-grid">
+          <div className="persona-cards-grid tw:flex tw:flex-wrap tw:gap-2">
             {isLoading
               ? [1, 2, 3].map((key) => (
                   <div
-                    className="skeleton-card-item"
+                    className={`skeleton-card-item ${PERSONA_CARD_CLASS}`}
                     data-testid="skeleton-card-loader"
                     key={key}>
                     <Card>
@@ -212,7 +216,9 @@ export const PersonaPage = ({ pageTitle }: { pageTitle: string }) => {
                   </div>
                 ))
               : persona?.map((persona) => (
-                  <div className="persona-card-item" key={persona.id}>
+                  <div
+                    className={`persona-card-item ${PERSONA_CARD_CLASS}`}
+                    key={persona.id}>
                     <div className="w-full h-full">
                       <PersonaDetailsCard persona={persona} />
                     </div>

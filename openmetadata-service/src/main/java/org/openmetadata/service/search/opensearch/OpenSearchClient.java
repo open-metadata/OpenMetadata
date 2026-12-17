@@ -54,6 +54,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkConnectionBudget;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
+import org.openmetadata.service.search.IoThreadWatcher;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchEngine;
 import org.openmetadata.service.search.SearchHealthStatus;
@@ -65,6 +66,7 @@ import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryDsl;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -113,6 +115,7 @@ public class OpenSearchClient implements SearchClient {
   private volatile boolean isNewClientAvailable;
   private final OpenSearchTransport transport;
   private final SdkHttpClient awsHttpClient; // Stored for cleanup on close()
+  private final IoThreadWatcher ioThreadWatcher = new IoThreadWatcher("opensearch-io");
 
   /** Caps bulk requests in flight on this client's connection pool, across all bulk sinks. */
   @Getter private final BulkConnectionBudget bulkConnectionBudget;
@@ -181,6 +184,25 @@ public class OpenSearchClient implements SearchClient {
     return rbacConditionEvaluator;
   }
 
+  @Override
+  public NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression)
+      throws IOException {
+    // The typed request sends "fields" in a POST body, which OpenSearch does not read for this API.
+    var request =
+        Requests.builder()
+            .method("GET")
+            .endpoint(NonNestedOwnerIndexes.fieldCapsPath(indexExpression))
+            .query(NonNestedOwnerIndexes.FIELD_CAPS_PARAMETERS)
+            .build();
+    try (os.org.opensearch.client.opensearch.generic.Response response =
+        newClient.generic().execute(request)) {
+      return NonNestedOwnerIndexes.fromFieldCapsResponse(
+          indexExpression,
+          response.getStatus(),
+          response.getBody().map(Body::bodyAsString).orElse(""));
+    }
+  }
+
   private os.org.opensearch.client.opensearch.OpenSearchClient createOpenSearchNewClient(
       OpenSearchTransport transport) {
     try {
@@ -231,6 +253,11 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
+  public boolean hasDeadIoThread() {
+    return ioThreadWatcher.hasDeadThread();
+  }
+
+  @Override
   @SuppressWarnings("unchecked")
   public <T> T getHighLevelClient() {
     return (T) newClient;
@@ -263,6 +290,11 @@ public class OpenSearchClient implements SearchClient {
       String body = response.getBody().map(Body::bodyAsString).orElse("");
       return new RawSearchResponse(response.getStatus(), body);
     }
+  }
+
+  @Override
+  public void refreshIndex(final String indexName) throws IOException {
+    indexManager.refreshIndex(indexName);
   }
 
   @Override
@@ -402,7 +434,8 @@ public class OpenSearchClient implements SearchClient {
       boolean includeDeleted,
       String entityType,
       Long startTime,
-      Long endTime)
+      Long endTime,
+      UUID rootId)
       throws IOException {
     return ensureLineageBuilder()
         .getLineagePaginationInfo(
@@ -413,7 +446,8 @@ public class OpenSearchClient implements SearchClient {
             includeDeleted,
             entityType,
             startTime,
-            endTime);
+            endTime,
+            rootId);
   }
 
   @Override
@@ -466,9 +500,15 @@ public class OpenSearchClient implements SearchClient {
 
   @Override
   public Response searchDataQualityLineage(
-      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
+      String fqn,
+      UUID rootId,
+      int upstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
-    return searchManager.searchDataQualityLineage(fqn, upstreamDepth, queryFilter, deleted, scope);
+    return searchManager.searchDataQualityLineage(
+        fqn, rootId, upstreamDepth, queryFilter, deleted, scope);
   }
 
   @Override
@@ -555,34 +595,33 @@ public class OpenSearchClient implements SearchClient {
   @Override
   public void reindexAcrossIndices(String matchingKey, EntityReference sourceRef) {
     if (isClientAvailable) {
-      getAsyncExecutor()
-          .submit(
-              () -> {
-                try {
-                  int from = 0;
-                  boolean hasMoreResults = true;
+      submitAsync(
+          () -> {
+            try {
+              int from = 0;
+              boolean hasMoreResults = true;
 
-                  while (hasMoreResults) {
-                    List<EntityReference> entities =
-                        ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-                            matchingKey,
-                            ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
-                            from);
+              while (hasMoreResults) {
+                List<EntityReference> entities =
+                    ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
+                        matchingKey,
+                        ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
+                        from);
 
-                    reindexEntities(entities);
+                reindexEntities(entities);
 
-                    from += entities.size();
-                    hasMoreResults = !entities.isEmpty();
-                  }
-                } catch (Exception ex) {
-                  LOG.error("Reindexing Across Entities Failed", ex);
-                  SearchIndexRetryQueue.enqueue(
-                      sourceRef.getId() != null ? sourceRef.getId().toString() : null,
-                      sourceRef.getFullyQualifiedName(),
-                      sourceRef.getType(),
-                      SearchIndexRetryQueue.failureReason("reindexAcrossIndices", ex));
-                }
-              });
+                from += entities.size();
+                hasMoreResults = !entities.isEmpty();
+              }
+            } catch (Exception ex) {
+              LOG.error("Reindexing Across Entities Failed", ex);
+              SearchIndexRetryQueue.enqueue(
+                  sourceRef.getId() != null ? sourceRef.getId().toString() : null,
+                  sourceRef.getFullyQualifiedName(),
+                  sourceRef.getType(),
+                  SearchIndexRetryQueue.failureReason("reindexAcrossIndices", ex));
+            }
+          });
     }
   }
 
@@ -874,6 +913,7 @@ public class OpenSearchClient implements SearchClient {
 
             httpClientBuilder.evictExpiredConnections();
             httpClientBuilder.evictIdleConnections(TimeValue.ofSeconds(30));
+            httpClientBuilder.setThreadFactory(ioThreadWatcher.threadFactory());
 
             httpClientBuilder.useSystemProperties();
 

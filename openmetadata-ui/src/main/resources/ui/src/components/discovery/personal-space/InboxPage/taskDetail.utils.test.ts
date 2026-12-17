@@ -66,6 +66,16 @@ describe('getTaskTypeBadge', () => {
     });
   });
 
+  it('gives a Context Health fix its own chip', () => {
+    expect(
+      getTaskTypeBadge(buildTask({ type: TaskType.ContextHealthFix }), t)
+    ).toEqual({
+      label: 'label.context-health-fix',
+      color: 'success',
+      icon: 'description',
+    });
+  });
+
   it('falls back to a neutral chip for an unmapped type', () => {
     expect(
       getTaskTypeBadge(buildTask({ type: 'SomethingNew' as TaskType }), t)
