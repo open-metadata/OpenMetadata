@@ -90,3 +90,5 @@ ALTER TABLE task_entity
 
 CREATE INDEX IF NOT EXISTS idx_task_test_case_class
   ON task_entity (testcaseclassid) WHERE testcaseclassid IS NOT NULL;
+
+ALTER TABLE change_revision ADD COLUMN IF NOT EXISTS stagingBot VARCHAR(256);

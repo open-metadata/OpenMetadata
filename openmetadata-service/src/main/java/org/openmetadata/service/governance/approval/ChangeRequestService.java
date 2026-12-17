@@ -882,11 +882,10 @@ public final class ChangeRequestService {
 
   private static ChangeRequest create(StagedChange staged) {
     UUID requestId = UUID.randomUUID();
-    ChangeRevision revision =
-        newRevision(requestId, 1, staged, staged.ops(), staged.impersonatedBy());
+    ChangeRevision revision = newRevision(requestId, 1, staged, staged.ops());
     ChangeRequest request = newRequest(requestId, staged, revision);
     dao().changeRequestDAO().insert(request);
-    dao().changeRevisionDAO().insert(revision);
+    dao().changeRevisionDAO().insert(revision, staged.impersonatedBy());
     ChangeRequestLifecycle.record(
         request, LifecycleEventType.SUBMITTED, null, staged.requestedBy(), null);
     return request;
@@ -920,12 +919,18 @@ public final class ChangeRequestService {
         againstPublished(
             repository, staged.entityId(), MutationPlanner.merge(carried, staged.ops()));
     // A legacy revision may have carried edits from several writers.
-    final String bot =
-        carried.isEmpty() || Objects.equals(prior.getImpersonatedBy(), staged.impersonatedBy())
-            ? staged.impersonatedBy()
-            : null;
-    ChangeRevision next = newRevision(active.getId(), number, staged, ops, bot);
-    dao().changeRevisionDAO().insert(next);
+    String bot = staged.impersonatedBy();
+    if (bot != null
+        && !carried.isEmpty()
+        && !bot.equals(dao().changeRevisionDAO().stagingBot(prior.getId()))
+        && !MutationPlanner.digest(ops)
+            .equals(
+                MutationPlanner.digest(
+                    againstPublished(repository, staged.entityId(), staged.ops())))) {
+      bot = null;
+    }
+    ChangeRevision next = newRevision(active.getId(), number, staged, ops);
+    dao().changeRevisionDAO().insert(next, bot);
     active
         .withActiveRevisionId(next.getId())
         .withActiveRevisionNumber(number)
@@ -961,11 +966,7 @@ public final class ChangeRequestService {
   }
 
   private static ChangeRevision newRevision(
-      UUID requestId,
-      int number,
-      StagedChange staged,
-      List<MutationOp> ops,
-      String impersonatedBy) {
+      UUID requestId, int number, StagedChange staged, List<MutationOp> ops) {
     return new ChangeRevision()
         .withId(UUID.randomUUID())
         .withChangeRequestId(requestId)
@@ -975,7 +976,6 @@ public final class ChangeRequestService {
         .withDigest(MutationPlanner.digest(ops))
         .withStatus(ChangeRevisionStatus.ACTIVE)
         .withCreatedBy(staged.requestedBy())
-        .withImpersonatedBy(impersonatedBy)
         .withCreatedAt(System.currentTimeMillis());
   }
 

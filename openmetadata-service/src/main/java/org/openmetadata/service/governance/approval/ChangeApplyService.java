@@ -450,7 +450,9 @@ public final class ChangeApplyService {
     final List<MutationOp> fieldOps = fieldOps(repository, split.applicable());
     final List<MutationOp> relationOps = relationOps(repository, split.applicable());
     final ChangeActor actor =
-        ChangeActor.recorded(request.getRequestedBy(), revision.getImpersonatedBy());
+        ChangeActor.recorded(
+            request.getRequestedBy(),
+            ChangeRequestService.dao().changeRevisionDAO().stagingBot(revision.getId()));
     boolean wroteFieldVersion = false;
     if (!fieldOps.isEmpty()) {
       JsonPatch patch =

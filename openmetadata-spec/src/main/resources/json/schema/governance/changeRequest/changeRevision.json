@@ -21,7 +21,6 @@
     "digest": { "description": "SHA-256 of the canonical ops.", "type": "string" },
     "status": { "$ref": "#/definitions/changeRevisionStatus" },
     "createdBy": { "type": "string" },
-    "impersonatedBy": { "description": "Bot that staged the revision's operations on behalf of the creator, when recorded.", "type": "string" },
     "createdAt": { "$ref": "../../type/basic.json#/definitions/timestamp" }
   },
   "required": ["id", "changeRequestId", "revisionNumber", "ops", "digest", "status", "createdBy", "createdAt"],

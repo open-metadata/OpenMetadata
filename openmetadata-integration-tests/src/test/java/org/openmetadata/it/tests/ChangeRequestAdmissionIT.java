@@ -271,11 +271,11 @@ class ChangeRequestAdmissionIT {
     final Glossary glossary = gated(ns);
     final User botUser = createBotUser(ns, "crlegacy");
     createBot(ns.prefix("crlegacy_bot"), botUser, true);
-    final User human = SharedEntities.get().USER2;
+    final User human = SdkClients.adminClient().users().getByName("admin");
     final OpenMetadataClient client =
         impersonationClient(generateBotToken(botUser), human.getName());
     patchAs(
-        client,
+        SdkClients.adminClient(),
         glossary.getId(),
         """
         [
@@ -286,9 +286,6 @@ class ChangeRequestAdmissionIT {
     final UUID taskId = awaitOpenApprovalTask(glossary.getFullyQualifiedName()).getId();
     final ChangeRequest legacy = onlyPendingRequest(glossary.getId());
     Entity.getCollectionDAO()
-        .changeRevisionDAO()
-        .updateStatus(legacy.getActiveRevision().withImpersonatedBy(null));
-    Entity.getCollectionDAO()
         .changeRequestDAO()
         .updateRow(
             legacy.getId().toString(),
@@ -296,7 +293,8 @@ class ChangeRequestAdmissionIT {
             "%s:%s".formatted(glossary.getId(), human.getName()),
             taskId.toString(),
             legacy.getUpdatedAt(),
-            JsonUtils.pojoToJson(legacy.withActiveRevision(null)));
+            JsonUtils.pojoToJson(
+                legacy.withImpersonatedBy(botUser.getName()).withActiveRevision(null)));
 
     patchAs(
         client,
@@ -307,10 +305,27 @@ class ChangeRequestAdmissionIT {
     assertEquals(legacy.getId(), revised.getId());
     assertEquals(2, revised.getActiveRevisionNumber());
     assertEquals(botUser.getName(), revised.getImpersonatedBy());
-    assertNull(revised.getActiveRevision().getImpersonatedBy());
+    assertNull(
+        Entity.getCollectionDAO().changeRevisionDAO().stagingBot(revised.getActiveRevisionId()));
     assertEquals(
         Set.of("description", "displayName"),
         MutationPlanner.fieldsOf(revised.getActiveRevision().getOps()));
+
+    patchAs(
+        client,
+        glossary.getId(),
+        """
+        [
+          {"op":"replace","path":"/description","value":"fully restaged description"},
+          {"op":"replace","path":"/displayName","value":"fully restaged display name"}
+        ]
+        """);
+
+    final ChangeRequest replaced = onlyPendingRequest(glossary.getId());
+    assertEquals(legacy.getId(), replaced.getId());
+    assertEquals(
+        botUser.getName(),
+        Entity.getCollectionDAO().changeRevisionDAO().stagingBot(replaced.getActiveRevisionId()));
   }
 
   @Test
