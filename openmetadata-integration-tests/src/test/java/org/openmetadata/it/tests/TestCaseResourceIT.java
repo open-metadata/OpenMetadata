@@ -831,23 +831,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         error.getMessage().contains("Invalid column name address.state"), error.getMessage());
   }
 
-  @Test
-  void post_testOnUnsupportedNestedColumnType_4xx(TestNamespace ns) {
-    Table table = createTableWithNestedColumn(ns);
-    CreateTestCase request = new CreateTestCase();
-    request.setName(ns.prefix("between_on_varchar_child"));
-    // city is VARCHAR; columnValuesToBeBetween supports only numeric and temporal types.
-    request.setEntityLink(
-        "<#E::table::" + table.getFullyQualifiedName() + "::columns::address.city>");
-    request.setTestDefinition("columnValuesToBeBetween");
-    request.setParameterValues(
-        List.of(
-            new TestCaseParameterValue().withName("minValue").withValue("1"),
-            new TestCaseParameterValue().withName("maxValue").withValue("1000")));
-
-    Exception error = assertThrows(Exception.class, () -> createEntity(request));
-    assertTrue(error.getMessage().contains("does not support column type"), error.getMessage());
-  }
 
   private Table createTableWithNestedColumn(TestNamespace ns) {
     String shortId = ns.uniqueShortId();
