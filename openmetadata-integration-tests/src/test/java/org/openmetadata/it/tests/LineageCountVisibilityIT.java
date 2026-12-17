@@ -439,13 +439,14 @@ public class LineageCountVisibilityIT {
   }
 
   /**
-   * root → near → viewable far and hidden far. A page of depth 2 holds the far assets; their links
-   * to near, on the page of depth 1, stay for a caller who may view near, as they do for an admin.
+   * root → near → viewable far and hidden far. A page of depth 2 lists near first, so the page from
+   * the second entry holds the far assets only; their links to near, on the first page, stay for a
+   * caller who may view near, as they do for an admin.
    */
   @Test
   void entityCountPage_keepsLinksToViewableAssetsOnOtherPages(TestNamespace ns) {
     Chain chain = chain(ns, "links");
-    String path = downstreamEntityCount(chain.root(), 2, 2);
+    String path = downstreamEntityCount(chain.root(), 2, 2).replace("&from=0&", "&from=1&");
 
     Set<String> all = downstreamEdges(SdkClients.adminClient(), path);
     Set<String> viewer = downstreamEdges(ordinaryUser(ns), path);
