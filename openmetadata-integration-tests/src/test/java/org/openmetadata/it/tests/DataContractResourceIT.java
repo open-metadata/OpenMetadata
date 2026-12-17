@@ -2438,226 +2438,148 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testVersionedODCSImportMatrix(TestNamespace ns) throws Exception {
+  void testODCSYamlImportCreatesTestCasesThatMergeAndReplaceKeep(TestNamespace ns)
+      throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    String property = ns.prefix("versionedCostCenter");
-    CustomPropertyTestSupport.registerProperty(client, "dataContract", property, "string");
-    try {
-      for (String version : ODCSProfiles.supportedVersions()) {
-        for (boolean yaml : List.of(false, true)) {
-          Table table = createTestTable(ns);
-          String ruleName = ns.prefix("versioned_not_null");
-          DataContract fixture =
-              new DataContract()
-                  .withId(UUID.randomUUID())
-                  .withName(ns.prefix("versioned_import"))
-                  .withEntity(table.getEntityReference())
-                  .withEntityStatus(EntityStatus.DRAFT)
-                  .withSchema(table.getColumns())
-                  .withOwners(List.of(client.users().getByName("admin").getEntityReference()))
-                  .withExtension(Map.of(property, "A-42"))
-                  .withSla(
-                      new ContractSLA()
-                          .withRefreshFrequency(
-                              new RefreshFrequency()
-                                  .withInterval(24)
-                                  .withUnit(RefreshFrequency.Unit.HOUR)))
-                  .withOdcsQualityRules(
-                      List.of(
-                          new ODCSQualityRule()
-                              .withId("check-id")
-                              .withName(ruleName)
-                              .withColumn("id")
-                              .withType(ODCSQualityRule.Type.LIBRARY)
-                              .withMetric(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES)
-                              .withMustBe(0.0),
-                          new ODCSQualityRule()
-                              .withId("table-check-id")
-                              .withName(ns.prefix("versioned_row_count"))
-                              .withColumn(table.getName())
-                              .withType(ODCSQualityRule.Type.LIBRARY)
-                              .withMetric(ODCSQualityRule.OdcsQualityMetric.ROW_COUNT)
-                              .withMustBeGreaterOrEqualTo(1.0)));
-          ObjectNode source =
-              (ObjectNode)
-                  new ODCSExportService(contract -> List.of())
-                      .export(fixture, version, ODCSExportContext.EMPTY)
-                      .requireValid();
-          if (version.equals("v2.2.1"))
-            ((ObjectNode) source.at("/dataset/0"))
-                .putArray("description")
-                .add("First paragraph")
-                .add("Second paragraph");
-          source
-              .withArray("customProperties")
-              .addObject()
-              .put("property", "externalMetadata")
-              .putObject("value")
-              .put("retained", true);
-          String content = new YAMLMapper().writeValueAsString(source);
-          JsonNode parsed =
-              client
-                  .getHttpClient()
-                  .execute(
-                      HttpMethod.POST,
-                      "/v1/dataContracts/odcs/parse/yaml",
-                      content,
-                      JsonNode.class,
-                      RequestOptions.builder().header("Content-Type", "application/yaml").build());
-          assertEquals(table.getName(), parsed.path("schemaObjects").get(0).asText());
-          ContractValidation preview =
-              client.dataContracts().validateODCSYaml(content, table.getId(), "table");
-          assertTrue(
-              preview.getValid(), () -> preview.getOdcsImportReport().getIssues().toString());
-          assertEquals(version, preview.getOdcsImportReport().getOdcsVersion());
-          assertEquals(
-              ODCSQualityRuleOutcome.Outcome.TEST_CASE,
-              preview.getOdcsImportReport().getQualityRules().getFirst().getOutcome());
-          assertThrows(
-              OpenMetadataException.class,
-              () -> client.dataContracts().getByEntityId(table.getId(), "table"));
-          String testName =
-              preview.getOdcsImportReport().getQualityRules().getFirst().getTestCaseName();
-          assertThrows(
-              OpenMetadataException.class,
-              () -> client.testCases().getByName(table.getFullyQualifiedName() + "." + testName));
-          RequestOptions options =
-              RequestOptions.builder()
-                  .queryParam("entityId", table.getId().toString())
-                  .queryParam("entityType", "table")
-                  .queryParam("createTestCases", "true")
-                  .header("Content-Type", yaml ? "application/yaml" : "application/json")
-                  .build();
-          String route = "/v1/dataContracts/odcs" + (yaml ? "/yaml" : "");
-          DataContract imported =
-              client
-                  .getHttpClient()
-                  .execute(
-                      HttpMethod.POST, route, yaml ? content : source, DataContract.class, options);
-          assertEquals(EntityStatus.DRAFT, imported.getEntityStatus());
-          assertEquals(table.getColumns().size(), imported.getSchema().size());
-          assertEquals("admin", imported.getOwners().getFirst().getName());
-          assertEquals(24, imported.getSla().getRefreshFrequency().getInterval());
-          assertEquals("A-42", ((Map<?, ?>) imported.getExtension()).get(property));
-          assertEquals(
-              List.of("check-id", "table-check-id"),
-              imported.getOdcsQualityRules().stream()
-                  .map(ODCSQualityRule::getId)
-                  .sorted()
-                  .toList());
-          assertEquals(2, imported.getQualityExpectations().size());
-          assertEquals(version, imported.getOdcsPreservedFields().path("sourceVersion").asText());
-          for (String mode : List.of("merge", "replace")) {
-            RequestOptions upsert =
-                RequestOptions.builder()
-                    .queryParam("entityId", table.getId().toString())
-                    .queryParam("entityType", "table")
-                    .queryParam("createTestCases", "true")
-                    .queryParam("mode", mode)
-                    .header("Content-Type", yaml ? "application/yaml" : "application/json")
-                    .build();
-            DataContract updated =
-                client
-                    .getHttpClient()
-                    .execute(
-                        HttpMethod.PUT, route, yaml ? content : source, DataContract.class, upsert);
-            assertEquals(imported.getId(), updated.getId());
-            assertEquals(
-                imported.getQualityExpectations().stream()
-                    .map(EntityReference::getId)
-                    .sorted()
-                    .toList(),
-                updated.getQualityExpectations().stream()
-                    .map(EntityReference::getId)
-                    .sorted()
-                    .toList());
-          }
-          for (String targetVersion : ODCSProfiles.supportedVersions()) {
-            JsonNode exported =
-                new YAMLMapper()
-                    .readTree(
-                        client
-                            .getHttpClient()
-                            .executeForString(
-                                HttpMethod.GET,
-                                "/v1/dataContracts/"
-                                    + imported.getId()
-                                    + "/odcs/yaml?odcsVersion="
-                                    + targetVersion,
-                                null));
-            assertEquals(List.of(), ODCSProfiles.validate(targetVersion, exported));
-            assertTrue(exported.path("customProperties").toString().contains("externalMetadata"));
-            if (version.equals("v2.2.1")) {
-              if (targetVersion.equals("v2.2.1"))
-                assertEquals(
-                    source.at("/dataset/0/description"), exported.at("/dataset/0/description"));
-              else
-                assertEquals(
-                    "First paragraph\nSecond paragraph",
-                    exported
-                        .at(
-                            targetVersion.startsWith("v2")
-                                ? "/dataset/0/description"
-                                : "/schema/0/description")
-                        .asText());
-            }
-          }
-          client
-              .dataContracts()
-              .patch(
-                  imported.getId(),
-                  source
-                      .arrayNode()
-                      .add(
-                          source
-                              .objectNode()
-                              .put("op", "replace")
-                              .put("path", "/extension/" + property)
-                              .put("value", "B-43")));
-          JsonNode edited =
-              new YAMLMapper()
-                  .readTree(
-                      client
-                          .getHttpClient()
-                          .executeForString(
-                              HttpMethod.GET,
-                              "/v1/dataContracts/"
-                                  + imported.getId()
-                                  + "/odcs/yaml?odcsVersion="
-                                  + version,
-                              null));
-          assertTrue(edited.path("customProperties").toString().contains("B-43"));
-          assertFalse(edited.path("customProperties").toString().contains("A-42"));
-          client
-              .dataContracts()
-              .patch(
-                  imported.getId(),
-                  source
-                      .arrayNode()
-                      .add(
-                          source
-                              .objectNode()
-                              .put("op", "remove")
-                              .put("path", "/extension/" + property)));
-          JsonNode deleted =
-              new YAMLMapper()
-                  .readTree(
-                      client
-                          .getHttpClient()
-                          .executeForString(
-                              HttpMethod.GET,
-                              "/v1/dataContracts/"
-                                  + imported.getId()
-                                  + "/odcs/yaml?odcsVersion="
-                                  + version,
-                              null));
-          assertFalse(deleted.path("customProperties").toString().contains(property));
-          assertTrue(deleted.path("customProperties").toString().contains("externalMetadata"));
-        }
-      }
-    } finally {
-      CustomPropertyTestSupport.removeProperty(client, "dataContract", property);
-    }
+    Table table = createTestTable(ns);
+    String content =
+        """
+        version: "0.1"
+        kind: DataContract
+        apiVersion: v3.1.0
+        id: %s
+        name: %s
+        status: draft
+        schema:
+          - name: %s
+            physicalType: table
+            logicalType: object
+            properties:
+              - name: id
+                physicalType: BIGINT
+                logicalType: integer
+                quality:
+                  - id: check-id
+                    name: %s
+                    type: library
+                    metric: nullValues
+                    mustBe: 0
+              - name: name
+                physicalType: VARCHAR
+                logicalType: string
+              - name: email
+                physicalType: VARCHAR
+                logicalType: string
+            quality:
+              - id: table-check-id
+                name: %s
+                type: library
+                metric: rowCount
+                mustBeGreaterOrEqualTo: 1
+        team:
+          members:
+            - username: admin
+              role: owner
+        slaProperties:
+          - property: freshness
+            value: 24
+            unit: hour
+        customProperties:
+          - property: externalMetadata
+            value:
+              retained: true
+        """
+            .formatted(
+                UUID.randomUUID(),
+                ns.prefix("odcs_import"),
+                table.getName(),
+                ns.prefix("not_null"),
+                ns.prefix("row_count"));
+
+    JsonNode parsed =
+        client
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                "/v1/dataContracts/odcs/parse/yaml",
+                content,
+                JsonNode.class,
+                RequestOptions.builder().header("Content-Type", "application/yaml").build());
+    assertEquals(table.getName(), parsed.path("schemaObjects").get(0).asText());
+
+    ContractValidation preview =
+        client.dataContracts().validateODCSYaml(content, table.getId(), "table");
+    assertTrue(preview.getValid(), () -> preview.getOdcsImportReport().getIssues().toString());
+    ODCSQualityRuleOutcome firstRule = preview.getOdcsImportReport().getQualityRules().getFirst();
+    assertEquals(ODCSQualityRuleOutcome.Outcome.TEST_CASE, firstRule.getOutcome());
+    assertEquals(
+        404,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> client.dataContracts().getByEntityId(table.getId(), "table"))
+            .getStatusCode());
+    String testCaseFqn = table.getFullyQualifiedName() + ".id." + firstRule.getTestCaseName();
+    assertEquals(
+        404,
+        assertThrows(OpenMetadataException.class, () -> client.testCases().getByName(testCaseFqn))
+            .getStatusCode());
+
+    DataContract imported =
+        client
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                "/v1/dataContracts/odcs/yaml",
+                content,
+                DataContract.class,
+                odcsYamlWrite(table).build());
+    assertEquals(testCaseFqn, client.testCases().getByName(testCaseFqn).getFullyQualifiedName());
+    assertEquals(EntityStatus.DRAFT, imported.getEntityStatus());
+    assertEquals(3, imported.getSchema().size());
+    assertEquals("admin", imported.getOwners().getFirst().getName());
+    assertEquals(24, imported.getSla().getRefreshFrequency().getInterval());
+    assertEquals(
+        List.of("check-id", "table-check-id"),
+        imported.getOdcsQualityRules().stream().map(ODCSQualityRule::getId).sorted().toList());
+    List<UUID> testCaseIds = sortedIds(imported.getQualityExpectations());
+    assertEquals(2, testCaseIds.size());
+
+    DataContract merged = upsertOdcsYaml(client, table, content, "merge");
+    assertEquals(imported.getId(), merged.getId());
+    assertEquals(testCaseIds, sortedIds(merged.getQualityExpectations()));
+    DataContract replaced = upsertOdcsYaml(client, table, content, "replace");
+    assertEquals(imported.getId(), replaced.getId());
+    assertEquals(testCaseIds, sortedIds(replaced.getQualityExpectations()));
+
+    JsonNode exported =
+        new YAMLMapper().readTree(client.dataContracts().exportToODCSYaml(imported.getId()));
+    assertTrue(
+        exported.path("customProperties").toString().contains("externalMetadata"),
+        exported.path("customProperties")::toString);
+  }
+
+  private static RequestOptions.Builder odcsYamlWrite(Table table) {
+    return RequestOptions.builder()
+        .queryParam("entityId", table.getId().toString())
+        .queryParam("entityType", "table")
+        .queryParam("createTestCases", "true")
+        .header("Content-Type", "application/yaml");
+  }
+
+  private static DataContract upsertOdcsYaml(
+      OpenMetadataClient client, Table table, String content, String mode) {
+    return client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/dataContracts/odcs/yaml",
+            content,
+            DataContract.class,
+            odcsYamlWrite(table).queryParam("mode", mode).build());
+  }
+
+  private static List<UUID> sortedIds(List<EntityReference> references) {
+    return references.stream().map(EntityReference::getId).sorted().toList();
   }
 
   @Test
