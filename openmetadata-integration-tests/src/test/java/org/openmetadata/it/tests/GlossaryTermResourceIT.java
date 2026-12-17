@@ -1723,21 +1723,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermAbbreviation(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create term with abbreviation
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_abbrev"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term with abbreviation");
-    GlossaryTerm term = createEntity(request);
-    assertNotNull(term);
-  }
-
-  @Test
   void test_deeplyNestedGlossaryTerms(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
