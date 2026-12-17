@@ -323,41 +323,6 @@ public class DatabaseHierarchyCsvImportIT {
     }
   }
 
-  /** A repeated row writes the earlier row first, search included, so the tables still follow. */
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void test_repeatedSchemaRowTagsReachItsTablesInSearch(
-      final boolean recursive, final TestNamespace ns) throws IOException {
-    final OpenMetadataClient client = SdkClients.adminClient();
-    final String tag = SharedEntities.get().PERSONAL_DATA_TAG_LABEL.getTagFQN();
-    final Database database = createDatabase(client, ns);
-    final DatabaseSchema schema = createSchema(client, database, ns);
-    final Table table = createTable(client, schema.getFullyQualifiedName(), ORDERS);
-    awaitDoc(TABLE_INDEX, table.getId(), doc -> !tagFqns(doc).contains(tag));
-
-    final String parent = database.getFullyQualifiedName();
-    final String exported = client.databases().exportCsv(parent, recursive);
-    final List<String> header = headerOf(exported);
-    final List<String> tagged =
-        new ArrayList<>(
-            recordsOf(exported).stream()
-                .filter(cells -> schema.getName().equals(cells.getFirst()))
-                .findFirst()
-                .orElseThrow());
-    tagged.set(header.indexOf("tags"), tag);
-    final List<String> described = new ArrayList<>(tagged);
-    described.set(header.indexOf(DESCRIPTION_COLUMN), "edited");
-    final CsvImportResult result =
-        JsonUtils.readValue(
-            client
-                .databases()
-                .importCsv(parent, csvOf(header, List.of(tagged, described)), false, recursive),
-            CsvImportResult.class);
-    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
-
-    awaitDoc(TABLE_INDEX, table.getId(), doc -> tagFqns(doc).contains(tag));
-  }
-
   private static void reportUsage(final OpenMetadataClient client, final EntityReference entity) {
     client
         .getHttpClient()

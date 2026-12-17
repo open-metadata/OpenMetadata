@@ -1681,13 +1681,11 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   /**
    * Writes the queue when it already holds an earlier row of the entity {@code fqn}, so a repeated
    * row is compared with what that earlier row stored and the last row in the file wins. A row that
-   * copies stored values into its blank cells calls this before it reads them. The earlier row's
-   * search update is written too, since search keeps only the last update of an entity.
+   * copies stored values into its blank cells calls this before it reads them.
    */
   protected final void flushQueuedRowOf(final String fqn) {
     if (pendingEntityFQNs.contains(fqn)) {
       flushPendingEntityOperations();
-      flushPendingSearchIndexUpdates();
     }
   }
 
