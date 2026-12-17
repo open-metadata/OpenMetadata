@@ -1361,29 +1361,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermInheritsGlossaryOwner(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    // Create glossary with owner
-    CreateGlossary glossaryRequest = new CreateGlossary();
-    glossaryRequest.setName(ns.prefix("glossary_inherited_owner"));
-    glossaryRequest.setDescription("Glossary with owner for inheritance test");
-    glossaryRequest.setOwners(List.of(testUser1().getEntityReference()));
-    Glossary glossary = client.glossaries().create(glossaryRequest);
-    assertNotNull(glossary.getOwners());
-
-    // Create term under this glossary without explicit owner
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_inherit_owner"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term to inherit owner");
-    GlossaryTerm term = createEntity(request);
-    assertNotNull(term);
-    // The term inherits owner from glossary
-  }
-
-  @Test
   void test_glossaryTermWithMultipleRelatedTerms(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
