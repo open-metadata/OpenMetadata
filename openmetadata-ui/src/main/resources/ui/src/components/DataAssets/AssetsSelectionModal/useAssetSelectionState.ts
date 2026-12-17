@@ -193,6 +193,9 @@ export const useAssetSelectionState = ({
     useState<QueryFilterInterface>();
   const [filters, setFilters] = useState<ExploreQuickFilterField[]>([]);
   const latestFetchIdRef = useRef(0);
+  // The wait for search to index a save; cleared on unmount so a closed page
+  // does not refetch its assets.
+  const saveDelayRef = useRef<ReturnType<typeof setTimeout>>();
 
   const { socket } = useWebSocketConnector();
 
@@ -312,6 +315,8 @@ export const useAssetSelectionState = ({
     setActiveEntity(data);
   }, [type, entityFqn]);
 
+  useEffect(() => () => clearTimeout(saveDelayRef.current), []);
+
   useEffect(() => {
     const dropdownItems = getAssetsPageQuickFilters(type);
 
@@ -401,11 +406,9 @@ export const useAssetSelectionState = ({
       if (isUndefined((res as CSVExportResponse).jobId)) {
         if ((res as BulkOperationResult).status === Status.Success) {
           await new Promise((resolve) => {
-            setTimeout(() => {
-              resolve('');
-              onSave?.();
-            }, ES_UPDATE_DELAY);
+            saveDelayRef.current = setTimeout(resolve, ES_UPDATE_DELAY);
           });
+          onSave?.();
           onCancel?.();
         } else {
           setFailedStatus(res as BulkOperationResult);
