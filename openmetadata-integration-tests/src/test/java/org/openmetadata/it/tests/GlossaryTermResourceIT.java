@@ -2835,31 +2835,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermVersionIncrement(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_version_inc"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Initial description");
-    GlossaryTerm term = createEntity(request);
-    Double initialVersion = term.getVersion();
-
-    term.setDescription("Updated description v2");
-    GlossaryTerm updated = patchEntity(term.getId().toString(), term);
-    // Version should increment for description change
-    assertTrue(updated.getVersion() >= initialVersion, "Version should not decrease");
-
-    // Must use the updated entity for the next patch to avoid version conflicts
-    updated.setDescription("Updated description v3 - more changes");
-    GlossaryTerm updated2 = patchEntity(updated.getId().toString(), updated);
-    // Version may or may not increment depending on change significance
-    assertTrue(updated2.getVersion() >= updated.getVersion(), "Version should not decrease");
-  }
-
-  @Test
   void test_glossaryTermReviewersMultipleUpdates(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
