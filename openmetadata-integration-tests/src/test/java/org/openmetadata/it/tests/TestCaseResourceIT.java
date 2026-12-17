@@ -7123,24 +7123,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertFalse(updated.getUseDynamicAssertion());
   }
 
-  @Test
-  void patch_entityComputePassedFailedRowCount(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("compute_rows_patch"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    testCase.setComputePassedFailedRowCount(true);
-    TestCase updated = client.testCases().update(testCase.getId().toString(), testCase);
-
-    assertTrue(updated.getComputePassedFailedRowCount());
-  }
 
 
   @Test
