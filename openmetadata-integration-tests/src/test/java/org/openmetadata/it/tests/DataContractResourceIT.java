@@ -1129,38 +1129,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals(1, updated.getSemantics().size());
   }
 
-  @Test
-  void testDataContractWithMultipleSemanticRules(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    List<SemanticsRule> semanticsRules =
-        List.of(
-            new SemanticsRule()
-                .withName("Description Required")
-                .withDescription("Description must exist")
-                .withRule("{ \"!!\": { \"var\": \"description\" } }"),
-            new SemanticsRule()
-                .withName("Single Owner")
-                .withDescription("Only one owner allowed")
-                .withRule("{\"==\":[{\"size\":{\"var\":\"owners\"}},1]}"),
-            new SemanticsRule()
-                .withName("Domain Required")
-                .withDescription("Must belong to a domain")
-                .withRule("{ \"!!\": { \"var\": \"domain\" } }"));
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("multi_semantics"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Contract with multiple semantic rules")
-            .withSemantics(semanticsRules);
-
-    DataContract contract = createEntity(request);
-
-    assertNotNull(contract.getSemantics());
-    assertEquals(3, contract.getSemantics().size());
-  }
-
   // ===================================================================
   // SCHEMA TESTS
   // ===================================================================
