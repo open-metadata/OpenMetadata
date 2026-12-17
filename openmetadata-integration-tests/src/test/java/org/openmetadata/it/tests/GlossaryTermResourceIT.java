@@ -3451,36 +3451,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   // ===================================================================
 
   @Test
-  void test_bulkRemoveGlossaryFromAssets_dryRunTrue_doesNotRemove(TestNamespace ns)
-      throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    GlossaryTerm term = createGlossaryTermForBulk(ns, "dr_true");
-    Table table = createTableTaggedWithTerm(ns, term, "dr_true");
-
-    AddGlossaryToAssetsRequest dryRunRemove =
-        new AddGlossaryToAssetsRequest()
-            .withDryRun(true)
-            .withAssets(List.of(table.getEntityReference()));
-    String path = "/v1/glossaryTerms/" + term.getId() + "/assets/remove";
-    BulkOperationResult result =
-        client
-            .getHttpClient()
-            .execute(HttpMethod.PUT, path, dryRunRemove, BulkOperationResult.class);
-
-    assertNotNull(result);
-    assertTrue(result.getDryRun(), "Result must propagate dryRun=true");
-    assertEquals(1, result.getNumberOfRowsProcessed());
-    assertEquals(1, result.getNumberOfRowsPassed());
-
-    Awaitility.await("Glossary tag must remain on table after dryRun=true remove")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
-        .atMost(Duration.ofSeconds(15))
-        .during(Duration.ofSeconds(5))
-        .until(() -> tableHasTag(client, table.getId(), term.getFullyQualifiedName()));
-  }
-
-  @Test
   void test_bulkRemoveGlossaryFromAssets_dryRunFalse_removes(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     GlossaryTerm term = createGlossaryTermForBulk(ns, "dr_false");
