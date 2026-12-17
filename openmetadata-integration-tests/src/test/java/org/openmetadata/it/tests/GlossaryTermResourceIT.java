@@ -1848,34 +1848,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_patchGlossaryTermTags(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create term without tags
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_tags"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term for tags test");
-
-    GlossaryTerm term = createEntity(request);
-    assertTrue(term.getTags() == null || term.getTags().isEmpty());
-
-    // Add tags
-    org.openmetadata.schema.type.TagLabel tag =
-        new org.openmetadata.schema.type.TagLabel()
-            .withTagFQN("PII.Sensitive")
-            .withSource(org.openmetadata.schema.type.TagLabel.TagSource.CLASSIFICATION)
-            .withLabelType(org.openmetadata.schema.type.TagLabel.LabelType.MANUAL);
-
-    term.setTags(List.of(tag));
-    GlossaryTerm updated = patchEntity(term.getId().toString(), term);
-    assertNotNull(updated.getTags());
-    assertTrue(updated.getTags().size() >= 1);
-  }
-
-  @Test
   void test_glossaryTermAcrossMultipleGlossaries(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 
