@@ -77,7 +77,6 @@ import org.openmetadata.schema.type.SearchIndexDataType;
 import org.openmetadata.schema.type.SearchIndexField;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
-import org.openmetadata.service.Entity;
 
 /**
  * Column lineage between every pair of the eight asset types the lineage page draws column edges
@@ -94,16 +93,24 @@ import org.openmetadata.service.Entity;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class LineageColumnMatrixIT {
 
+  private static final String TABLE = "table";
+  private static final String CONTAINER = "container";
+  private static final String TOPIC = "topic";
+  private static final String API_ENDPOINT = "apiEndpoint";
+  private static final String DASHBOARD = "dashboard";
+  private static final String DASHBOARD_DATA_MODEL = "dashboardDataModel";
+  private static final String SEARCH_INDEX = "searchIndex";
+  private static final String MLMODEL = "mlmodel";
   private static final List<String> COLUMN_LINEAGE_TYPES =
       List.of(
-          Entity.TABLE,
-          Entity.CONTAINER,
-          Entity.TOPIC,
-          Entity.API_ENDPOINT,
-          Entity.DASHBOARD,
-          Entity.DASHBOARD_DATA_MODEL,
-          Entity.SEARCH_INDEX,
-          Entity.MLMODEL);
+          TABLE,
+          CONTAINER,
+          TOPIC,
+          API_ENDPOINT,
+          DASHBOARD,
+          DASHBOARD_DATA_MODEL,
+          SEARCH_INDEX,
+          MLMODEL);
   private static final String CHILD_NAME = "matrix_col";
   private static final Duration INDEX_TIMEOUT = Duration.ofSeconds(90);
 
@@ -159,14 +166,14 @@ public class LineageColumnMatrixIT {
   private ColumnEndpoint createEndpoint(String type) {
     String name = type + "_" + ns.uniqueShortId();
     return switch (type) {
-      case Entity.TABLE -> table(name);
-      case Entity.CONTAINER -> container(name);
-      case Entity.TOPIC -> topic(name);
-      case Entity.API_ENDPOINT -> apiEndpoint(name);
-      case Entity.DASHBOARD -> dashboard(name);
-      case Entity.DASHBOARD_DATA_MODEL -> dashboardDataModel(name);
-      case Entity.SEARCH_INDEX -> searchIndex(name);
-      case Entity.MLMODEL -> mlModel(name);
+      case TABLE -> table(name);
+      case CONTAINER -> container(name);
+      case TOPIC -> topic(name);
+      case API_ENDPOINT -> apiEndpoint(name);
+      case DASHBOARD -> dashboard(name);
+      case DASHBOARD_DATA_MODEL -> dashboardDataModel(name);
+      case SEARCH_INDEX -> searchIndex(name);
+      case MLMODEL -> mlModel(name);
       default -> throw new IllegalArgumentException("No column lineage fixture for " + type);
     };
   }
