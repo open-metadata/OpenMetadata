@@ -122,7 +122,7 @@ class OpenMetadataSource(Source):
         """
         self.metadata.health_check()
 
-    def _iter(self, *_: object, **__: object) -> Iterable[Either[ProfilerSourceAndEntity]]:
+    def _iter(self) -> Iterable[Either[ProfilerSourceAndEntity]]:
         global_profiler_config = self.metadata.get_profiler_config_settings()
         entity_fetcher = EntityFetcher(
             self.config,
