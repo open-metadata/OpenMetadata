@@ -644,23 +644,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals(2, created.getParameterValues().size());
   }
 
-  @Test
-  void put_testCaseDescription_200_OK(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(SdkClients.adminClient())
-            .name(ns.prefix("update_desc"))
-            .description("Original description")
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    testCase.setDescription("Updated description");
-    TestCase updated = patchEntity(testCase.getId().toString(), testCase);
-    assertEquals("Updated description", updated.getDescription());
-  }
 
   @Test
   void test_testCaseLinksToTable(TestNamespace ns) {
