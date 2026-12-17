@@ -3361,25 +3361,39 @@ public class SearchRepository {
   }
 
   /**
-   * Copies of {@code entities} carrying every field their index reads, as a reindex loads them, and
-   * keeping what the import already loaded (e.g. a user's personas), which a reindex load clears.
+   * Copies of {@code entities} carrying every field their index reads. Only the fields the import
+   * did not load are read (e.g. a table's usage, not its columns). A type with such a field that has
+   * no fetcher is reloaded as a reindex loads it, keeping what the import loaded (e.g. a user's
+   * personas), which that reload clears.
    */
   @SuppressWarnings("unchecked")
   private List<EntityInterface<?>> withEveryIndexedField(
       String entityType, List<EntityInterface<?>> entities) {
-    List<EntityInterface<?>> result = entities;
-    if (!searchIndexFactory.getReindexFieldsFor(entityType).isEmpty()) {
+    List<EntityInterface<?>> result;
+    if (searchIndexFactory.getReindexFieldsFor(entityType).isEmpty()) {
+      result = withFieldsLoadedOnWrite(entityType, entities);
+    } else {
       EntityRepository<EntityInterface<?>> repository =
           (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(entityType);
-      List<EntityInterface<?>> hydrated =
+      List<EntityInterface<?>> copies =
           entities.stream().<EntityInterface<?>>map(SearchRepository::copyOf).toList();
-      repository.hydrateForSearchIndex(hydrated);
       result =
-          IntStream.range(0, hydrated.size())
-              .<EntityInterface<?>>mapToObj(i -> withLoadedFields(hydrated.get(i), entities.get(i)))
-              .toList();
+          repository.loadUnsetFieldsForSearchIndex(
+                  copies, searchIndexFactory.getFieldsLoadedOnWriteFor(entityType))
+              ? copies
+              : withEveryFieldReloaded(repository, entities, copies);
     }
     return result;
+  }
+
+  private static List<EntityInterface<?>> withEveryFieldReloaded(
+      EntityRepository<EntityInterface<?>> repository,
+      List<EntityInterface<?>> entities,
+      List<EntityInterface<?>> copies) {
+    repository.hydrateForSearchIndex(copies);
+    return IntStream.range(0, copies.size())
+        .<EntityInterface<?>>mapToObj(i -> withLoadedFields(copies.get(i), entities.get(i)))
+        .toList();
   }
 
   /** {@code hydrated}, with the fields it lost taken from {@code loaded}, the entity it copies. */
