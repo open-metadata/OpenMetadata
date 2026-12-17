@@ -101,5 +101,24 @@ describe('UserProfilePersonas', () => {
         'Data Seeker'
       )
     ).toBeInTheDocument();
+    expect(screen.queryByTestId('default-persona-inherited')).toBeNull();
+  });
+
+  it('should say when the default persona comes from a team', () => {
+    renderComponent({
+      name: 'test-user',
+      personas: [],
+      inheritedPersonas: [DATA_SEEKER],
+      defaultPersona: { ...DATA_SEEKER, inherited: true },
+    });
+
+    expect(
+      within(screen.getByTestId('default-persona-chip')).getByText(
+        'Data Seeker'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('default-persona-inherited')).toHaveTextContent(
+      'message.default-persona-inherited-description-of-user'
+    );
   });
 });

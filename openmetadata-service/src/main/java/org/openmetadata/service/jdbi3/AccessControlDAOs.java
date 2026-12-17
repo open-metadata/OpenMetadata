@@ -112,6 +112,12 @@ public interface AccessControlDAOs {
   record PersonaUserCount(UUID personaId, int userCount) {}
 
   interface PersonaDAO extends EntityDAO<Persona> {
+    // The system default counts only users who resolve to it: no default of their own and not
+    // exactly one persona across their Groups.
+    // ADR:2026-12-17-a-users-default-persona-falls-back-to-their-team-persona
+    // shortcut: persona_entity has no deleted column, so a Group whose only persona is soft-deleted
+    // still keeps its members out of the system default count; filter on the JSON per dialect if
+    // that ever matters.
     @SqlQuery(
         """
         SELECT assigned.personaId, COUNT(DISTINCT assigned.userId) AS userCount
@@ -134,6 +140,14 @@ public interface AccessControlDAOs {
             SELECT 1 FROM entity_relationship defaults
             WHERE defaults.fromEntity = 'persona' AND defaults.toEntity = 'user'
               AND defaults.toId = member.id AND defaults.relation = :defaultsTo
+          ) AND member.id NOT IN (
+            SELECT tu.toId FROM entity_relationship tu
+            JOIN team_entity team ON team.id = tu.fromId AND team.deleted = FALSE
+            JOIN entity_relationship tp ON tp.fromId = tu.fromId
+              AND tp.fromEntity = 'team' AND tp.toEntity = 'persona' AND tp.relation = :has
+            WHERE tu.fromEntity = 'team' AND tu.toEntity = 'user' AND tu.relation = :has
+            GROUP BY tu.toId
+            HAVING COUNT(DISTINCT tp.toId) = 1
           )
         ) assigned
         JOIN user_entity activeUser ON activeUser.id = assigned.userId AND activeUser.deleted = FALSE

@@ -6,7 +6,8 @@
 - **Guard:** `TeamDefaultPersonaIT` (`test_memberWithoutOwnDefaultDefaultsToTeamPersona`,
   `test_teamsThatShareAPersonaGiveItAsDefault`, `test_teamsWithDifferentPersonasGiveNoTeamDefault`,
   `test_sendingBackTheTeamDefaultDoesNotStoreIt`, `test_choosingOneOfSeveralTeamPersonasIsStored`,
-  `test_userDefaultPersonaIndependentOfTeamPersona`)
+  `test_softDeletedTeamGivesNoDefaultOnSingleOrListRead`,
+  `test_userDefaultPersonaIndependentOfTeamPersona`); `TeamPersonaOrgDefaultIT`
 - **Related:** #23101, #26052, #27895, #30278, #34352, ADR:2026-11-03-only-admins-assign-personas
 
 ## Context
@@ -27,11 +28,17 @@ is set on the user; the behavior that shipped did not, and #27895 was closed wit
   while they have no choice of their own is not a choice and stores nothing, so leaving the team
   or changing its persona still moves the member. Any other value is stored as their own.
 - Single and list reads resolve the same way.
+- The team persona beats the organization default. A member of a single-persona Group no longer
+  reads the organization default. The persona picker lists only their own and inherited personas,
+  so to land in it again an admin assigns it to them (or sets it as their default) and it is
+  stored as their own choice.
+- The organization default persona's user count includes only the users who resolve to it, so it
+  no longer counts members whose Groups give them a persona.
 
 ## Consequences
 An admin sets a team's persona once and every member without their own default lands in it, and
 follows it when it changes. A member's own choice always wins and stays theirs across team
 changes. A member who picks the very persona their team already gives them stores nothing, so
-they follow the team; they pick a different persona to pin one. Persona user counts are unchanged:
-they already count team members. Revisit if teams need a precedence order, for example a
+they follow the team; they pick a different persona to pin one. A member of a single-persona
+Group who relied on the organization default moves to the team persona on upgrade. Revisit if teams need a precedence order, for example a
 member of several Groups that should prefer one Group's persona.

@@ -50,6 +50,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -545,14 +546,18 @@ public class UserRepository extends EntityRepository<User> {
     user.setFollows(fields.contains("follows") ? getFollows(user) : user.getFollows());
     user.setRoles(fields.contains(ROLES_FIELD) ? getRoles(user) : user.getRoles());
     user.setPersonas(fields.contains("personas") ? getPersonas(user) : user.getPersonas());
+    List<EntityReference> inheritedPersonas =
+        fields.contains("personas") ? getInheritedPersonas(user) : null;
     user.setDefaultPersona(
-        fields.contains("defaultPersona") ? getDefaultPersona(user) : user.getDefaultPersona());
+        fields.contains("defaultPersona")
+            ? getDefaultPersona(user, inheritedPersonas)
+            : user.getDefaultPersona());
     user.setDefaultDomain(
         fields.contains("defaultDomain") ? getDefaultDomain(user) : user.getDefaultDomain());
     user.withInheritedRoles(
         fields.contains(ROLES_FIELD) ? getInheritedRoles(user) : user.getInheritedRoles());
     user.setInheritedPersonas(
-        fields.contains("personas") ? getInheritedPersonas(user) : user.getInheritedPersonas());
+        fields.contains("personas") ? inheritedPersonas : user.getInheritedPersonas());
     user.setDomains(fields.contains("domains") ? getDomains(user.getId()) : user.getDomains());
   }
 
@@ -860,14 +865,18 @@ public class UserRepository extends EntityRepository<User> {
    * ADR:2026-12-17-a-users-default-persona-falls-back-to-their-team-persona
    */
   public EntityReference getDefaultPersona(User user) {
-    EntityReference userDefaultPersona =
-        getFromEntityRef(user.getId(), USER, Relationship.DEFAULTS_TO, Entity.PERSONA, false);
-    return userDefaultPersona != null ? userDefaultPersona : fallbackDefaultPersona(user);
+    return getDefaultPersona(user, null);
   }
 
-  /** The default persona a user without their own choice gets. */
-  private EntityReference fallbackDefaultPersona(User user) {
-    return fallbackDefaultPersona(getInheritedPersonas(user), systemDefaultPersonaReference());
+  /** {@code inheritedPersonas}: the user's team personas when already loaded, else null. */
+  private EntityReference getDefaultPersona(User user, List<EntityReference> inheritedPersonas) {
+    EntityReference userDefaultPersona =
+        getFromEntityRef(user.getId(), USER, Relationship.DEFAULTS_TO, Entity.PERSONA, false);
+    return userDefaultPersona != null
+        ? userDefaultPersona
+        : fallbackDefaultPersona(
+            inheritedPersonas != null ? inheritedPersonas : getInheritedPersonas(user),
+            this::systemDefaultPersonaReference);
   }
 
   /**
@@ -875,10 +884,10 @@ public class UserRepository extends EntityRepository<User> {
    * several that disagree, leave the organization default.
    */
   private static EntityReference fallbackDefaultPersona(
-      List<EntityReference> inheritedPersonas, EntityReference systemDefaultPersona) {
+      List<EntityReference> inheritedPersonas, Supplier<EntityReference> systemDefaultPersona) {
     return inheritedPersonas.size() == 1
         ? inheritedReference(inheritedPersonas.get(0))
-        : systemDefaultPersona;
+        : systemDefaultPersona.get();
   }
 
   private static EntityReference inheritedReference(EntityReference reference) {
@@ -1454,20 +1463,27 @@ public class UserRepository extends EntityRepository<User> {
 
   private void fetchAndSetDefaultPersona(List<User> users, Fields fields) {
     if (fields.contains("defaultPersona") && !nullOrEmpty(users)) {
+      boolean setsInherited = fields.contains("personas");
       Map<UUID, EntityReference> ownDefaults = batchOwnDefaultPersonas(users);
-      List<User> withoutOwnDefault =
-          users.stream().filter(user -> !ownDefaults.containsKey(user.getId())).toList();
-      Map<UUID, List<EntityReference>> inheritedByUser = batchInheritedPersonas(withoutOwnDefault);
+      List<User> needingTeamPersonas =
+          setsInherited
+              ? users
+              : users.stream().filter(user -> !ownDefaults.containsKey(user.getId())).toList();
+      Map<UUID, List<EntityReference>> inheritedByUser =
+          batchInheritedPersonas(needingTeamPersonas);
       EntityReference systemDefault =
-          withoutOwnDefault.isEmpty() ? null : systemDefaultPersonaReference();
-      users.forEach(
-          user ->
-              user.setDefaultPersona(
-                  ownDefaults.containsKey(user.getId())
-                      ? ownDefaults.get(user.getId())
-                      : fallbackDefaultPersona(
-                          inheritedByUser.getOrDefault(user.getId(), Collections.emptyList()),
-                          systemDefault)));
+          ownDefaults.size() < users.size() ? systemDefaultPersonaReference() : null;
+      for (User user : users) {
+        List<EntityReference> inherited =
+            inheritedByUser.getOrDefault(user.getId(), Collections.emptyList());
+        if (setsInherited) {
+          user.setInheritedPersonas(inherited);
+        }
+        user.setDefaultPersona(
+            ownDefaults.containsKey(user.getId())
+                ? ownDefaults.get(user.getId())
+                : fallbackDefaultPersona(inherited, () -> systemDefault));
+      }
     }
   }
 
@@ -1496,7 +1512,8 @@ public class UserRepository extends EntityRepository<User> {
   }
 
   private void fetchAndSetInheritedPersonas(List<User> users, Fields fields) {
-    if (fields.contains("personas") && !nullOrEmpty(users)) {
+    // With defaultPersona asked too, fetchAndSetDefaultPersona sets them from its own lookup.
+    if (fields.contains("personas") && !fields.contains("defaultPersona") && !nullOrEmpty(users)) {
       Map<UUID, List<EntityReference>> inheritedByUser = batchInheritedPersonas(users);
       users.forEach(
           user ->
@@ -1531,11 +1548,17 @@ public class UserRepository extends EntityRepository<User> {
               .relationshipDAO()
               .findFromBatch(usersNeedingTeamFetch, Relationship.HAS.ordinal(), Entity.TEAM, USER);
 
+      // A soft-deleted team keeps its membership rows, so drop it as getTeams does.
+      Map<UUID, EntityReference> teamsById =
+          batchResolveRefs(
+              Entity.TEAM, teamRecords.stream().map(r -> UUID.fromString(r.getFromId())).toList());
       for (CollectionDAO.EntityRelationshipObject record : teamRecords) {
         UUID userId = UUID.fromString(record.getToId());
         UUID teamId = UUID.fromString(record.getFromId());
-        userToTeamIds.computeIfAbsent(userId, k -> new ArrayList<>()).add(teamId);
-        allTeamIds.add(teamId.toString());
+        if (!Boolean.TRUE.equals(teamsById.get(teamId).getDeleted())) {
+          userToTeamIds.computeIfAbsent(userId, k -> new ArrayList<>()).add(teamId);
+          allTeamIds.add(teamId.toString());
+        }
       }
     }
 
@@ -2449,7 +2472,11 @@ public class UserRepository extends EntityRepository<User> {
       // Sending that value back unchanged is not a choice, so it must not be stored as one;
       // prepare() re-hydrates the reference, so compare ids rather than the inherited flag.
       EntityReference fallbackDefaultPersona =
-          originalDefaultPersona == null ? fallbackDefaultPersona(original) : null;
+          originalDefaultPersona == null
+              ? fallbackDefaultPersona(
+                  getInheritedPersonas(original),
+                  UserRepository.this::systemDefaultPersonaReference)
+              : null;
       boolean isFallbackBeingApplied =
           updatedDefaultPersona != null
               && fallbackDefaultPersona != null

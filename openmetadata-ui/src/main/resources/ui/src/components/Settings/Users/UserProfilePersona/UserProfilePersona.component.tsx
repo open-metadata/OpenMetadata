@@ -20,6 +20,7 @@ import { EntityReference, User } from '../../../../generated/entity/teams/user';
 import { useAuth } from '../../../../hooks/authHooks';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { useFqn } from '../../../../hooks/useFqn';
+import { getEntityName } from '../../../../utils/EntityNameUtils';
 import Chip from '../../../common/Chip/Chip.component';
 import { PersonaSelectableList } from '../../../MyData/Persona/PersonaSelectableList/PersonaSelectableList.component';
 
@@ -116,10 +117,24 @@ const UserProfilePersonas = ({
             noDataPlaceholder={t('message.no-default-persona')}
           />
         </div>
+        {/* The server marks a default that comes from the user's team, not their own choice. */}
+        {activeDefaultPersona?.inherited && (
+          <Typography
+            className="tw:mb-2.5 tw:ml-8 tw:text-secondary"
+            data-testid="default-persona-inherited"
+            size="text-xs">
+            {isLoggedInUser
+              ? t('message.default-persona-inherited-description')
+              : t('message.default-persona-inherited-description-of-user', {
+                  name: getEntityName(userData),
+                })}
+          </Typography>
+        )}
       </>
     ),
     [
       activeDefaultPersona,
+      isLoggedInUser,
       userData,
       hasEditPermission,
       combinedPersonas,

@@ -747,15 +747,28 @@ public class TeamDefaultPersonaIT {
             .users()
             .get(user.getId().toString(), "defaultPersona")
             .getDefaultPersona();
-    ListParams params =
-        new ListParams().setFields("defaultPersona").setLimit(10).addFilter("team", team.getName());
-    List<User> listed = SdkClients.adminClient().users().list(params).getData();
+    List<User> listed = listTeamMembers(team, "personas,defaultPersona");
+    List<User> listedPersonasOnly = listTeamMembers(team, "personas");
 
     assertEquals(teamPersona.getId(), single.getId());
     assertEquals(Boolean.TRUE, single.getInherited());
     assertEquals(1, listed.size(), "The group should list exactly its one member");
     assertEquals(teamPersona.getId(), listed.get(0).getDefaultPersona().getId());
     assertEquals(Boolean.TRUE, listed.get(0).getDefaultPersona().getInherited());
+    assertEquals(
+        List.of(teamPersona.getId()),
+        listed.get(0).getInheritedPersonas().stream().map(EntityReference::getId).toList());
+    assertEquals(
+        List.of(teamPersona.getId()),
+        listedPersonasOnly.get(0).getInheritedPersonas().stream()
+            .map(EntityReference::getId)
+            .toList());
+  }
+
+  private static List<User> listTeamMembers(Team team, String fields) {
+    ListParams params =
+        new ListParams().setFields(fields).setLimit(10).addFilter("team", team.getName());
+    return SdkClients.adminClient().users().list(params).getData();
   }
 
   @Test
@@ -782,6 +795,25 @@ public class TeamDefaultPersonaIT {
     assertTrue(
         fallback == null || !List.of(persona1.getId(), persona2.getId()).contains(fallback.getId()),
         "Teams that disagree must not pick a default for the member");
+  }
+
+  @Test
+  void test_softDeletedTeamGivesNoDefaultOnSingleOrListRead(TestNamespace ns) {
+    Persona persona = createPersona(ns, "deletedTeamPersona");
+    Team deletedTeam = createGroupTeam(ns, "deletedPersonaTeam", persona.getId());
+    Team liveTeam = createGroupTeam(ns, "livePersonaTeam");
+    User user =
+        createTestUser(ns, "deletedTeamUser", List.of(deletedTeam.getId(), liveTeam.getId()));
+    SdkClients.adminClient().teams().delete(deletedTeam.getId().toString());
+
+    EntityReference single = defaultPersonaOf(user);
+    List<User> listed = listTeamMembers(liveTeam, "defaultPersona");
+
+    assertTrue(single == null || !persona.getId().equals(single.getId()));
+    assertEquals(1, listed.size(), "The live group should list exactly its one member");
+    EntityReference fromList = listed.get(0).getDefaultPersona();
+    assertEquals(
+        single == null ? null : single.getId(), fromList == null ? null : fromList.getId());
   }
 
   @Test
