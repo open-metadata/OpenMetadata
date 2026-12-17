@@ -78,7 +78,7 @@ public class LineageCountVisibilityIT {
   private static final String PII_SENSITIVE = "PII.Sensitive";
   private static final String TABLE_INDEX = "table_search_index";
 
-  /** More upstream assets than a lineage walk once read per hop, which sort before the hidden. */
+  /** More direct consumers than a lineage walk once read per hop, linked before the hidden ones. */
   private static final int WIDE_VIEWABLE = 1000;
 
   private static final int WIDE_HIDDEN = 5;
@@ -281,24 +281,22 @@ public class LineageCountVisibilityIT {
   }
 
   /**
-   * The root has more upstream assets than a walk of 1,000 a hop reads: the 1,000 the caller may
-   * view sort first, the five it may not sort last. A walk cut there meets only viewable assets,
-   * yet the counts read all of them, so the cut walk must not be taken as the caller seeing them
-   * all. A caller who may view every one of them gets an admin's totals: these requests decide up to
-   * the whole-lineage ceiling.
+   * The root has more direct consumers than a walk of 1,000 a hop reads; the five the caller may not
+   * view are linked last. A walk cut at 1,000 meets only viewable assets, yet the counts read all of
+   * them, so a cut walk must not be taken as the caller seeing them all. A caller who may view every
+   * one of them gets an admin's totals: these requests decide up to the whole-lineage ceiling.
+   * Each edge updates only its consumer's search document, which keeps the fixture light.
    */
   @Test
   void counts_moreAssetsThanAWalkReadsAHop_coverOnlyDecidedAssets(TestNamespace ns) {
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
     Table root = table(ns, schema, "wide_root", UnaryOperator.identity());
-    List<Table> parents =
+    List<Table> consumers =
         IntStream.range(0, WIDE_VIEWABLE + WIDE_HIDDEN)
             .parallel()
-            .mapToObj(i -> wideParent(ns, schema, i))
+            .mapToObj(i -> wideConsumer(ns, schema, i))
             .toList();
-    parents.forEach(parent -> plainEdge(parent, root));
-    SearchDocs.awaitDoc(
-        TABLE_INDEX, root.getId(), doc -> upstreamCount(doc) == WIDE_VIEWABLE + WIDE_HIDDEN);
+    consumers.forEach(consumer -> plainEdge(root, consumer));
     OpenMetadataClient restricted =
         DenyPolicyPrincipals.clientDeniedWhen(
             ns.shortPrefix("widecount"),
@@ -309,12 +307,21 @@ public class LineageCountVisibilityIT {
     String paginationInfo =
         "/v1/lineage/getPaginationInfo?fqn="
             + fqn
-            + "&type=table&upstreamDepth=1&downstreamDepth=0";
+            + "&type=table&upstreamDepth=0&downstreamDepth=2";
     String entityCount =
         "/v1/lineage/getLineageByEntityCount?fqn="
             + fqn
-            + "&entityType=table&direction=Upstream&nodeDepth=1&maxDepth=1"
-            + "&upstreamDepth=1&downstreamDepth=0&from=0&size=10&include_pagination_info=true";
+            + "&entityType=table&direction=Downstream&nodeDepth=1&maxDepth=1"
+            + "&upstreamDepth=0&downstreamDepth=2&from=0&size=10&include_pagination_info=true";
+    Awaitility.await("every consumer's edge indexed")
+        .pollInterval(Duration.ofSeconds(1))
+        .atMost(Duration.ofMinutes(2))
+        .until(
+            () ->
+                counts(SdkClients.adminClient(), paginationInfo)
+                        .downstreamByDepth()
+                        .getOrDefault(1, 0)
+                    == WIDE_VIEWABLE + WIDE_HIDDEN);
 
     OpenMetadataClient viewer = ordinaryUser(ns);
     for (String path : List.of(paginationInfo, entityCount)) {
@@ -322,21 +329,21 @@ public class LineageCountVisibilityIT {
       Counts seen = counts(restricted, path);
       String where = path + ": admin " + all + ", restricted " + seen;
       assertEquals(
-          WIDE_VIEWABLE + WIDE_HIDDEN, Collections.max(all.upstreamByDepth().values()), where);
-      assertEquals(all.totalUpstream() - WIDE_HIDDEN, seen.totalUpstream(), where);
+          WIDE_VIEWABLE + WIDE_HIDDEN, Collections.max(all.downstreamByDepth().values()), where);
+      assertEquals(all.totalDownstream() - WIDE_HIDDEN, seen.totalDownstream(), where);
       assertEquals(all, counts(viewer, path), path);
     }
   }
 
-  /** The {@code i}th upstream asset of the wide root: the last {@link #WIDE_HIDDEN} are hidden. */
-  private static Table wideParent(TestNamespace ns, DatabaseSchema schema, int i) {
+  /** The {@code i}th consumer of the wide root: the last {@link #WIDE_HIDDEN} are hidden. */
+  private static Table wideConsumer(TestNamespace ns, DatabaseSchema schema, int i) {
     boolean hidden = i >= WIDE_VIEWABLE;
     String name = String.format(hidden ? "wide_z_hidden_%05d" : "wide_a_viewable_%05d", i);
     return table(
         ns, schema, name, create -> hidden ? create.withTags(List.of(piiSensitive())) : create);
   }
 
-  /** An edge without column lineage, which keeps the root's search document small. */
+  /** An edge without column lineage, which keeps the search documents small. */
   private static void plainEdge(Table from, Table to) {
     SdkClients.adminClient()
         .lineage()
