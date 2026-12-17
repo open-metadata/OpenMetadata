@@ -74,8 +74,14 @@
     <mockito.version>5.14.2</mockito.version>
     <!-- Upgrading slf4j causes dropwizard issues -->
     <slf4j.version>2.0.4</slf4j.version>
-    <!-- 2.18.12 clears CVE-2026-89425, CVE-2026-91777 and CVE-2026-110879 (patch over 2.18.11). -->
-    <jackson.version>2.18.12</jackson.version>
+    <!-- Version of com.fasterxml.jackson:jackson-bom. 2.21.10 clears CVE-2026-142546,
+         CVE-2026-142547, CVE-2026-142548 and CVE-2026-150521. Since 2.20 jackson-annotations is
+         versioned without a patch digit (2.21), unlike core/databind (2.21.10), so it is
+         managed only through the BOM below and must never take this property. -->
+    <jackson.version>2.21.10</jackson.version>
+    <!-- fabric8 6.14 is the first 6.x line that serializes with Jackson 2.19+; older clients NPE
+         in MapSerializer on any-getter fields. Keep it in step with jackson.version. -->
+    <fabric8.version>6.14.0</fabric8.version>
     <!-- Single source for the AWS SDK v2 BOM version, consumed by the root BOM
          import below and by openmetadata-service's BOM import. -->
     <awssdk.version>2.57.2</awssdk.version>
@@ -216,6 +222,20 @@
   <dependencyManagement>
     <dependencies>
       <dependency>
+        <groupId>com.fasterxml.jackson</groupId>
+        <artifactId>jackson-bom</artifactId>
+        <version>${jackson.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>io.fabric8</groupId>
+        <artifactId>kubernetes-client-bom</artifactId>
+        <version>${fabric8.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
         <groupId>org.junit</groupId>
         <artifactId>junit-bom</artifactId>
         <version>${org.junit.jupiter.version}</version>
@@ -337,11 +357,6 @@
         <groupId>com.macasaet.fernet</groupId>
         <artifactId>fernet-java8</artifactId>
         <version>${fernet.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.fasterxml.jackson.core</groupId>
-        <artifactId>jackson-annotations</artifactId>
-        <version>${jackson.version}</version>
       </dependency>
       <dependency>
         <groupId>com.fasterxml.jackson.core</groupId>
@@ -924,12 +939,13 @@
         <version>1.86</version>
       </dependency>
       <!-- Force patched tools.jackson 3.x (jsonschema2pojo-core pulls 3.0.2 transitively).
-           3.1.8 clears CVE-2026-89425, CVE-2026-91777 and CVE-2026-110879. jsonschema2pojo-core is scope=provided so none of this
+           3.1.8 clears CVE-2026-89425, CVE-2026-91777 and CVE-2026-110879; 3.1.10 clears
+           CVE-2026-142546, CVE-2026-142547 and CVE-2026-150521. jsonschema2pojo-core is scope=provided so none of this
            reaches the runtime classpath, but Snyk's Maven scanner walks the provided tree. -->
       <dependency>
         <groupId>tools.jackson</groupId>
         <artifactId>jackson-bom</artifactId>
-        <version>3.1.8</version>
+        <version>3.1.10</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
