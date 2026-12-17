@@ -308,6 +308,24 @@ describe('AssetSelectionModal', () => {
     expect(mockOnCancel).toHaveBeenCalledTimes(1);
   });
 
+  it('should not close while a saved change waits to be indexed', () => {
+    (useAssetSelectionState as jest.Mock).mockReturnValue({
+      ...baseState,
+      isRefreshPending: true,
+    });
+    render(
+      <AssetSelectionModal
+        open
+        entityFqn="glossary.term"
+        onCancel={mockOnCancel}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('footer-cancel'));
+
+    expect(mockOnCancel).not.toHaveBeenCalled();
+  });
+
   it('should render the footer with derived state from the hook', () => {
     (useAssetSelectionState as jest.Mock).mockReturnValue({
       ...baseState,
