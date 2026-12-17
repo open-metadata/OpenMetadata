@@ -7270,6 +7270,7 @@
     "test-connection-view-details": "Bu bağlantı için kontrolleri ve ham günlükleri inceleyin.",
     "test-definition-parameters-description": "Test senaryoları için yapılandırılabilir giriş parametrelerini tanımlar. Her parametre bir ad, veri türü (string, int, tarih vb.), görünen ad ve isteğe bağlı doğrulama kuralları içerir. Parametrelere SQL ifadelerinde {{paramName}} söz dizimi kullanılarak başvurulabilir ve kullanıcıların test senaryoları oluştururken test davranışını özelleştirmesine olanak tanır.",
     "test-definition-sql-query-help": "Özel SQL tabanlı test tanımları için SQL ifade şablonu. Şablon Jinja2 ile işlenir; bu nedenle her değiştirme değişkeni çift süslü parantez kullanmalıdır: çalışma zamanı varlık referansları için {{ table_name }} ve {{ column_name }}, kullanıcı tanımlı parametreler için {{ paramName }}. Tek süslü parantezli yer tutucular değiştirilmez ve geçersiz SQL üretir. Bu alan yalnızca testPlatforms değeri '{{brandName}}' olarak ayarlanmış test tanımları için geçerlidir ve veri kalitesi doğrulaması amacıyla özel SQL sorguları çalıştırmak için kullanılır.",
+    "test-suite-created-without-test-cases": "\"{{name}}\" test paketi, test senaryoları olmadan oluşturuldu. Eklemek için tekrar deneyin.",
     "test-your-connection-before-creating-service": "Servisi oluşturmadan önce bağlantılarınızı test edin",
     "test-your-connection-to-continue": "Devam etmek için bağlantınızı test edin",
     "testing-connection": "Bağlantı test ediliyor",

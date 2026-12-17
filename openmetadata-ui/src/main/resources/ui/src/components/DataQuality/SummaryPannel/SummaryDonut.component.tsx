@@ -24,8 +24,14 @@ export interface SummaryDonutProps {
 }
 
 const LEGEND_HIDDEN = { show: false };
-// ECharts expands hovered slices by 5px; leave another pixel for the stroke.
-const HOVER_PADDING = 6;
+// The donut shrinks with a narrow card, so the radii are percentages of the
+// rendered width. ECharts grows a hovered slice by 5px plus a 1px stroke:
+// 85% keeps that 6px margin down to the 80px minimum width (40px * 15%).
+const MIN_WIDTH = 80;
+const OUTER_RADIUS_PERCENT = 85;
+// The centre label shrinks with the ring (cqw of the donut's width) so a
+// "33.33%" label stays inside the hole, which is 63.75% of that width.
+const LABEL_CQW = 13.5;
 
 /**
  * Donut ring (grey track + coloured data) with a centred percentage. Shared by
@@ -39,26 +45,29 @@ export const SummaryDonut = ({
   paddingAngle = 0,
   size = 120,
 }: SummaryDonutProps) => {
-  const outerRadius = size / 2 - HOVER_PADDING;
+  const labelFontSize = `min(${Math.round(size * 0.135)}px, ${LABEL_CQW}cqw)`;
 
   return (
-    <div style={{ width: size }}>
+    <div
+      className="tw:@container"
+      style={{ width: size, minWidth: Math.min(size, MIN_WIDTH) }} // style-guard-allow: sized from the size prop
+    >
       <PieChart
         track
         ariaLabel={ariaLabel}
         centerLabel={
           <Typography
             className="tw:text-primary"
-            style={{ fontSize: Math.round(size * 0.135) }}
+            style={{ fontSize: labelFontSize }} // style-guard-allow: scales with the size prop
             weight="semibold">
             {percentage}
           </Typography>
         }
         data={chartData}
         height={size}
-        innerRadius={outerRadius * 0.75}
+        innerRadius={`${OUTER_RADIUS_PERCENT * 0.75}%`}
         legend={LEGEND_HIDDEN}
-        outerRadius={outerRadius}
+        outerRadius={`${OUTER_RADIUS_PERCENT}%`}
         padAngle={paddingAngle}
       />
     </div>
