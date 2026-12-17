@@ -1,12 +1,16 @@
 # Live writes reach both the live and the staged index, on every server
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-17 (update-by-query on a shared or child
+  alias reaches the staged indexes; a promoted or dropped staged index leaves the job's mapping)
 - **Deciders:** Mohit Yadav
 - **Guard:** `SearchRepositoryBehaviorTest#whileAnyServerReindexesAnEntityItsLiveWritesReachTheLiveAndTheStagedIndex`,
   `SearchRepositoryBehaviorTest#aRecordedStagedIndexThatIsNotARebuildOfTheEntitysIndexIsNeverWrittenTo`,
   `SearchRepositoryBehaviorTest#stagedIndexesReadFromTheJobStopRoutingOnceTheyAreThirtySecondsOld`,
   `StagedIndexRoutingRefresherTest`,
+  `SearchRepositoryBehaviorTest#anUpdateByQueryOnTheGlobalAliasAlsoReachesTheIndexesBeingRebuilt`,
+  `DistributedSearchIndexExecutorTest#aPromotedEntityLeavesTheJobsStagedIndexMappingSoOtherServersStopWritingToIt`,
+  `DistributedReindexFinalizerTest#theColumnIndexIsReportedWithTheTableOnceFinalized`,
   `DistributedIndexingStrategyTest#executeReturnsCompletedResultForSuccessfulSinglePassDistributedRun`,
   `StagedIndexClusterRoutingIT`
 - **Related:** [ADR:2026-12-16-a-reindex-stops-on-a-cluster-write-block-and-keeps-its-live-indexes](2026-12-16-a-reindex-stops-on-a-cluster-write-block-and-keeps-its-live-indexes.md),
@@ -27,16 +31,30 @@ live one. That left three gaps:
 - A staged index that is dropped instead of promoted (an empty build, or a run stopped by a cluster
   write block, which then keeps its live index) took the coordinator's edits with it.
 
-Update-by-query writes already fanned out to both indexes (`getWriteFanoutTargets`).
+Update-by-query writes rooted on an entity's own index already fanned out to both indexes
+(`getWriteFanoutTargets`). Those rooted on a shared alias (`all`, `dataAsset`) or on child-entity
+aliases did not: a staged index carries no alias until it is promoted, so a tag rename, a domain,
+data product, tag or glossary-term delete, a certification or service-style cascade, or a table
+soft delete made during a run was missing from staged documents read before it, and the old state
+came back on promotion.
 
 ## Decision
 
 **Every live write goes to the live index and, while a reindex builds one, to its staged index
 too.** `SearchRepository.getWriteIndexNames` returns the canonical index and the staged index, if
 any. Every single-document write site (create, update, scripted update, delete, delete by FQN
-prefix, soft delete, lineage, pipeline status, column documents) loops over it, as the
-update-by-query paths already did. Search stays current during a run, and a write survives
-whichever of the two indexes is served afterwards.
+prefix, soft delete, lineage, pipeline status, column documents) loops over it. Every
+update-by-query targets its alias or index plus the staged indexes (`withStagedIndexes`): the one
+staged index of an entity's own index, every staged index for a shared or child alias, since a
+staged index cannot be told apart by alias. The query still matches only the documents it names.
+An index in that list that was dropped a moment before is skipped (`ignore_unavailable`) rather
+than failing the update for the live indexes. Search stays current during a run, and a write
+survives whichever of the two indexes is served afterwards.
+
+**A staged index that is promoted or dropped leaves the job's mapping.** Entities are promoted as
+they finish, while the job still runs. The coordinator removes each promoted or dropped entity from
+the job's `stagedIndexMapping`, and the finalizer each entity it is done with, so other servers stop
+writing to it at their next refresh instead of when the run ends.
 
 **Every server knows the staged indexes.** A `StagedIndexRoutingRefresher`, started with each
 server's `DistributedJobParticipant`, reads the newest ready, running, promoting or stopping job's
@@ -54,10 +72,14 @@ reads that entity, so the staged index gets it either way.
 
 During a run each live edit is written twice, once per index. The staged index has refresh disabled
 while it is built; live writes to it keep their usual refresh policy, as the coordinator's did
-before.
+before. An update-by-query sees only what the staged index's last refresh made visible. Each live
+write refreshes the index it writes, so on a catalog being edited that is nearly every document; one
+bulk-written after the last refresh keeps the value the reindex read until the next reindex.
+Fanning a shared-alias update out to every staged index costs nothing outside a run, and during one
+the query matches only the documents it names.
 
-For up to one refresh (5 seconds) after a run ends or drops a staged index, other servers may still
-write to it. A write to an index that was deleted creates it again if the cluster allows automatic
+For up to one refresh (5 seconds) after a run ends, promotes or drops a staged index, other servers
+may still write to it: twice to the same index after a promotion, harmlessly. A write to an index that was deleted creates it again if the cluster allows automatic
 index creation; such a leftover has no alias and is removed by the orphan cleanup. The coordinator
 itself unregisters a staged index as it deletes it.
 

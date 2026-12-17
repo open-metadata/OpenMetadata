@@ -1,7 +1,8 @@
 # AutoTune keeps bulks inside indexing pressure, gives small pods a floor, and leaves half the database pool
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-17 (the database-pool cap changes large pods
+  too)
 - **Deciders:** Mohit Yadav
 - **Guard:** `SearchClusterMetricsTest#bulksInFlightStayInsideHalfTheSmallestNodesIndexingPressureLimit`,
   `SearchClusterMetricsTest#aClusterThatHidesItsIndexingPressureIsBoundedByTenPercentOfHeapOrNotAtAll`,
@@ -48,7 +49,11 @@ calculation, so the result is a function of its inputs and the guard tests pin r
 
 ## Consequences
 
-Large clusters see no change; clusters with small heaps get fewer or smaller bulks, which costs
-some throughput and removes the rejection storms. The budget is per run, not per server: a
+Clusters with small heaps get fewer or smaller bulks, which costs some throughput and removes the
+rejection storms. Large pods change too, through the database-pool cap: a 16-core pod with a
+100-connection pool goes from 30 workers, 30 field fetches and 22 document builds to 18, 18 and 13,
+since together they must fit in 50 connections. Compare reindex throughput before and after with
+that in mind; a deployment that wants more raises the database pool, which raises the cap with
+it. The budget is per run, not per server: a
 participant reuses the job's settings, so a run on several servers can still exceed it, and the
 capacity re-sends of ADR:2026-11-24 absorb the excess.

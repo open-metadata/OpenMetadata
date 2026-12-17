@@ -161,6 +161,8 @@ import os.org.opensearch.client.opensearch._types.OpenSearchException;
 class SearchRepositoryBehaviorTest {
   private static final String VERSION_CONFLICT = "version_conflict_engine_exception";
 
+  private static final String GLOBAL_ALIAS = "cluster_" + SearchClient.GLOBAL_SEARCH_ALIAS;
+  private static final String DATA_ASSET_ALIAS = "cluster_" + SearchClient.DATA_ASSET_SEARCH_ALIAS;
   private static final IndexMapping TABLE_MAPPING =
       IndexMapping.builder()
           .indexName("table_search_index")
@@ -2062,6 +2064,21 @@ class SearchRepositoryBehaviorTest {
         List.of("cluster_table_search_index"), repository.getWriteIndexNames(TABLE_MAPPING));
   }
 
+  /**
+   * A staged index carries no alias until it is promoted, so an update-by-query rooted on the
+   * global alias alone missed it, and a tag removed while the reindex ran came back on promotion.
+   */
+  @Test
+  void anUpdateByQueryOnTheGlobalAliasAlsoReachesTheIndexesBeingRebuilt() throws IOException {
+    String staged = "cluster_table_search_index_rebuild_1797000000000";
+    repository.syncClusterStagedIndices(Map.of(Entity.TABLE, staged));
+
+    repository.deleteRelationshipFromSearch(UUID.randomUUID(), UUID.randomUUID());
+
+    verify(searchClient)
+        .updateChildren(eq(List.of(GLOBAL_ALIAS, staged)), any(Pair.class), any(Pair.class));
+  }
+
   @Test
   void aRecordedStagedIndexThatIsNotARebuildOfTheEntitysIndexIsNeverWrittenTo() {
     repository.syncClusterStagedIndices(Map.of(Entity.TABLE, "cluster_user_search_index"));
@@ -2118,7 +2135,7 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void propagateGlossaryTagsMarksPropagatedTagsAsDerived() {
+  void propagateGlossaryTagsMarksPropagatedTagsAsDerived() throws IOException {
     TagLabel tagLabel =
         new TagLabel()
             .withTagFQN("Glossary.Term")
@@ -2139,15 +2156,14 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, Map<String, Object>>> updateCaptor =
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
-        .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS), any(Pair.class), updateCaptor.capture());
+        .updateChildren(eq(List.of(GLOBAL_ALIAS)), any(Pair.class), updateCaptor.capture());
     @SuppressWarnings("unchecked")
     List<TagLabel> propagated = (List<TagLabel>) updateCaptor.getValue().getRight().get("tagAdded");
     assertEquals(TagLabel.LabelType.DERIVED, propagated.getFirst().getLabelType());
   }
 
   @Test
-  void propagateGlossaryTagsMarksDeletedTagsAsDerived() {
+  void propagateGlossaryTagsMarksDeletedTagsAsDerived() throws IOException {
     TagLabel tagLabel =
         new TagLabel()
             .withTagFQN("Glossary.Term")
@@ -2168,15 +2184,14 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, Map<String, Object>>> updateCaptor =
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
-        .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS), any(Pair.class), updateCaptor.capture());
+        .updateChildren(eq(List.of(GLOBAL_ALIAS)), any(Pair.class), updateCaptor.capture());
     @SuppressWarnings("unchecked")
     List<TagLabel> deleted = (List<TagLabel>) updateCaptor.getValue().getRight().get("tagDeleted");
     assertEquals(TagLabel.LabelType.DERIVED, deleted.getFirst().getLabelType());
   }
 
   @Test
-  void propagateCertificationTagsUpdatesDataAssetsForCertificationTags() {
+  void propagateCertificationTagsUpdatesDataAssetsForCertificationTags() throws IOException {
     Tag tag = mock(Tag.class);
     when(tag.getClassification())
         .thenReturn(new EntityReference().withFullyQualifiedName("Certification"));
@@ -2189,7 +2204,7 @@ class SearchRepositoryBehaviorTest {
         Entity.TAG, tag, changeDescription(List.of(), List.of(), List.of()));
 
     verify(searchClient)
-        .updateChildren(eq(SearchClient.DATA_ASSET_SEARCH_ALIAS), any(Pair.class), any(Pair.class));
+        .updateChildren(eq(List.of(DATA_ASSET_ALIAS)), any(Pair.class), any(Pair.class));
   }
 
   @Test
@@ -2267,7 +2282,7 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void propagateCertificationTagsUsesOldFqnWhenTagRenamed() {
+  void propagateCertificationTagsUsesOldFqnWhenTagRenamed() throws IOException {
     Tag tag = mock(Tag.class);
     when(tag.getClassification())
         .thenReturn(new EntityReference().withFullyQualifiedName("Certification"));
@@ -2285,8 +2300,7 @@ class SearchRepositoryBehaviorTest {
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Pair<String, String>> keyCaptor = ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
-        .updateChildren(
-            eq(SearchClient.DATA_ASSET_SEARCH_ALIAS), keyCaptor.capture(), any(Pair.class));
+        .updateChildren(eq(List.of(DATA_ASSET_ALIAS)), keyCaptor.capture(), any(Pair.class));
     assertEquals("Certification.Gold", keyCaptor.getValue().getRight());
   }
 
@@ -2384,7 +2398,7 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void propagateCertificationTagsUsesQuotedOldNameWhenTagHasNoParentFqn() {
+  void propagateCertificationTagsUsesQuotedOldNameWhenTagHasNoParentFqn() throws IOException {
     Tag tag = mock(Tag.class);
     when(tag.getClassification())
         .thenReturn(new EntityReference().withFullyQualifiedName("Certification"));
@@ -2402,8 +2416,7 @@ class SearchRepositoryBehaviorTest {
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Pair<String, String>> keyCaptor = ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
-        .updateChildren(
-            eq(SearchClient.DATA_ASSET_SEARCH_ALIAS), keyCaptor.capture(), any(Pair.class));
+        .updateChildren(eq(List.of(DATA_ASSET_ALIAS)), keyCaptor.capture(), any(Pair.class));
     assertEquals("OldName", keyCaptor.getValue().getRight());
   }
 
@@ -2437,7 +2450,7 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void deleteEntityIndexRemovesTagReferencesFromChildren() {
+  void deleteEntityIndexRemovesTagReferencesFromChildren() throws IOException {
     EntityInterface<?> tag = mockEntity(Entity.TAG, UUID.randomUUID(), "revenue");
     when(tag.getFullyQualifiedName()).thenReturn("Glossary.Revenue");
 
@@ -2445,7 +2458,7 @@ class SearchRepositoryBehaviorTest {
 
     verify(searchClient)
         .updateChildren(
-            SearchClient.GLOBAL_SEARCH_ALIAS,
+            List.of(GLOBAL_ALIAS),
             new org.apache.commons.lang3.tuple.ImmutablePair<>("tags.tagFQN", "Glossary.Revenue"),
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
                 SearchClient.REMOVE_TAGS_CHILDREN_SCRIPT, Map.of("fqn", "Glossary.Revenue")));
@@ -3719,7 +3732,8 @@ class SearchRepositoryBehaviorTest {
 
   @Test
   @SuppressWarnings("unchecked")
-  void propagateToRelatedEntitiesRelabelsGlossaryTermCopiesWithoutPrefixRewrite() {
+  void propagateToRelatedEntitiesRelabelsGlossaryTermCopiesWithoutPrefixRewrite()
+      throws IOException {
     EntityInterface<?> glossaryTerm = mockEntity(Entity.GLOSSARY_TERM, UUID.randomUUID(), "Income");
     when(glossaryTerm.getFullyQualifiedName()).thenReturn("BusinessGlossary.Income");
     when(glossaryTerm.getDisplayName()).thenReturn("Income Display");
@@ -3747,7 +3761,7 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, Map<String, Object>>> update = ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
         .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS),
+            eq(List.of(GLOBAL_ALIAS)),
             eq(
                 new org.apache.commons.lang3.tuple.ImmutablePair<>(
                     "tags.tagFQN", "BusinessGlossary.Income")),
@@ -4084,7 +4098,7 @@ class SearchRepositoryBehaviorTest {
     verify(searchClient).deleteEntity("cluster_domain_search_index", domain.getId().toString());
     verify(searchClient)
         .updateChildren(
-            SearchClient.GLOBAL_SEARCH_ALIAS,
+            List.of(GLOBAL_ALIAS),
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
                 "domains.id", domain.getId().toString()),
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
@@ -4108,7 +4122,7 @@ class SearchRepositoryBehaviorTest {
         .deleteEntity("cluster_data_product_search_index", dataProduct.getId().toString());
     verify(searchClient)
         .updateChildren(
-            SearchClient.GLOBAL_SEARCH_ALIAS,
+            List.of(GLOBAL_ALIAS),
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
                 "dataProducts.id", dataProduct.getId().toString()),
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
@@ -5239,7 +5253,8 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void createReindexHandlerAndDeleteRelationshipHelpersUseExpectedImplementations() {
+  void createReindexHandlerAndDeleteRelationshipHelpersUseExpectedImplementations()
+      throws IOException {
     repository.createReindexHandler();
 
     repository.deleteRelationshipFromSearch(
@@ -5248,7 +5263,7 @@ class SearchRepositoryBehaviorTest {
 
     verify(searchClient)
         .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS),
+            eq(List.of(GLOBAL_ALIAS)),
             eq(
                 new org.apache.commons.lang3.tuple.ImmutablePair<>(
                     "upstreamEntityRelationship.docId.keyword",

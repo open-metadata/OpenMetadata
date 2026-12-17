@@ -422,7 +422,10 @@ public class DistributedIndexingStrategy {
             indexPromotionHandler,
             stagedIndexContext,
             new RatioPromotionPolicy(minRatio),
-            () -> LocalReindexRegistry.recordProgress(jobId));
+            entityType -> {
+              LocalReindexRegistry.recordProgress(jobId);
+              distributedExecutor.retireStagedIndex(entityType);
+            });
     finalizer.stoppedByWriteBlock(stoppedByWriteBlock);
     boolean allPromoted =
         finalizer.finalizeRemainingEntities(

@@ -1,7 +1,8 @@
 # A reindex stops on the first cluster write block, and keeps its live indexes
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-17 (live documents are read from one stats
+  call; a failed name lookup or stats read is unknown, never absent)
 - **Deciders:** Mohit Yadav
 - **Guard:** `BulkRetryPolicyTest#aDiskOrManualWriteBlockIsNeitherACapacityRejectionNorRetried`,
   `BulkRetryPolicyTest#aBlockTheClusterLiftsByItselfIsStillRetried`,
@@ -17,6 +18,7 @@
   `aBlockedItemIsCountedOnlyOnceTheSinkKnowsOfTheBlock` in both bulk processor tests,
   `PartitionWorkerTest#aPartitionWhoseWritesWereRefusedFailsTheJobInsteadOfCompleting`,
   `DefaultRecreateHandlerTest#aRunStoppedByAWriteBlockKeepsALiveIndexItCannotCount`,
+  `DefaultRecreateHandlerTest#aRunStoppedByAWriteBlockKeepsTheLiveIndexWhenItsLookupsFail`,
   `DefaultRecreateHandlerTest#aStagedIndexThatWasNeverCreatedStopsTheSetup`,
   `PrimaryShardReadinessTest`, `ReindexClusterBlockIT`
 - **Related:** [ADR:2026-11-24-bulk-items-rejected-for-capacity-are-re-sent](2026-11-24-bulk-items-rejected-for-capacity-are-re-sent.md),
@@ -68,10 +70,14 @@ index before the block is on the job record, whichever thread records it first.
 **A run stopped by a write block keeps its live indexes.** Any server can hit the block first, so
 the coordinator reads the cause from the job record (`ReindexWriteBlock.isWriteBlockFailure`), not
 from its own memory, and marks each entity's promotion context `stoppedByWriteBlock`. For such an
-entity, a staged index that did not finish is dropped whenever the index it was served from has
-documents, or its count cannot be known (an alias that cannot be resolved counts as unknown, never as
-empty); only an entity with no live documents still gets the
-partial index. Dropping the staged copy is also the fastest way to give the full cluster its disk
+entity, a staged index that did not finish is dropped whenever the entity's original or canonical
+name serves documents from another index, or that cannot be known; only an entity with no live
+documents still gets the partial index. The names and their documents come from one index-stats
+call (`IndexManagementClient.servedDocumentCount`), which lists each index with its aliases: alias
+and exists lookups answer "nothing" when they fail, so a failed lookup used to read as an absent
+live index and let the partial copy replace it. A stats call that fails, including the HTTP errors
+the clients raise as runtime exceptions, is unknown, and the staged index is still dropped and
+unregistered. Dropping the staged copy is also the fastest way to give the full cluster its disk
 back. The run reports FAILED with the block as its failure, which the app run shows.
 
 **A staged index is written to only once its primaries are allocated.** After creating a staged index the handler checks that it exists and waits up to 30 seconds for

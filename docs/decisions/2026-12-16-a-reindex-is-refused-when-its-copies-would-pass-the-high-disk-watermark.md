@@ -1,9 +1,13 @@
 # A reindex is refused when its copies would pass the high disk watermark, or when another is running
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-17 (only nodes that take a copy are judged;
+  frozen-tier nodes are not data nodes; `50g`-style values and Elasticsearch's `max_headroom` are
+  read; an OpenSearch error body is unreadable settings)
 - **Deciders:** Mohit Yadav
 - **Guard:** `ReindexDiskPreflightTest`,
+  `ReindexDiskPreflightTest#aFullNodeThatTakesNoCopyDoesNotRefuseTheRun`,
+  `ReindexDiskPreflightTest#aPercentageWatermarkNeverDemandsMoreFreeSpaceThanItsMaxHeadroom`,
   `ReindexingOrchestratorTest#aRunTriggeredWhileAnotherReindexIsActiveTouchesNothing`,
   `ReindexingOrchestratorTest#aRunTheClusterHasNoDiskForIsRefusedBeforeAnythingIsBuilt`,
   `OrphanedIndexCleanerTest#aStagedIndexAnUnfinishedJobIsBuildingIsNotAnOrphanHoweverOld`,
@@ -48,11 +52,18 @@ preflight has deleted the orphans it may, `ReindexDiskPreflight` reads `/_nodes/
 `/_cat/shards`, `/_cat/aliases` and the cluster's high disk watermark. For each data node it adds
 the store size of the shards of the indexes about to be rebuilt (each entity's canonical index and
 whatever its alias points at; the column index with the table index) to the node's used disk. If
-any node would pass the high watermark, read as a percent, a ratio, or free bytes to keep, the run
-fails with the node, its current and projected use, the watermark, and the largest indexes on it.
+a node that takes such a copy would pass the high watermark, read as a percent, a ratio, or free
+bytes to keep (`50gb` or `50g`), the run fails with the node, its current and projected use, the
+watermark, and the largest indexes on it. A node that takes no copy is not judged: the run does not
+make it fuller, and a node already past the watermark gets no new shards. Frozen-tier nodes
+(`data_frozen`), whose snapshot cache fills 90% of their disk by design, are not data nodes here. A
+percentage watermark is capped by Elasticsearch's `high.max_headroom` (150 GB by default): a node
+never has to keep more free than that, so a 10 TB disk may fill to about 98.5%. OpenSearch has no
+such setting.
 The limit is the cluster's own watermark and not a new setting: an operator who has raised the
 watermark has raised the limit, and past it the cluster itself stops allocating to the node. A cluster with disk thresholds turned off (`threshold_enabled: false`) is not checked, and neither
-is one whose settings cannot be read: the check does not guess a limit. A cluster that cannot be
+is one whose settings cannot be read, which includes an error body the OpenSearch client returns
+for a 403 or 404 instead of throwing: the check does not guess a limit. A cluster that cannot be
 asked for node or shard data is not blocked either; the check logs and the run goes ahead.
 
 ## Consequences

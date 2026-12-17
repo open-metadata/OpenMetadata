@@ -53,13 +53,6 @@ public class JobRecoveryManager {
    */
   private static final long ABANDONED_LOCK_THRESHOLD_MS = TimeUnit.MINUTES.toMillis(10);
 
-  /**
-   * How long a job running on this server may go without processing a batch or promoting an entity
-   * before this server's sweep stops vouching for it and judges it by its database signals alone.
-   * Bounds how long a wedged run can block new ones.
-   */
-  private static final long LOCAL_PROGRESS_STALL_MS = TimeUnit.MINUTES.toMillis(30);
-
   /** Minimum gap between two stall warnings for the same job. */
   private static final long STALL_WARNING_INTERVAL_MS = TimeUnit.MINUTES.toMillis(10);
 
@@ -382,7 +375,7 @@ public class JobRecoveryManager {
   private static boolean isProgressing(
       SearchIndexJob job, LocalReindexRegistry.Activity activity, long now) {
     final long sinceProgress = now - activity.lastProgressAt();
-    final boolean progressing = sinceProgress <= LOCAL_PROGRESS_STALL_MS;
+    final boolean progressing = sinceProgress <= LocalReindexRegistry.PROGRESS_STALL_MS;
     if (!progressing) {
       LOG.warn(
           "Job {} is registered on this server as {} but has made no progress for {} ms; "

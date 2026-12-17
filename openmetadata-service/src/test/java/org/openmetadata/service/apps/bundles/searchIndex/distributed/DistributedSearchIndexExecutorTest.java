@@ -1788,6 +1788,165 @@ class DistributedSearchIndexExecutorTest {
     verify(coordinator).releaseReindexLock(jobId);
   }
 
+  /**
+   * Once execute() owns the lock, failIfNotStarted no longer ends the job. A setup step that
+   * throws after that, here reading the partitions on a saturated database, must fail the job
+   * itself, or it stays RUNNING with pending partitions other servers could still claim.
+   */
+  @Test
+  void aSetupFailureAfterTheRunOwnsTheLockFailsTheJobAndStopsWhatItStarted() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    SearchIndexJob readyJob =
+        SearchIndexJob.builder().id(jobId).status(IndexJobStatus.READY).createdAt(100L).build();
+    BulkSink bulkSink = mock(BulkSink.class);
+    setField("currentJob", readyJob);
+    when(coordinator.getJob(jobId))
+        .thenReturn(Optional.of(readyJob.withStatus(IndexJobStatus.RUNNING)));
+    when(coordinator.getPartitions(jobId, null))
+        .thenThrow(new ConnectionException(new SQLException("Connection is not available")));
+
+    try (MockedConstruction<DistributedJobStatsAggregator> aggregators =
+            mockConstruction(DistributedJobStatsAggregator.class);
+        MockedConstruction<IndexingFailureRecorder> recorders =
+            mockConstruction(
+                IndexingFailureRecorder.class, DistributedSearchIndexExecutorTest::prepare)) {
+      assertThrows(
+          ConnectionException.class,
+          () ->
+              executor.execute(
+                  bulkSink,
+                  stagedContext("table"),
+                  ReindexingConfiguration.builder()
+                      .entities(Set.of("table"))
+                      .consumerThreads(1)
+                      .statsIntervalMs(1)
+                      .build()));
+      verify(aggregators.constructed().getFirst()).stop();
+    }
+    executor.failIfNotStarted("Reindex setup failed before indexing started: timeout");
+    executor.finishRun();
+
+    ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+    verify(coordinator).failJob(eq(jobId), reason.capture());
+    assertTrue(
+        reason.getValue().startsWith("Reindex could not start on server " + SERVER_ID + ": "),
+        reason.getValue());
+    assertFalse(DistributedSearchIndexExecutor.isCoordinatingJob(jobId));
+    verify(bulkSink).setWriteBlockListener(isNull());
+    verify(coordinator).releaseReindexLock(jobId);
+  }
+
+  /**
+   * A worker that leaves on an exception stops alone. When every worker has, nothing here will
+   * finish the partitions, so the job fails with the cause instead of waiting for ever.
+   */
+  @Test
+  void aJobWhoseWorkersAllFailIsFailedWithTheCauseInsteadOfLeftRunning() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    SearchIndexJob readyJob =
+        SearchIndexJob.builder().id(jobId).status(IndexJobStatus.READY).createdAt(100L).build();
+    SearchIndexJob runningJob = readyJob.withStatus(IndexJobStatus.RUNNING).withStartedAt(200L);
+    BulkSink bulkSink = mock(BulkSink.class);
+    setField("currentJob", readyJob);
+    when(coordinator.getJob(jobId)).thenReturn(Optional.of(runningJob));
+    when(coordinator.claimNextPartition(jobId))
+        .thenThrow(new IllegalStateException("partition row has no entity type"));
+    when(coordinator.getPartitions(eq(jobId), any())).thenReturn(List.of());
+    when(coordinator.getJobWithAggregatedStats(jobId))
+        .thenReturn(runningJob.withStatus(IndexJobStatus.FAILED));
+    when(bulkSink.flushAndAwait(60)).thenReturn(true);
+
+    try (MockedConstruction<DistributedJobStatsAggregator> aggregators =
+            mockConstruction(DistributedJobStatsAggregator.class);
+        MockedConstruction<IndexingFailureRecorder> recorders =
+            mockConstruction(
+                IndexingFailureRecorder.class, DistributedSearchIndexExecutorTest::prepare)) {
+      DistributedSearchIndexExecutor.ExecutionResult result =
+          executor.execute(
+              bulkSink,
+              stagedContext("table"),
+              ReindexingConfiguration.builder()
+                  .entities(Set.of("table"))
+                  .consumerThreads(2)
+                  .statsIntervalMs(1)
+                  .build());
+
+      assertEquals(IndexJobStatus.FAILED, result.status());
+    }
+
+    ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+    verify(coordinator).failJob(eq(jobId), reason.capture());
+    assertTrue(
+        reason.getValue().startsWith("Every reindex worker on server " + SERVER_ID),
+        reason.getValue());
+    assertTrue(reason.getValue().contains("partition row has no entity type"), reason.getValue());
+  }
+
+  /**
+   * The coordinator renews the job's lock and heartbeat until the run ends. A run that no server
+   * moves any more, its workers gone or wedged, then looked alive to every orphan sweep for ever;
+   * the renewal now stops once it has stalled, and starts again when the run moves.
+   */
+  @Test
+  void aRunThatStopsMovingStopsRenewingItsLockUntilItMovesAgain() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    SearchIndexJobDAO controlJobDAO = mock(SearchIndexJobDAO.class);
+    SearchIndexPartitionDAO controlPartitionDAO = mock(SearchIndexPartitionDAO.class);
+    AtomicLong processed = new AtomicLong(5);
+    when(controlJobDAO.findById(jobId.toString())).thenReturn(jobRecord(jobId, "RUNNING"));
+    when(controlPartitionDAO.getAggregatedStats(jobId.toString()))
+        .thenAnswer(
+            invocation ->
+                new SearchIndexPartitionDAO.AggregatedStatsRecord(
+                    10, processed.get(), processed.get(), 0, 2, 0, 0, 2, 0));
+    when(coordinator.refreshReindexLock(jobId)).thenReturn(true);
+    ((AtomicBoolean) getField("runHoldsLock")).set(true);
+    setField("lockRefreshIntervalMs", 10L);
+    setField("progressStallMs", 0L);
+
+    try (AutoCloseable controlPlane =
+        ReindexControlPlane.useForTesting(
+            mock(SearchReindexLockDAO.class), controlJobDAO, controlPartitionDAO)) {
+      Thread loop = startLoop("runLockRefreshLoop", new Class<?>[] {UUID.class}, jobId);
+      try {
+        verify(controlPartitionDAO, timeout(2_000).atLeast(5)).getAggregatedStats(jobId.toString());
+        verify(coordinator, times(1)).refreshReindexLock(jobId);
+        verify(controlJobDAO, times(1)).touchJob(eq(jobId.toString()), anyLong());
+
+        processed.set(6);
+        verify(coordinator, timeout(2_000).times(2)).refreshReindexLock(jobId);
+      } finally {
+        loop.interrupt();
+        loop.join(2_000);
+      }
+    }
+  }
+
+  @Test
+  void aPromotedEntityLeavesTheJobsStagedIndexMappingSoOtherServersStopWritingToIt()
+      throws Exception {
+    UUID jobId = UUID.randomUUID();
+    ReindexContext stagedIndexContext = mock(ReindexContext.class);
+    DefaultRecreateHandler defaultHandler = mock(DefaultRecreateHandler.class);
+    when(stagedIndexContext.getStagedIndex("table")).thenReturn(Optional.of("table_rebuild_1"));
+    when(defaultHandler.promoteEntityIndex(any(), eq(true))).thenReturn(true);
+    setField("stagedIndexContext", stagedIndexContext);
+    setField("indexPromotionHandler", defaultHandler);
+    setField(
+        "currentJob", SearchIndexJob.builder().id(jobId).status(IndexJobStatus.RUNNING).build());
+    when(coordinator.getJob(jobId))
+        .thenReturn(
+            Optional.of(SearchIndexJob.builder().id(jobId).status(IndexJobStatus.RUNNING).build()));
+    executor.updateStagedIndexMapping(Map.of("table", "table_rebuild_1", "user", "user_rebuild_1"));
+
+    invokePrivate(
+        "promoteEntityIndex", new Class<?>[] {String.class, boolean.class}, "table", true);
+    executor.retireStagedIndex("table");
+
+    verify(coordinator).updateStagedIndexMapping(jobId, Map.of("user", "user_rebuild_1"));
+    verify(coordinator, times(2)).updateStagedIndexMapping(eq(jobId), any());
+  }
+
   @Test
   void aJobWhoseRunOwnsTheLockIsLeftToExecuteToEnd() throws Exception {
     UUID jobId = UUID.randomUUID();

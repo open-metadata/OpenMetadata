@@ -6,7 +6,9 @@
   their own pool; abandonment and shutdown say what happened; promotion steps are retried);
   v3 2026-12-17 (registered from job creation; workers retry database failures instead of
   leaving partitions to nobody; job status writes are conditional on the status read; a shutdown
-  hands back only partitions its stopped worker still holds)
+  hands back only partitions its stopped worker still holds); v4 2026-12-17 (a run that moves on
+  no server for 30 minutes stops renewing its lock; a setup failure after `execute()` takes the
+  lock, or every worker failing, fails the job)
 - **Deciders:** Mohit Yadav
 - **Guard:** `DistributedSearchIndexExecutorTest#createJobRenewsTheJobsOwnLockWhileItsPartitionsAreBuilt`,
   `JobRecoveryManagerTest#testStartupRecovery_LeavesOrphanForALaterSweepWhileTheReindexLockIsHeld`,
@@ -23,6 +25,10 @@
   `DistributedJobParticipantTest#onShutdownAJobThisServerCoordinatesIsFailedWithTheShutdownAsItsReason`,
   `DistributedSearchIndexExecutorTest#aWorkerKilledByAnErrorFailsTheJobWithItsCause`,
   `DefaultRecreateHandlerTest.PromotionRetryTests`,
+  `DistributedSearchIndexExecutorTest#aRunThatStopsMovingStopsRenewingItsLockUntilItMovesAgain`,
+  `DistributedSearchIndexExecutorTest#aSetupFailureAfterTheRunOwnsTheLockFailsTheJobAndStopsWhatItStarted`,
+  `DistributedSearchIndexExecutorTest#aJobWhoseWorkersAllFailIsFailedWithTheCauseInsteadOfLeftRunning`,
+  `RunProgressWatchTest`,
   `SearchReindexOrphanSweepIT`
 - **Related:** open-metadata/OpenMetadata#38016, open-metadata/OpenMetadata#29547
 
@@ -107,3 +113,20 @@ can still fail a live job from a peer's sweep.
 - On shutdown a participant's partitions go back to PENDING only if its worker thread stopped, and
   only rows that server still processes (`releaseIfProcessingBy`); otherwise the stale-partition
   reclaim takes them.
+
+## Amendment (v4, 2026-12-17)
+
+- Retrying database calls does not cover every way a run stops moving: all workers can leave on
+  another error, or stay wedged. The coordinator's renewal therefore stops vouching for a run that
+  has moved on no server for 30 minutes (`LocalReindexRegistry.PROGRESS_STALL_MS`): no batch on
+  this server, and no change in the processed count of the job's partitions, which every server's
+  workers write. It skips the lock renewal and the job touch until the run moves again, so the
+  sweep fails a stuck run about 40 minutes after it stopped, and a new run can start. Promotion
+  counts as progress per entity. A count that cannot be read counts as progress, so a slow
+  database alone never stops the renewal.
+- A worker that leaves on an exception still stops alone; when every worker has, the job fails at
+  once with the last cause ("Every reindex worker on server … stopped on an error").
+- `execute()` takes the lock over before the rest of its setup. If that setup throws (reading the
+  partitions on a saturated database), `execute()` fails the job, stops what it had started and
+  drops the job from this server's coordinated set; `failIfNotStarted` covers only failures before
+  that point.

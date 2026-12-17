@@ -79,7 +79,7 @@ class SearchClientAccessBoundaryTest {
           Map.entry("org.openmetadata.service.search.SearchClusterMetrics", 18),
           Map.entry("org.openmetadata.service.search.SearchUtils", 10),
           Map.entry("org.openmetadata.service.search.SearchIndexRetryWorker", 8),
-          Map.entry("org.openmetadata.service.search.fitness.SearchRestProbe", 14),
+          Map.entry("org.openmetadata.service.search.fitness.SearchRestProbe", 15),
           Map.entry("org.openmetadata.service.util.OpenMetadataOperations", 11),
           Map.entry("org.openmetadata.service.workflows.searchIndex.ReindexingUtil", 12));
 

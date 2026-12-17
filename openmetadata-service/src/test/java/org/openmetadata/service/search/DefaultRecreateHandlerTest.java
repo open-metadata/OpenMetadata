@@ -20,6 +20,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -27,7 +28,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalLong;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
@@ -975,7 +975,7 @@ class DefaultRecreateHandlerTest {
 
     @Test
     @DisplayName("A run stopped by a write block keeps a live index that has documents")
-    void aRunStoppedByAWriteBlockKeepsTheLiveIndexAndDropsTheStagedOne() {
+    void aRunStoppedByAWriteBlockKeepsTheLiveIndexAndDropsTheStagedOne() throws IOException {
       AliasState aliasState = new AliasState();
       aliasState.put("table_search_index_rebuild_old", new HashSet<>(Set.of("table", "all")));
       aliasState.put("table_search_index_rebuild_new", new HashSet<>());
@@ -985,13 +985,10 @@ class DefaultRecreateHandlerTest {
       lenient()
           .when(client.getIndexedDocumentCount("table_search_index_rebuild_new"))
           .thenReturn(12L);
-      when(client.documentCountOf(anyString()))
-          .thenAnswer(
-              invocation ->
-                  OptionalLong.of(
-                      "table_search_index_rebuild_old".equals(invocation.getArgument(0))
-                          ? 500L
-                          : 0L));
+      withIndexStats(
+          client,
+          index("table_search_index_rebuild_old", 500L, "table", "all"),
+          index("table_search_index_rebuild_new", 12L));
 
       SearchRepository repo = mock(SearchRepository.class);
       when(repo.getSearchClient()).thenReturn(client);
@@ -1021,7 +1018,8 @@ class DefaultRecreateHandlerTest {
 
     @Test
     @DisplayName("A write block keeps the live index even when the counts look successful")
-    void aRunStoppedByAWriteBlockKeepsTheLiveIndexEvenWhenItsCountsLookSuccessful() {
+    void aRunStoppedByAWriteBlockKeepsTheLiveIndexEvenWhenItsCountsLookSuccessful()
+        throws IOException {
       AliasState aliasState = new AliasState();
       // The shape after a first promotion: the canonical name is an alias, and it is what the
       // reindex recorded as the entity's original index.
@@ -1035,13 +1033,10 @@ class DefaultRecreateHandlerTest {
       lenient()
           .when(client.getIndexedDocumentCount("table_search_index_rebuild_new"))
           .thenReturn(12L);
-      when(client.documentCountOf(anyString()))
-          .thenAnswer(
-              invocation ->
-                  OptionalLong.of(
-                      "table_search_index_rebuild_old".equals(invocation.getArgument(0))
-                          ? 500L
-                          : 0L));
+      withIndexStats(
+          client,
+          index("table_search_index_rebuild_old", 500L, "table", "all", "table_search_index"),
+          index("table_search_index_rebuild_new", 12L));
 
       SearchRepository repo = mock(SearchRepository.class);
       when(repo.getSearchClient()).thenReturn(client);
@@ -1070,17 +1065,17 @@ class DefaultRecreateHandlerTest {
     }
 
     /**
-     * After the first promotion both recorded names are the canonical alias. An alias lookup that
-     * fails returns nothing, and counting the alias name by concrete index stats reads 0; that
-     * unknown must keep the live index, not let the partial staged one replace it.
+     * The ES and OS clients report an HTTP error (a 403, or a 429 from the overloaded cluster) as a
+     * runtime exception. Live documents that cannot be read are unknown, not absent: the live index
+     * is kept, and the staged one is still dropped and unregistered so live writes stop going to it.
      */
     @Test
-    @DisplayName("A write block keeps a live index it cannot resolve or count")
-    void aRunStoppedByAWriteBlockKeepsALiveIndexItCannotCount() {
+    @DisplayName("A write block keeps a live index whose stats cannot be read")
+    void aRunStoppedByAWriteBlockKeepsALiveIndexItCannotCount() throws IOException {
       SearchClient client = mock(SearchClient.class);
-      when(client.getIndicesByAlias("table_search_index")).thenReturn(Set.of());
-      when(client.indexExists("table_search_index")).thenReturn(true);
-      when(client.documentCountOf("table_search_index")).thenReturn(OptionalLong.empty());
+      when(client.servedDocumentCount(anySet(), anyString())).thenCallRealMethod();
+      when(client.getAllIndexStats())
+          .thenThrow(new IllegalStateException("429 Too Many Requests: cluster_block_exception"));
       lenient().when(client.indexExists("table_search_index_rebuild_new")).thenReturn(true);
       SearchRepository repo = mock(SearchRepository.class);
       when(repo.getSearchClient()).thenReturn(client);
@@ -1088,33 +1083,68 @@ class DefaultRecreateHandlerTest {
       try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
         entityMock.when(Entity::getSearchRepository).thenReturn(repo);
 
-        new DefaultRecreateHandler()
-            .finalizeReindex(
-                EntityReindexContext.builder()
-                    .entityType("table")
-                    .canonicalIndex("table_search_index")
-                    .originalIndex("table_search_index")
-                    .stagedIndex("table_search_index_rebuild_new")
-                    .stoppedByWriteBlock(true)
-                    .build(),
-                false);
+        new DefaultRecreateHandler().finalizeReindex(writeBlockedTableContext(), false);
       }
 
       verify(client).deleteIndexWithBackoff("table_search_index_rebuild_new");
+      verify(repo).unregisterStagedIndex("table", "table_search_index_rebuild_new");
       verify(client, never()).swapAliases(any(), anyString(), any());
+      verify(client, never()).swapAliases(any(), anyString(), any(), any());
+    }
+
+    /**
+     * Alias and exists lookups answer "nothing" when they fail. The live index is read from the
+     * same stats that count it, so lookups failing on an overloaded cluster cannot make a populated
+     * live index look absent and let the partial staged one replace it.
+     */
+    @Test
+    @DisplayName("A write block keeps the live index even when its name lookups fail")
+    void aRunStoppedByAWriteBlockKeepsTheLiveIndexWhenItsLookupsFail() throws IOException {
+      AliasState aliasState = new AliasState();
+      aliasState.put(
+          "table_search_index_rebuild_old",
+          new HashSet<>(Set.of("table", "all", "table_search_index")));
+      aliasState.put("table_search_index_rebuild_new", new HashSet<>());
+      SearchClient client = aliasState.toMock();
+      lenient().when(client.getIndicesByAlias(anyString())).thenReturn(Set.of());
+      lenient().when(client.indexExists("table_search_index")).thenReturn(false);
+      lenient()
+          .when(client.getIndexedDocumentCount("table_search_index_rebuild_new"))
+          .thenReturn(12L);
+      withIndexStats(
+          client,
+          index("table_search_index_rebuild_old", 500L, "table", "all", "table_search_index"),
+          index("table_search_index_rebuild_new", 12L));
+      SearchRepository repo = mock(SearchRepository.class);
+      when(repo.getSearchClient()).thenReturn(client);
+
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getSearchRepository).thenReturn(repo);
+
+        new DefaultRecreateHandler().finalizeReindex(writeBlockedTableContext(), false);
+      }
+
+      assertTrue(aliasState.deletedIndices.contains("table_search_index_rebuild_new"));
+      assertFalse(aliasState.deletedIndices.contains("table_search_index_rebuild_old"));
+      assertTrue(
+          aliasState
+              .indexAliases
+              .get("table_search_index_rebuild_old")
+              .contains("table_search_index"));
       verify(client, never()).swapAliases(any(), anyString(), any(), any());
     }
 
     @Test
     @DisplayName("A run stopped by a write block still promotes when nothing was live")
-    void aRunStoppedByAWriteBlockPromotesItsPartialIndexWhenTheLiveOneIsEmpty() {
+    void aRunStoppedByAWriteBlockPromotesItsPartialIndexWhenTheLiveOneIsEmpty() throws IOException {
       AliasState aliasState = new AliasState();
       aliasState.put("table_search_index", Set.of());
       aliasState.put("table_search_index_rebuild_new", new HashSet<>());
 
       SearchClient client = aliasState.toMock();
       when(client.getIndexedDocumentCount("table_search_index_rebuild_new")).thenReturn(12L);
-      when(client.documentCountOf("table_search_index")).thenReturn(OptionalLong.of(0));
+      withIndexStats(
+          client, index("table_search_index", 0L), index("table_search_index_rebuild_new", 12L));
 
       SearchRepository repo = mock(SearchRepository.class);
       when(repo.getSearchClient()).thenReturn(client);
@@ -1723,6 +1753,29 @@ class DefaultRecreateHandlerTest {
       recreatedEntities.add(entityType);
       context.add(entityType, "canonical", "active", "staged", Set.of("alias"), "alias", List.of());
     }
+  }
+
+  /** Serves the real live-document read from these index stats. */
+  private static void withIndexStats(SearchClient client, IndexManagementClient.IndexStats... stats)
+      throws IOException {
+    when(client.servedDocumentCount(anySet(), anyString())).thenCallRealMethod();
+    when(client.getAllIndexStats()).thenReturn(List.of(stats));
+  }
+
+  private static IndexManagementClient.IndexStats index(
+      String name, long documents, String... aliases) {
+    return new IndexManagementClient.IndexStats(
+        name, documents, documents, 1, 0, 0L, "GREEN", Set.of(aliases));
+  }
+
+  private static EntityReindexContext writeBlockedTableContext() {
+    return EntityReindexContext.builder()
+        .entityType("table")
+        .canonicalIndex("table_search_index")
+        .originalIndex("table_search_index")
+        .stagedIndex("table_search_index_rebuild_new")
+        .stoppedByWriteBlock(true)
+        .build();
   }
 
   private static class AliasState {

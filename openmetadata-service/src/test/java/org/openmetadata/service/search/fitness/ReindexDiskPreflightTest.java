@@ -55,6 +55,23 @@ class ReindexDiskPreflightTest {
         ReindexDiskPreflight.refusal(nodes, shards, Set.of(TABLE_LIVE), NINETY_PERCENT));
   }
 
+  /**
+   * A node that takes no copy is not made fuller by the run, so its own disk does not refuse it:
+   * a frozen-tier node's snapshot cache fills 90% of its disk by design, and a node past the
+   * watermark gets no new shards from the cluster.
+   */
+  @Test
+  void aFullNodeThatTakesNoCopyDoesNotRefuseTheRun() {
+    List<NodeDisk> nodes =
+        List.of(
+            new NodeDisk("hot-1", 100 * GB, 50 * GB), new NodeDisk("frozen-1", 100 * GB, 5 * GB));
+    List<ShardCopy> shards = List.of(new ShardCopy(TABLE_LIVE, "hot-1", 10 * GB));
+
+    assertEquals(
+        Optional.empty(),
+        ReindexDiskPreflight.refusal(nodes, shards, Set.of(TABLE_LIVE), NINETY_PERCENT));
+  }
+
   @Test
   void onlyTheIndexesBeingRebuiltAreCopied() {
     List<NodeDisk> nodes = List.of(new NodeDisk("node-a", 100 * GB, 50 * GB));
@@ -95,6 +112,50 @@ class ReindexDiskPreflightTest {
   }
 
   @Test
+  void byteWatermarksAreReadWithOrWithoutTheTrailingB() {
+    assertEquals(50 * GB, ReindexDiskPreflight.parseWatermark("50g").orElseThrow().freeBytes());
+    assertEquals(50 * GB, ReindexDiskPreflight.parseWatermark("50GB").orElseThrow().freeBytes());
+    assertEquals(
+        512L * 1024 * 1024, ReindexDiskPreflight.parseWatermark("512m").orElseThrow().freeBytes());
+    assertEquals(2048L, ReindexDiskPreflight.parseWatermark("2k").orElseThrow().freeBytes());
+  }
+
+  /**
+   * Elasticsearch caps the free space a percentage watermark demands at its max headroom (150 GB by
+   * default), so a 10 TB node may fill to about 98.5%, not 90%. OpenSearch has no such setting and
+   * reports none; {@code -1} turns the cap off.
+   */
+  @Test
+  void aPercentageWatermarkNeverDemandsMoreFreeSpaceThanItsMaxHeadroom() {
+    long tenTb = 10 * 1024 * GB;
+    Watermark capped =
+        ReindexDiskPreflight.highWatermark(
+            json(
+                """
+                {"defaults":{"cluster.routing.allocation.disk.watermark.high":"90%",
+                  "cluster.routing.allocation.disk.watermark.high.max_headroom":"150gb"}}"""));
+    Watermark uncapped =
+        ReindexDiskPreflight.highWatermark(
+            json(
+                """
+                {"persistent":{"cluster.routing.allocation.disk.watermark.high":"90%"},
+                 "defaults":{"cluster.routing.allocation.disk.watermark.high.max_headroom":"-1"}}"""));
+
+    assertEquals(tenTb - 150 * GB, capped.maxUsedBytes(tenTb));
+    assertEquals(90 * GB, capped.maxUsedBytes(100 * GB), "a small disk keeps its 10%");
+    assertTrue(capped.raw().contains("max headroom 150.0GB"), capped.raw());
+    assertEquals((long) (tenTb * 0.9), uncapped.maxUsedBytes(tenTb));
+    assertTrue(
+        ReindexDiskPreflight.refusal(
+                List.of(new NodeDisk("big-1", tenTb, tenTb / 10)),
+                List.of(new ShardCopy(TABLE_LIVE, "big-1", 200 * GB)),
+                Set.of(TABLE_LIVE),
+                capped)
+            .isEmpty(),
+        "92% projected is within the headroom-capped watermark");
+  }
+
+  @Test
   void theHighWatermarkSetLastWinsAndAnUnreadableOneFallsBackToNinetyPercent() {
     JsonNode settings =
         json(
@@ -132,6 +193,13 @@ class ReindexDiskPreflightTest {
         ReindexDiskPreflight.enforcedHighWatermark(NullNode.getInstance()),
         "settings that cannot be read do not become a 90% limit");
     assertEquals(
+        Optional.empty(),
+        ReindexDiskPreflight.enforcedHighWatermark(
+            json(
+                """
+                {"error":{"type":"security_exception","reason":"no permissions"},"status":403}""")),
+        "an error body is not the cluster's settings");
+    assertEquals(
         85.0, ReindexDiskPreflight.enforcedHighWatermark(thresholdsOn).orElseThrow().usedPercent());
   }
 
@@ -146,7 +214,9 @@ class ReindexDiskPreflightTest {
               "b":{"name":"master-1","roles":["master"],
                    "fs":{"total":{"total_in_bytes":1000,"available_in_bytes":10}}},
               "c":{"name":"hot-1","roles":["data_hot"],
-                   "fs":{"total":{"total_in_bytes":2000,"available_in_bytes":1000}}}}}""");
+                   "fs":{"total":{"total_in_bytes":2000,"available_in_bytes":1000}}},
+              "d":{"name":"frozen-1","roles":["data_frozen"],
+                   "fs":{"total":{"total_in_bytes":2000,"available_in_bytes":100}}}}}""");
 
     List<NodeDisk> nodes = ReindexDiskPreflight.dataNodes(nodesStats);
 

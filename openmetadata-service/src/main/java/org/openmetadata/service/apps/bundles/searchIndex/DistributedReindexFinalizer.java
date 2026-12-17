@@ -17,6 +17,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.SearchIndexJob;
@@ -31,7 +32,7 @@ class DistributedReindexFinalizer {
   private final RecreateIndexHandler indexPromotionHandler;
   private final ReindexContext stagedIndexContext;
   private final PromotionPolicy promotionPolicy;
-  private final Runnable entityFinalized;
+  private final Consumer<String> entityFinalized;
   private final Set<String> unpromotedEntities = new TreeSet<>();
   private boolean stoppedByWriteBlock;
 
@@ -39,18 +40,19 @@ class DistributedReindexFinalizer {
       RecreateIndexHandler indexPromotionHandler,
       ReindexContext stagedIndexContext,
       PromotionPolicy promotionPolicy) {
-    this(indexPromotionHandler, stagedIndexContext, promotionPolicy, () -> {});
+    this(indexPromotionHandler, stagedIndexContext, promotionPolicy, entityType -> {});
   }
 
   /**
-   * @param entityFinalized called after each entity's promotion attempt, so a promotion that takes
-   *     long against a slow search cluster still counts as progress for the orphan sweep
+   * @param entityFinalized called with the entity type after each entity's promotion attempt, the
+   *     last one its staged index gets: a promotion that takes long against a slow search cluster
+   *     still counts as progress for the orphan sweep, and live writes can stop reaching the index
    */
   DistributedReindexFinalizer(
       RecreateIndexHandler indexPromotionHandler,
       ReindexContext stagedIndexContext,
       PromotionPolicy promotionPolicy,
-      Runnable entityFinalized) {
+      Consumer<String> entityFinalized) {
     this.indexPromotionHandler = indexPromotionHandler;
     this.stagedIndexContext = stagedIndexContext;
     this.promotionPolicy = promotionPolicy;
@@ -157,7 +159,7 @@ class DistributedReindexFinalizer {
         unpromotedEntities.add(entityType);
         LOG.error("Failed to finalize reindex for entity: {}", entityType, ex);
       } finally {
-        entityFinalized.run();
+        entityFinalized.accept(entityType);
       }
     }
     return allPromoted;
@@ -181,6 +183,7 @@ class DistributedReindexFinalizer {
     if (!promoted) {
       unpromotedEntities.add(Entity.TABLE_COLUMN);
     }
+    entityFinalized.accept(Entity.TABLE_COLUMN);
     return promoted;
   }
 

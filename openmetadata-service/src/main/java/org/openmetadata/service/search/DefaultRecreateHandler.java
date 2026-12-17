@@ -11,10 +11,14 @@ import java.time.Duration;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.system.BulkIndexOverrides;
 import org.openmetadata.schema.system.EventPublisherJob;
@@ -289,35 +293,18 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
   }
 
   /**
-   * True when an index the entity was served from before the run has documents, or its count
-   * cannot be known; an unknown live index is not replaced by one known to be incomplete.
+   * True when the entity's original or canonical name serves documents from an index other than the
+   * staged one, or when that cannot be known: an unknown live index is not replaced by one known to
+   * be incomplete.
    */
   private static boolean liveIndexServes(SearchClient searchClient, EntityReindexContext context) {
-    return liveIndexesOf(searchClient, context).stream()
-        .map(searchClient::documentCountOf)
-        .anyMatch(count -> count.isEmpty() || count.getAsLong() > 0);
-  }
-
-  /**
-   * The indexes behind the entity's original and canonical names. Either name may be an alias
-   * (after the first promotion it is) or a concrete index; a name that is neither is skipped, as
-   * nothing serves under it.
-   */
-  private static Set<String> liveIndexesOf(
-      SearchClient searchClient, EntityReindexContext context) {
-    final Set<String> liveIndexes = new HashSet<>();
-    for (String name : new String[] {context.getOriginalIndex(), context.getCanonicalIndex()}) {
-      if (name != null) {
-        final Set<String> targets = searchClient.getIndicesByAlias(name);
-        if (targets != null && !targets.isEmpty()) {
-          liveIndexes.addAll(targets);
-        } else if (searchClient.indexExists(name)) {
-          liveIndexes.add(name);
-        }
-      }
-    }
-    liveIndexes.remove(context.getStagedIndex());
-    return liveIndexes;
+    final Set<String> liveNames =
+        Stream.of(context.getOriginalIndex(), context.getCanonicalIndex())
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+    final OptionalLong served =
+        searchClient.servedDocumentCount(liveNames, context.getStagedIndex());
+    return served.isEmpty() || served.getAsLong() > 0;
   }
 
   /**

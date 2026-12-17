@@ -643,6 +643,9 @@ public class OpenSearchEntityManager implements EntityManagementClient {
         u ->
             u.index(indexNames)
                 .query(exactFieldQuery(fieldAndValue))
+                // A staged index in the targets can be dropped just before this runs; skip it
+                // rather than fail the update for the live indexes.
+                .ignoreUnavailable(true)
                 .conflicts(Conflicts.Proceed)
                 .waitForCompletion(false)
                 .slices(s -> s.calculation(SlicesCalculation.Auto))
@@ -1232,6 +1235,7 @@ public class OpenSearchEntityManager implements EntityManagementClient {
         client.search(
             s ->
                 s.index(indexNames)
+                    .ignoreUnavailable(true)
                     .size(0)
                     .query(query)
                     .aggregations(

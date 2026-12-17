@@ -150,6 +150,7 @@ public class DistributedSearchIndexExecutor {
   private volatile LocalReindexRegistry.Registration coordinatorRegistration;
   // The first error that killed a worker; only it fails the job.
   private final AtomicReference<Throwable> workerDeath = new AtomicReference<>();
+  private final AtomicInteger failedWorkers = new AtomicInteger();
   private volatile Thread partitionHeartbeatThread;
   private Thread staleReclaimerThread;
 
@@ -158,6 +159,12 @@ public class DistributedSearchIndexExecutor {
 
   /** Cadence of {@link #runLockRefreshLoop}; overridable in tests to keep them fast. */
   private long lockRefreshIntervalMs = LOCK_REFRESH_INTERVAL_MS;
+
+  /** How long a run may not move before its lock is left to lapse; overridable in tests. */
+  private long progressStallMs = LocalReindexRegistry.PROGRESS_STALL_MS;
+
+  // Written and read by the lock-refresh thread only, to log a stall once when it starts and ends.
+  private boolean renewalPaused;
 
   /** Cadence of {@link #runPartitionHeartbeatLoop}; overridable in tests to keep them fast. */
   private long partitionHeartbeatIntervalMs = PARTITION_HEARTBEAT_INTERVAL_MS;
@@ -180,6 +187,9 @@ public class DistributedSearchIndexExecutor {
   private EntityCompletionTracker entityTracker;
   private RecreateIndexHandler indexPromotionHandler;
   private ReindexContext stagedIndexContext;
+  // The staged indexes the job's mapping lists, as this server last wrote it; at most one per
+  // entity type.
+  private final Map<String, String> publishedStagedIndexes = new HashMap<>();
 
   // Reader stats tracking (accumulated across all worker threads)
   private final AtomicLong coordinatorReaderSuccess = new AtomicLong(0);
@@ -457,12 +467,6 @@ public class DistributedSearchIndexExecutor {
     }
     runHoldsLock.set(true);
 
-    // Notify other servers that a job has started so they can participate
-    if (startedJob && jobNotifier != null && currentJob.getStatus() == IndexJobStatus.RUNNING) {
-      jobNotifier.notifyJobStarted(jobId, "SEARCH_INDEX");
-      LOG.info("Notified other servers about job {} via {}", jobId, jobNotifier.getType());
-    }
-
     ReindexingMetrics metrics = ReindexingMetrics.getInstance();
     Timer.Sample timerSample = null;
     if (metrics != null) {
@@ -470,136 +474,8 @@ public class DistributedSearchIndexExecutor {
       timerSample = metrics.startJobTimer();
     }
 
-    // Mark this job as being coordinated by this server (prevents participant from joining)
-    COORDINATED_JOBS.add(jobId);
-    LOG.debug("Marked job {} as coordinated by this server", jobId);
-
-    // Create job context for listener callbacks
-    jobContext = new DistributedJobContext(currentJob);
-
-    // Notify listeners that job has started
-    listeners.onJobStarted(jobContext);
-
-    // Notify listeners with auto-tuned configuration
-    if (reindexConfig != null) {
-      listeners.onJobConfigured(jobContext, reindexConfig);
-    }
-
-    // Create stats aggregator with app context for proper WebSocket matching
-    long statsInterval =
-        reindexConfig.statsIntervalMs() > 0
-            ? reindexConfig.statsIntervalMs()
-            : DistributedJobStatsAggregator.DEFAULT_POLL_INTERVAL_MS;
-    statsAggregator =
-        new DistributedJobStatsAggregator(coordinator, jobId, appId, appStartTime, statsInterval);
-
-    // Set up progress listener on stats aggregator
-    if (listeners.getListenerCount() > 0) {
-      statsAggregator.setProgressListener(listeners, jobContext);
-    }
-
-    statsAggregator.setBulkSink(bulkSink);
-    statsAggregator.start();
-
-    // Store sink reference for stats persistence
-    this.searchIndexSink = bulkSink;
-
-    // Initialize failure recorder
-    this.failureRecorder = new IndexingFailureRecorder(collectionDAO, jobId.toString(), serverId);
-
-    // Set up failure callback on the sink to record sink failures
-    bulkSink.setFailureCallback(
-        (entityType, entityId, entityFqn, errorMessage, stage) -> {
-          if (failureRecorder != null) {
-            if (stage == IndexingFailureRecorder.FailureStage.PROCESS) {
-              failureRecorder.recordProcessFailure(entityType, entityId, entityFqn, errorMessage);
-            } else {
-              failureRecorder.recordSinkFailure(entityType, entityId, entityFqn, errorMessage);
-            }
-          }
-        });
-    bulkSink.setWriteBlockListener(reason -> stopOnWriteBlock(jobId, reason));
-
-    // Stats are tracked per-entityType by StageStatsTracker in PartitionWorker
-    // No need for redundant server-level stats persistence
-
-    // Store staged index context for per-entity promotion
-    this.stagedIndexContext = stagedIndexContext;
-
-    // Initialize entity completion tracker for per-entity index promotion
-    this.entityTracker = new EntityCompletionTracker(jobId);
-    initializeEntityTracker(jobId);
-    coordinator.setEntityCompletionTracker(entityTracker);
-
-    // Start lock refresh thread to prevent lock expiration during long-running jobs
-    lockRefreshThread =
-        Thread.ofVirtual()
-            .name("reindex-lock-refresh-" + jobId.toString().substring(0, 8))
-            .start(() -> runLockRefreshLoop(jobId));
-
-    // Start partition heartbeat thread to keep owned partitions alive
-    partitionHeartbeatThread =
-        Thread.ofVirtual()
-            .name("reindex-partition-heartbeat-" + jobId.toString().substring(0, 8))
-            .start(this::runPartitionHeartbeatLoop);
-    LocalReindexRegistry.watchHeartbeatThreads(jobId, lockRefreshThread, partitionHeartbeatThread);
-
-    // Apply CPU-budgeted pool sizes from auto-tune
-    applyPoolSizes(reindexConfig, bulkSink);
-
-    // Calculate worker threads from auto-tuned configuration
-    int numWorkers = Math.min(Math.max(1, reindexConfig.consumerThreads()), MAX_WORKER_THREADS);
-    LOG.info(
-        "Distributed executor using {} workers, batch size {} (autoTune={})",
-        numWorkers,
-        reindexConfig.batchSize(),
-        reindexConfig.autoTune());
-
-    String jobIdShort = jobId.toString().substring(0, 8);
-    workerExecutor =
-        Executors.newFixedThreadPool(
-            numWorkers,
-            Thread.ofPlatform()
-                .name("reindex-partition-worker-" + jobIdShort + "-", 0)
-                .priority(Thread.MIN_PRIORITY)
-                .factory());
-
-    AtomicLong totalSuccess = new AtomicLong(0);
-    AtomicLong totalFailed = new AtomicLong(0);
-    CountDownLatch workerLatch = new CountDownLatch(numWorkers);
-
-    // Start worker threads that continuously claim and process partitions
-    int batchSize = reindexConfig.batchSize();
-
-    for (int i = 0; i < numWorkers; i++) {
-      final int workerId = i;
-      workerExecutor.submit(
-          () -> {
-            try {
-              runWorkerLoop(
-                  workerId,
-                  bulkSink,
-                  batchSize,
-                  stagedIndexContext,
-                  totalSuccess,
-                  totalFailed,
-                  reindexConfig);
-            } catch (Error e) {
-              onWorkerDied(jobId, workerId, e);
-            } catch (RuntimeException e) {
-              // A database timeout here stops this worker only, as it always has; the others
-              // carry on and the stale-partition reclaimer frees whatever it held.
-              LOG.error("Reindex worker {} for job {} exited on an exception", workerId, jobId, e);
-            } finally {
-              workerLatch.countDown();
-            }
-          });
-    }
-
-    staleReclaimerThread =
-        Thread.ofVirtual()
-            .name("reindex-stale-reclaimer-" + jobId.toString().substring(0, 8))
-            .start(() -> runStaleReclaimerLoop(jobId));
+    final CountDownLatch workerLatch =
+        startRunOrFailJob(jobId, startedJob, bulkSink, stagedIndexContext, reindexConfig);
 
     boolean drained = false;
     try {
@@ -728,6 +604,210 @@ public class DistributedSearchIndexExecutor {
     }
 
     return finalResult(jobId);
+  }
+
+  /**
+   * Starts the run's threads and workers. {@link #execute} owns the lock by now, so {@link
+   * #failIfNotStarted} no longer ends the job: a step here that throws, such as reading the
+   * partitions on a saturated database, fails it instead. Otherwise the job stayed RUNNING with
+   * pending partitions that other servers could still claim and that nothing would promote.
+   */
+  private CountDownLatch startRunOrFailJob(
+      UUID jobId,
+      boolean startedJob,
+      BulkSink bulkSink,
+      ReindexContext stagedIndexContext,
+      ReindexingConfiguration reindexConfig) {
+    try {
+      return startRun(jobId, startedJob, bulkSink, stagedIndexContext, reindexConfig);
+    } catch (RuntimeException e) {
+      abandonRunThatCouldNotStart(jobId, bulkSink, e);
+      throw e;
+    }
+  }
+
+  private CountDownLatch startRun(
+      UUID jobId,
+      boolean startedJob,
+      BulkSink bulkSink,
+      ReindexContext stagedIndexContext,
+      ReindexingConfiguration reindexConfig) {
+    // Notify other servers that a job has started so they can participate
+    if (startedJob && jobNotifier != null && currentJob.getStatus() == IndexJobStatus.RUNNING) {
+      jobNotifier.notifyJobStarted(jobId, "SEARCH_INDEX");
+      LOG.info("Notified other servers about job {} via {}", jobId, jobNotifier.getType());
+    }
+
+    // Mark this job as being coordinated by this server (prevents participant from joining)
+    COORDINATED_JOBS.add(jobId);
+    LOG.debug("Marked job {} as coordinated by this server", jobId);
+
+    // Create job context for listener callbacks
+    jobContext = new DistributedJobContext(currentJob);
+
+    // Notify listeners that job has started
+    listeners.onJobStarted(jobContext);
+
+    // Notify listeners with auto-tuned configuration
+    if (reindexConfig != null) {
+      listeners.onJobConfigured(jobContext, reindexConfig);
+    }
+
+    // Create stats aggregator with app context for proper WebSocket matching
+    long statsInterval =
+        reindexConfig.statsIntervalMs() > 0
+            ? reindexConfig.statsIntervalMs()
+            : DistributedJobStatsAggregator.DEFAULT_POLL_INTERVAL_MS;
+    statsAggregator =
+        new DistributedJobStatsAggregator(coordinator, jobId, appId, appStartTime, statsInterval);
+
+    // Set up progress listener on stats aggregator
+    if (listeners.getListenerCount() > 0) {
+      statsAggregator.setProgressListener(listeners, jobContext);
+    }
+
+    statsAggregator.setBulkSink(bulkSink);
+    statsAggregator.start();
+
+    // Store sink reference for stats persistence
+    this.searchIndexSink = bulkSink;
+
+    // Initialize failure recorder
+    this.failureRecorder = new IndexingFailureRecorder(collectionDAO, jobId.toString(), serverId);
+
+    // Set up failure callback on the sink to record sink failures
+    bulkSink.setFailureCallback(
+        (entityType, entityId, entityFqn, errorMessage, stage) -> {
+          if (failureRecorder != null) {
+            if (stage == IndexingFailureRecorder.FailureStage.PROCESS) {
+              failureRecorder.recordProcessFailure(entityType, entityId, entityFqn, errorMessage);
+            } else {
+              failureRecorder.recordSinkFailure(entityType, entityId, entityFqn, errorMessage);
+            }
+          }
+        });
+    bulkSink.setWriteBlockListener(reason -> stopOnWriteBlock(jobId, reason));
+
+    // Stats are tracked per-entityType by StageStatsTracker in PartitionWorker
+    // No need for redundant server-level stats persistence
+
+    // Store staged index context for per-entity promotion
+    this.stagedIndexContext = stagedIndexContext;
+
+    // Initialize entity completion tracker for per-entity index promotion
+    this.entityTracker = new EntityCompletionTracker(jobId);
+    initializeEntityTracker(jobId);
+    coordinator.setEntityCompletionTracker(entityTracker);
+
+    // Start lock refresh thread to prevent lock expiration during long-running jobs
+    lockRefreshThread =
+        Thread.ofVirtual()
+            .name("reindex-lock-refresh-" + jobId.toString().substring(0, 8))
+            .start(() -> runLockRefreshLoop(jobId));
+
+    // Start partition heartbeat thread to keep owned partitions alive
+    partitionHeartbeatThread =
+        Thread.ofVirtual()
+            .name("reindex-partition-heartbeat-" + jobId.toString().substring(0, 8))
+            .start(this::runPartitionHeartbeatLoop);
+    LocalReindexRegistry.watchHeartbeatThreads(jobId, lockRefreshThread, partitionHeartbeatThread);
+
+    // Apply CPU-budgeted pool sizes from auto-tune
+    applyPoolSizes(reindexConfig, bulkSink);
+
+    // Calculate worker threads from auto-tuned configuration
+    int numWorkers = Math.min(Math.max(1, reindexConfig.consumerThreads()), MAX_WORKER_THREADS);
+    LOG.info(
+        "Distributed executor using {} workers, batch size {} (autoTune={})",
+        numWorkers,
+        reindexConfig.batchSize(),
+        reindexConfig.autoTune());
+
+    String jobIdShort = jobId.toString().substring(0, 8);
+    workerExecutor =
+        Executors.newFixedThreadPool(
+            numWorkers,
+            Thread.ofPlatform()
+                .name("reindex-partition-worker-" + jobIdShort + "-", 0)
+                .priority(Thread.MIN_PRIORITY)
+                .factory());
+
+    final AtomicLong totalSuccess = new AtomicLong(0);
+    AtomicLong totalFailed = new AtomicLong(0);
+    CountDownLatch workerLatch = new CountDownLatch(numWorkers);
+
+    // Start worker threads that continuously claim and process partitions
+    int batchSize = reindexConfig.batchSize();
+
+    for (int i = 0; i < numWorkers; i++) {
+      final int workerId = i;
+      workerExecutor.submit(
+          () -> {
+            try {
+              runWorkerLoop(
+                  workerId,
+                  bulkSink,
+                  batchSize,
+                  stagedIndexContext,
+                  totalSuccess,
+                  totalFailed,
+                  reindexConfig);
+            } catch (Error e) {
+              onWorkerDied(jobId, workerId, e);
+            } catch (RuntimeException e) {
+              onWorkerFailed(jobId, workerId, e, numWorkers);
+            } finally {
+              workerLatch.countDown();
+            }
+          });
+    }
+
+    staleReclaimerThread =
+        Thread.ofVirtual()
+            .name("reindex-stale-reclaimer-" + jobId.toString().substring(0, 8))
+            .start(() -> runStaleReclaimerLoop(jobId));
+
+    return workerLatch;
+  }
+
+  private void abandonRunThatCouldNotStart(UUID jobId, BulkSink bulkSink, RuntimeException cause) {
+    LOG.error("Reindex job {} could not start on server {}", jobId, serverId, cause);
+    failJobLogged(
+        jobId,
+        String.format("Reindex could not start on server %s: %s", serverId, cause.getMessage()));
+    markStopped();
+    interruptAndJoin(partitionHeartbeatThread, "partition-heartbeat");
+    interruptAndJoin(staleReclaimerThread, "stale-reclaimer");
+    Optional.ofNullable(workerExecutor).ifPresent(ExecutorService::shutdownNow);
+    Optional.ofNullable(statsAggregator).ifPresent(DistributedJobStatsAggregator::stop);
+    bulkSink.setFailureCallback(null);
+    bulkSink.setWriteBlockListener(null);
+    resetPoolSizes(bulkSink);
+    COORDINATED_JOBS.remove(jobId);
+  }
+
+  /**
+   * A worker that fails stops alone, and the others carry on. Once every worker has failed nothing
+   * here will finish the job's partitions, and the run would wait for ever, so the job fails with
+   * the last cause. A worker unwinding from a stop is not a failure of the run.
+   */
+  private void onWorkerFailed(UUID jobId, int workerId, RuntimeException cause, int workers) {
+    LOG.error("Reindex worker {} for job {} exited on an exception", workerId, jobId, cause);
+    if (failedWorkers.incrementAndGet() == workers && !stopped.get()) {
+      failJobLogged(
+          jobId,
+          String.format(
+              "Every reindex worker on server %s stopped on an error; the last one: %s",
+              serverId, cause));
+    }
+  }
+
+  private void failJobLogged(UUID jobId, String reason) {
+    try {
+      coordinator.failJob(jobId, reason);
+    } catch (JdbiException e) {
+      LOG.error("Could not fail job {} ({})", jobId, reason, e);
+    }
   }
 
   /**
@@ -1091,6 +1171,7 @@ public class DistributedSearchIndexExecutor {
    * and other servers won't mistakenly think the lock is abandoned.
    */
   private void runLockRefreshLoop(UUID jobId) {
+    final RunProgressWatch progressWatch = new RunProgressWatch(progressStallMs);
     while (!stopped.get() && !Thread.currentThread().isInterrupted()) {
       long started = 0;
       try {
@@ -1106,8 +1187,9 @@ public class DistributedSearchIndexExecutor {
           break;
         }
 
-        boolean refreshed = coordinator.refreshReindexLock(jobId);
-        if (refreshed) {
+        if (runHasStalled(jobId, controlPlane, progressWatch, started)) {
+          LOG.debug("Not renewing the reindex lock of stalled job {}", jobId);
+        } else if (coordinator.refreshReindexLock(jobId)) {
           LOG.debug("Refreshed reindex lock for job {}", jobId);
           controlPlane.jobDAO().touchJob(jobId.toString(), System.currentTimeMillis());
           warnIfSlow("Renewing the reindex lock", jobId, started);
@@ -1134,6 +1216,45 @@ public class DistributedSearchIndexExecutor {
         throw e;
       }
     }
+  }
+
+  /**
+   * Whether the run has made no progress on any server for {@link #progressStallMs}; its lock and
+   * heartbeat are then left to lapse so the orphan sweep can fail it. Only a run that {@link
+   * #execute} owns is judged, since building partitions moves no count. A count that cannot be read
+   * counts as progress, so a slow database alone never stops the renewal.
+   */
+  private boolean runHasStalled(
+      UUID jobId, ReindexControlPlane controlPlane, RunProgressWatch watch, long now) {
+    boolean stalled = false;
+    if (runHoldsLock.get()) {
+      try {
+        final SearchIndexPartitionDAO.AggregatedStatsRecord stats =
+            controlPlane.partitionDAO().getAggregatedStats(jobId.toString());
+        final long localProgressAt =
+            LocalReindexRegistry.activity(jobId)
+                .map(LocalReindexRegistry.Activity::lastProgressAt)
+                .orElse(Long.MIN_VALUE);
+        stalled = watch.stalled(stats == null ? 0 : stats.processedRecords(), localProgressAt, now);
+      } catch (JdbiException e) {
+        LOG.debug("Could not read the progress of job {}; renewing its lock", jobId, e);
+      }
+    }
+    logStallChange(jobId, stalled);
+    return stalled;
+  }
+
+  private void logStallChange(UUID jobId, boolean stalled) {
+    if (stalled && !renewalPaused) {
+      LOG.error(
+          "Job {} has made no progress on any server for {} min; no longer renewing its lock and "
+              + "heartbeat, so the orphan sweep can fail it",
+          jobId,
+          TimeUnit.MILLISECONDS.toMinutes(progressStallMs));
+    } else if (!stalled && renewalPaused) {
+      LOG.info("Job {} is making progress again; renewing its lock and heartbeat", jobId);
+    }
+    renewalPaused = stalled;
   }
 
   private static void warnIfSlow(String operation, UUID jobId, long startedAt) {
@@ -1471,7 +1592,38 @@ public class DistributedSearchIndexExecutor {
       LOG.warn("Cannot update staged index mapping - no current job");
       return;
     }
-    coordinator.updateStagedIndexMapping(currentJob.getId(), stagedIndexMapping);
+    synchronized (publishedStagedIndexes) {
+      coordinator.updateStagedIndexMapping(currentJob.getId(), stagedIndexMapping);
+      publishedStagedIndexes.clear();
+      publishedStagedIndexes.putAll(stagedIndexMapping);
+    }
+  }
+
+  /**
+   * Takes an entity out of the job's staged-index mapping once its staged index was promoted or
+   * dropped, so the other servers stop writing to it at their next routing refresh. Only the
+   * server that retired an index knew of it, so until the run ended the others went on writing
+   * each edit twice to the now-live index, or into a re-created copy of a dropped one.
+   */
+  public void retireStagedIndex(String entityType) {
+    final SearchIndexJob job = currentJob;
+    synchronized (publishedStagedIndexes) {
+      if (job != null && publishedStagedIndexes.remove(entityType) != null) {
+        publishStagedIndexes(job.getId());
+      }
+    }
+  }
+
+  private void publishStagedIndexes(UUID jobId) {
+    try {
+      coordinator.updateStagedIndexMapping(jobId, Map.copyOf(publishedStagedIndexes));
+    } catch (JdbiException e) {
+      LOG.warn(
+          "Could not remove a retired staged index from job {}; other servers keep writing to it "
+              + "until the run ends",
+          jobId,
+          e);
+    }
   }
 
   /**
@@ -1555,6 +1707,9 @@ public class DistributedSearchIndexExecutor {
       }
     } catch (Exception e) {
       LOG.error("Failed to promote index for entity '{}'", entityType, e);
+    }
+    if (promoted) {
+      retireStagedIndex(entityType);
     }
     return promoted;
   }

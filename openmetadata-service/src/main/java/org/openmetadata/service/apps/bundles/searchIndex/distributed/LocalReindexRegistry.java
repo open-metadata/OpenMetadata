@@ -21,6 +21,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
@@ -44,6 +45,14 @@ public final class LocalReindexRegistry {
 
   /** What the sweep needs to know about a job running on this server. */
   public record Activity(Role role, boolean ownerAlive, long lastProgressAt) {}
+
+  /**
+   * How long a job may make no progress before nothing on this server vouches for it any more: the
+   * sweep here stops counting its local activity, and its coordinator stops renewing its lock and
+   * heartbeat. A run that is wedged, or whose workers have all gone, then blocks new runs for this
+   * long plus the ten minutes the sweep waits on a stale heartbeat.
+   */
+  public static final long PROGRESS_STALL_MS = TimeUnit.MINUTES.toMillis(30);
 
   private static final ConcurrentMap<UUID, Entry> RUNNING = new ConcurrentHashMap<>();
 

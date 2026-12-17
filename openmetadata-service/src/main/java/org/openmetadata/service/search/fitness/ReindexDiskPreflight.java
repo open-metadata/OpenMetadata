@@ -43,12 +43,13 @@ import org.openmetadata.service.search.SearchRepository;
 public final class ReindexDiskPreflight {
   static final Watermark DEFAULT_HIGH_WATERMARK = new Watermark(90.0, null, "90% (default)");
   private static final String HIGH_WATERMARK_KEY = "cluster.routing.allocation.disk.watermark.high";
+  private static final String HIGH_MAX_HEADROOM_KEY = HIGH_WATERMARK_KEY + ".max_headroom";
   private static final String THRESHOLD_ENABLED_KEY =
       "cluster.routing.allocation.disk.threshold_enabled";
   private static final List<String> SETTINGS_PRECEDENCE =
       List.of("transient", "persistent", "defaults");
   private static final Pattern BYTE_SIZE =
-      Pattern.compile("^(\\d+(?:\\.\\d+)?)\\s*(b|kb|mb|gb|tb|pb)$", Pattern.CASE_INSENSITIVE);
+      Pattern.compile("^(\\d+(?:\\.\\d+)?)\\s*(b|kb?|mb?|gb?|tb?|pb?)$", Pattern.CASE_INSENSITIVE);
   private static final int INDEXES_NAMED = 5;
 
   record NodeDisk(String name, long totalBytes, long availableBytes) {
@@ -59,12 +60,38 @@ public final class ReindexDiskPreflight {
 
   record ShardCopy(String index, String node, long storeBytes) {}
 
-  /** The high watermark, as a share of each node's disk or as free space each node must keep. */
-  record Watermark(Double usedPercent, Long freeBytes, String raw) {
+  /**
+   * The high watermark, as a share of each node's disk or as free space each node must keep. A
+   * share may be capped by a maximum headroom (Elasticsearch's {@code max_headroom}, 150 GB by
+   * default): a node never has to keep more free than that, so a large disk fills further.
+   */
+  record Watermark(Double usedPercent, Long freeBytes, String raw, Long maxHeadroomBytes) {
+    Watermark(Double usedPercent, Long freeBytes, String raw) {
+      this(usedPercent, freeBytes, raw, null);
+    }
+
     long maxUsedBytes(long totalBytes) {
       return usedPercent != null
-          ? (long) (totalBytes * usedPercent / 100.0)
+          ? Math.max((long) (totalBytes * usedPercent / 100.0), headroomLimit(totalBytes))
           : Math.max(0, totalBytes - freeBytes);
+    }
+
+    private long headroomLimit(long totalBytes) {
+      return maxHeadroomBytes == null ? 0 : totalBytes - maxHeadroomBytes;
+    }
+
+    /** This watermark capped by {@code headroomBytes}; a byte watermark has no headroom. */
+    Watermark withMaxHeadroom(long headroomBytes) {
+      return usedPercent == null
+          ? this
+          : new Watermark(
+              usedPercent,
+              null,
+              raw
+                  + " (max headroom "
+                  + SearchClusterFitnessAnalyzer.humanBytes(headroomBytes)
+                  + ")",
+              headroomBytes);
     }
   }
 
@@ -133,7 +160,8 @@ public final class ReindexDiskPreflight {
    * rather than refuse a run the cluster itself would allow.
    */
   static Optional<Watermark> enforcedHighWatermark(JsonNode clusterSettings) {
-    final boolean readable = clusterSettings != null && clusterSettings.isObject();
+    final boolean readable =
+        clusterSettings != null && clusterSettings.isObject() && !clusterSettings.has("error");
     final boolean enforced =
         settingValue(clusterSettings, THRESHOLD_ENABLED_KEY)
             .map(Boolean::parseBoolean)
@@ -141,10 +169,16 @@ public final class ReindexDiskPreflight {
     return readable && enforced ? Optional.of(highWatermark(clusterSettings)) : Optional.empty();
   }
 
+  /**
+   * The fullest node that would pass {@code high} once it builds its new copies. Only nodes that
+   * hold a rebuilt index are judged: a node that takes no copy (a frozen-tier node, or one past the
+   * watermark that the cluster gives no new shards) is not made any fuller by the run.
+   */
   static Optional<String> refusal(
       List<NodeDisk> nodes, List<ShardCopy> shards, Set<String> rebuilt, Watermark high) {
     final Map<String, Map<String, Long>> copiesByNode = rebuiltBytesByNode(shards, rebuilt);
     return nodes.stream()
+        .filter(node -> total(copiesByNode.get(node.name())) > 0)
         .map(node -> new Projection(node, node.usedBytes() + total(copiesByNode.get(node.name()))))
         .filter(projection -> projection.passes(high))
         .max(Comparator.comparingDouble(Projection::projectedPercent))
@@ -221,9 +255,19 @@ public final class ReindexDiskPreflight {
   }
 
   static Watermark highWatermark(JsonNode clusterSettings) {
-    return settingValue(clusterSettings, HIGH_WATERMARK_KEY)
-        .flatMap(ReindexDiskPreflight::parseWatermark)
-        .orElse(DEFAULT_HIGH_WATERMARK);
+    final Watermark watermark =
+        settingValue(clusterSettings, HIGH_WATERMARK_KEY)
+            .flatMap(ReindexDiskPreflight::parseWatermark)
+            .orElse(DEFAULT_HIGH_WATERMARK);
+    return maxHeadroom(clusterSettings).map(watermark::withMaxHeadroom).orElse(watermark);
+  }
+
+  /** The high watermark's maximum headroom; empty when unset or {@code -1}, as on OpenSearch. */
+  private static Optional<Long> maxHeadroom(JsonNode clusterSettings) {
+    return settingValue(clusterSettings, HIGH_MAX_HEADROOM_KEY)
+        .map(value -> BYTE_SIZE.matcher(value.trim()))
+        .filter(Matcher::matches)
+        .map(ReindexDiskPreflight::toBytes);
   }
 
   /** A flat setting's value, from the most specific scope that sets it. */
@@ -297,12 +341,12 @@ public final class ReindexDiskPreflight {
   private static long toBytes(Matcher bytes) {
     double value = Double.parseDouble(bytes.group(1));
     int power =
-        switch (bytes.group(2).toLowerCase(Locale.ROOT)) {
-          case "kb" -> 1;
-          case "mb" -> 2;
-          case "gb" -> 3;
-          case "tb" -> 4;
-          case "pb" -> 5;
+        switch (bytes.group(2).toLowerCase(Locale.ROOT).charAt(0)) {
+          case 'k' -> 1;
+          case 'm' -> 2;
+          case 'g' -> 3;
+          case 't' -> 4;
+          case 'p' -> 5;
           default -> 0;
         };
     return (long) (value * Math.pow(1024, power));
@@ -319,14 +363,10 @@ public final class ReindexDiskPreflight {
   }
 
   private static String largest(Map<String, Long> bytesByIndex) {
-    return bytesByIndex == null || bytesByIndex.isEmpty()
-        ? "none of the rebuilt indexes; the node is already past the watermark"
-        : bytesByIndex.entrySet().stream()
-            .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder()))
-            .limit(INDEXES_NAMED)
-            .map(
-                e ->
-                    e.getKey() + " (" + SearchClusterFitnessAnalyzer.humanBytes(e.getValue()) + ")")
-            .collect(Collectors.joining(", "));
+    return bytesByIndex.entrySet().stream()
+        .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder()))
+        .limit(INDEXES_NAMED)
+        .map(e -> e.getKey() + " (" + SearchClusterFitnessAnalyzer.humanBytes(e.getValue()) + ")")
+        .collect(Collectors.joining(", "));
   }
 }

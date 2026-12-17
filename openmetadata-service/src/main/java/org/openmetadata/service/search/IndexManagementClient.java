@@ -232,22 +232,28 @@ public interface IndexManagementClient {
   }
 
   /**
-   * The searchable documents in the concrete index {@code indexName}, or empty when it is not a
-   * concrete index these stats list (an alias, an index that is gone) or the stats cannot be read.
-   * Unlike {@link #getDocumentCount}, "unknown" is never reported as zero.
+   * The searchable documents served under any of {@code names}, by an index of that name or through
+   * an alias, leaving out {@code excludedIndex}; empty when the stats cannot be read. One stats read
+   * answers both what is behind a name and how much it holds, so a lookup that failed is never taken
+   * for a name nothing serves under. "Unknown" is never reported as zero.
    */
-  default OptionalLong documentCountOf(String indexName) {
-    OptionalLong count = OptionalLong.empty();
+  default OptionalLong servedDocumentCount(Set<String> names, String excludedIndex) {
+    OptionalLong served;
     try {
-      for (IndexStats stats : getAllIndexStats()) {
-        if (stats.name().equals(indexName)) {
-          count = OptionalLong.of(stats.documents());
-        }
-      }
-    } catch (IOException e) {
-      count = OptionalLong.empty();
+      served =
+          OptionalLong.of(
+              getAllIndexStats().stream()
+                  .filter(stats -> !stats.name().equals(excludedIndex))
+                  .filter(
+                      stats ->
+                          names.contains(stats.name())
+                              || stats.aliases().stream().anyMatch(names::contains))
+                  .mapToLong(IndexStats::documents)
+                  .sum());
+    } catch (IOException | RuntimeException e) {
+      served = OptionalLong.empty();
     }
-    return count;
+    return served;
   }
 
   /**

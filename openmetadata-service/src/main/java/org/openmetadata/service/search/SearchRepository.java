@@ -85,6 +85,7 @@ import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -1380,6 +1381,39 @@ public class SearchRepository {
       targets.addAll(allStagedIndices());
     }
     return targets;
+  }
+
+  /**
+   * The given aliases or indexes, and the staged indexes an update-by-query rooted on them must
+   * also reach. A staged index carries no alias until it is promoted, so a query sent to an alias
+   * alone misses it, and the documents it changed come back unchanged once the staged index is
+   * served. Just the given names when no reindex is running.
+   */
+  private List<String> withStagedIndexes(Collection<String> aliasesOrIndexes) {
+    final Set<String> targets = new LinkedHashSet<>();
+    aliasesOrIndexes.forEach(name -> targets.addAll(getWriteFanoutTargets(name)));
+    return List.copyOf(targets);
+  }
+
+  /**
+   * Submits a child update to every target, and on failure queues the matched entity for a retry
+   * instead of failing the caller, as the single-index update does.
+   */
+  private void updateChildrenOrRetryLater(
+      List<String> targets,
+      Pair<String, String> fieldAndValue,
+      Pair<String, Map<String, Object>> updates) {
+    try {
+      searchClient.updateChildren(targets, fieldAndValue, updates);
+    } catch (IOException | RuntimeException e) {
+      SearchIndexRetryQueue.enqueue(
+          null, fieldAndValue.getValue(), SearchIndexRetryQueue.failureReason("updateChildren", e));
+      LOG.error("Failed to update children in {}", targets, e);
+    }
+  }
+
+  private List<String> globalAliasAndStagedIndexes() {
+    return withStagedIndexes(List.of(getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)));
   }
 
   private boolean isKnownCanonicalIndex(String name) {
@@ -3928,7 +3962,7 @@ public class SearchRepository {
       tagParams.put("tagDeleted", updateParams.get("tagDeleted"));
     }
     searchClient.updateChildren(
-        timeSeriesChildren,
+        withStagedIndexes(timeSeriesChildren),
         parentMatch,
         new ImmutablePair<>(
             generateEmbeddedTestCaseTagLabelScript(hasAddedTags, hasDeletedTags), tagParams));
@@ -4132,7 +4166,8 @@ public class SearchRepository {
     deferIfFlushScopeActive(
         () -> {
           try {
-            searchClient.updateChildren(childAliases, parentField, parentIds, updates);
+            searchClient.updateChildren(
+                withStagedIndexes(childAliases), parentField, parentIds, updates);
           } catch (IOException e) {
             String reason =
                 SearchIndexRetryQueue.failureReason("propagateInheritedDomainsToChildren", e);
@@ -4185,8 +4220,8 @@ public class SearchRepository {
           fieldData.put("tagDeleted", tagLabels);
         }
       }
-      searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+      updateChildrenOrRetryLater(
+          globalAliasAndStagedIndexes(),
           new ImmutablePair<>(TAGS_FQN, glossaryFQN),
           new ImmutablePair<>(UPDATE_ADDED_DELETE_GLOSSARY_TAGS, fieldData));
     }
@@ -4235,8 +4270,8 @@ public class SearchRepository {
     paramMap.put("description", tagEntity.getDescription());
     paramMap.put("tagFQN", tagEntity.getFullyQualifiedName());
     paramMap.put("style", tagEntity.getStyle());
-    searchClient.updateChildren(
-        DATA_ASSET_SEARCH_ALIAS,
+    updateChildrenOrRetryLater(
+        withStagedIndexes(List.of(getIndexOrAliasName(DATA_ASSET_SEARCH_ALIAS))),
         new ImmutablePair<>(CERTIFICATION_TAG_FQN_FIELD, oldFQN),
         new ImmutablePair<>(UPDATE_CERTIFICATION_SCRIPT, paramMap));
   }
@@ -4290,7 +4325,9 @@ public class SearchRepository {
 
     try {
       searchClient.updateChildren(
-          childAliases, parentMatch, new ImmutablePair<>(CASCADE_SERVICE_STYLE_SCRIPT, params));
+          withStagedIndexes(childAliases),
+          parentMatch,
+          new ImmutablePair<>(CASCADE_SERVICE_STYLE_SCRIPT, params));
     } catch (Exception e) {
       LOG.error(
           "Failed to cascade style for service [{}]: {}",
@@ -4330,7 +4367,9 @@ public class SearchRepository {
 
     try {
       searchClient.updateChildren(
-          childAliases, parentMatch, new ImmutablePair<>(CASCADE_CERTIFICATION_SCRIPT, params));
+          withStagedIndexes(childAliases),
+          parentMatch,
+          new ImmutablePair<>(CASCADE_CERTIFICATION_SCRIPT, params));
     } catch (Exception e) {
       LOG.error(
           "Failed to cascade certification for table [{}]: {}",
@@ -4514,8 +4553,8 @@ public class SearchRepository {
         paramMap.put("tagFQN", entity.getFullyQualifiedName());
         paramMap.put("updates", updates);
         paramMap.put("removes", removes);
-        searchClient.updateChildren(
-            GLOBAL_SEARCH_ALIAS,
+        updateChildrenOrRetryLater(
+            globalAliasAndStagedIndexes(),
             new ImmutablePair<>(TAGS_FQN, entity.getFullyQualifiedName()),
             new ImmutablePair<>(UPDATE_TAGS_FIELD_SCRIPT, paramMap));
       }
@@ -5125,7 +5164,7 @@ public class SearchRepository {
     SoftDeleteScript script = new SoftDeleteScript(delete);
     try {
       searchClient.updateChildren(
-          List.of(columnIndexMapping.getIndexName(clusterAlias)),
+          getWriteIndexNames(columnIndexMapping),
           new ImmutablePair<>("table.id", table.getId().toString()),
           new ImmutablePair<>(script.painless(), null));
     } catch (Exception e) {
@@ -5240,8 +5279,8 @@ public class SearchRepository {
         // Assets store the domain in the plural "domains" array, so strip the deleted domain from
         // every referencing asset by matching domains.id. Matching the singular "domain" field left
         // stale references behind, which a same-named recreated domain then inherited (#28923).
-        searchClient.updateChildren(
-            GLOBAL_SEARCH_ALIAS,
+        updateChildrenOrRetryLater(
+            globalAliasAndStagedIndexes(),
             new ImmutablePair<>("domains.id", docId),
             new ImmutablePair<>(
                 REMOVE_DOMAINS_CHILDREN_SCRIPT, Collections.singletonMap("id", docId)));
@@ -5251,15 +5290,15 @@ public class SearchRepository {
             clusterChildAliasesOf(indexMapping),
             List.of(new ImmutablePair<>(entityType + ".id", docId)));
       }
-      case Entity.DATA_PRODUCT -> searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+      case Entity.DATA_PRODUCT -> updateChildrenOrRetryLater(
+          globalAliasAndStagedIndexes(),
           new ImmutablePair<>("dataProducts.id", docId),
           new ImmutablePair<>(
               REMOVE_DATA_PRODUCTS_CHILDREN_SCRIPT,
               Collections.singletonMap("fqn", entity.getFullyQualifiedName())));
 
-      case Entity.TAG, Entity.GLOSSARY_TERM -> searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+      case Entity.TAG, Entity.GLOSSARY_TERM -> updateChildrenOrRetryLater(
+          globalAliasAndStagedIndexes(),
           new ImmutablePair<>("tags.tagFQN", entity.getFullyQualifiedName()),
           new ImmutablePair<>(
               REMOVE_TAGS_CHILDREN_SCRIPT,
@@ -5272,7 +5311,7 @@ public class SearchRepository {
               List.of(new ImmutablePair<>("testSuite.id", docId)));
         } else {
           searchClient.updateChildren(
-              clusterChildAliasesOf(indexMapping),
+              withStagedIndexes(clusterChildAliasesOf(indexMapping)),
               new ImmutablePair<>("testSuites.id", testSuite.getId().toString()),
               new ImmutablePair<>(
                   REMOVE_TEST_SUITE_CHILDREN_SCRIPT,
@@ -6425,8 +6464,8 @@ public class SearchRepository {
   public void deleteRelationshipFromSearch(UUID fromTableId, UUID toTableId) {
     String relationDocId = fromTableId.toString() + "-" + toTableId.toString();
     try {
-      searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+      updateChildrenOrRetryLater(
+          globalAliasAndStagedIndexes(),
           new ImmutablePair<>("upstreamEntityRelationship.docId.keyword", relationDocId),
           new ImmutablePair<>(
               REMOVE_ENTITY_RELATIONSHIP, Collections.singletonMap("docId", relationDocId)));
