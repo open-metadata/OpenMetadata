@@ -38,7 +38,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Measures where each entity's search index stops accepting a document: 50k tags or followers,
- * child collections of 10k to 100k elements, 16 MB text, owners either side of the nested-objects
+ * child collections of 50k to 100k elements, 16 MB text, owners either side of the nested-objects
  * limit, and a keyword over {@code ignore_above}. A shape the engine refuses or degrades fails
  * unless {@link AcceptedLimits} accepts it.
  *

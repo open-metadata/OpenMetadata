@@ -44,7 +44,7 @@ public final class PipelineShapeProfile implements EntityShapeProfile {
   public List<PlannedCase> entitySpecificCases(final ShapeContext ctx) {
     return new EntityCases(entityType(), this::minimal, ctx)
         .add("tasks.count", Rung.of("1k", 1_000), this::tasks)
-        .add("tasks.count", Rung.scale("10k", 10_000), this::tasks)
+        .add("tasks.count", Rung.of("10k", 10_000), this::tasks)
         .add("tasks.count", Rung.scale("50k", 50_000), this::tasks)
         .build();
   }

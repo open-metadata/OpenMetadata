@@ -34,7 +34,8 @@ import org.openmetadata.service.Entity;
  * Every indexed entity's served search mapping accepts, stores and returns a document of ordinary
  * and boundary shape: a 1 MB description, 1k tags, owners, followers, custom properties past the
  * total-fields limit (the shape that caught five mappings without an {@code extension} block),
- * each entity's child collections at 1k, and table struct columns 25 levels deep.
+ * child collections at 1k and, where the type has one, at the 10k column limit, and table struct
+ * columns 25 levels deep.
  *
  * <p>Each case builds the document with the server's own index builder and writes it to its own
  * throwaway copy of the live index, so cases share nothing and run concurrently. One index per case
