@@ -35,6 +35,8 @@ public class McpOAuthClientIT extends McpTestBase {
           "[\"authorization_code\"]",
           "none",
           "[]");
+      // A second client, so a one-row page always has a next one.
+      clients.insert(id + "_b", null, "Inventory test b", "[]", "[]", "none", "[]");
       final String userToken = "Bearer " + tokenFor(userName);
       assertThat(getResponse("mcp/clients", userToken).statusCode()).isEqualTo(403);
       assertThat(deleteResponse("mcp/clients/" + id, userToken).statusCode()).isEqualTo(403);
@@ -45,6 +47,15 @@ public class McpOAuthClientIT extends McpTestBase {
       assertThat(page.body())
           .contains(id)
           .doesNotContain("test-secret-hash", "clientSecret", "token");
+      final var paging = OBJECT_MAPPER.readTree(page.body()).get("paging");
+      assertThat(paging.get("total").asInt()).isPositive();
+      final var firstOfOne =
+          OBJECT_MAPPER.readTree(getResponse("mcp/clients?limit=1", authToken).body());
+      final String next = firstOfOne.at("/paging/after").asText();
+      assertThat(next).isEqualTo(firstOfOne.at("/data/0/clientId").asText());
+      final var secondOfOne = getResponse("mcp/clients?limit=1&after=" + next, authToken);
+      assertThat(OBJECT_MAPPER.readTree(secondOfOne.body()).at("/data/0/clientId").asText())
+          .isGreaterThan(next);
       final var accessTokens = Entity.getCollectionDAO().oauthAccessTokenDAO();
       final var refreshTokens = Entity.getCollectionDAO().oauthRefreshTokenDAO();
       accessTokens.insert(
@@ -75,6 +86,7 @@ public class McpOAuthClientIT extends McpTestBase {
       assertThat(deleteResponse("mcp/clients/" + id, authToken).statusCode()).isEqualTo(404);
     } finally {
       clients.deleteWithGrants(id);
+      clients.deleteWithGrants(id + "_b");
       SdkClients.adminClient().users().delete(user.getId().toString());
     }
   }

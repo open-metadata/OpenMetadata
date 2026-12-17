@@ -17,8 +17,11 @@
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { PAGE_SIZE_BASE } from '../../../../constants/constants';
 import {
+  Column,
   ColumnProfile,
+  DataType,
   PartitionIntervalTypes,
   TableProfilerConfig,
 } from '../../../../generated/entity/data/table';
@@ -41,8 +44,15 @@ import {
   Persona,
   servePersona,
 } from '../../fixtures/personas';
-import { ALL_COLUMNS, makeTable, TABLE_FQN } from '../../fixtures/table';
-import { worker } from '../../msw';
+import {
+  ALL_COLUMNS,
+  ColumnServer,
+  makeColumn,
+  makeTable,
+  serveColumns,
+  TABLE_FQN,
+} from '../../fixtures/table';
+import { EMPTY_LIST, worker } from '../../msw';
 import { renderApp } from '../../renderWithApp';
 import { scaled, suiteTimeout } from '../../timeouts';
 
@@ -159,6 +169,117 @@ describe('Profiler › graphs by role', suiteTimeout(150_000), () => {
         .toBeVisible();
     }
   );
+});
+
+const CITY: Column = {
+  name: 'city',
+  fullyQualifiedName: `${TABLE_FQN}.address.city`,
+  dataType: DataType.Varchar,
+  dataTypeDisplay: 'varchar(50)',
+  description: 'City the order ships to',
+  tags: [],
+};
+
+const ADDRESS: Column = makeColumn(0, {
+  name: 'address',
+  fullyQualifiedName: `${TABLE_FQN}.address`,
+  dataType: DataType.Struct,
+  dataTypeDisplay: 'struct<city:varchar(50)>',
+  children: [CITY],
+});
+
+/**
+ * Opens a table whose columns are `columns` at `url`. The column profile tab
+ * reads one page of columns, the table itself carries all of them. Returns
+ * each column-list read's query and each column whose profile was read.
+ */
+const openColumnProfile = async (columns: Column[], query = '') => {
+  const table = makeTable({ columns });
+  const profileReads: string[] = [];
+  let columnServer: ColumnServer | undefined;
+  serveTableProfile(table);
+  serveDataQualityReport();
+  worker.use(
+    http.get('/api/v1/tables/:fqn/columnProfile', ({ params }) => {
+      profileReads.push(String(params.fqn));
+
+      return HttpResponse.json({ data: [], paging: { total: 0 } });
+    })
+  );
+
+  await mountEntityPage(
+    {
+      ...entityConfig('Table'),
+      url: `/table/${encodeURIComponent(
+        TABLE_FQN
+      )}/profiler/column-profile${query}`,
+      make: () => table,
+      serveExtras: () => {
+        worker.use(
+          http.get('/api/v1/queries', () => HttpResponse.json(EMPTY_LIST))
+        );
+        columnServer = serveColumns('tables', columns);
+      },
+    },
+    ADMIN
+  );
+
+  return { profileReads, columnLists: columnServer?.lists ?? [] };
+};
+
+const expectColumnCards = async (column: Column) => {
+  await expect
+    .element(byTestId('column-picker-menu-button'), {
+      timeout: scaled(30_000),
+    })
+    .toHaveTextContent(column.name);
+  await expect
+    .element(page.getByText(column.description ?? '', { exact: true }))
+    .toBeVisible();
+  await expect.element(byTestId('column-test-total')).toBeVisible();
+};
+
+describe('Profiler › single column view', suiteTimeout(150_000), () => {
+  test('a STRUCT child column shows its summary, test card and picker label', async () => {
+    const { profileReads } = await openColumnProfile([
+      ADDRESS,
+      ...ALL_COLUMNS.slice(0, 3),
+    ]);
+
+    await userEvent.click(
+      page.getByRole('row', { name: /address/ }).getByTestId('expand-icon')
+    );
+    await userEvent.click(
+      page.getByRole('link', { name: 'city', exact: true })
+    );
+
+    await expectColumnCards(CITY);
+
+    await expect.poll(() => profileReads).toContain(CITY.fullyQualifiedName);
+  });
+
+  test('a column past the first page of columns shows its summary and picker label', async () => {
+    const offPage = ALL_COLUMNS[59];
+    const { profileReads, columnLists } = await openColumnProfile(
+      ALL_COLUMNS.slice(0, 60),
+      `?activeColumnFqn=${encodeURIComponent(offPage.fullyQualifiedName ?? '')}`
+    );
+
+    await expectColumnCards(offPage);
+
+    await expect.poll(() => profileReads).toContain(offPage.fullyQualifiedName);
+
+    // The table loaded its first page only, which ends before column 60.
+    await expect.poll(() => columnLists.length).toBeGreaterThan(0);
+
+    const [firstList] = columnLists;
+
+    expect(firstList.get('offset')).toBe('0');
+    expect(firstList.get('limit')).toBe(String(PAGE_SIZE_BASE));
+    expect(
+      Number(firstList.get('offset')) + Number(firstList.get('limit'))
+    ).toBeLessThanOrEqual(59);
+  });
 });
 
 /**

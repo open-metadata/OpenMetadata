@@ -20,6 +20,7 @@
 
 import { expect, Page, Response } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { test as isolatedUserTest } from '../../../support/fixtures/isolatedUser';
 import { PersonaClass } from '../../../support/persona/PersonaClass';
 import { getWorkerAdminAPIContext, uuid } from '../../../utils/common';
@@ -126,21 +127,24 @@ test.describe(
       await expectOnHomeWithoutSettings(page);
     });
 
-    test('close with unsaved changes asks, and Discard goes home', async ({
-      isolatedUserPage: page,
-      defaultPersona,
-    }) => {
-      test.slow();
-      await openHomeCustomize(page, defaultPersona);
+    test(
+      'close with unsaved changes asks, and Discard goes home',
+      migratedTo.browser(
+        'src/test/browser/landing-page/CustomizeLandingPage.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, defaultPersona }) => {
+        test.slow();
+        await openHomeCustomize(page, defaultPersona);
 
-      await page.getByTestId('cancel-button').click();
+        await page.getByTestId('cancel-button').click();
 
-      await expect(page.getByTestId('unsaved-changes-modal')).toBeVisible();
-      await expect(page.getByTestId('ai-profile-page')).not.toBeVisible();
+        await expect(page.getByTestId('unsaved-changes-modal')).toBeVisible();
+        await expect(page.getByTestId('ai-profile-page')).not.toBeVisible();
 
-      await page.getByTestId('unsaved-changes-modal-discard').click();
+        await page.getByTestId('unsaved-changes-modal-discard').click();
 
-      await expectOnHomeWithoutSettings(page);
-    });
+        await expectOnHomeWithoutSettings(page);
+      }
+    );
   }
 );
