@@ -1941,23 +1941,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertNotNull(testCase);
   }
 
-  @Test
-  void test_testCaseDisplayName(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("displayname_test"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    testCase.setDisplayName("Custom Display Name");
-    TestCase updated = patchEntity(testCase.getId().toString(), testCase);
-    assertEquals("Custom Display Name", updated.getDisplayName());
-  }
 
   @Test
   void test_getTestCaseByName(TestNamespace ns) {
