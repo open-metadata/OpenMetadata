@@ -17,7 +17,8 @@ references. Nobody enters a password again.
   between accounts or secrets managers is out of scope. Copy those with the provider's own tools
   first.
 - The ops host's configuration is the deployment's new configuration: same database, same secrets
-  manager, and the same Redis and keyspace when `cache.provider` is `redis`.
+  manager, and the same Redis and keyspace when `cache.provider` is `redis`. The script reads the
+  distribution's `conf/openmetadata.yaml` and its environment variables, so it takes no `-c`.
 - Back up the database.
 
 ## Steps
@@ -29,7 +30,7 @@ references. Nobody enters a password again.
 4. See what would move. Nothing is changed:
 
    ```bash
-   ./bootstrap/openmetadata-ops.sh -c conf/openmetadata.yaml migrate-secret-paths \
+   ./bootstrap/openmetadata-ops.sh migrate-secret-paths \
        --from-cluster <old cluster name>
    ```
 
@@ -38,7 +39,7 @@ references. Nobody enters a password again.
 5. Move them. The command asks for confirmation; add `--yes` when no terminal is attached:
 
    ```bash
-   ./bootstrap/openmetadata-ops.sh -c conf/openmetadata.yaml migrate-secret-paths \
+   ./bootstrap/openmetadata-ops.sh migrate-secret-paths \
        --from-cluster <old cluster name> --apply
    ```
 
@@ -48,7 +49,7 @@ references. Nobody enters a password again.
 8. Once nothing else reads the old ids, remove the old copies:
 
    ```bash
-   ./bootstrap/openmetadata-ops.sh -c conf/openmetadata.yaml migrate-secret-paths \
+   ./bootstrap/openmetadata-ops.sh migrate-secret-paths \
        --from-cluster <old cluster name> --apply --delete-old
    ```
 
