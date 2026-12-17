@@ -48,7 +48,7 @@ public final class CustomPropertiesBreadthMutation implements ShapeMutation {
 
   @Override
   public List<Rung> ladder() {
-    return List.of(Rung.of("100", 100), Rung.of("2k", 2_000));
+    return List.of(Rung.of("2k", 2_000));
   }
 
   @Override

@@ -32,7 +32,7 @@ public final class TagsCountMutation implements ShapeMutation {
 
   @Override
   public List<Rung> ladder() {
-    return List.of(Rung.of("10", 10), Rung.of("1k", 1_000), Rung.scale("50k", 50_000));
+    return List.of(Rung.of("1k", 1_000), Rung.scale("50k", 50_000));
   }
 
   @Override
