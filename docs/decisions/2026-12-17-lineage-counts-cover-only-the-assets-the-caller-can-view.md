@@ -14,10 +14,16 @@
   `aGraphPageDropsAnAssetThatSharesADecidedFqnButIsHiddenFromTheCaller`,
   `anEntityCountPageDropsAnAssetThatSharesADecidedFqnButIsHiddenFromTheCaller`,
   `anUpstreamWalkMissingASoftDeletedParentIsCountedOverItsDecidedNodes`,
-  `anUpstreamWalkMissingAParentItsStructuralFilterLeavesOutIsCountedOverItsDecidedNodes`);
+  `anUpstreamWalkMissingAParentItsStructuralFilterLeavesOutIsCountedOverItsDecidedNodes`,
+  `aGraphPageKeepsALinkToADecidedNodeOnAnotherPage`,
+  `anEntityCountPageKeepsALinkToADecidedNodeOnAnotherPage`,
+  `anEntityCountPageDropsALinkToAnotherAssetUnderADecidedFqn`,
+  `anEntityCountPageDeeperThanItsMaxDepthIsDecidedToItsNodeDepth`,
+  `aConnectedViaWalkHoldingAPipelineWithinItsDepthIsCountedOverItsDecidedNodes`);
   `AbstractLineageGraphBuilderTest.aFilteredGraphPageDecidesItsOwnNodesFirst`;
   `ESLineageGraphBuilderTest` and `OSLineageGraphBuilderTest`
-  (`getLineagePaginationInfo_partialVisibility_countsDepthsThroughCountedNodesOnly`);
+  (`getLineagePaginationInfo_partialVisibility_countsDepthsThroughCountedNodesOnly`,
+  `walkLineage_stopsAfterTheHopThatTakesItPastItsNodeLimit`);
   `SearchRepositoryBehaviorTest.aDomainOnlyPageKeepsADecidedNodeWhoseLinkToTheRootIsOnAnotherPage`;
   `LineageRepositoryTest.testExportByEntityCountCsvAsync_CutsItsPageFromWhatTheCallerMayView`
 - **Related:** open-metadata/OpenMetadata#40840, open-metadata/OpenMetadata#40841, supersedes
@@ -43,15 +49,21 @@ its `/getPaginationInfo` rule and the order and size of its ceiling:
   `/getLineage` and `/getLineage/{direction}` (filtered pages included) count only the nodes the root
   reaches through nodes the caller can view: the rule the pages already use. Each counted direction
   is decided on a walk from the root within its depth; for a domain-only caller the walk is first
-  narrowed to their domains. Per-depth counts go on from a depth only through counted nodes, so a
-  node is counted once, at the depth the root reaches it through nodes the caller can view, which
-  is the depth its exact-depth entity-count page holds it at.
+  narrowed to their domains. An entity-count request is walked as deep as it reads: its node depth
+  when that lies past its max depth. Per-depth counts go on from a depth only through counted
+  nodes, so no node is counted through a node the caller cannot view. A node the root reaches at
+  two depths (a diamond) can still be counted at both on the `maxDepth`-only path, for every caller;
+  that case is tracked on its own.
 - **Pages agree with counts.** Entity-count pages and the entity-count CSV export are cut from that
   decided set. A page cut from it is not checked again on its own edges: a page taken from the middle
   of a depth need not hold the node that links one of its nodes to the root. Nodes are keyed by FQN,
   which assets of different types can share
-  (ADR:2026-12-07-search-lineage-roots-resolve-by-type-and-id), so a page searched apart from its walk keeps a node only when its asset is the one decided under
-  that key, or another the caller can view.
+  (ADR:2026-12-07-search-lineage-roots-resolve-by-type-and-id), so a page searched apart from its
+  walk keeps a node only when its asset is the one decided under that key, or another the caller
+  can view. A page keeps its links to decided nodes on other pages (an entity-count page's links to
+  the depth before, a filtered page's cross links), unless the far end is another asset than the
+  one decided under its FQN. Totals count FQNs, so a page that drops such an asset holds one node
+  fewer than its totals.
 - **Callers who see everything.** A direction whose walk met no node the caller may not see, and
   was not cut by its limits (below), is counted as it is, so such a caller gets an admin's numbers.
   Admins take no walk. Only those results use the entity-count cache.
@@ -71,18 +83,26 @@ its `/getPaginationInfo` rule and the order and size of its ceiling:
 - **Walk limit.** Every walk that decides counts reads up to 10,000 nodes per hop, as many as the
   count traversals read. A direction is never counted as it is when its walk may have been cut:
   when it names more nodes than the ceiling authorizes, or as many nodes besides its root as one hop
-  reads. Such a direction is counted over its decided nodes only.
+  reads. Such a direction is counted over its decided nodes only. A walk stops after the hop at
+  which it holds that many nodes: the ceiling never decides more, so reading on would change no
+  decision. It is not sized or run through a graph strategy first.
 - **Unfetched parents.** Upstream counts count a node's upstream entries, while the walk holds a
   node only for a document it fetched. A direction whose walk names a parent within its depth that it
   holds no node for (one soft-deleted, or one the request's structural filter leaves out) is counted
   over its decided nodes only, so the totals count what the pages show. An admin's counts are left as
   they were and still count such entries.
+- **Pipelines as edges.** Upstream counts of a pipeline or stored procedure root also search, at
+  every depth, for lineage that runs through that depth's nodes as an edge's pipeline; its walk does
+  so at the root only. A direction whose walk holds a pipeline or stored procedure past the root and
+  within its depth is counted over its decided nodes only. An admin's counts are left as they were.
 
 ## Consequences
 Counts, pages and the graph agree for every caller. A non-admin's graph request costs one more walk
 (one level past the requested upstream depth, slim documents) and an entity-count page or
-`/getPaginationInfo` one walk per counted direction (slim documents, up to 10,000 per hop), each
-followed by one batched authorization of up to 10,000 references; their entity-count results are
+`/getPaginationInfo` one walk per counted direction (slim documents, up to 10,000 per hop, and
+stopped once it holds 10,000 nodes), each followed by one batched authorization of up to 10,000
+references. The UI asks for `/getPaginationInfo` on every entity page, to depth 10,000, so this runs
+on each non-admin entity page view; their entity-count results are
 not cached unless the caller sees everything. Graph layer pages are still cut before the filter, so a page can
 hold fewer nodes than its `size`. Revisit if graph pages are cut from the decided set, or if the
 per-node authorization cost drops enough to decide whole walks.
