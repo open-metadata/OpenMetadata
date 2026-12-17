@@ -216,6 +216,7 @@ def test_planner_uses_event_checkout_and_exports_every_workload(tmp_path):
     assert "ref" not in checkout["with"]
     assert select["outputs"]["ref"] == "${{ github.sha }}"
     outputs = workflow["on"]["workflow_call"]["outputs"]
+    assert outputs["ref"]["value"] == "${{ jobs.select.outputs.ref }}"
     # An output the script writes but the workflow does not export reads as ''
     # in every caller, so the job it selects would never run.
     _, written = run_plan(tmp_path, "pr", "workflow_dispatch", {}, "")
@@ -237,7 +238,7 @@ def test_airflow_lock_check_uses_the_workflow_event_revision(workflow, job):
         for step in config["jobs"][job]["steps"]
         if step.get("uses", "").startswith("actions/checkout@")
     ]
-    assert checkout["with"]["ref"] == "${{ github.sha }}"
+    assert checkout["with"]["ref"] == "${{ needs.plan.outputs.ref }}"
     assert any(
         step.get("uses") == "./.github/actions/python-airflow-apis"
         for step in config["jobs"][job]["steps"]

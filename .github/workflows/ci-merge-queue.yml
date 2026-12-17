@@ -121,7 +121,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
           fetch-depth: 1
       - name: Run Airflow API tests
