@@ -252,10 +252,8 @@ const DomainDetails = ({
   const [assetCount, setAssetCount] = useState<number>(0);
   const [dataProductsCount, setDataProductsCount] = useState<number>(0);
   const [subDomainsCount, setSubDomainsCount] = useState<number>(0);
-  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
-    EntityType.DOMAIN,
-    domain.fullyQualifiedName
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.DOMAIN, domain.fullyQualifiedName);
   const [isAnnouncementDrawerOpen, setIsAnnouncementDrawerOpen] =
     useState<boolean>(false);
   const {
@@ -929,6 +927,7 @@ const DomainDetails = ({
       feedCount,
       onFeedUpdate: getEntityFeedCount,
       onUpdateEntityDetails: onRefresh,
+      onUpdateFeedCount: handleFeedCount,
     });
 
     return getDetailsTabWithNewLabel(
@@ -948,6 +947,7 @@ const DomainDetails = ({
     queryFilter,
     customizedPage?.tabs,
     feedCount,
+    handleFeedCount,
     openAssetDrawer,
     fetchDomainAssets,
     handleTabChange,

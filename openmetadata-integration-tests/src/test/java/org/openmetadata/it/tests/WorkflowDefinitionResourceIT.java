@@ -18770,6 +18770,141 @@ public class WorkflowDefinitionResourceIT {
                     .equals(workflowInstanceStatus(admin, workflowName, runId)));
   }
 
+  @Test
+  @Order(239)
+  void test_statusRequestsRaisedTogetherThroughPutLeaveOneOpen(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "putTwice");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("putTwice"));
+    String body =
+        MAPPER.writeValueAsString(
+            new CreateTask()
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.StatusUpdate)
+                .withAbout("<#E::domain::" + domain.getFullyQualifiedName() + ">")
+                .withDescription("Raised twice at once")
+                .withPayload(Map.of("newStatus", "Deprecated", "reason", "Raised twice")));
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      List<Future<Boolean>> raised =
+          pool.invokeAll(
+              List.of(() -> putStatusRequest(admin, body), () -> putStatusRequest(admin, body)));
+      long created = 0;
+      for (Future<Boolean> attempt : raised) {
+        created += attempt.get() ? 1 : 0;
+      }
+      assertEquals(1, created, "exactly one of two requests raised at once is created");
+    } finally {
+      pool.shutdownNow();
+    }
+    assertEquals(1, openStatusRequests(admin, domain).size());
+  }
+
+  @Test
+  @Order(240)
+  void test_anApprovedRequestEndsTheOnboardingRunOfALifecycleChosenByAnUnloadedField(
+      TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    // The lifecycle owns only domains that report childrenCount, a field the status write does not
+    // load: the run it ends has to be found from a full read of the domain.
+    String domainName = ns.shortPrefix("unloadedField");
+    String filter =
+        MAPPER.writeValueAsString(
+            MAPPER.writeValueAsString(
+                Map.of(
+                    "or",
+                    List.of(
+                        Map.of("!=", List.of(Map.of("var", "name"), domainName)),
+                        Map.of("==", Arrays.asList(Map.of("var", "childrenCount"), null))))));
+    String workflowName = "ALifecycle_" + ns.shortPrefix();
+    WorkflowDefinition playbook =
+        admin
+            .workflowDefinitions()
+            .create(
+                MAPPER.readValue(
+                    DEPRECATE_ON_REQUEST_PLAYBOOK.formatted(
+                        workflowName, filter, Entity.DOMAIN, DEFAULT_TRANSITIONS),
+                    CreateWorkflowDefinition.class));
+    trackWorkflow(playbook.getName(), playbook.getId().toString());
+    waitForWorkflowDeployment(admin, workflowName);
+    Domain domain = domainOwnedByUser1(admin, domainName);
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+
+    approveRequest(ownerClient, requestStatus(admin, domain, "Deprecated", "Replaced"));
+
+    awaitStage(admin, domain, EntityStatus.DEPRECATED);
+    await("the onboarding approval to end with the move")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () ->
+                admin.tasks().get(onboarding.getId().toString()).getStatus()
+                    != TaskEntityStatus.Open);
+  }
+
+  @Test
+  @Order(241)
+  void test_aStatusRequestIsRejectedWithTheCommentItsRejectFormAsksFor(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "rejectWithComment");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("rejectWithComment"));
+    Task request = requestStatus(admin, domain, "Deprecated", "Replaced by a new domain");
+    // The task panel sends the request's fields back with the reject form's comment.
+    Payload rejectForm =
+        MAPPER
+            .convertValue(request.getPayload(), Payload.class)
+            .withAdditionalProperty("comment", "Keep it until the new domain is live");
+
+    SdkClients.user1Client()
+        .tasks()
+        .resolve(
+            request.getId().toString(),
+            new ResolveTask()
+                .withTransitionId("reject")
+                .withResolutionType(TaskResolutionType.Rejected)
+                .withComment("Keep it until the new domain is live")
+                .withPayload(rejectForm));
+
+    assertEquals(
+        TaskEntityStatus.Rejected, admin.tasks().get(request.getId().toString()).getStatus());
+    assertTrue(openStatusRequests(admin, domain).isEmpty());
+  }
+
+  private static boolean putStatusRequest(OpenMetadataClient client, String body) {
+    boolean created;
+    try {
+      client
+          .getHttpClient()
+          .executeForString(HttpMethod.PUT, "/v1/tasks", body, RequestOptions.builder().build());
+      created = true;
+    } catch (OpenMetadataException refused) {
+      assertEquals(400, refused.getStatusCode(), refused.getMessage());
+      created = false;
+    }
+    return created;
+  }
+
+  private static List<Task> openStatusRequests(OpenMetadataClient admin, Domain domain)
+      throws Exception {
+    String response =
+        admin
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/tasks?status=Open&type=StatusUpdate&limit=50&aboutEntity="
+                    + URLEncoder.encode(domain.getFullyQualifiedName(), StandardCharsets.UTF_8),
+                null,
+                RequestOptions.builder().build());
+    List<Task> open = new ArrayList<>();
+    for (JsonNode task : MAPPER.readTree(response).path("data")) {
+      open.add(MAPPER.treeToValue(task, Task.class));
+    }
+    return open;
+  }
+
   private static void approveRequest(OpenMetadataClient approver, Task request) {
     approver
         .tasks()

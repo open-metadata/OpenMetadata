@@ -10,7 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { createElement, ReactNode } from 'react';
 import { EntityStatus } from '../generated/entity/data/glossaryTerm';
 import { getRequestableStages } from '../rest/metadataTypeAPI';
 import { closeTask, createTask, listTasks } from '../rest/tasksAPI';
@@ -44,16 +46,25 @@ jest.mock('../utils/ToastUtils', () => ({
 }));
 
 const ENTITY_LINK = '<#E::domain::Sales>';
+// The key the entity page keeps the asset's task counts under.
+const SALES_TASK_COUNTS_KEY = ['entityFeedCounts', 'tasks', 'Sales'];
+
+let queryClient: QueryClient;
+
+const wrapper = ({ children }: { children: ReactNode }) =>
+  createElement(QueryClientProvider, { client: queryClient }, children);
 
 const renderRequests = () =>
-  renderHook(() =>
-    useLifecycleRequests({
-      entityType: 'domain',
-      entityId: 'domain-id',
-      entityFqn: 'Sales',
-      entityStatus: EntityStatus.Approved,
-      canRequest: true,
-    })
+  renderHook(
+    () =>
+      useLifecycleRequests({
+        entityType: 'domain',
+        entityId: 'domain-id',
+        entityFqn: 'Sales',
+        entityStatus: EntityStatus.Approved,
+        canRequest: true,
+      }),
+    { wrapper }
   );
 
 const openRequest = (id: string, aboutFqn: string, createdBy: string) => ({
@@ -70,6 +81,9 @@ const pendingTask = (createdBy: string) => ({
 describe('useLifecycleRequests', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
     mockCurrentUser.isAdmin = false;
     (getRequestableStages as jest.Mock).mockResolvedValue([
       'Archived',
@@ -187,6 +201,30 @@ describe('useLifecycleRequests', () => {
     await waitFor(() =>
       expect(result.current.pending?.taskId).toEqual('task-id')
     );
+  });
+
+  it('stops showing a request decided on the page once the page reloads its task counts', async () => {
+    queryClient.setQueryData(SALES_TASK_COUNTS_KEY, {
+      openTaskCount: 1,
+      closedTaskCount: 0,
+      totalTasksCount: 1,
+    });
+    (listTasks as jest.Mock).mockResolvedValue(pendingTask('requester'));
+    const { result } = renderRequests();
+    await waitFor(() => expect(result.current.pending).toBeDefined());
+
+    (listTasks as jest.Mock).mockResolvedValue({ data: [] });
+    act(() => {
+      queryClient.setQueryData(SALES_TASK_COUNTS_KEY, {
+        openTaskCount: 0,
+        closedTaskCount: 1,
+        totalTasksCount: 1,
+      });
+    });
+
+    await waitFor(() => expect(result.current.pending).toBeUndefined());
+
+    expect(result.current.stages).toEqual(['Archived', 'Deprecated']);
   });
 
   it('offers withdrawing to no one but the requester and admins', async () => {

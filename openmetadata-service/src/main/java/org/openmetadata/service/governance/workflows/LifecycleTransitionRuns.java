@@ -39,10 +39,14 @@ public final class LifecycleTransitionRuns {
 
   private LifecycleTransitionRuns() {}
 
-  /** Called once the entity's stage has changed from {@code from} to {@code to}. */
+  /**
+   * Called once the entity's stage has changed from {@code from} to {@code to}. The write that moved
+   * it carries only the fields it loaded, so the owning lifecycle is chosen from a full read, as the
+   * request that offered the move chose it.
+   */
   public static void endRuns(EntityInterface<?> entity, String entityType, String from, String to) {
     EntityStatusWorkflows.ACTIVE
-        .owningStageOf(entityType, entity)
+        .owningStageOf(entityType, fullyRead(entity))
         .flatMap(EntityStatusWorkflows::playbookWithTransitions)
         .filter(playbook -> EntityStatusWorkflows.makesTransition(playbook, from, to))
         .ifPresent(playbook -> endRuns(entity, to, playbook));
@@ -61,6 +65,10 @@ public final class LifecycleTransitionRuns {
             tasks,
             Entity.getEntityReferenceByName(Entity.USER, GOVERNANCE_BOT, Include.NON_DELETED))
         .closeTasksOutside(entity, stage);
+  }
+
+  private static EntityInterface<?> fullyRead(EntityInterface<?> entity) {
+    return Entity.getEntity(entity.getEntityReference(), "*", Include.NON_DELETED);
   }
 
   static boolean isRunOf(Task task, UUID workflowDefinitionId) {

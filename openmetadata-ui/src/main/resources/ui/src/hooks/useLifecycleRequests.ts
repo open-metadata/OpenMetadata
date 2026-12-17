@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { useQuery } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { useCallback, useEffect, useState } from 'react';
 import { EntityStatus } from '../generated/entity/data/glossaryTerm';
@@ -23,6 +24,10 @@ import {
   TaskEntityType,
 } from '../rest/tasksAPI';
 import { getEntityFeedLink } from '../utils/EntityPureUtils';
+import {
+  fetchEntityTaskCounts,
+  getEntityTaskCountsQueryKey,
+} from '../utils/FeedUtilsPure';
 import { showErrorToast } from '../utils/ToastUtils';
 import { useApplicationStore } from './useApplicationStore';
 
@@ -103,6 +108,13 @@ export const useLifecycleRequests = ({
   const [requestable, setRequestable] = useState<EntityStatus[]>([]);
   const [pending, setPending] = useState<PendingLifecycleRequest>();
   const [refreshKey, setRefreshKey] = useState(0);
+  // The page reloads the asset's task counts once a task on it is decided, so a request decided
+  // on the page stops showing as pending. This only reads those counts; the page fetches them.
+  const openTaskCount = useQuery({
+    queryKey: getEntityTaskCountsQueryKey(entityFqn),
+    queryFn: () => fetchEntityTaskCounts(entityFqn ?? ''),
+    enabled: false,
+  }).data?.openTaskCount;
   const { currentUser } = useApplicationStore();
   const entityLink = entityFqn ? getEntityFeedLink(entityType, entityFqn) : '';
 
@@ -132,7 +144,15 @@ export const useLifecycleRequests = ({
     return () => {
       active = false;
     };
-  }, [entityType, entityId, entityFqn, entityStatus, canRequest, refreshKey]);
+  }, [
+    entityType,
+    entityId,
+    entityFqn,
+    entityStatus,
+    canRequest,
+    refreshKey,
+    openTaskCount,
+  ]);
 
   const request = useCallback(
     async (stage: EntityStatus, reason: string) => {

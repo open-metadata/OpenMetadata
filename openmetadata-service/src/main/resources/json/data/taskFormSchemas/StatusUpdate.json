@@ -45,5 +45,27 @@
       "ui:readonly": true
     }
   },
+  "transitionForms": {
+    "reject": {
+      "requiresComment": true,
+      "formSchema": {
+        "type": "object",
+        "required": [
+          "comment"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string",
+            "title": "Rejection Reason"
+          }
+        }
+      },
+      "uiSchema": {
+        "comment": {
+          "ui:widget": "textarea"
+        }
+      }
+    }
+  },
   "fullyQualifiedName": "StatusUpdate"
 }

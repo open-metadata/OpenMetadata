@@ -123,7 +123,7 @@ export const StatusRequestModal = ({
             </Box>
           </Dialog.Header>
           <Dialog.Content>
-            <div className="tw:flex tw:items-center tw:gap-3">
+            <Box align="center" gap={3}>
               <StatusBadge
                 dataTestId="status-request-current-stage"
                 label={currentStage}
@@ -173,7 +173,7 @@ export const StatusRequestModal = ({
                   </Dropdown.Menu>
                 </Dropdown.Popover>
               </Dropdown.Root>
-            </div>
+            </Box>
             <TextArea
               isRequired
               data-testid="status-request-reason"

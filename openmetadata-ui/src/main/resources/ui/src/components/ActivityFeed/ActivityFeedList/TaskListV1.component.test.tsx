@@ -141,6 +141,58 @@ describe('TaskListV1', () => {
     expect(onTaskClick).not.toHaveBeenCalled();
   });
 
+  it('opens a linked request and keeps its panel when no task is listed', async () => {
+    const decided = { id: 'decided' } as Task;
+    mockGetTaskById.mockResolvedValueOnce({ data: decided });
+    const onTaskClick = jest.fn();
+    const handlePanelResize = jest.fn();
+    const list = (selectedTask?: Task) => (
+      <MemoryRouter
+        initialEntries={[
+          '/dataProduct/Sales/activity_feed/tasks?taskId=decided',
+        ]}>
+        <TaskListV1
+          emptyPlaceholderText=""
+          handlePanelResize={handlePanelResize}
+          isLoading={false}
+          selectedTask={selectedTask}
+          taskList={[]}
+          onTaskClick={onTaskClick}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(list());
+
+    await waitFor(() => expect(onTaskClick).toHaveBeenLastCalledWith(decided));
+
+    handlePanelResize.mockClear();
+    rerender(list(decided));
+
+    expect(handlePanelResize).toHaveBeenLastCalledWith(false);
+  });
+
+  it('opens nothing for an unreadable link when no task is listed', async () => {
+    mockGetTaskById.mockRejectedValueOnce(new Error('Not found'));
+    const onTaskClick = jest.fn();
+    render(
+      <MemoryRouter
+        initialEntries={[
+          '/dataProduct/Sales/activity_feed/tasks?taskId=missing',
+        ]}>
+        <TaskListV1
+          emptyPlaceholderText=""
+          isLoading={false}
+          taskList={[]}
+          onTaskClick={onTaskClick}
+        />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(mockGetTaskById).toHaveBeenCalled());
+
+    expect(onTaskClick).not.toHaveBeenCalled();
+  });
+
   it('falls back to the first task when the linked one cannot be loaded', async () => {
     mockGetTaskById.mockRejectedValueOnce(new Error('Not found'));
     const { onTaskClick } = renderList('?taskId=missing');

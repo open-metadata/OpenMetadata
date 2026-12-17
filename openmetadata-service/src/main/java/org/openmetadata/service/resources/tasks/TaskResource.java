@@ -1174,7 +1174,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     Task task = getTask(create, securityContext.getUserPrincipal().getName());
     enforceDomainOnlyPolicyForTask(securityContext, task);
     authorizeCreateTaskOnAboutEntity(securityContext, task);
-    return createOrUpdate(uriInfo, securityContext, task);
+    return StatusUpdateTasks.raising(task, () -> createOrUpdate(uriInfo, securityContext, task));
   }
 
   /**

@@ -515,10 +515,11 @@ const DataProductsDetailsPage = ({
   const [previewAsset, setPreviewAsset] =
     useState<EntityDetailsObjectInterface>();
   const [assetCount, setAssetCount] = useState<number>(0);
-  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
-    EntityType.DATA_PRODUCT,
-    dataProduct.fullyQualifiedName
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(
+      EntityType.DATA_PRODUCT,
+      dataProduct.fullyQualifiedName
+    );
   const [isAnnouncementDrawerOpen, setIsAnnouncementDrawerOpen] =
     useState<boolean>(false);
   const {
@@ -847,6 +848,7 @@ const DataProductsDetailsPage = ({
       handleAssetSave,
       feedCount,
       getEntityFeedCount,
+      handleFeedCount,
       labelMap: tabLabelMap,
       onUpdateEntityDetails: onRefresh,
     });
@@ -866,6 +868,7 @@ const DataProductsDetailsPage = ({
     assetCount,
     activeTab,
     feedCount,
+    handleFeedCount,
     inputPortsCount,
     outputPortsCount,
     onRefresh,
