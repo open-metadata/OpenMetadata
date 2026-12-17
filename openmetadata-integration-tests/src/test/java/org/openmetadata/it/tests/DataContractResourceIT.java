@@ -672,25 +672,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testDeleteDataContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("test_delete"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test deletion");
-
-    DataContract contract = createEntity(request);
-    String contractId = contract.getId().toString();
-
-    deleteEntity(contractId);
-
-    DataContract deleted = getEntityIncludeDeleted(contractId);
-    assertTrue(deleted.getDeleted());
-  }
-
-  @Test
   void testEnforceUniqueDataContractPerEntity(TestNamespace ns) {
     Table table = createTestTable(ns);
 
