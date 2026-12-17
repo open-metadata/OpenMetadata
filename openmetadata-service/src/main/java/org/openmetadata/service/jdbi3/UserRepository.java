@@ -818,7 +818,10 @@ public class UserRepository extends EntityRepository<User> {
       if (!visited.add(t.getId())) {
         continue;
       }
-      Team team = Entity.getEntity(Entity.TEAM, t.getId(), "teamType", Include.ALL);
+      Team team = Entity.getEntityOrNull(Entity.TEAM, t.getId(), "teamType", Include.ALL);
+      if (team == null) {
+        continue;
+      }
       if (TeamType.GROUP.equals(team.getTeamType())) {
         result.add(t);
       } else {
