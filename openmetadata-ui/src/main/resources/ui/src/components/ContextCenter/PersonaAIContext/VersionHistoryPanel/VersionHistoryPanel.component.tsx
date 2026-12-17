@@ -24,6 +24,7 @@ import { AxiosError } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { VERSION_PANEL_CLASS } from '../../../../constants/entity.constants';
 import {
   getPersonaVersions,
   refreshPersonaAIContextDocument,
@@ -213,8 +214,7 @@ export const VersionHistoryPanel = ({
     <>
       <section
         aria-label={t('label.version-history')}
-        // Same overlay as EntityVersionTimeLine: fixed to the viewport edge, full height.
-        className="versions-list-container"
+        className={VERSION_PANEL_CLASS}
         data-testid="persona-context-version-history"
         ref={panelRef}
         tabIndex={-1}>
