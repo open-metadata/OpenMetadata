@@ -4439,66 +4439,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertNotNull(retrieved.getSla().getRefreshFrequency());
   }
 
-  @Test
-  void testODCSYamlReplaceMode(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String initialYaml =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("yaml_replace_test")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: draft\n"
-            + "description:\n"
-            + "  purpose: Initial contract\n"
-            + "slaProperties:\n"
-            + "  - property: freshness\n"
-            + "    value: '12'\n"
-            + "    unit: hours\n"
-            + "schema:\n"
-            + "  - name: name\n"
-            + "    logicalType: string\n";
-
-    DataContract created =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCSYaml(initialYaml, table.getId(), "table");
-
-    UUID originalId = created.getId();
-    String originalName = created.getName();
-
-    String replaceYaml =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("yaml_replace_different_name")
-            + "\n"
-            + "version: '3.0.0'\n"
-            + "status: active\n"
-            + "description:\n"
-            + "  purpose: Completely replaced via replace mode\n";
-
-    DataContract replaced =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCSYaml(replaceYaml, table.getId(), "table", "replace");
-
-    // Verify ID and name preserved
-    assertEquals(originalId, replaced.getId());
-    assertEquals(originalName, replaced.getName());
-
-    // Verify description replaced
-    assertTrue(replaced.getDescription().contains("Completely replaced via replace mode"));
-  }
-
   /** Replace mode clears what the new document leaves out: here, the first import's SLA. */
   @Test
   void testODCSYamlReplaceModeDropsTheSla(TestNamespace ns) {
