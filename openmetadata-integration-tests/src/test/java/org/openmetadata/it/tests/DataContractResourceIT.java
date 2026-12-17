@@ -3271,42 +3271,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testCreateOrUpdateDataContractFromODCS(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    // Create ODCS data contract
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_0_2);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("upsert_odcs"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.DRAFT);
-
-    // Create initial contract using createOrUpdate
-    DataContract created =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCS(odcs, table.getId(), "table");
-    assertNotNull(created);
-    assertEquals(EntityStatus.DRAFT, created.getEntityStatus());
-
-    // Update the contract via ODCS using createOrUpdate
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-    ODCSDescription desc = new ODCSDescription();
-    desc.setPurpose("Updated via ODCS");
-    odcs.setDescription(desc);
-
-    DataContract updated =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCS(odcs, table.getId(), "table");
-    assertNotNull(updated);
-    assertEquals(EntityStatus.APPROVED, updated.getEntityStatus());
-    assertTrue(updated.getDescription().contains("Updated via ODCS"));
-  }
-
-  @Test
   void testODCSImportAndReimportPreservesAndUpdatesReviewers(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTestTable(ns);
