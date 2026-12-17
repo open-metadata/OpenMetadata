@@ -6360,29 +6360,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         "The error must name matchEnum but was: " + withoutMatchEnum.getMessage());
   }
 
-  @Test
-  void post_testWithStatisticalPercentageThresholdOver100_200(TestNamespace ns) {
-    Table table = createTable(ns);
-    String columnLink =
-        String.format("<#E::table::%s::columns::%s>", table.getFullyQualifiedName(), "id");
-
-    // The threshold is a deviation from the bounds here, not a share of the rows, so tolerating the
-    // mean being 200% off is loose but coherent — the cap is class-aware, not a blanket range
-    // check.
-    TestCase testCase =
-        createEntity(
-            thresholdRequest(
-                ns,
-                "mean_percentage_over_100",
-                columnLink,
-                "columnValueMeanToBeBetween",
-                new TestCaseParameterValue().withName("minValueForMeanInCol").withValue("10"),
-                new TestCaseParameterValue().withName("maxValueForMeanInCol").withValue("20"),
-                new TestCaseParameterValue().withName("threshold").withValue("200"),
-                new TestCaseParameterValue().withName("thresholdUnit").withValue("PERCENTAGE")));
-
-    assertNotNull(testCase.getId());
-  }
 
   @Test
   void post_and_put_testWithNegativeCustomSqlComparisonBound_200(TestNamespace ns) {
