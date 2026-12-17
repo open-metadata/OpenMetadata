@@ -17,7 +17,6 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
-import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 
 @Slf4j
@@ -31,15 +30,6 @@ public final class SearchIndexRetryQueue {
   public static final String STATUS_FAILED = "FAILED";
 
   private static final int MAX_REASON_LENGTH = 8192;
-
-  // A row still to be replayed, or being replayed, whose change a new change of the same entity
-  // joins. A FAILED row has used its attempts; a new failure replaces it, as before.
-  private static final Set<String> WAITING_STATUSES =
-      Set.of(STATUS_PENDING, STATUS_PENDING_RETRY_1, STATUS_PENDING_RETRY_2, STATUS_IN_PROGRESS);
-
-  // Concurrent writes to one row are rare (two failures of one parent at once); past these
-  // attempts the last merge is written with the plain upsert.
-  private static final int MERGE_ATTEMPTS = 3;
 
   // The retry table is already deployed without a payload column. Keep the durable context in its
   // TEXT failureReason while hiding this suffix from the queue API.
@@ -116,12 +106,14 @@ public final class SearchIndexRetryQueue {
     }
 
     try {
-      write(
-          collectionDAO.searchIndexRetryQueueDAO(),
-          normalizedEntityId,
-          normalizedEntityFqn,
-          normalizedEntityType,
-          truncate(failureReason));
+      String reason = truncate(failureReason);
+      collectionDAO
+          .searchIndexRetryQueueDAO()
+          .enqueue(
+              normalizedEntityId,
+              normalizedEntityFqn,
+              normalizedEntityType,
+              current -> reasonForRow(current, reason));
       Metrics.counter("search.retry.enqueued").increment();
     } catch (Exception e) {
       LOG.warn(
@@ -132,46 +124,15 @@ public final class SearchIndexRetryQueue {
     }
   }
 
-  /**
-   * Queues the reason on the entity's row. The row holds one propagation change per entity, so a
-   * change queued while an earlier one still waits there joins it ({@link
-   * #mergePropagationContext}) instead of replacing it: a change that names fewer fields, such as
-   * the owners and domains a failed reconcile requeues, would otherwise drop the replay of the
-   * other fields, such as a tag change whose update-by-query failed. The merge is written only
-   * while the row still holds what was read.
-   */
-  private static void write(
-      SearchIndexRetryQueueDAO queue,
-      String entityId,
-      String entityFqn,
-      String entityType,
-      String reason) {
+  private static String reasonForRow(SearchIndexRetryRecord current, String reason) {
+    String stored = current.getFailureReason();
     String toWrite = reason;
-    boolean written = false;
-    if (getPropagationContextOrNull(reason) != null) {
-      for (int attempt = 0; attempt < MERGE_ATTEMPTS && !written; attempt++) {
-        SearchIndexRetryRecord current = queue.findByEntity(entityId, entityFqn);
-        if (current == null
-            || !WAITING_STATUSES.contains(current.getStatus())
-            || current.getFailureReason() == null) {
-          toWrite = reason;
-          break;
-        }
-        toWrite = mergePropagationContext(current.getFailureReason(), reason);
-        written =
-            queue.replaceFailureReasonIfCurrent(
-                    entityId,
-                    entityFqn,
-                    current.getFailureReason(),
-                    toWrite,
-                    STATUS_PENDING,
-                    entityType)
-                == 1;
-      }
+    if (getPropagationContextOrNull(reason) == null) {
+      toWrite = preservePropagationContext(stored, reason);
+    } else if (!STATUS_FAILED.equals(current.getStatus())) {
+      toWrite = mergePropagationContext(stored, reason);
     }
-    if (!written) {
-      queue.upsert(entityId, entityFqn, toWrite, STATUS_PENDING, entityType);
-    }
+    return toWrite;
   }
 
   public static String failureReason(String operation, Throwable failure) {

@@ -130,13 +130,12 @@ written again or the index is rebuilt. v1 treated such a task as complete.
     more than about 1.8M matching children), and a task whose status can no longer be read (its
     node went away), are logged as unknown and not replayed.
   - Past 1,000 propagations being checked at once, a new one goes unchecked (logged).
-  - The retry queue keeps one row per entity. A second change of a parent queued while the first
-    still waits on the row, or is being replayed, joins it (a field both name is taken from the
-    newer change; tag deltas from both are kept), so the replay carries both. A row that has used
-    its attempts (`FAILED`) is replaced, and two changes queued at the same instant for a parent
-    with no row can still leave one: owners, domains, data products and followers are then still
-    taken from the parent, and a tag delta of the lost change is missing for the children beyond
-    the 5,000 the cascade reindexes.
+  - The retry queue keeps one row per entity. Enqueues for a parent serialize on that row and
+    join the fields of waiting changes. For a shared field the incoming operation wins, while tag
+    deltas are combined and filtered against the current parent at replay. If a replay already
+    holds the claim, its snapshot stays in use and the row holds the joined payload for the next
+    replay. The claim holder releases that payload to the queue when it finishes, or stale
+    recovery releases it if the holder stops. A new propagation change replaces a FAILED row.
   - Two background child writes are still not checked: the column-document update of a table
     (`updateTableColumnsInheritedFields`; its conflicts with the table's own propagation are gone,
     but a concurrent column reindex can still make it skip a column) and the tag update of

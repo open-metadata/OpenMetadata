@@ -1950,14 +1950,19 @@ class SearchRepositoryBehaviorTest {
             .withTagFQN("Glossary.StaleAdd")
             .withSource(TagLabel.TagSource.GLOSSARY)
             .withLabelType(TagLabel.LabelType.MANUAL);
-    when(table.getTags()).thenReturn(List.of(currentTag));
+    TagLabel anotherCurrentTag =
+        new TagLabel().withTagFQN("Glossary.Another").withSource(TagLabel.TagSource.GLOSSARY);
+    when(table.getTags()).thenReturn(List.of(currentTag, anotherCurrentTag));
     ChangeDescription queuedDelta =
         changeDescription(
             List.of(
                 new FieldChange()
                     .withName(Entity.FIELD_TAGS)
                     .withNewValue(List.of(currentTag, staleAdd))),
-            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withNewValue(List.of(anotherCurrentTag))),
             List.of(
                 new FieldChange()
                     .withName(Entity.FIELD_TAGS)
@@ -1972,7 +1977,7 @@ class SearchRepositoryBehaviorTest {
             eq(List.of("cluster_tableColumn")), any(Pair.class), updatesCaptor.capture());
     Map<String, Object> params = updatesCaptor.getValue().getValue();
     assertEquals(
-        List.of("Glossary.Current"),
+        List.of("Glossary.Current", "Glossary.Another"),
         ((List<TagLabel>) params.get("tagAdded")).stream().map(TagLabel::getTagFQN).toList());
     assertEquals(
         List.of("Glossary.Removed"),

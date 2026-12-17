@@ -295,7 +295,7 @@ public class SearchIndexRetryWorker implements Managed {
                 status,
                 record.getClaimToken());
     if (updated == 0) {
-      recordSuperseded(record);
+      releaseRequeuedClaim(record);
       return false;
     }
     Metrics.counter("search.retry.processed", "result", "failure").increment();
@@ -308,11 +308,24 @@ public class SearchIndexRetryWorker implements Managed {
             .searchIndexRetryQueueDAO()
             .deleteClaimed(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
     if (deleted == 0) {
-      recordSuperseded(record);
+      releaseRequeuedClaim(record);
       return false;
     }
     Metrics.counter("search.retry.processed", "result", "success").increment();
     return true;
+  }
+
+  private void releaseRequeuedClaim(SearchIndexRetryRecord record) {
+    // The active replay used a snapshot taken before this enqueue. Keep the joined payload
+    // pending for the next replay regardless of how this one ended.
+    int released =
+        collectionDAO
+            .searchIndexRetryQueueDAO()
+            .releaseRequeuedClaim(
+                record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
+    if (released == 0) {
+      recordSuperseded(record);
+    }
   }
 
   private void recordSuperseded(SearchIndexRetryRecord record) {

@@ -14,7 +14,6 @@ package org.openmetadata.service.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Answers.CALLS_REAL_METHODS;
@@ -117,16 +116,25 @@ class SearchIndexRetryWorkerTest {
     when(retryQueueDAO.findRetryCandidates(10, 20, 5)).thenReturn(List.of(candidate));
     when(retryQueueDAO.claimRecord(eq(entityId), eq(entityFqn), eq(STATUS_PENDING), anyString()))
         .thenReturn(1);
+    when(retryQueueDAO.readLockedRecord(entityId, entityFqn))
+        .thenReturn(
+            new SearchIndexRetryRecord(
+                entityId,
+                entityFqn,
+                "updated failure",
+                STATUS_IN_PROGRESS,
+                "table",
+                0,
+                null,
+                "claimed-token"));
 
     List<SearchIndexRetryRecord> claimed = retryQueueDAO.claimPending(1, 10, 20);
 
     assertEquals(1, claimed.size());
     SearchIndexRetryRecord claimedRecord = claimed.getFirst();
     assertEquals(STATUS_IN_PROGRESS, claimedRecord.getStatus());
-    assertNotNull(claimedRecord.getClaimToken());
-    assertFalse(claimedRecord.getClaimToken().isBlank());
-    verify(retryQueueDAO)
-        .claimRecord(entityId, entityFqn, STATUS_PENDING, claimedRecord.getClaimToken());
+    assertEquals("claimed-token", claimedRecord.getClaimToken());
+    assertEquals("updated failure", claimedRecord.getFailureReason());
   }
 
   @Test

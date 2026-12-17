@@ -3497,58 +3497,40 @@ public class SearchRepository {
     ChangeDescription reconciled = JsonUtils.deepCopy(queuedChange, ChangeDescription.class);
     List<TagLabel> currentTags = listOrEmpty(entity.getTags());
     reconciled.setFieldsAdded(
-        reconcileQueuedTagFields(reconciled.getFieldsAdded(), currentTags, true, true));
+        replayTagDelta(
+            reconciled.getFieldsAdded(), reconciled.getFieldsUpdated(), currentTags, true));
     reconciled.setFieldsDeleted(
-        reconcileQueuedTagFields(reconciled.getFieldsDeleted(), currentTags, false, false));
-    reconciled.setFieldsUpdated(
-        reconcileQueuedTagUpdates(reconciled.getFieldsUpdated(), currentTags));
+        replayTagDelta(
+            reconciled.getFieldsDeleted(), reconciled.getFieldsUpdated(), currentTags, false));
+    reconciled.setFieldsUpdated(withoutTagChanges(reconciled.getFieldsUpdated()));
     return reconciled;
   }
 
-  private List<FieldChange> reconcileQueuedTagFields(
-      List<FieldChange> fieldChanges,
+  private List<FieldChange> replayTagDelta(
+      List<FieldChange> changes,
+      List<FieldChange> updates,
       List<TagLabel> currentTags,
-      boolean useNewValue,
-      boolean tagMustExist) {
-    List<FieldChange> reconciled = new ArrayList<>();
-    for (FieldChange fieldChange : listOrEmpty(fieldChanges)) {
-      if (!Entity.FIELD_TAGS.equals(fieldChange.getName())) {
-        reconciled.add(fieldChange);
-        continue;
-      }
-
-      Object value = useNewValue ? fieldChange.getNewValue() : fieldChange.getOldValue();
-      List<TagLabel> validTags = currentTagDelta(value, currentTags, tagMustExist);
-      if (!validTags.isEmpty()) {
-        if (useNewValue) {
-          fieldChange.setNewValue(validTags);
-        } else {
-          fieldChange.setOldValue(validTags);
-        }
-        reconciled.add(fieldChange);
-      }
+      boolean added) {
+    // All tag fragments share the same search parameter for adds or deletes.
+    List<TagLabel> tags =
+        Stream.concat(listOrEmpty(changes).stream(), listOrEmpty(updates).stream())
+            .filter(change -> Entity.FIELD_TAGS.equals(change.getName()))
+            .map(change -> added ? change.getNewValue() : change.getOldValue())
+            .flatMap(value -> currentTagDelta(value, currentTags, added).stream())
+            .distinct()
+            .toList();
+    List<FieldChange> fields = withoutTagChanges(changes);
+    if (!tags.isEmpty()) {
+      FieldChange delta = new FieldChange().withName(Entity.FIELD_TAGS);
+      fields.add(added ? delta.withNewValue(tags) : delta.withOldValue(tags));
     }
-    return reconciled;
+    return fields;
   }
 
-  private List<FieldChange> reconcileQueuedTagUpdates(
-      List<FieldChange> fieldChanges, List<TagLabel> currentTags) {
-    List<FieldChange> reconciled = new ArrayList<>();
-    for (FieldChange fieldChange : listOrEmpty(fieldChanges)) {
-      if (!Entity.FIELD_TAGS.equals(fieldChange.getName())) {
-        reconciled.add(fieldChange);
-        continue;
-      }
-
-      List<TagLabel> validAdds = currentTagDelta(fieldChange.getNewValue(), currentTags, true);
-      List<TagLabel> validDeletes = currentTagDelta(fieldChange.getOldValue(), currentTags, false);
-      if (!validAdds.isEmpty() || !validDeletes.isEmpty()) {
-        fieldChange.setNewValue(validAdds);
-        fieldChange.setOldValue(validDeletes);
-        reconciled.add(fieldChange);
-      }
-    }
-    return reconciled;
+  private static List<FieldChange> withoutTagChanges(List<FieldChange> changes) {
+    return listOrEmpty(changes).stream()
+        .filter(change -> !Entity.FIELD_TAGS.equals(change.getName()))
+        .collect(Collectors.toCollection(ArrayList::new));
   }
 
   private List<TagLabel> currentTagDelta(
@@ -4550,7 +4532,7 @@ public class SearchRepository {
       for (FieldChange field : changeDescription.getFieldsAdded()) {
         if (propagateFields.contains(field.getName())) {
           List<TagLabel> tagLabels =
-              JsonUtils.readObjects((String) field.getNewValue(), TagLabel.class);
+              JsonUtils.readOrConvertValues(field.getNewValue(), TagLabel.class);
           tagLabels.forEach(tagLabel -> tagLabel.setLabelType(TagLabel.LabelType.DERIVED));
           fieldData.put("tagAdded", tagLabels);
         }
@@ -4558,7 +4540,7 @@ public class SearchRepository {
       for (FieldChange field : changeDescription.getFieldsDeleted()) {
         if (propagateFields.contains(field.getName())) {
           List<TagLabel> tagLabels =
-              JsonUtils.readObjects((String) field.getOldValue(), TagLabel.class);
+              JsonUtils.readOrConvertValues(field.getOldValue(), TagLabel.class);
           tagLabels.forEach(tagLabel -> tagLabel.setLabelType(TagLabel.LabelType.DERIVED));
           fieldData.put("tagDeleted", tagLabels);
         }

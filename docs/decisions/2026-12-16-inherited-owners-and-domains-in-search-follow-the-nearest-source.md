@@ -75,13 +75,11 @@ domains then disagreed with what the API returns.
   which queues the reconcile again from the first page. A queued change holds each parent's
   reference and the owners and domains part of its change (a table update from ingestion also
   carries its column diffs, which the change's own update-by-query already sent), not the parent
-  entity. The retry row keeps one change per parent, and a change queued while another waits on
-  the row (pending, or claimed for a replay) joins it: a field both name is taken from the newer
-  change, except tags, whose deltas are both kept, since the replay keeps of each only what still
-  holds on the parent. So the owners-and-domains requeue does not drop a waiting replay of the
-  same parent's tags or other fields, such as the repair `InheritedFieldPropagationCheck` queues
-  when the change's tag update-by-query fails. The join is written only while the row still holds
-  what was read (three attempts, then the last join is upserted).
+  entity. The retry row keeps one payload per parent. A requeued owners-and-domains change joins
+  the waiting payload under the row lock, so the replay also carries other fields such as tags
+  whose update-by-query failed. Tag replay combines the deltas that still hold on the parent. If
+  the row is claimed, the active replay keeps its original snapshot and the joined payload waits
+  for the claim to end before it can be replayed.
 - **A replay ends with its reconcile.** A change queued on a row that has used its attempts
   (`FAILED`) replaces that row's change, so an owner change whose reconcile failed can still be
   replaced by a later domain change of the same parent; a replay therefore reconciles every
