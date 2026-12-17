@@ -14,6 +14,7 @@
 package org.openmetadata.service.apps.bundles.searchIndex.distributed;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -21,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.service.apps.AppRunInterruption;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO.JobSnapshot;
@@ -316,40 +318,50 @@ public class JobRecoveryManager {
    * replaces the row naming the server that held it.
    */
   private String describeAbandonment(SearchIndexJob job, long now) {
-    StringBuilder reason =
-        new StringBuilder(
-            String.format(
-                "%s for %d min (a server restart, crash, out-of-memory error or stalled database "
-                    + "can stop it)",
-                ABANDONED_JOB_PREFIX, TimeUnit.MILLISECONDS.toMinutes(now - job.getUpdatedAt())));
+    final String abandoned =
+        String.format(
+            "%s for %d min (a server restart, crash, out-of-memory error or stalled database "
+                + "can stop it)",
+            ABANDONED_JOB_PREFIX, TimeUnit.MILLISECONDS.toMinutes(now - job.getUpdatedAt()));
+    String details = "";
     try {
-      SearchReindexLockDAO.LockInfo lock =
-          collectionDAO.searchReindexLockDAO().getLockInfo(REINDEX_LOCK_KEY);
-      if (lock != null && job.getId().toString().equals(lock.jobId())) {
-        reason.append(
-            String.format(
-                "; reindex lock last renewed by %s %d min ago",
-                lock.serverId(), TimeUnit.MILLISECONDS.toMinutes(now - lock.lastHeartbeat())));
-      }
-      List<SearchIndexPartition> partitions = coordinator.getPartitions(job.getId(), null);
-      if (!partitions.isEmpty()) {
-        long completed =
-            partitions.stream().filter(p -> p.getStatus() == PartitionStatus.COMPLETED).count();
-        reason.append(String.format("; partitions %d/%d completed", completed, partitions.size()));
-        Set<String> processingOn =
-            partitions.stream()
-                .filter(p -> p.getStatus() == PartitionStatus.PROCESSING)
-                .map(SearchIndexPartition::getAssignedServer)
-                .filter(server -> server != null)
-                .collect(Collectors.toCollection(TreeSet::new));
-        if (!processingOn.isEmpty()) {
-          reason.append(", still processing on ").append(String.join(", ", processingOn));
-        }
-      }
-    } catch (Exception e) {
+      details = lockDetails(job, now) + partitionDetails(job);
+    } catch (JdbiException e) {
       LOG.debug("Could not read the lock and partitions of abandoned job {}", job.getId(), e);
     }
-    return reason.toString();
+    return abandoned + details;
+  }
+
+  /** Who last renewed the job's lock, and when; empty when the lock is not the job's. */
+  private String lockDetails(SearchIndexJob job, long now) {
+    final SearchReindexLockDAO.LockInfo lock =
+        collectionDAO.searchReindexLockDAO().getLockInfo(REINDEX_LOCK_KEY);
+    return lock != null && job.getId().toString().equals(lock.jobId())
+        ? String.format(
+            "; reindex lock last renewed by %s %d min ago",
+            lock.serverId(), TimeUnit.MILLISECONDS.toMinutes(now - lock.lastHeartbeat()))
+        : "";
+  }
+
+  /** How far the partitions got, and which servers still held some. */
+  private String partitionDetails(SearchIndexJob job) {
+    final List<SearchIndexPartition> partitions = coordinator.getPartitions(job.getId(), null);
+    final long completed =
+        partitions.stream().filter(p -> p.getStatus() == PartitionStatus.COMPLETED).count();
+    return partitions.isEmpty()
+        ? ""
+        : String.format("; partitions %d/%d completed", completed, partitions.size())
+            + stillProcessingOn(partitions);
+  }
+
+  private static String stillProcessingOn(List<SearchIndexPartition> partitions) {
+    final Set<String> servers =
+        partitions.stream()
+            .filter(p -> p.getStatus() == PartitionStatus.PROCESSING)
+            .map(SearchIndexPartition::getAssignedServer)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toCollection(TreeSet::new));
+    return servers.isEmpty() ? "" : ", still processing on " + String.join(", ", servers);
   }
 
   /**
@@ -359,21 +371,32 @@ public class JobRecoveryManager {
    * See ADR:2026-11-18-the-reindex-orphan-sweep-fails-a-job-only-under-its-lock-and-unchanged.
    */
   private boolean isRunningOnThisServer(SearchIndexJob job, long now) {
-    Optional<LocalReindexRegistry.Activity> activity = LocalReindexRegistry.activity(job.getId());
-    if (activity.isEmpty() || !activity.get().ownerAlive()) {
-      return false;
-    }
-    long sinceProgress = now - activity.get().lastProgressAt();
-    if (sinceProgress > LOCAL_PROGRESS_STALL_MS) {
+    final Optional<LocalReindexRegistry.Activity> progressing =
+        LocalReindexRegistry.activity(job.getId())
+            .filter(LocalReindexRegistry.Activity::ownerAlive)
+            .filter(activity -> isProgressing(job, activity, now));
+    progressing.ifPresent(activity -> warnIfHeartbeatStale(job, activity, now));
+    return progressing.isPresent();
+  }
+
+  private static boolean isProgressing(
+      SearchIndexJob job, LocalReindexRegistry.Activity activity, long now) {
+    final long sinceProgress = now - activity.lastProgressAt();
+    final boolean progressing = sinceProgress <= LOCAL_PROGRESS_STALL_MS;
+    if (!progressing) {
       LOG.warn(
           "Job {} is registered on this server as {} but has made no progress for {} ms; "
               + "judging it by its database heartbeat",
           job.getId(),
-          activity.get().role(),
+          activity.role(),
           sinceProgress);
-      return false;
     }
-    boolean heartbeatStale = job.getUpdatedAt() < now - ABANDONED_LOCK_THRESHOLD_MS;
+    return progressing;
+  }
+
+  private static void warnIfHeartbeatStale(
+      SearchIndexJob job, LocalReindexRegistry.Activity activity, long now) {
+    final boolean heartbeatStale = job.getUpdatedAt() < now - ABANDONED_LOCK_THRESHOLD_MS;
     if (heartbeatStale
         && LocalReindexRegistry.claimStallWarning(job.getId(), now, STALL_WARNING_INTERVAL_MS)) {
       LOG.warn(
@@ -381,12 +404,11 @@ public class JobRecoveryManager {
               + "heartbeat is {} ms old; not treating it as orphaned. Its lock-refresh and "
               + "heartbeat threads are probably waiting on the database:\n{}",
           job.getId(),
-          activity.get().role(),
-          sinceProgress,
+          activity.role(),
+          now - activity.lastProgressAt(),
           now - job.getUpdatedAt(),
           LocalReindexRegistry.describeHeartbeatThreads(job.getId(), STALL_WARNING_MAX_FRAMES));
     }
-    return true;
   }
 
   /**
@@ -615,11 +637,12 @@ public class JobRecoveryManager {
    * lock so a new run can start at once.
    */
   public boolean failInterruptedJob(UUID jobId, String reason) {
-    SearchIndexJob job = coordinator.getJob(jobId).orElse(null);
-    if (job == null || job.isTerminal()) {
-      return false;
-    }
-    boolean failed = failJob(job, reason);
+    final boolean failed =
+        coordinator
+            .getJob(jobId)
+            .filter(job -> !job.isTerminal())
+            .map(job -> failJob(job, reason))
+            .orElse(false);
     if (failed) {
       collectionDAO.searchReindexLockDAO().releaseLock(REINDEX_LOCK_KEY, jobId.toString());
     }

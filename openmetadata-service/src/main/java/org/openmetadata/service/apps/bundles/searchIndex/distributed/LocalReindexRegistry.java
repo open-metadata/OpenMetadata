@@ -101,28 +101,18 @@ public final class LocalReindexRegistry {
    * observed by a sweep every two minutes is reported without flooding the log.
    */
   static boolean claimStallWarning(UUID jobId, long now, long intervalMs) {
-    Entry entry = RUNNING.get(jobId);
-    if (entry == null) {
-      return false;
-    }
-    synchronized (entry) {
-      if (entry.lastStallWarnAt != NEVER && now - entry.lastStallWarnAt < intervalMs) {
-        return false;
-      }
-      entry.lastStallWarnAt = now;
-      return true;
-    }
+    final Entry entry = RUNNING.get(jobId);
+    return entry != null && entry.claimStallWarning(now, intervalMs);
   }
 
   /** Current stacks of the job's watched heartbeat threads, for the stall warning. */
   static String describeHeartbeatThreads(UUID jobId, int maxFrames) {
-    Entry entry = RUNNING.get(jobId);
-    if (entry == null || entry.heartbeatThreads.isEmpty()) {
-      return "  (no heartbeat threads registered)";
-    }
-    return entry.heartbeatThreads.stream()
-        .map(thread -> describe(thread, maxFrames))
-        .collect(Collectors.joining("\n"));
+    final Entry entry = RUNNING.get(jobId);
+    return entry == null || entry.heartbeatThreads.isEmpty()
+        ? "  (no heartbeat threads registered)"
+        : entry.heartbeatThreads.stream()
+            .map(thread -> describe(thread, maxFrames))
+            .collect(Collectors.joining("\n"));
   }
 
   private static String describe(Thread thread, int maxFrames) {
@@ -156,6 +146,15 @@ public final class LocalReindexRegistry {
     private final List<Thread> heartbeatThreads = new CopyOnWriteArrayList<>();
     private volatile long lastProgressAt;
     private long lastStallWarnAt = NEVER;
+
+    /** Whether a stall warning is due now; claiming it starts the next interval. */
+    synchronized boolean claimStallWarning(long now, long intervalMs) {
+      final boolean due = lastStallWarnAt == NEVER || now - lastStallWarnAt >= intervalMs;
+      if (due) {
+        lastStallWarnAt = now;
+      }
+      return due;
+    }
 
     private Entry(Role role, Thread owner, long registeredAt) {
       this.role = role;

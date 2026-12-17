@@ -13,16 +13,15 @@
 
 package org.openmetadata.service.apps.bundles.searchIndex;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.IndexJobStatus;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.SearchIndexJob;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.search.IndexManagementClient.IndexStats;
 import org.openmetadata.service.search.SearchClient;
@@ -92,19 +91,10 @@ public class OrphanedIndexCleaner {
       Set<String> allRebuildIndices = findAllRebuildIndices(client);
 
       LOG.info("Found {} rebuild indices to check for orphans", allRebuildIndices.size());
-      IndexesInUse inUse = indexesInUse();
-      if (inUse.unknown()) {
-        LOG.info(
-            "A reindex job has not recorded its staged indexes yet; leaving all {} rebuild indices"
-                + " alone",
-            allRebuildIndices.size());
-        return orphaned;
-      }
-      allRebuildIndices.removeAll(inUse.indexes());
 
       long now = System.currentTimeMillis();
 
-      for (String indexName : allRebuildIndices) {
+      for (String indexName : notBeingBuilt(allRebuildIndices)) {
         try {
           if (!isOldEnough(indexName, now)) {
             LOG.debug("Index {} is too recent, skipping", indexName);
@@ -135,32 +125,46 @@ public class OrphanedIndexCleaner {
     return orphaned;
   }
 
-  IndexesInUse indexesInUse() {
-    if (collectionDAO == null) {
-      return new IndexesInUse(Set.of(), false);
+  /** The rebuild indexes no unfinished job is building; none while that cannot be told. */
+  private Set<String> notBeingBuilt(Set<String> rebuildIndices) {
+    final IndexesInUse inUse = indexesInUse();
+    final Set<String> candidates = new HashSet<>();
+    if (inUse.unknown()) {
+      LOG.info(
+          "A reindex job's staged indexes are not known yet; leaving all {} rebuild indices alone",
+          rebuildIndices.size());
+    } else {
+      candidates.addAll(rebuildIndices);
+      candidates.removeAll(inUse.indexes());
     }
-    try {
-      Set<String> indexes = new HashSet<>();
-      boolean unknown = false;
-      for (CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord job :
-          collectionDAO.searchIndexJobDAO().findByStatuses(UNFINISHED_JOB_STATUSES)) {
-        Map<String, String> staged = stagedIndexMapping(job.stagedIndexMapping());
-        unknown |= staged.isEmpty();
-        indexes.addAll(staged.values());
-      }
-      return new IndexesInUse(indexes, unknown);
-    } catch (Exception e) {
-      LOG.warn("Could not read unfinished reindex jobs; leaving every rebuild index alone", e);
-      return new IndexesInUse(Set.of(), true);
-    }
+    return candidates;
   }
 
-  private static Map<String, String> stagedIndexMapping(String json) {
-    if (json == null || json.isBlank()) {
-      return Map.of();
+  IndexesInUse indexesInUse() {
+    IndexesInUse inUse = new IndexesInUse(Set.of(), false);
+    if (collectionDAO != null) {
+      try {
+        inUse = readIndexesInUse();
+      } catch (RuntimeException e) {
+        // Best effort by design: when the jobs cannot be read, no rebuild index is deleted.
+        LOG.warn("Could not read unfinished reindex jobs; leaving every rebuild index alone", e);
+        inUse = new IndexesInUse(Set.of(), true);
+      }
     }
-    Map<String, String> mapping = JsonUtils.readValue(json, new TypeReference<>() {});
-    return mapping == null ? Map.of() : mapping;
+    return inUse;
+  }
+
+  private IndexesInUse readIndexesInUse() {
+    final Set<String> indexes = new HashSet<>();
+    boolean unknown = false;
+    for (CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord job :
+        collectionDAO.searchIndexJobDAO().findByStatuses(UNFINISHED_JOB_STATUSES)) {
+      final Map<String, String> staged =
+          SearchIndexJob.parseStagedIndexMapping(job.stagedIndexMapping());
+      unknown |= staged.isEmpty();
+      indexes.addAll(staged.values());
+    }
+    return new IndexesInUse(indexes, unknown);
   }
 
   public CleanupResult cleanupOrphanedIndices(SearchClient client) {

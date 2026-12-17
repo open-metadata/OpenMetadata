@@ -20,6 +20,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -295,13 +296,20 @@ public class DistributedJobParticipant implements Managed {
                 () -> {
                   try {
                     processJobPartitions(job);
-                  } catch (Throwable t) {
-                    // An uncaught error on a virtual thread is lost unless it is logged here.
+                  } catch (RuntimeException e) {
+                    // An exception ending a virtual thread is lost unless it is logged here.
+                    LOG.error(
+                        "Participant thread for job {} on server {} failed",
+                        job.getId(),
+                        serverId,
+                        e);
+                  } catch (Error e) {
                     LOG.error(
                         "Participant thread for job {} on server {} died",
                         job.getId(),
                         serverId,
-                        t);
+                        e);
+                    throw e;
                   } finally {
                     currentJobId = null;
                     if (notifier instanceof PollingJobNotifier pollingNotifier) {
@@ -384,10 +392,11 @@ public class DistributedJobParticipant implements Managed {
   private void stopOnWriteBlock(UUID jobId, PartitionWorker worker, String blockReason) {
     try {
       coordinator.failJob(jobId, ReindexWriteBlock.jobError(serverId, blockReason));
-    } catch (Exception e) {
+    } catch (JdbiException e) {
       LOG.error("Could not fail job {} after a search cluster write block", jobId, e);
+    } finally {
+      worker.stop();
     }
-    worker.stop();
   }
 
   private void processJobPartitions(SearchIndexJob job) {

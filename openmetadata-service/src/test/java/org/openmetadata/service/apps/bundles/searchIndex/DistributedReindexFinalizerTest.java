@@ -1,14 +1,18 @@
 package org.openmetadata.service.apps.bundles.searchIndex;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.openmetadata.service.Entity;
@@ -26,26 +30,23 @@ class DistributedReindexFinalizerTest {
   @Test
   void entitiesThatCouldNotBePromotedAreNamedAndEveryAttemptCountsAsProgress() {
     RecreateIndexHandler indexPromotionHandler = mock(RecreateIndexHandler.class);
-    org.mockito.Mockito.when(
-            indexPromotionHandler.finalizeReindex(
-                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean()))
+    when(indexPromotionHandler.finalizeReindex(any(), anyBoolean()))
         .thenAnswer(
             invocation ->
-                !"container"
-                    .equals(((EntityReindexContext) invocation.getArgument(0)).getEntityType()));
-    java.util.concurrent.atomic.AtomicInteger attempts =
-        new java.util.concurrent.atomic.AtomicInteger();
+                !Entity.CONTAINER.equals(
+                    ((EntityReindexContext) invocation.getArgument(0)).getEntityType()));
+    AtomicInteger attempts = new AtomicInteger();
 
     DistributedReindexFinalizer finalizer =
         new DistributedReindexFinalizer(
             indexPromotionHandler,
-            stagedContext("container", "pipeline"),
+            stagedContext(Entity.CONTAINER, Entity.PIPELINE),
             DEFAULT_POLICY,
             attempts::incrementAndGet);
     boolean allPromoted = finalizer.finalizeRemainingEntities(Set.of(), Map.of(), true);
 
-    org.junit.jupiter.api.Assertions.assertFalse(allPromoted);
-    assertEquals(Set.of("container"), finalizer.unpromotedEntities());
+    assertFalse(allPromoted);
+    assertEquals(Set.of(Entity.CONTAINER), finalizer.unpromotedEntities());
     assertEquals(2, attempts.get());
   }
 

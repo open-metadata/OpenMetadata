@@ -1,13 +1,11 @@
 package org.openmetadata.service.apps.bundles.searchIndex.distributed;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.search.SearchRepository;
 
@@ -57,23 +55,18 @@ final class StagedIndexRoutingRefresher {
   void refresh() {
     try {
       searchRepository.syncClusterStagedIndices(stagedIndexesOfRunningJob());
-    } catch (Exception e) {
+    } catch (RuntimeException e) {
+      // An exception escaping a scheduled task cancels every later run; keep refreshing instead.
       LOG.warn("Could not read the running reindex's staged indexes: {}", e.getMessage());
     }
   }
 
   /** The newest building job's {@code entityType -> staged index}, or empty when none runs. */
   Map<String, String> stagedIndexesOfRunningJob() {
-    for (CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord job :
-        collectionDAO.searchIndexJobDAO().findByStatuses(BUILDING_STATUSES)) {
-      String json = job.stagedIndexMapping();
-      if (json != null && !json.isBlank()) {
-        Map<String, String> mapping = JsonUtils.readValue(json, new TypeReference<>() {});
-        if (mapping != null && !mapping.isEmpty()) {
-          return mapping;
-        }
-      }
-    }
-    return Map.of();
+    return collectionDAO.searchIndexJobDAO().findByStatuses(BUILDING_STATUSES).stream()
+        .map(job -> SearchIndexJob.parseStagedIndexMapping(job.stagedIndexMapping()))
+        .filter(mapping -> !mapping.isEmpty())
+        .findFirst()
+        .orElse(Map.of());
   }
 }

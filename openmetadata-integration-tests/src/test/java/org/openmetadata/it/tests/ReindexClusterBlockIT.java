@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -246,7 +247,7 @@ public class ReindexClusterBlockIT {
                 String status = normalizedStatus(latest);
                 return !"running".equals(status) && !"started".equals(status);
               });
-    } catch (org.awaitility.core.ConditionTimeoutException ignored) {
+    } catch (ConditionTimeoutException ignored) {
       // The trigger retry loop handles "already running" if the current run continues.
     }
   }

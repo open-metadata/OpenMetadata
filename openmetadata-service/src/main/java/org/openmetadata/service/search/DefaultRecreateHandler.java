@@ -136,7 +136,8 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
       String stagedIndex) {
     try {
       searchClient.deleteIndexWithBackoff(stagedIndex);
-    } catch (Exception e) {
+    } catch (RuntimeException e) {
+      // Best effort: the orphan cleanup removes a staged index this could not delete.
       LOG.warn("Could not delete staged index '{}' after a failed reindex setup", stagedIndex, e);
     } finally {
       searchRepository.unregisterStagedIndex(entityType, stagedIndex);
@@ -385,84 +386,98 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
       IndexMapping indexMapping,
       EntityReindexContext context,
       boolean reindexSuccess) {
-    String entityType = context.getEntityType();
-    String canonicalIndex = context.getCanonicalIndex();
-    String stagedIndex = context.getStagedIndex();
+    final String entityType = context.getEntityType();
+    final String stagedIndex = context.getStagedIndex();
     boolean promoted = false;
     try {
       // The bulk-build overrides (refresh=-1, replicas=0, async translog) must not survive into
       // live serving, or live writes stay unsearchable until a manual _refresh.
       applyLiveServingSettings(searchClient, stagedIndex, entityType);
       maybeForceMerge(searchClient, stagedIndex, entityType);
-
       // Aliases come from indexMapping.json, not the context: a participant server rebuilds the
       // context from the staged-index mapping alone, with no aliases in it.
-      Set<String> aliasesToAttach =
+      final Set<String> aliases =
           getAliasesFromMapping(indexMapping, searchRepository.getClusterAlias());
-      if (aliasesToAttach.isEmpty()) {
+      if (aliases.isEmpty()) {
         abortPromotionWithoutAliases(entityType, stagedIndex);
-        return false;
+      } else {
+        final Set<String> replaced = swapAliasesOntoStaged(searchClient, context, aliases);
+        recordPromoted(context, aliases, reindexSuccess);
+        promoted = true;
+        deleteReplacedIndexes(searchClient, replaced, entityType);
       }
-
-      // A listing that failed comes back empty; one that lacks the staged index is not trusted,
-      // or the swap would leave the old index still holding the aliases.
-      Set<String> entityIndices =
-          retryPromotionStep(
-              "Listing the indexes of '" + canonicalIndex + "'",
-              entityType,
-              () -> searchClient.listIndicesByPrefix(canonicalIndex),
-              indices -> indices != null && indices.contains(stagedIndex));
-      Set<String> oldIndicesToDelete = new HashSet<>(entityIndices);
-      oldIndicesToDelete.remove(stagedIndex);
-
-      Set<String> concreteToRemove =
-          resolveCanonicalRemoval(searchClient, canonicalIndex, oldIndicesToDelete);
-      LOG.debug(
-          "Promoting entity '{}': aliases={}, oldIndices={}, stagedIndex={}, concreteToRemove={}",
-          entityType,
-          aliasesToAttach,
-          oldIndicesToDelete,
-          stagedIndex,
-          concreteToRemove);
-
-      retryPromotionStep(
-          "Swapping the aliases of '" + canonicalIndex + "' onto '" + stagedIndex + "'",
-          entityType,
-          () ->
-              searchClient.swapAliases(
-                  oldIndicesToDelete, stagedIndex, aliasesToAttach, concreteToRemove),
-          Boolean.TRUE::equals);
-
-      LOG.info(
-          "Promoted staged index '{}' to serve entity '{}' (aliases: {}, reindexSuccess: {}).",
-          stagedIndex,
-          entityType,
-          aliasesToAttach,
-          reindexSuccess);
-      ReindexingMetrics metrics = ReindexingMetrics.getInstance();
-      if (metrics != null) {
-        metrics.recordPromotionSuccess(entityType);
-      }
-      stampPromoted(entityType);
-      onStagedIndexPromoted(context);
-      promoted = true;
-
-      deleteReplacedIndexes(searchClient, oldIndicesToDelete, entityType);
-    } catch (Exception ex) {
-      LOG.error(
-          "Failed to promote staged index '{}' for entity '{}'; it keeps serving its pre-reindex "
-              + "index and the staged index is kept",
-          stagedIndex,
-          entityType,
-          ex);
-      ReindexingMetrics metrics = ReindexingMetrics.getInstance();
-      if (metrics != null) {
-        metrics.recordPromotionFailure(entityType);
-      }
+    } catch (RuntimeException ex) {
+      // Any failure leaves the entity on its pre-reindex index; the finalizer reports it.
+      recordPromotionFailed(entityType, stagedIndex, ex);
     } finally {
       searchRepository.unregisterStagedIndex(entityType, stagedIndex);
     }
     return promoted;
+  }
+
+  /**
+   * Moves the entity's aliases onto the staged index and returns the indexes it replaced. A
+   * listing that failed comes back empty; one that lacks the staged index is not trusted, or the
+   * swap would leave the old index still holding the aliases.
+   */
+  private Set<String> swapAliasesOntoStaged(
+      SearchClient searchClient, EntityReindexContext context, Set<String> aliases) {
+    final String entityType = context.getEntityType();
+    final String canonicalIndex = context.getCanonicalIndex();
+    final String stagedIndex = context.getStagedIndex();
+    final Set<String> replaced =
+        new HashSet<>(
+            retryPromotionStep(
+                "Listing the indexes of '" + canonicalIndex + "'",
+                entityType,
+                () -> searchClient.listIndicesByPrefix(canonicalIndex),
+                indices -> indices != null && indices.contains(stagedIndex)));
+    replaced.remove(stagedIndex);
+    final Set<String> concreteToRemove =
+        resolveCanonicalRemoval(searchClient, canonicalIndex, replaced);
+    LOG.debug(
+        "Promoting entity '{}': aliases={}, oldIndices={}, stagedIndex={}, concreteToRemove={}",
+        entityType,
+        aliases,
+        replaced,
+        stagedIndex,
+        concreteToRemove);
+    retryPromotionStep(
+        "Swapping the aliases of '" + canonicalIndex + "' onto '" + stagedIndex + "'",
+        entityType,
+        () -> searchClient.swapAliases(replaced, stagedIndex, aliases, concreteToRemove),
+        Boolean.TRUE::equals);
+    return replaced;
+  }
+
+  private void recordPromoted(
+      EntityReindexContext context, Set<String> aliases, boolean reindexSuccess) {
+    LOG.info(
+        "Promoted staged index '{}' to serve entity '{}' (aliases: {}, reindexSuccess: {}).",
+        context.getStagedIndex(),
+        context.getEntityType(),
+        aliases,
+        reindexSuccess);
+    final ReindexingMetrics metrics = ReindexingMetrics.getInstance();
+    if (metrics != null) {
+      metrics.recordPromotionSuccess(context.getEntityType());
+    }
+    stampPromoted(context.getEntityType());
+    onStagedIndexPromoted(context);
+  }
+
+  private static void recordPromotionFailed(
+      String entityType, String stagedIndex, RuntimeException failure) {
+    LOG.error(
+        "Failed to promote staged index '{}' for entity '{}'; it keeps serving its pre-reindex "
+            + "index and the staged index is kept",
+        stagedIndex,
+        entityType,
+        failure);
+    final ReindexingMetrics metrics = ReindexingMetrics.getInstance();
+    if (metrics != null) {
+      metrics.recordPromotionFailure(entityType);
+    }
   }
 
   private static void deleteReplacedIndexes(
@@ -473,7 +488,7 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
           searchClient.deleteIndexWithBackoff(oldIndex);
           LOG.info("Cleaned up old index '{}' for entity '{}'.", oldIndex, entityType);
         }
-      } catch (Exception deleteEx) {
+      } catch (RuntimeException deleteEx) {
         LOG.warn(
             "Failed to delete old index '{}' for entity '{}'.", oldIndex, entityType, deleteEx);
       }
@@ -710,26 +725,25 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
    */
   private void applyBulkBuildSettings(
       SearchClient searchClient, String stagedIndex, String entityType) {
-    BulkIndexOverrides overrides = jobData != null ? jobData.getBulkIndexSettings() : null;
-    String json = buildBulkSettingsJson(overrides);
-    if (json == null) {
-      return;
-    }
-    LOG.info(
-        "Applying bulk-build index settings to staged index '{}' for entity '{}': {}",
-        stagedIndex,
-        entityType,
-        json);
-    try {
-      searchClient.updateIndexSettings(stagedIndex, json);
-    } catch (Exception e) {
-      // The bulk settings only speed up the build; without them the index is still correct.
-      LOG.warn(
-          "Could not apply bulk-build settings to staged index '{}' for entity '{}'; building it "
-              + "with its default settings: {}",
+    final BulkIndexOverrides overrides = jobData != null ? jobData.getBulkIndexSettings() : null;
+    final String json = buildBulkSettingsJson(overrides);
+    if (json != null) {
+      LOG.info(
+          "Applying bulk-build index settings to staged index '{}' for entity '{}': {}",
           stagedIndex,
           entityType,
-          e.getMessage());
+          json);
+      try {
+        searchClient.updateIndexSettings(stagedIndex, json);
+      } catch (IllegalStateException e) {
+        // The bulk settings only speed up the build; without them the index is still correct.
+        LOG.warn(
+            "Could not apply bulk-build settings to staged index '{}' for entity '{}'; building it"
+                + " with its default settings: {}",
+            stagedIndex,
+            entityType,
+            e.getMessage());
+      }
     }
   }
 

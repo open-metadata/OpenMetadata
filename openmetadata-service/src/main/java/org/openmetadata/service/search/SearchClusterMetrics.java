@@ -1,9 +1,11 @@
 package org.openmetadata.service.search;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import java.lang.management.ManagementFactory;
-import java.util.Iterator;
+import java.util.LongSummaryStatistics;
 import java.util.Map;
+import java.util.stream.StreamSupport;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -100,38 +102,25 @@ public class SearchClusterMetrics {
      * managed cluster) is taken at the 10%-of-heap default; master-only nodes take no writes.
      */
     static WriteCapacity parse(JsonNode nodesStats) {
-      JsonNode nodes = nodesStats == null ? null : nodesStats.get("nodes");
-      if (nodes == null) {
-        return UNKNOWN;
-      }
-      int dataNodes = 0;
-      long minLimit = Long.MAX_VALUE;
-      Iterator<JsonNode> it = nodes.elements();
-      while (it.hasNext()) {
-        JsonNode node = it.next();
-        long limit = node.path("indexing_pressure").path("memory").path("limit_in_bytes").asLong(0);
-        if (limit <= 0) {
-          limit = node.path("jvm").path("mem").path("heap_max_in_bytes").asLong(0) / 10;
-        }
-        if (takesWrites(node) && limit > 0) {
-          dataNodes++;
-          minLimit = Math.min(minLimit, limit);
-        }
-      }
-      return dataNodes == 0 ? UNKNOWN : new WriteCapacity(dataNodes, minLimit);
+      final JsonNode nodes =
+          nodesStats == null ? MissingNode.getInstance() : nodesStats.path("nodes");
+      final LongSummaryStatistics limits =
+          StreamSupport.stream(nodes.spliterator(), false)
+              .filter(SearchNodeRoles::holdsData)
+              .mapToLong(WriteCapacity::indexingPressureLimit)
+              .filter(limit -> limit > 0)
+              .summaryStatistics();
+      return limits.getCount() == 0
+          ? UNKNOWN
+          : new WriteCapacity((int) limits.getCount(), limits.getMin());
     }
 
-    private static boolean takesWrites(JsonNode node) {
-      JsonNode roles = node.get("roles");
-      if (roles == null || !roles.isArray() || roles.isEmpty()) {
-        return true;
-      }
-      for (JsonNode role : roles) {
-        if (role.asText().startsWith("data")) {
-          return true;
-        }
-      }
-      return false;
+    private static long indexingPressureLimit(JsonNode node) {
+      final long reported =
+          node.path("indexing_pressure").path("memory").path("limit_in_bytes").asLong(0);
+      return reported > 0
+          ? reported
+          : node.path("jvm").path("mem").path("heap_max_in_bytes").asLong(0) / 10;
     }
   }
 
@@ -145,13 +134,16 @@ public class SearchClusterMetrics {
    */
   static BulkShape boundToIndexingPressure(
       long payloadBytes, int concurrentRequests, WriteCapacity capacity) {
-    long budget = capacity.inFlightBudgetBytes();
-    if (budget <= 0) {
-      return new BulkShape(payloadBytes, concurrentRequests);
-    }
-    long payload =
-        Math.min(payloadBytes, Math.max(MIN_BULK_PAYLOAD_BYTES, budget / MIN_BULKS_IN_FLIGHT));
-    int concurrent = (int) Math.max(1, Math.min(concurrentRequests, budget / payload));
+    final long budget = capacity.inFlightBudgetBytes();
+    final long payload =
+        budget <= 0
+            ? payloadBytes
+            : Math.min(
+                payloadBytes, Math.max(MIN_BULK_PAYLOAD_BYTES, budget / MIN_BULKS_IN_FLIGHT));
+    final int concurrent =
+        budget <= 0
+            ? concurrentRequests
+            : (int) Math.max(1, Math.min(concurrentRequests, budget / payload));
     return new BulkShape(payload, concurrent);
   }
 

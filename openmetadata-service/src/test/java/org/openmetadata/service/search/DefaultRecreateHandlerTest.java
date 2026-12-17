@@ -40,6 +40,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
+import org.openmetadata.schema.system.BulkIndexOverrides;
+import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.ReindexingMetrics;
@@ -1880,7 +1882,7 @@ class DefaultRecreateHandlerTest {
     @DisplayName("Bulk override + missing live: revert fills safe defaults for every bulk field")
     void bulkOverrideTriggersFullRevert() {
       org.openmetadata.schema.system.BulkIndexOverrides bulk =
-          new org.openmetadata.schema.system.BulkIndexOverrides()
+          new BulkIndexOverrides()
               .withRefreshInterval("-1")
               .withNumberOfReplicas(0)
               .withTranslogDurability(
@@ -1910,7 +1912,7 @@ class DefaultRecreateHandlerTest {
               .withTranslogDurability(
                   org.openmetadata.schema.system.IndexSettings.TranslogDurability.REQUEST);
       org.openmetadata.schema.system.BulkIndexOverrides bulk =
-          new org.openmetadata.schema.system.BulkIndexOverrides()
+          new BulkIndexOverrides()
               .withRefreshInterval("-1")
               .withNumberOfReplicas(0)
               .withTranslogDurability(
@@ -1938,7 +1940,7 @@ class DefaultRecreateHandlerTest {
       org.openmetadata.schema.system.IndexSettings live =
           new org.openmetadata.schema.system.IndexSettings().withRefreshInterval("-1");
       org.openmetadata.schema.system.BulkIndexOverrides bulk =
-          new org.openmetadata.schema.system.BulkIndexOverrides().withRefreshInterval("-1");
+          new BulkIndexOverrides().withRefreshInterval("-1");
       String json = DefaultRecreateHandler.buildRevertJson(live, bulk);
       assertNotNull(json);
       assertTrue(json.contains("\"refresh_interval\":\"1s\""));
@@ -1951,7 +1953,7 @@ class DefaultRecreateHandlerTest {
       // Hostile / unusual but legal admin input — quote, backslash, newline. Naive string
       // concatenation would produce invalid JSON; Jackson must escape these.
       org.openmetadata.schema.system.BulkIndexOverrides bulk =
-          new org.openmetadata.schema.system.BulkIndexOverrides()
+          new BulkIndexOverrides()
               .withRefreshInterval("3s\"; \\rogue")
               .withTranslogSyncInterval("60s\n");
       String json = DefaultRecreateHandler.buildBulkSettingsJson(bulk);
@@ -2029,9 +2031,9 @@ class DefaultRecreateHandlerTest {
       DefaultRecreateHandler handler =
           new DefaultRecreateHandler()
               .withJobData(
-                  new org.openmetadata.schema.system.EventPublisherJob()
+                  new EventPublisherJob()
                       .withBulkIndexSettings(
-                          new org.openmetadata.schema.system.BulkIndexOverrides()
+                          new BulkIndexOverrides()
                               .withRefreshInterval("-1")
                               .withNumberOfReplicas(0)));
 

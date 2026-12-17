@@ -1,9 +1,11 @@
 package org.openmetadata.service.apps.bundles.searchIndex.distributed;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.Test;
@@ -96,9 +98,7 @@ class LocalReindexRegistryTest {
     }
   }
 
-  private static void waitUntilParked(Thread thread) throws InterruptedException {
-    while (thread.getState() != Thread.State.WAITING) {
-      Thread.sleep(5);
-    }
+  private static void waitUntilParked(Thread thread) {
+    await().atMost(Duration.ofSeconds(5)).until(() -> thread.getState() == Thread.State.WAITING);
   }
 }

@@ -2,9 +2,11 @@ package org.openmetadata.service.apps.bundles.searchIndex;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * How a failed bulk request is re-sent: how many times, the exponential backoff between attempts,
@@ -112,10 +114,7 @@ public record BulkRetryPolicy(
    * bulk. A block that a master election or state recovery lifts by itself is not one.
    */
   public static boolean isClusterWriteBlock(String message) {
-    if (message == null) {
-      return false;
-    }
-    String lowerCaseMessage = message.toLowerCase(Locale.ROOT);
+    final String lowerCaseMessage = message == null ? "" : message.toLowerCase(Locale.ROOT);
     return !lowerCaseMessage.contains(TRANSIENT_BLOCK_MARKER)
         && containsMarker(lowerCaseMessage, WRITE_BLOCK_MARKERS);
   }
@@ -126,16 +125,18 @@ public record BulkRetryPolicy(
    * error body in an exception that says only "Forbidden access".
    */
   public static Optional<String> clusterWriteBlock(Throwable error) {
-    Throwable current = error;
-    for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
-      String message = current.getMessage();
-      if (isClusterWriteBlock(message)) {
-        Matcher reason = JSON_REASON.matcher(message);
-        return Optional.of(reason.find() ? reason.group(1) : message);
-      }
-      current = current.getCause();
-    }
-    return Optional.empty();
+    return Stream.iterate(error, Objects::nonNull, Throwable::getCause)
+        .limit(MAX_CAUSE_DEPTH)
+        .map(Throwable::getMessage)
+        .filter(BulkRetryPolicy::isClusterWriteBlock)
+        .findFirst()
+        .map(BulkRetryPolicy::blockReason);
+  }
+
+  /** The block's own reason when the message carries the cluster's JSON error body. */
+  private static String blockReason(String message) {
+    final Matcher reason = JSON_REASON.matcher(message);
+    return reason.find() ? reason.group(1) : message;
   }
 
   private static boolean isRetryable(Throwable error) {

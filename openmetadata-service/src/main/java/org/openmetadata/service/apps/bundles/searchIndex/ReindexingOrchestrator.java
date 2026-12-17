@@ -172,18 +172,22 @@ public class ReindexingOrchestrator {
    * the same server.
    */
   private Optional<String> activeReindex() {
+    Optional<String> active;
     try {
-      return new JobRecoveryManager(collectionDAO)
-          .checkForBlockingJob()
-          .map(
-              job ->
-                  String.format(
-                      "Another reindex is already %s (job %s); this run was not started.",
-                      job.getStatus().name().toLowerCase(Locale.ROOT), job.getId()));
-    } catch (Exception e) {
+      active =
+          new JobRecoveryManager(collectionDAO)
+              .checkForBlockingJob()
+              .map(
+                  job ->
+                      String.format(
+                          "Another reindex is already %s (job %s); this run was not started.",
+                          job.getStatus().name().toLowerCase(Locale.ROOT), job.getId()));
+    } catch (RuntimeException e) {
+      // Best effort by design: createJob() checks again under the reindex lock.
       LOG.warn("Could not check for a running reindex; the reindex lock still guards the start", e);
-      return Optional.empty();
+      active = Optional.empty();
     }
+    return active;
   }
 
   private void refuseRun(String reason) {
@@ -263,16 +267,19 @@ public class ReindexingOrchestrator {
   private void runReindexing() {
     if (hasNoEntitiesSelected()) {
       completeWithoutEntities();
-      return;
+    } else {
+      setupEntities();
+      final Optional<String> noDiskRoom =
+          ReindexDiskPreflight.check(searchRepository, jobData.getEntities());
+      if (noDiskRoom.isPresent()) {
+        refuseRun(noDiskRoom.get());
+      } else {
+        runDistributedReindex();
+      }
     }
+  }
 
-    setupEntities();
-    Optional<String> noDiskRoom =
-        ReindexDiskPreflight.check(searchRepository, jobData.getEntities());
-    if (noDiskRoom.isPresent()) {
-      refuseRun(noDiskRoom.get());
-      return;
-    }
+  private void runDistributedReindex() {
     cleanupOldFailures();
     logJobStart();
 

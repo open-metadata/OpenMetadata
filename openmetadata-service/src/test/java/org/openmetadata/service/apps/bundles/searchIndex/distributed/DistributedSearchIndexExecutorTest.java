@@ -50,6 +50,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedConstruction.Context;
 import org.mockito.MockedStatic;
+import org.mockito.stubbing.Answer;
 import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkSink;
@@ -1624,9 +1625,9 @@ class DistributedSearchIndexExecutorTest {
             });
   }
 
-  private static org.mockito.stubbing.Answer<Object> blockUntilInterrupted() {
+  private static Answer<Object> blockUntilInterrupted() {
     return invocation -> {
-      Thread.sleep(Long.MAX_VALUE);
+      new CountDownLatch(1).await();
       return null;
     };
   }

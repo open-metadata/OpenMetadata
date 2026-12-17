@@ -657,8 +657,12 @@ public class ElasticSearchIndexManager implements IndexManagementClient {
     }
     if (settingsJson == null || settingsJson.isBlank()) {
       LOG.debug("No settings to apply for index {}, skipping.", indexName);
-      return;
+    } else {
+      putIndexSettings(indexName, settingsJson);
     }
+  }
+
+  private void putIndexSettings(String indexName, String settingsJson) {
     try {
       PutIndicesSettingsRequest request =
           PutIndicesSettingsRequest.of(
@@ -673,7 +677,8 @@ public class ElasticSearchIndexManager implements IndexManagementClient {
           indexName,
           response.acknowledged(),
           settingsJson);
-    } catch (Exception e) {
+    } catch (IOException | RuntimeException e) {
+      // Every failure becomes the IllegalStateException the interface documents.
       throw new IllegalStateException(
           "Failed to update settings on index " + indexName + ": " + e.getMessage(), e);
     }

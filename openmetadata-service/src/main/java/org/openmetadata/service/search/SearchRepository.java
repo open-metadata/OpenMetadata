@@ -1219,19 +1219,19 @@ public class SearchRepository {
    * promoted; a write to only one of them is lost from the other.
    */
   public List<String> getWriteIndexNames(IndexMapping indexMapping) {
-    if (indexMapping == null) {
-      return List.of();
-    }
-    return writeIndexesFor(indexMapping.getIndexName(clusterAlias));
+    return indexMapping == null
+        ? List.of()
+        : writeIndexesFor(indexMapping.getIndexName(clusterAlias));
   }
 
   /** {@link #getWriteIndexNames(IndexMapping)} for a resolved canonical index name. */
   public List<String> writeIndexesFor(String canonicalIndexName) {
-    if (canonicalIndexName == null) {
-      return List.of();
+    List<String> targets = List.of();
+    if (canonicalIndexName != null) {
+      final String staged = stagedIndexFor(canonicalIndexName);
+      targets = staged == null ? List.of(canonicalIndexName) : List.of(canonicalIndexName, staged);
     }
-    String staged = stagedIndexFor(canonicalIndexName);
-    return staged == null ? List.of(canonicalIndexName) : List.of(canonicalIndexName, staged);
+    return targets;
   }
 
   private String canonicalIndexFor(String entityType) {

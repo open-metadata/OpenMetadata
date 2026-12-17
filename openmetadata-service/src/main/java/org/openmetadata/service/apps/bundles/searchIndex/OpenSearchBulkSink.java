@@ -1443,12 +1443,17 @@ public class OpenSearchBulkSink implements BulkSink {
       executeBulkWithRetry(attempt);
     }
 
+    /** Sends the bulk, unless the cluster has refused this sink's writes: then it fails unsent. */
     private void executeBulkWithRetry(BulkAttempt<BulkOperation> attempt) {
-      String blocked = writeBlock.blockedReason();
-      if (blocked != null) {
+      final String blocked = writeBlock.blockedReason();
+      if (blocked == null) {
+        sendBulk(attempt);
+      } else {
         failBulk(attempt, blocked);
-        return;
       }
+    }
+
+    private void sendBulk(BulkAttempt<BulkOperation> attempt) {
       // Connection before circuit: a half-open circuit admits a single probe, and a probe that then
       // waited for a connection would keep every other bulk paused behind it.
       if (!acquireConnection(attempt)) {
@@ -1769,12 +1774,10 @@ public class OpenSearchBulkSink implements BulkSink {
     }
 
     private void tripOnWriteBlock(List<BulkResponseItem> items) {
-      for (BulkResponseItem item : items) {
-        if (isWriteBlock(item)) {
-          writeBlock.trip(item.error().reason());
-          return;
-        }
-      }
+      items.stream()
+          .filter(CustomBulkProcessor::isWriteBlock)
+          .findFirst()
+          .ifPresent(item -> writeBlock.trip(item.error().reason()));
     }
 
     private void recordItemOutcomes(

@@ -61,11 +61,11 @@ class SearchClientAccessBoundaryTest {
           Map.entry(
               "org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.processors.DataInsightsOpenSearchProcessor",
               8),
-          // +9 each: bulk item errors are classified by type and reason to spot cluster write
+          // +10 each: bulk item errors are classified by type and reason to spot cluster write
           // blocks
           // (ADR:2026-12-16-a-reindex-stops-on-a-cluster-write-block-and-keeps-its-live-indexes).
-          Map.entry("org.openmetadata.service.apps.bundles.searchIndex.ElasticSearchBulkSink", 129),
-          Map.entry("org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink", 133),
+          Map.entry("org.openmetadata.service.apps.bundles.searchIndex.ElasticSearchBulkSink", 130),
+          Map.entry("org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink", 134),
           Map.entry("org.openmetadata.service.apps.bundles.searchIndex.OpenSearchIndexSink", 37),
           Map.entry(
               "org.openmetadata.service.apps.bundles.searchIndex.SearchIndexClusterValidator", 30),

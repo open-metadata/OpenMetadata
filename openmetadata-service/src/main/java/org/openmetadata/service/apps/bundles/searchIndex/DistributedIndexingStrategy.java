@@ -145,80 +145,111 @@ public class DistributedIndexingStrategy {
             config.maxConcurrentRequests(),
             config.payloadSize(),
             config.bulkRetryPolicy());
-
-    RecreateIndexHandler stagedIndexHandler = searchRepository.createReindexHandler();
+    final RecreateIndexHandler stagedIndexHandler = searchRepository.createReindexHandler();
     if (stagedIndexHandler instanceof DefaultRecreateHandler defaultHandler) {
       defaultHandler.withJobData(jobData);
     }
-    ReindexContext stagedIndexContext = stagedIndexHandler.reCreateIndexes(entityTypes);
+    final ReindexContext stagedIndexContext = prepareStagedIndexes(stagedIndexHandler, entityTypes);
+    runIndexing(distributedJob.getId(), stagedIndexContext);
+
+    final SearchIndexJob finalJob = distributedExecutor.getJobWithFreshStats();
+    final boolean stoppedByWriteBlock = ReindexWriteBlock.isWriteBlockFailure(finalJob);
+    final Map<String, Object> metadata = collectFinalStats(stats, finalJob);
+    final boolean allPromoted =
+        promoteAll(
+            distributedJob.getId(),
+            stagedIndexHandler,
+            stagedIndexContext,
+            stats,
+            stoppedByWriteBlock);
+    if (stoppedByWriteBlock) {
+      metadata.put(ExecutionResult.FAILURE_REASON_KEY, finalJob.getErrorMessage());
+    }
+    return buildResult(
+        stats, resultStatus(stats, allPromoted, stoppedByWriteBlock), metadata, startTime);
+  }
+
+  private ReindexContext prepareStagedIndexes(
+      RecreateIndexHandler stagedIndexHandler, Set<String> entityTypes) {
+    final ReindexContext stagedIndexContext = stagedIndexHandler.reCreateIndexes(entityTypes);
     if (stagedIndexContext == null || stagedIndexContext.isEmpty()) {
       throw new IllegalStateException(
           "Staged index preparation did not produce any target indexes");
     }
     distributedExecutor.updateStagedIndexMapping(stagedIndexContext.getStagedIndexMapping());
     awaitClusterWideRouting();
+    return stagedIndexContext;
+  }
 
+  private void runIndexing(UUID jobId, ReindexContext stagedIndexContext) {
     distributedExecutor.setAppContext(appId, appStartTime);
     distributedExecutor.execute(searchIndexSink, stagedIndexContext, config);
-
-    monitorDistributedJob(distributedJob.getId());
-
+    monitorDistributedJob(jobId);
     flushAndAwaitSink();
+  }
 
-    SearchIndexJob finalJob = distributedExecutor.getJobWithFreshStats();
-    boolean stoppedByWriteBlock = ReindexWriteBlock.isWriteBlockFailure(finalJob);
-    Map<String, Object> metadata = new HashMap<>();
-
+  /** Folds the job's final counts into {@code stats}; returns the run's result metadata. */
+  private Map<String, Object> collectFinalStats(Stats stats, SearchIndexJob finalJob) {
+    final Map<String, Object> metadata = new HashMap<>();
     if (finalJob != null) {
-      StepStats sinkStats = searchIndexSink != null ? searchIndexSink.getStats() : null;
+      final StepStats sinkStats = searchIndexSink != null ? searchIndexSink.getStats() : null;
       updateStatsFromDistributedJob(stats, finalJob, sinkStats);
-
-      if (searchIndexSink != null) {
-        StepStats sinkVectorStats = searchIndexSink.getVectorStats();
-        if (sinkVectorStats != null && sinkVectorStats.getTotalRecords() > 0) {
-          stats.setVectorStats(sinkVectorStats);
-        }
+      final StepStats sinkVectorStats =
+          searchIndexSink != null ? searchIndexSink.getVectorStats() : null;
+      if (sinkVectorStats != null && sinkVectorStats.getTotalRecords() > 0) {
+        stats.setVectorStats(sinkVectorStats);
       }
-
       if (finalJob.getServerStats() != null && !finalJob.getServerStats().isEmpty()) {
         metadata.put("serverStats", finalJob.getServerStats());
         metadata.put("serverCount", finalJob.getServerStats().size());
         metadata.put("distributedJobId", finalJob.getId().toString());
       }
     }
-
     currentStats.set(stats);
+    return metadata;
+  }
 
-    boolean allPromoted =
+  /**
+   * Promotes every entity not promoted during the run, then flips the job from PROMOTING to its
+   * terminal status. The job stayed non-terminal until now, so the pod was not torn down
+   * mid-promotion.
+   */
+  private boolean promoteAll(
+      UUID jobId,
+      RecreateIndexHandler stagedIndexHandler,
+      ReindexContext stagedIndexContext,
+      Stats stats,
+      boolean stoppedByWriteBlock) {
+    final boolean allPromoted =
         finalizeAllEntityReindex(
-            distributedJob.getId(),
+            jobId,
             stagedIndexHandler,
             stagedIndexContext,
             !isStopped() && !hasIncompleteProcessing(stats),
             stoppedByWriteBlock);
+    distributedExecutor.markPromotionComplete(jobId, allPromoted, unpromotedEntities);
+    return allPromoted;
+  }
 
-    // Promotion sweep is done; flip the job from PROMOTING to its terminal status. The job stayed
-    // non-terminal until now, so the pod was not torn down mid-promotion.
-    distributedExecutor.markPromotionComplete(
-        distributedJob.getId(), allPromoted, unpromotedEntities);
-
-    ExecutionResult.Status resultStatus = determineStatus(stats);
-    if (!allPromoted && resultStatus == ExecutionResult.Status.COMPLETED) {
+  private ExecutionResult.Status resultStatus(
+      Stats stats, boolean allPromoted, boolean stoppedByWriteBlock) {
+    final ExecutionResult.Status status = determineStatus(stats);
+    final boolean staleIndexesLeft = !allPromoted && status == ExecutionResult.Status.COMPLETED;
+    if (staleIndexesLeft) {
       LOG.error(
           "Reindex finished but one or more staged indexes could not be promoted; reporting "
               + "COMPLETED_WITH_ERRORS so the stale indexes are not treated as a clean rebuild");
-      resultStatus = ExecutionResult.Status.COMPLETED_WITH_ERRORS;
     }
+    final ExecutionResult.Status promotedStatus =
+        staleIndexesLeft ? ExecutionResult.Status.COMPLETED_WITH_ERRORS : status;
+    return stoppedByWriteBlock ? ExecutionResult.Status.FAILED : promotedStatus;
+  }
 
-    if (stoppedByWriteBlock) {
-      resultStatus = ExecutionResult.Status.FAILED;
-      metadata.put(ExecutionResult.FAILURE_REASON_KEY, finalJob.getErrorMessage());
-    }
-
+  private ExecutionResult buildResult(
+      Stats stats, ExecutionResult.Status status, Map<String, Object> metadata, long startTime) {
     StatsReconciler.reconcile(stats);
-
     return ExecutionResult.builder()
-        .status(resultStatus)
+        .status(status)
         .totalRecords(stats.getJobStats().getTotalRecords())
         .successRecords(stats.getJobStats().getSuccessRecords())
         .failedRecords(stats.getJobStats().getFailedRecords())

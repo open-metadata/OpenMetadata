@@ -10,12 +10,12 @@
 package org.openmetadata.service.search.fitness;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -24,9 +24,11 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.StreamSupport;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchNodeRoles;
 import org.openmetadata.service.search.SearchRepository;
 
 /**
@@ -141,63 +143,69 @@ public final class ReindexDiskPreflight {
 
   static Optional<String> refusal(
       List<NodeDisk> nodes, List<ShardCopy> shards, Set<String> rebuilt, Watermark high) {
-    Map<String, Map<String, Long>> rebuiltBytesByNode = new HashMap<>();
+    final Map<String, Map<String, Long>> copiesByNode = rebuiltBytesByNode(shards, rebuilt);
+    return nodes.stream()
+        .map(node -> new Projection(node, node.usedBytes() + total(copiesByNode.get(node.name()))))
+        .filter(projection -> projection.passes(high))
+        .max(Comparator.comparingDouble(Projection::projectedPercent))
+        .map(projection -> refusalMessage(projection, high, copiesByNode));
+  }
+
+  /** A node's used disk once the new copies of its rebuilt indexes are built. */
+  private record Projection(NodeDisk node, long projectedBytes) {
+    boolean passes(Watermark high) {
+      return projectedBytes > high.maxUsedBytes(node.totalBytes());
+    }
+
+    double projectedPercent() {
+      return percent(projectedBytes, node.totalBytes());
+    }
+  }
+
+  private static Map<String, Map<String, Long>> rebuiltBytesByNode(
+      List<ShardCopy> shards, Set<String> rebuilt) {
+    final Map<String, Map<String, Long>> bytesByNode = new HashMap<>();
     for (ShardCopy shard : shards) {
       if (shard.node() != null && rebuilt.contains(shard.index())) {
-        rebuiltBytesByNode
+        bytesByNode
             .computeIfAbsent(shard.node(), node -> new HashMap<>())
             .merge(shard.index(), shard.storeBytes(), Long::sum);
       }
     }
-    NodeDisk fullest = null;
-    double fullestPercent = 0;
-    for (NodeDisk node : nodes) {
-      long copies = total(rebuiltBytesByNode.get(node.name()));
-      long projected = node.usedBytes() + copies;
-      double projectedPercent = percent(projected, node.totalBytes());
-      if (projected > high.maxUsedBytes(node.totalBytes())
-          && (fullest == null || projectedPercent > fullestPercent)) {
-        fullest = node;
-        fullestPercent = projectedPercent;
-      }
-    }
-    if (fullest == null) {
-      return Optional.empty();
-    }
-    return Optional.of(
-        String.format(
-            Locale.ROOT,
-            "Not enough search disk to reindex: node %s is %.1f%% full and would reach %.1f%% while"
-                + " the new copies of its indexes are built, past the cluster's high disk"
-                + " watermark (%s). Largest on that node: %s. Free disk or add capacity, or reindex"
-                + " fewer entities at a time.",
-            fullest.name(),
-            percent(fullest.usedBytes(), fullest.totalBytes()),
-            fullestPercent,
-            high.raw(),
-            largest(rebuiltBytesByNode.get(fullest.name()))));
+    return bytesByNode;
+  }
+
+  private static String refusalMessage(
+      Projection projection, Watermark high, Map<String, Map<String, Long>> copiesByNode) {
+    final NodeDisk node = projection.node();
+    return String.format(
+        Locale.ROOT,
+        "Not enough search disk to reindex: node %s is %.1f%% full and would reach %.1f%% while"
+            + " the new copies of its indexes are built, past the cluster's high disk"
+            + " watermark (%s). Largest on that node: %s. Free disk or add capacity, or reindex"
+            + " fewer entities at a time.",
+        node.name(),
+        percent(node.usedBytes(), node.totalBytes()),
+        projection.projectedPercent(),
+        high.raw(),
+        largest(copiesByNode.get(node.name())));
   }
 
   static List<NodeDisk> dataNodes(JsonNode nodesStats) {
-    List<NodeDisk> nodes = new ArrayList<>();
-    JsonNode byId = nodesStats == null ? null : nodesStats.get("nodes");
-    if (byId == null) {
-      return nodes;
-    }
-    Iterator<JsonNode> it = byId.elements();
-    while (it.hasNext()) {
-      JsonNode node = it.next();
-      JsonNode total = node.path("fs").path("total");
-      long totalBytes = total.path("total_in_bytes").asLong(0);
-      if (holdsData(node) && totalBytes > 0) {
-        nodes.add(
-            new NodeDisk(
-                node.path("name").asText(),
-                totalBytes,
-                total.path("available_in_bytes").asLong(0)));
-      }
-    }
-    return nodes;
+    final JsonNode byId = nodesStats == null ? MissingNode.getInstance() : nodesStats.path("nodes");
+    return StreamSupport.stream(byId.spliterator(), false)
+        .filter(SearchNodeRoles::holdsData)
+        .map(ReindexDiskPreflight::nodeDisk)
+        .filter(node -> node.totalBytes() > 0)
+        .toList();
+  }
+
+  private static NodeDisk nodeDisk(JsonNode node) {
+    final JsonNode total = node.path("fs").path("total");
+    return new NodeDisk(
+        node.path("name").asText(),
+        total.path("total_in_bytes").asLong(0),
+        total.path("available_in_bytes").asLong(0));
   }
 
   static List<ShardCopy> shardCopies(JsonNode catShards) {
@@ -286,19 +294,6 @@ public final class ReindexDiskPreflight {
     return indexes;
   }
 
-  private static boolean holdsData(JsonNode node) {
-    JsonNode roles = node.get("roles");
-    if (roles == null || !roles.isArray() || roles.isEmpty()) {
-      return true;
-    }
-    for (JsonNode role : roles) {
-      if (role.asText().startsWith("data")) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   private static long toBytes(Matcher bytes) {
     double value = Double.parseDouble(bytes.group(1));
     int power =
@@ -324,13 +319,14 @@ public final class ReindexDiskPreflight {
   }
 
   private static String largest(Map<String, Long> bytesByIndex) {
-    if (bytesByIndex == null || bytesByIndex.isEmpty()) {
-      return "none of the rebuilt indexes; the node is already past the watermark";
-    }
-    return bytesByIndex.entrySet().stream()
-        .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder()))
-        .limit(INDEXES_NAMED)
-        .map(e -> e.getKey() + " (" + SearchClusterFitnessAnalyzer.humanBytes(e.getValue()) + ")")
-        .collect(Collectors.joining(", "));
+    return bytesByIndex == null || bytesByIndex.isEmpty()
+        ? "none of the rebuilt indexes; the node is already past the watermark"
+        : bytesByIndex.entrySet().stream()
+            .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder()))
+            .limit(INDEXES_NAMED)
+            .map(
+                e ->
+                    e.getKey() + " (" + SearchClusterFitnessAnalyzer.humanBytes(e.getValue()) + ")")
+            .collect(Collectors.joining(", "));
   }
 }

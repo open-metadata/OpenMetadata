@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import os.org.opensearch.client.json.JsonData;
@@ -582,7 +584,7 @@ public class SearchClusterMetricsTest {
             <= capacity.inFlightBudgetBytes());
   }
 
-  private static com.fasterxml.jackson.databind.JsonNode json(String text) {
-    return org.openmetadata.schema.utils.JsonUtils.readTree(text);
+  private static JsonNode json(String text) {
+    return JsonUtils.readTree(text);
   }
 }

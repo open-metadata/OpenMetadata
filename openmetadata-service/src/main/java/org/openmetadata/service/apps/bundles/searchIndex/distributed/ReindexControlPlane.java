@@ -66,28 +66,32 @@ public final class ReindexControlPlane {
     this.partitionDAO = partitionDAO;
   }
 
-  /** Builds the dedicated pool. Called once at server startup. */
+  /** Builds the dedicated pool. Called once at server startup; later calls change nothing. */
   public static synchronized void initialize(HikariCPDataSourceFactory dataSourceFactory) {
-    if (pooled != null) {
-      return;
+    if (pooled == null) {
+      final HikariDataSource dataSource =
+          dataSourceFactory.buildSubsystemPool(
+              POOL_NAME, POOL_MAX_SIZE, null, PoolWorkload.SHORT_STATEMENTS);
+      final Jdbi jdbi = controlPlaneJdbi(dataSource, dataSourceFactory.getDriverClass());
+      pooledDataSource = dataSource;
+      pooled =
+          new ReindexControlPlane(
+              jdbi.onDemand(SearchReindexLockDAO.class),
+              jdbi.onDemand(SearchIndexJobDAO.class),
+              jdbi.onDemand(SearchIndexPartitionDAO.class));
+      LOG.info("Reindex lock and heartbeat writes use their own connection pool '{}'", POOL_NAME);
     }
-    HikariDataSource dataSource =
-        dataSourceFactory.buildSubsystemPool(
-            POOL_NAME, POOL_MAX_SIZE, null, PoolWorkload.SHORT_STATEMENTS);
-    Jdbi jdbi = Jdbi.create(dataSource);
+  }
+
+  private static Jdbi controlPlaneJdbi(HikariDataSource dataSource, String driverClass) {
+    final Jdbi jdbi = Jdbi.create(dataSource);
     jdbi.installPlugin(new SqlObjectPlugin());
     jdbi.getConfig(SqlObjects.class)
-        .setSqlLocator(new ConnectionAwareAnnotationSqlLocator(dataSourceFactory.getDriverClass()));
-    SqlStatements statements = jdbi.getConfig(SqlStatements.class);
+        .setSqlLocator(new ConnectionAwareAnnotationSqlLocator(driverClass));
+    final SqlStatements statements = jdbi.getConfig(SqlStatements.class);
     statements.setUnusedBindingAllowed(true);
     statements.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
-    pooledDataSource = dataSource;
-    pooled =
-        new ReindexControlPlane(
-            jdbi.onDemand(SearchReindexLockDAO.class),
-            jdbi.onDemand(SearchIndexJobDAO.class),
-            jdbi.onDemand(SearchIndexPartitionDAO.class));
-    LOG.info("Reindex lock and heartbeat writes use their own connection pool '{}'", POOL_NAME);
+    return jdbi;
   }
 
   /** Serves the given DAOs as the control plane until the returned handle is closed. */
@@ -95,7 +99,7 @@ public final class ReindexControlPlane {
       SearchReindexLockDAO lockDAO,
       SearchIndexJobDAO jobDAO,
       SearchIndexPartitionDAO partitionDAO) {
-    ReindexControlPlane previous = pooled;
+    final ReindexControlPlane previous = pooled;
     pooled = new ReindexControlPlane(lockDAO, jobDAO, partitionDAO);
     return () -> pooled = previous;
   }

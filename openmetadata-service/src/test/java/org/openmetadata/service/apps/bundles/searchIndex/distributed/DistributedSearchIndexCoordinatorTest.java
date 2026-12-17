@@ -36,6 +36,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -2102,7 +2103,7 @@ class DistributedSearchIndexCoordinatorTest {
   }
 
   private void invokeTouchJobThrottled(String jobId, long now) throws Exception {
-    java.lang.reflect.Method method =
+    Method method =
         DistributedSearchIndexCoordinator.class.getDeclaredMethod(
             "touchJobThrottled", String.class, long.class);
     method.setAccessible(true);

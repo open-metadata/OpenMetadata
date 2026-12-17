@@ -1311,10 +1311,11 @@ public class DistributedSearchIndexExecutor {
   private void stopOnWriteBlock(UUID jobId, String blockReason) {
     try {
       coordinator.failJob(jobId, ReindexWriteBlock.jobError(serverId, blockReason));
-    } catch (Exception e) {
+    } catch (JdbiException e) {
       LOG.error("Could not fail job {} after a search cluster write block", jobId, e);
+    } finally {
+      stop();
     }
-    stop();
   }
 
   /**
