@@ -80,6 +80,10 @@ describe('ApplyFiltersToPipelines', () => {
     renderComponent({ isEnabled: true });
 
     expect(
+      screen.getByRole('group', { name: /label.select-entity/ })
+    ).toBeInTheDocument();
+
+    expect(
       screen.getByRole('checkbox', { name: /Metadata pipeline/ })
     ).not.toBeChecked();
     expect(

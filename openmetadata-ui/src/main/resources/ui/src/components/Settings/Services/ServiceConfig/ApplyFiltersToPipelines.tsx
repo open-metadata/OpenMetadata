@@ -66,14 +66,12 @@ function ApplyFiltersToPipelines({
       />
       {isEnabled && (
         <fieldset className="tw:pl-6">
-          <Typography
-            as="legend"
-            className="tw:mb-2"
-            color="secondary"
-            size="text-sm"
-            weight="medium">
-            {t('label.select-entity', { entity: t('label.pipeline-plural') })}
-          </Typography>
+          {/* A native legend, as the fieldset's direct child, names the group. */}
+          <legend className="tw:mb-2">
+            <Typography color="secondary" size="text-sm" weight="medium">
+              {t('label.select-entity', { entity: t('label.pipeline-plural') })}
+            </Typography>
+          </legend>
           <Box direction="col" gap={2}>
             {pipelines.map((pipeline) => (
               <Checkbox
