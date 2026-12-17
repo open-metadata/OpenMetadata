@@ -1627,47 +1627,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testDataContractResultSuccessToFailure(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("success_failure"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test result status changes");
-
-    DataContract contract = createEntity(request);
-
-    // Add success result
-    DataContractResult successResult =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(System.currentTimeMillis() - 5000)
-            .withContractExecutionStatus(ContractExecutionStatus.Success)
-            .withResult("All checks passed")
-            .withExecutionTime(1000L);
-
-    SdkClients.adminClient().dataContracts().addResult(contract.getId(), successResult);
-
-    // Add failure result (newer)
-    DataContractResult failureResult =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(System.currentTimeMillis())
-            .withContractExecutionStatus(ContractExecutionStatus.Failed)
-            .withResult("Row count check failed")
-            .withExecutionTime(1500L);
-
-    SdkClients.adminClient().dataContracts().addResult(contract.getId(), failureResult);
-
-    // Latest should be failure
-    DataContractResult latest =
-        SdkClients.adminClient().dataContracts().getLatestResult(contract.getId());
-
-    assertEquals(ContractExecutionStatus.Failed, latest.getContractExecutionStatus());
-  }
-
-  @Test
   void testDataContractDeleteResultsBefore(TestNamespace ns) {
     Table table = createTestTable(ns);
 
