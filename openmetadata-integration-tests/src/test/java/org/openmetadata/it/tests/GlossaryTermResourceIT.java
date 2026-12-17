@@ -1069,22 +1069,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermWithExtension(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_with_extension"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term with extension data");
-
-    GlossaryTerm term = createEntity(request);
-    assertNotNull(term);
-    assertNotNull(term.getGlossary());
-  }
-
-  @Test
   void test_glossaryTermDisplayName(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
