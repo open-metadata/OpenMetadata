@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "dbt نتایج را در یک مسیر http اجرا می‌کند تا نتایج تست را استخراج کند.",
     "deeply-understand-table-relations-message": "پروducers و مصرف‌کنندگان داده را در یک پلتفرم واحد دریافت کنید و بهره‌وری را تسریع کنید. همکاری با افراد و داده‌ها از ابزارهای مختلف در یک مکان متمرکز بهبود می‌یابد.",
     "default-landing-page-description": "جایی که کاربران هنگام باز کردن برنامه به آن می‌رسند. پیش‌فرض خانه (داده‌های من) است.",
+    "default-persona-inherited-description": "از تیم شما می‌آید.",
+    "default-persona-inherited-description-of-user": "از تیم {{name}} می‌آید.",
     "default-persona-removed-successfully": "ਡਿਫਾਲਟ ਸ਼ਖਸੀਅਤ ਸਫਲਤਾਪੂਰਵਕ ਹਟਾ ਦਿੱਤੀ ਗਈ.",
     "default-persona-set-successfully": "ਡਿਫਾਲਟ ਸ਼ਖਸੀਅਤ ਸਫਲਤਾਪੂਰਵਕ ਸੈੱਟ ਕਰ ਦਿੱਤੀ ਗਈ.",
     "default-persona-update-error": "ਡਿਫਾਲਟ ਸ਼ਖਸੀਅਤ ਨੂੰ ਅਪਡੇਟ ਕਰਨ ਵਿੱਚ ਅਸਫਲ. ਕਿਰਪਾ ਕਰਕੇ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ.",

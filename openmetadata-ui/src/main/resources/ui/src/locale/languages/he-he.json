@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "תוצאות dbt run בנתיב http לחשיפת מידע על תוצאות הבדיקה.",
     "deeply-understand-table-relations-message": "קבל את המפיקים והצרכנים של נתונים בפלטפורמה אחת והאצה את הפרודוקטיביות. השתפר ביכולת לשתף פעולה עם אנשים ונתונים מכלים מרובים במקום מרכזי.",
     "default-landing-page-description": "לאן המשתמשים מגיעים כשהם פותחים את האפליקציה. ברירת המחדל היא דף הבית (הנתונים שלי).",
+    "default-persona-inherited-description": "מגיע מהצוות שלך.",
+    "default-persona-inherited-description-of-user": "מגיע מהצוות של {{name}}.",
     "default-persona-removed-successfully": "פרסונה ברירת המחדל הוסרה בהצלחה.",
     "default-persona-set-successfully": "פרסונה ברירת המחדל הוגדרה בהצלחה.",
     "default-persona-update-error": "נכשל לעדכן פרסונה ברירת מחדל. אנא נסה שוב.",

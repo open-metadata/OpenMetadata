@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "dbt 在 http 路徑上執行結果以擷取測試結果。",
     "deeply-understand-table-relations-message": "在單一平台中獲取資料的生產者和消費者，並加速生產力。透過將來自多個工具的人員和資料集中在一個位置，協作變得更好。",
     "default-landing-page-description": "使用者開啟應用程式時進入的頁面。預設為首頁（我的資料）。",
+    "default-persona-inherited-description": "來自您的團隊。",
+    "default-persona-inherited-description-of-user": "來自 {{name}} 的團隊。",
     "default-persona-removed-successfully": "預設角色已成功移除。",
     "default-persona-set-successfully": "預設角色已成功設定。",
     "default-persona-update-error": "更新預設角色失敗。請再試一次。",

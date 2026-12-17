@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "Test sonuçlarını çıkarmak için dbt, sonuçları bir http yolunda çalıştırır.",
     "deeply-understand-table-relations-message": "Veri Üreticilerini ve Tüketicilerini tek bir platformda edinin ve üretkenliği hızlandırın. İşbirliği, merkezi bir konumda birden fazla araçtan gelen kişiler ve verilerle daha da iyi hale gelir.",
     "default-landing-page-description": "Kullanıcıların uygulamayı açtıklarında ulaştığı sayfa. Varsayılan: Ana Sayfa (Verilerim).",
+    "default-persona-inherited-description": "Takımınızdan gelir.",
+    "default-persona-inherited-description-of-user": "{{name}} kullanıcısının takımından gelir.",
     "default-persona-removed-successfully": "Varsayılan kişilik başarıyla kaldırıldı.",
     "default-persona-set-successfully": "Varsayılan kişilik başarıyla ayarlandı.",
     "default-persona-update-error": "Varsayılan kişilik güncellenemedi. Lütfen tekrar deneyin.",

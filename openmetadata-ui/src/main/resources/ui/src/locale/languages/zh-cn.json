@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "dbt 运行结果 http 路径, 用于提取测试结果信息",
     "deeply-understand-table-relations-message": "通过列级血缘关系图, 深入了解数据表之间的关系",
     "default-landing-page-description": "用户打开应用时进入的页面。默认为主页（我的数据）。",
+    "default-persona-inherited-description": "来自您的团队。",
+    "default-persona-inherited-description-of-user": "来自 {{name}} 的团队。",
     "default-persona-removed-successfully": "默认角色已成功移除。",
     "default-persona-set-successfully": "默认角色已成功设置。",
     "default-persona-update-error": "更新默认角色失败。请重试。",

@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "dbt voert de resultaten uit op een http-pad om de testresultaten te extraheren.",
     "deeply-understand-table-relations-message": "Begrijp de producenten en consumenten van data op één platform en versnel productiviteit. Samenwerking wordt alleen maar beter met mensen en data van meerdere tools op één centrale locatie.",
     "default-landing-page-description": "Waar gebruikers terechtkomen wanneer ze de app openen. Standaard is dit Start (Mijn data).",
+    "default-persona-inherited-description": "Komt van je team.",
+    "default-persona-inherited-description-of-user": "Komt van het team van {{name}}.",
     "default-persona-removed-successfully": "Standaard persona is succesvol verwijderd.",
     "default-persona-set-successfully": "Standaard persona is succesvol ingesteld.",
     "default-persona-update-error": "Fout bij het bijwerken van standaard persona. Probeer opnieuw.",

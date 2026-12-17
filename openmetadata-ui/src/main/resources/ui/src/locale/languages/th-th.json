@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "dbt รันผลลัพธ์บนเส้นทาง http เพื่อดึงข้อมูลผลการทดสอบ",
     "deeply-understand-table-relations-message": "เข้าใจการเชื่อมโยงข้อมูลในตารางอย่างลึกซึ้งโดยการรับผู้ผลิตและผู้บริโภคของข้อมูลในแพลตฟอร์มเดียว และเพิ่มประสิทธิภาพการผลิต การร่วมมือจะดีขึ้นด้วยผู้คนและข้อมูลจากเครื่องมือหลายชนิดในสถานที่ศูนย์กลาง",
     "default-landing-page-description": "หน้าที่ผู้ใช้จะเห็นเมื่อเปิดแอป ค่าเริ่มต้นคือ หน้าแรก (ข้อมูลของฉัน)",
+    "default-persona-inherited-description": "มาจากทีมของคุณ",
+    "default-persona-inherited-description-of-user": "มาจากทีมของ {{name}}",
     "default-persona-removed-successfully": "บุคลิกภาพเริ่มต้นถูกลบเรียบร้อยแล้ว",
     "default-persona-set-successfully": "บุคลิกภาพเริ่มต้นถูกตั้งค่าเรียบร้อยแล้ว",
     "default-persona-update-error": "ไม่สามารถอัปเดตบุคลิกภาพเริ่มต้น กรุณาลองใหม่อีกครั้ง",

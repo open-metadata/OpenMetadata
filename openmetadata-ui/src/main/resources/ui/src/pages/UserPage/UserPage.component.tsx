@@ -126,11 +126,13 @@ const UserPage = () => {
               isAdmin: response.isAdmin,
             };
           } else if (key === 'teams') {
-            // Handle teams update - this affects inherited domains
+            // Handle teams update - this affects inherited domains and personas
             updatedKeyData = {
               [key]: response[key],
-              // Also update domains since they are inherited from teams
+              // Also update domains and personas since they are inherited from teams
               domains: response.domains,
+              inheritedPersonas: response.inheritedPersonas,
+              defaultPersona: response.defaultPersona,
             };
           } else {
             updatedKeyData = { [key]: response[key] };

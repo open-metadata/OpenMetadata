@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "dbt executa os resultados nunha ruta http para extraer a información dos resultados das probas.",
     "deeply-understand-table-relations-message": "Obtén aos Produtores e Consumidores de datos nunha única plataforma e acelera a produtividade. A colaboración mellora cando persoas e datos de múltiples ferramentas están centralizados nun único lugar.",
     "default-landing-page-description": "Onde chegan os usuarios ao abrir a aplicación. De forma predeterminada, Inicio (Os meus datos).",
+    "default-persona-inherited-description": "Vén do teu equipo.",
+    "default-persona-inherited-description-of-user": "Vén do equipo de {{name}}.",
     "default-persona-removed-successfully": "A persona predeterminada elimináronse correctamente.",
     "default-persona-set-successfully": "A persona predeterminada establecéronse correctamente.",
     "default-persona-update-error": "Erro ao actualizar a persona predeterminada. Téntao de novo.",
