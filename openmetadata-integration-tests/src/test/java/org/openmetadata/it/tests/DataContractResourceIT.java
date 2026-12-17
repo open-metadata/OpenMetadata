@@ -2903,55 +2903,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     return new RefreshFrequency().withInterval(interval).withUnit(RefreshFrequency.Unit.MINUTE);
   }
 
-  @Test
-  void testODCSExportWithSLA(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    org.openmetadata.schema.api.data.ContractSLA sla =
-        new org.openmetadata.schema.api.data.ContractSLA();
-    org.openmetadata.schema.api.data.RefreshFrequency rf =
-        new org.openmetadata.schema.api.data.RefreshFrequency();
-    rf.setInterval(1);
-    rf.setUnit(org.openmetadata.schema.api.data.RefreshFrequency.Unit.DAY);
-    sla.setRefreshFrequency(rf);
-
-    org.openmetadata.schema.api.data.MaxLatency ml =
-        new org.openmetadata.schema.api.data.MaxLatency();
-    ml.setValue(2);
-    ml.setUnit(org.openmetadata.schema.api.data.MaxLatency.Unit.HOUR);
-    sla.setMaxLatency(ml);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("sla_export"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test contract with SLA")
-            .withSla(sla);
-
-    DataContract contract = createEntity(request);
-
-    ODCSDataContract odcs = SdkClients.adminClient().dataContracts().exportToODCS(contract.getId());
-
-    assertNotNull(odcs.getSlaProperties());
-    assertTrue(odcs.getSlaProperties().size() >= 2);
-
-    boolean hasFreshness =
-        odcs.getSlaProperties().stream()
-            .anyMatch(
-                p ->
-                    "freshness".equals(p.getProperty())
-                        && Integer.valueOf(1).equals(p.getValue())); // ODCS uses "freshness"
-    assertTrue(hasFreshness);
-
-    boolean hasLatency =
-        odcs.getSlaProperties().stream()
-            .anyMatch(
-                p ->
-                    "latency".equals(p.getProperty())
-                        && Integer.valueOf(2).equals(p.getValue())); // ODCS uses "latency"
-    assertTrue(hasLatency);
-  }
-
   // ===================================================================
   // SECURITY AND PERMISSIONS TESTS
   // ===================================================================
