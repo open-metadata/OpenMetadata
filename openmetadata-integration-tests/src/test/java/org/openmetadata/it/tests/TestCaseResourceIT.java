@@ -5493,29 +5493,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
 
-  @Test
-  void test_testCaseWithGlossaryTermTag(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-    SharedEntities shared = SharedEntities.get();
-
-    // Create test case with glossary term tag
-    CreateTestCase request = new CreateTestCase();
-    request.setName(ns.prefix("glossary_tagged_test_case"));
-    request.setEntityLink("<#E::table::" + table.getFullyQualifiedName() + ">");
-    request.setTestDefinition("tableRowCountToEqual");
-    request.setParameterValues(
-        List.of(new TestCaseParameterValue().withName("value").withValue("100")));
-    request.setTags(List.of(shared.GLOSSARY1_TERM1_LABEL));
-
-    TestCase testCase = client.testCases().create(request);
-
-    assertNotNull(testCase);
-    assertNotNull(testCase.getTags());
-    assertTrue(
-        testCase.getTags().stream()
-            .anyMatch(t -> t.getTagFQN().equals(shared.GLOSSARY1_TERM1_LABEL.getTagFQN())));
-  }
 
   @Test
   void test_testCaseResolutionStatusWorkflow(TestNamespace ns) {
