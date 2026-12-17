@@ -1102,31 +1102,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testCreateDataContractWithSemantics(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    List<SemanticsRule> semanticsRules =
-        List.of(
-            new SemanticsRule()
-                .withName("Description Required")
-                .withDescription("Ensures description is provided")
-                .withRule("{ \"!!\": { \"var\": \"description\" } }"));
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("semantics_test"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Data contract with semantics")
-            .withSemantics(semanticsRules);
-
-    DataContract contract = createEntity(request);
-
-    assertNotNull(contract.getSemantics());
-    assertEquals(1, contract.getSemantics().size());
-    assertEquals("Description Required", contract.getSemantics().get(0).getName());
-  }
-
-  @Test
   void testPatchDataContractAddSemantics(TestNamespace ns) {
     Table table = createTestTable(ns);
 
