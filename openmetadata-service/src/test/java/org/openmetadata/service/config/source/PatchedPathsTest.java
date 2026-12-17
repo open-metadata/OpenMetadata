@@ -50,6 +50,14 @@ class PatchedPathsTest {
   }
 
   @Test
+  void aRemovalInsideAReplacedObjectKeepsBoth() {
+    assertEquals(
+        new PatchedPaths(Set.of("/a"), Set.of("/a/x")),
+        PatchedPaths.of(
+            patch("[{'op':'replace','path':'/a','value':{'x':1}},{'op':'remove','path':'/a/x'}]")));
+  }
+
+  @Test
   void aMoveRemovesItsSource() {
     assertEquals(
         new PatchedPaths(Set.of(), Set.of("/a")),

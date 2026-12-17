@@ -118,6 +118,20 @@ class StoredSettingChangesTest {
             stored, read, written, new PatchedPaths(Set.of(), Set.of("/useNonce"))));
   }
 
+  /** A replaced object holds the default the class filled back in for a field removed after. */
+  @Test
+  void aFieldRemovedInsideAReplacedObjectIsLeftOut() {
+    JsonNode written = READ.deepCopy();
+
+    assertEquals(
+        json("{'provider':'google','oidc':{'id':'client','secret':'s'}}"),
+        StoredSettingChanges.of(
+            STORED,
+            READ,
+            written,
+            new PatchedPaths(Set.of("/oidc"), Set.of("/oidc/tokenValidity"))));
+  }
+
   @Test
   void aStoredValueAtItsDefaultStaysStored() {
     JsonNode stored = json("{'provider':'google','useNonce':'true'}");

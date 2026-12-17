@@ -67,8 +67,10 @@ public final class StoredSettingChanges {
     final JsonNode result;
     if (paths.removed().contains(pointer)) {
       result = null;
-    } else if (values.written() == null || isSet) {
-      result = values.written();
+    } else if (values.written() == null) {
+      result = null;
+    } else if (isSet) {
+      result = withoutRemovedInside(values.written(), pointer, paths.removed());
     } else if (values.written().equals(values.read())
         && !hasSetInside
         && !values.written().isObject()) {
@@ -77,6 +79,21 @@ public final class StoredSettingChanges {
       result = mergedObject(values, pointer, paths);
     } else {
       result = values.written();
+    }
+    return result;
+  }
+
+  /**
+   * {@code written} without the fields a later operation removed inside it: a replaced object holds
+   * the default the generated class filled back in for each of them.
+   */
+  private static JsonNode withoutRemovedInside(
+      final JsonNode written, final String pointer, final Set<String> removed) {
+    final JsonNode result = written.deepCopy();
+    if (result instanceof ObjectNode object) {
+      removed.stream()
+          .filter(path -> JsonPointers.isUnder(path, pointer) && !path.equals(pointer))
+          .forEach(path -> JsonPointers.removeValue(object, path.substring(pointer.length())));
     }
     return result;
   }

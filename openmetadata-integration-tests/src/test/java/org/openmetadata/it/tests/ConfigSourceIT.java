@@ -397,6 +397,32 @@ public class ConfigSourceIT {
     assertTrue(stored.path("enableSelfSignup").isMissingNode(), stored::toString);
   }
 
+  /** A field removed inside a replaced object leaves the row too (Greptile on #40852). */
+  @Test
+  void aFieldRemovedInsideAReplacedObjectLeavesTheRow() throws Exception {
+    ObjectNode authentication = (ObjectNode) JsonUtils.readTree(originalRow.json());
+    authentication.put("enableSelfSignup", true);
+    dao.insertSettings(AUTH, authentication.toString());
+    reloadSecurity();
+    JsonNode current = currentSecurity().get("authenticationConfiguration");
+    String patch =
+        MAPPER.writeValueAsString(
+            List.of(
+                Map.of("op", "replace", "path", "/authenticationConfiguration", "value", current),
+                Map.of("op", "remove", "path", "/authenticationConfiguration/enableSelfSignup")));
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            SECURITY_CONFIG_PATH,
+            patch,
+            RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
+
+    JsonNode stored = JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH));
+    assertTrue(stored.path("enableSelfSignup").isMissingNode(), stored::toString);
+  }
+
   private void storeAuthenticationWithout(String field) {
     ObjectNode authentication = (ObjectNode) JsonUtils.readTree(originalRow.json());
     authentication.remove(field);
