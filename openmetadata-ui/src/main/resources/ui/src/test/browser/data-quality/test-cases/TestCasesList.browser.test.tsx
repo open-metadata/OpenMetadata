@@ -18,7 +18,7 @@
  * check what the page sends and shows.
  */
 import { http, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Operation } from '../../../../generated/entity/policies/policy';
@@ -46,6 +46,7 @@ import { EMPTY_LIST, worker } from '../../msw';
 import { networkIdle } from '../../network';
 import { currentUrl, renderAiApp, renderApp } from '../../renderWithApp';
 import { scaled } from '../../timeouts';
+import { dashboardReport } from '../dashboard/dashboard';
 
 const TOTAL = 25;
 const PAGE_SIZE = 15;
@@ -861,6 +862,59 @@ describe('Data Quality test cases Last Run filter', () => {
         .poll(() => lastParams(calls)?.has('startTimestamp'))
         .toBe(false);
       await expect.element(lastRun).toHaveTextContent('Last Run: All time');
+    },
+    scaled(90_000)
+  );
+});
+
+// The browser-test viewport from vitest.browser.config.ts.
+const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
+const SUMMARY_CARDS = [
+  'Total Tests',
+  'Healthy Data Assets',
+  'Data Assets Coverage',
+];
+
+// How far each summary donut sticks out past the right edge of its card.
+const donutOverflows = () =>
+  SUMMARY_CARDS.map((title) => {
+    const chart = page
+      .getByRole('img', { name: new RegExp(`^${title}\\.`) })
+      .element();
+    const card = chart.closest('.pie-chart-summary-panel');
+
+    return Math.max(
+      0,
+      chart.getBoundingClientRect().right -
+        (card?.getBoundingClientRect().right ?? 0)
+    );
+  });
+
+// #40742: in the full app at 1280px with the sidebar expanded the cards are
+// 329px wide, and 244px at 1024px. renderApp has no sidebar, so these viewports
+// give the cards those widths.
+describe('Data Quality test cases summary cards', () => {
+  afterEach(() =>
+    page.viewport(DEFAULT_VIEWPORT.width, DEFAULT_VIEWPORT.height)
+  );
+
+  test.each([
+    [1280, 1052],
+    [1024, 796],
+  ])(
+    'keep their donuts inside the card at %ipx with the sidebar expanded',
+    async (_appWidth, viewport) => {
+      await page.viewport(viewport, 800);
+      serveDataQualityReport(dashboardReport);
+      await openList('/data-quality/test-cases');
+
+      await expect
+        .element(page.getByRole('img', { name: /^Total Tests\./ }), {
+          timeout: scaled(60_000),
+        })
+        .toBeVisible();
+
+      await expect.poll(donutOverflows).toEqual([0, 0, 0]);
     },
     scaled(90_000)
   );

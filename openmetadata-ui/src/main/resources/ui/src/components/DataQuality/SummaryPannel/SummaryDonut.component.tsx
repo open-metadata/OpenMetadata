@@ -43,9 +43,7 @@ export const SummaryDonut = ({
   size = 120,
 }: SummaryDonutProps) => {
   return (
-    <div
-      className="tw:min-w-0"
-      style={{ width: size, minWidth: Math.min(size, MIN_WIDTH) }}>
+    <div style={{ width: size, minWidth: Math.min(size, MIN_WIDTH) }}>
       <PieChart
         track
         ariaLabel={ariaLabel}
