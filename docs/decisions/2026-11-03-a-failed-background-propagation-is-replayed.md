@@ -1,9 +1,9 @@
 # A background inherited-field propagation the engine failed is replayed through the search retry queue
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-10 (a script error is not replayed) · v3 2026-12-14 (a task that skipped documents on version conflicts, or was cancelled, is replayed; what a replay is built from; what is bounded)
+- **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-10 (a script error is not replayed) · v3 2026-12-14 (a task that skipped documents on version conflicts, or was cancelled, is replayed; what a replay is built from; what is bounded) · v4 2026-12-17 (a change queued on a parent's waiting row joins the change there instead of replacing it)
 - **Deciders:** Ram Narayan Balaji
-- **Guard:** `InheritedFieldPropagationCheckTest`, `ElasticSearchChildUpdateStatusTest`, `OpenSearchChildUpdateStatusTest`, `SearchRepositoryBehaviorTest`, `InheritedFieldPropagationRecoveryIT`, `InheritedFieldPropagationConflictIT`
+- **Guard:** `InheritedFieldPropagationCheckTest`, `ElasticSearchChildUpdateStatusTest`, `OpenSearchChildUpdateStatusTest`, `SearchRepositoryBehaviorTest`, `InheritedFieldPropagationRecoveryIT`, `InheritedFieldPropagationConflictIT`, `SearchIndexRetryQueueTest`, `SearchIndexRetryQueueIT`
 - **Related:** #31112 (inherited-field propagation runs as a background update-by-query), #40249 (a blank script replayed into the compile-rate limit)
 
 ## Context
@@ -130,10 +130,13 @@ written again or the index is rebuilt. v1 treated such a task as complete.
     more than about 1.8M matching children), and a task whose status can no longer be read (its
     node went away), are logged as unknown and not replayed.
   - Past 1,000 propagations being checked at once, a new one goes unchecked (logged).
-  - The retry queue keeps one row per entity: a second change of a parent queued before the worker
-    claims the first replaces it. Owners, domains, data products and followers are still taken
-    from the parent; a tag delta of the first change is lost for the children beyond the 5,000 the
-    cascade reindexes.
+  - The retry queue keeps one row per entity. A second change of a parent queued while the first
+    still waits on the row, or is being replayed, joins it (a field both name is taken from the
+    newer change; tag deltas from both are kept), so the replay carries both. A row that has used
+    its attempts (`FAILED`) is replaced, and two changes queued at the same instant for a parent
+    with no row can still leave one: owners, domains, data products and followers are then still
+    taken from the parent, and a tag delta of the lost change is missing for the children beyond
+    the 5,000 the cascade reindexes.
   - Two background child writes are still not checked: the column-document update of a table
     (`updateTableColumnsInheritedFields`; its conflicts with the table's own propagation are gone,
     but a concurrent column reindex can still make it skip a column) and the tag update of

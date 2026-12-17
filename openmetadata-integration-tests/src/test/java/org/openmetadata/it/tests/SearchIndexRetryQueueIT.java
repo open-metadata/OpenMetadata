@@ -9,9 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -37,7 +39,10 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
@@ -604,6 +609,88 @@ class SearchIndexRetryQueueIT {
     assertEquals(SearchIndexRetryQueue.STATUS_PENDING, statusOf(other));
     retryQueueDAO.deleteByEntity(held, entityFqn);
     retryQueueDAO.deleteByEntity(other, entityFqn);
+  }
+
+  /**
+   * The compare-and-set write a merged reason goes through: it requeues the row only while its
+   * reason is the one that was read, and a missing row reads as null.
+   */
+  @Test
+  void testReplaceFailureReasonIfCurrentOnlyReplacesTheReasonItRead(TestNamespace ns) {
+    final String entityId = UUID.randomUUID().toString();
+    final String entityFqn = ns.prefix("rq") + ".entity";
+    assertNull(retryQueueDAO.findByEntity(entityId, entityFqn));
+    retryQueueDAO.upsert(entityId, entityFqn, "first", SearchIndexRetryQueue.STATUS_PENDING, "");
+    retryQueueDAO.claimRecord(
+        entityId, entityFqn, SearchIndexRetryQueue.STATUS_PENDING, UUID.randomUUID().toString());
+
+    assertEquals(
+        0,
+        retryQueueDAO.replaceFailureReasonIfCurrent(
+            entityId, entityFqn, "stale", "second", SearchIndexRetryQueue.STATUS_PENDING, "table"));
+    assertEquals("first", retryQueueDAO.findByEntity(entityId, entityFqn).getFailureReason());
+
+    assertEquals(
+        1,
+        retryQueueDAO.replaceFailureReasonIfCurrent(
+            entityId, entityFqn, "first", "second", SearchIndexRetryQueue.STATUS_PENDING, "table"));
+    final SearchIndexRetryRecord record = retryQueueDAO.findByEntity(entityId, entityFqn);
+    assertEquals("second", record.getFailureReason());
+    assertEquals(SearchIndexRetryQueue.STATUS_PENDING, record.getStatus());
+    assertEquals("table", record.getEntityType());
+    assertEquals(0, record.getRetryCount());
+    assertNull(record.getClaimedAt());
+    assertNull(record.getClaimToken());
+    retryQueueDAO.deleteByEntity(entityId, entityFqn);
+  }
+
+  /**
+   * A parent keeps one row. A change queued for it while an earlier one waits there joins that
+   * change instead of replacing it, so an owners-only requeue cannot drop a waiting tag repair.
+   */
+  @Test
+  void testANarrowerChangeQueuedOverAWaitingRowKeepsItsOtherFields(TestNamespace ns) {
+    final EntityReference parent =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.DATABASE)
+            .withFullyQualifiedName(ns.prefix("rq") + ".db");
+    SearchIndexRetryQueue.enqueueWithPropagation(
+        parent,
+        addedFields(Entity.FIELD_TAGS, Entity.FIELD_OWNERS),
+        "updateChildrenInBackground: incomplete");
+    SearchIndexRetryQueue.enqueueWithPropagation(
+        parent, addedFields(Entity.FIELD_OWNERS), "reconcileInheritedReferences: failed");
+
+    final SearchIndexRetryRecord record =
+        retryQueueDAO.findByEntity(parent.getId().toString(), parent.getFullyQualifiedName());
+    assertEquals(
+        "reconcileInheritedReferences: failed",
+        SearchIndexRetryQueue.visibleFailureReason(record.getFailureReason()));
+    assertEquals(
+        Set.of(Entity.FIELD_TAGS, Entity.FIELD_OWNERS),
+        propagationContextOf(record).getFieldsAdded().stream()
+            .map(FieldChange::getName)
+            .collect(Collectors.toSet()));
+    retryQueueDAO.deleteByEntity(parent.getId().toString(), parent.getFullyQualifiedName());
+  }
+
+  private static ChangeDescription addedFields(final String... names) {
+    return new ChangeDescription()
+        .withPreviousVersion(0.1)
+        .withFieldsAdded(
+            Arrays.stream(names).map(name -> new FieldChange().withName(name)).toList())
+        .withFieldsUpdated(List.of())
+        .withFieldsDeleted(List.of());
+  }
+
+  private static ChangeDescription propagationContextOf(final SearchIndexRetryRecord record) {
+    final String reason = record.getFailureReason();
+    final String token = SearchIndexRetryQueueDAO.PROPAGATION_CONTEXT_TOKEN;
+    final String encoded = reason.substring(reason.lastIndexOf(token) + token.length());
+    return JsonUtils.readValue(
+        new String(Base64.getUrlDecoder().decode(encoded), StandardCharsets.UTF_8),
+        ChangeDescription.class);
   }
 
   private Timestamp claimedAt(final String entityId) {

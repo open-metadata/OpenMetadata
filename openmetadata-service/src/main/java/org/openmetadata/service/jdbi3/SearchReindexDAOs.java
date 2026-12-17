@@ -1192,6 +1192,30 @@ public interface SearchReindexDAOs {
 
     @SqlQuery(
         "SELECT entityId, entityFqn, failureReason, status, entityType, retryCount, claimedAt, claimToken "
+            + "FROM search_index_retry_queue WHERE entityId = :entityId AND entityFqn = :entityFqn")
+    @RegisterRowMapper(SearchIndexRetryRecordMapper.class)
+    SearchIndexRetryRecord findByEntity(
+        @Bind("entityId") String entityId, @Bind("entityFqn") String entityFqn);
+
+    /**
+     * Sets the row's reason and requeues it as {@link #upsert} does, only while its reason is still
+     * {@code currentReason}: a write that landed since it was read makes this a no-op (0 rows).
+     */
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET failureReason = :failureReason, status = :status, "
+            + "entityType = :entityType, retryCount = 0, claimedAt = NULL, claimToken = NULL "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn "
+            + "AND failureReason = :currentReason")
+    int replaceFailureReasonIfCurrent(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("currentReason") String currentReason,
+        @Bind("failureReason") String failureReason,
+        @Bind("status") String status,
+        @Bind("entityType") String entityType);
+
+    @SqlQuery(
+        "SELECT entityId, entityFqn, failureReason, status, entityType, retryCount, claimedAt, claimToken "
             + "FROM search_index_retry_queue WHERE status = :status LIMIT :limit")
     @RegisterRowMapper(SearchIndexRetryRecordMapper.class)
     List<SearchIndexRetryRecord> findByStatus(

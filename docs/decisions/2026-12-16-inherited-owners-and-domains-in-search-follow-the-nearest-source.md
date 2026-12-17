@@ -1,9 +1,9 @@
 # Inherited owners and domains in search follow the nearest ancestor that holds one
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none); v4 2026-12-17 (a table's owner or domain change writes its column documents with a write that retries version conflicts; a failed change of many parents requeues only those not done; a descendant created concurrently with the skip check); v5 2026-12-17 (a domain or data product move queues the moved assets' own documents on the same queue, not only their descendants); v6 2026-12-17 (a change's own-document writes are batched in pages before its descendants; the table's column write leaves a newer column document alone; a column write that failed is left to the propagation); v7 2026-12-17 (a replay keeps its retry row claimed until the reconcile it queued ends and counts a failure on that row; a replay reconciles owners and domains; a queued change keeps only its owners and domains changes; a failed read of a move's assets queues them; a stop that outlasts its wait requeues the change in progress; the cross-server window can stay)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none); v4 2026-12-17 (a table's owner or domain change writes its column documents with a write that retries version conflicts; a failed change of many parents requeues only those not done; a descendant created concurrently with the skip check); v5 2026-12-17 (a domain or data product move queues the moved assets' own documents on the same queue, not only their descendants); v6 2026-12-17 (a change's own-document writes are batched in pages before its descendants; the table's column write leaves a newer column document alone; a column write that failed is left to the propagation); v7 2026-12-17 (a replay keeps its retry row claimed until the reconcile it queued ends and counts a failure on that row; a replay reconciles owners and domains; a queued change keeps only its owners and domains changes; a failed read of a move's assets queues them; a stop that outlasts its wait requeues the change in progress; the cross-server window can stay); v8 2026-12-17 (a requeued owners-and-domains change joins a change already waiting on the parent's retry row instead of replacing it)
 - **Deciders:** Felipe Maciel Cardoso
-- **Guard:** `NearestInheritedDatabaseValuePropagationIT`, `NearestInheritedApiAndDriveValuePropagationIT`, `NearestInheritedGlossaryTagAndDashboardValuePropagationIT`, `InheritedReferenceReconcilerTest`, `InheritedReferenceListPropagationTest`, `SearchRepositoryBehaviorTest`, `SearchIndexRetryWorkerTest`
+- **Guard:** `NearestInheritedDatabaseValuePropagationIT`, `NearestInheritedApiAndDriveValuePropagationIT`, `NearestInheritedGlossaryTagAndDashboardValuePropagationIT`, `InheritedReferenceReconcilerTest`, `InheritedReferenceListPropagationTest`, `SearchRepositoryBehaviorTest`, `SearchIndexRetryWorkerTest`, `SearchIndexRetryQueueTest`, `SearchIndexRetryQueueIT`
 - **Related:** #40779, ADR:2026-11-03-a-failed-background-propagation-is-replayed, ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity
 
 ## Context
@@ -75,11 +75,17 @@ domains then disagreed with what the API returns.
   which queues the reconcile again from the first page. A queued change holds each parent's
   reference and the owners and domains part of its change (a table update from ingestion also
   carries its column diffs, which the change's own update-by-query already sent), not the parent
-  entity.
-- **A replay ends with its reconcile.** The retry row keeps one change per parent, so an owner
-  change whose reconcile failed can be replaced by a later domain change of the same parent; a
-  replay therefore reconciles every reference list its level passes down, whatever its change
-  names. The row stays claimed while the reconcile it queued waits and runs, and the retry worker
+  entity. The retry row keeps one change per parent, and a change queued while another waits on
+  the row (pending, or claimed for a replay) joins it: a field both name is taken from the newer
+  change, except tags, whose deltas are both kept, since the replay keeps of each only what still
+  holds on the parent. So the owners-and-domains requeue does not drop a waiting replay of the
+  same parent's tags or other fields, such as the repair `InheritedFieldPropagationCheck` queues
+  when the change's tag update-by-query fails. The join is written only while the row still holds
+  what was read (three attempts, then the last join is upserted).
+- **A replay ends with its reconcile.** A change queued on a row that has used its attempts
+  (`FAILED`) replaces that row's change, so an owner change whose reconcile failed can still be
+  replaced by a later domain change of the same parent; a replay therefore reconciles every
+  reference list its level passes down, whatever its change names. The row stays claimed while the reconcile it queued waits and runs, and the retry worker
   renews that claim with its stale recovery (every minute; a claim goes stale after 10). The
   reconcile completes the row when it finishes; when it does not finish (a failed page, a full
   queue, a server stop), it counts one failed attempt on the row, so a change whose reconcile keeps

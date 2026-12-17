@@ -3353,8 +3353,9 @@ public class SearchRepository {
   }
 
   // A replay reconciles every reference list its level passes down, not only those its queued
-  // change names: the retry row keeps one change per parent, so an owner change whose reconcile
-  // failed is replaced by a later domain change of the same parent that failed too.
+  // change names: a change queued on a parent's retry row joins the one waiting there, but replaces
+  // the change of a row that has used its attempts, so an owner change can be replaced by a later
+  // domain change of the same parent.
   private boolean reconcileReplayed(
       final EntityInterface<?> parent, final InheritedReferenceReconciler.ReplayClaim claim) {
     final String entityType = parent.getEntityReference().getType();
@@ -4009,7 +4010,9 @@ public class SearchRepository {
   // the reconcile writes, not the parent entity nor the rest of its change (a table update from
   // ingestion carries its column diffs), which the queue would otherwise keep until the change
   // runs.
-  // The other fields reached the children through the change's own update-by-query.
+  // The other fields reached the children through the change's own update-by-query; when that
+  // failed, their replay waits on the same retry row, and the queue joins this change to it
+  // rather than replacing it (SearchIndexRetryQueue).
   private static Runnable requeueOf(final PropagatedChange propagated, final Set<String> fields) {
     final EntityReference parent =
         new EntityReference()
