@@ -19,8 +19,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
+
+try:
+    import tomllib
+except ImportError:
+    import tomli as tomllib
 
 PROJECT = "openmetadata-airflow-apis"
 LOCK = "uv.lock"

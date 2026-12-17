@@ -172,7 +172,6 @@ airflow-apis:
   - openmetadata-airflow-apis/uv.lock
   - scripts/python_tools.py
   - .github/actions/setup-uv/**
-  - .github/actions/python-airflow-api-lock/**
   - .github/scripts/check_airflow_api_lock.py
 python-static:
   - scripts/update_version.py

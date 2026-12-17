@@ -249,8 +249,10 @@ def test_airflow_action_checks_the_lock_before_test_setup():
     action = yaml.safe_load(
         (ROOT / ".github/actions/python-airflow-apis/action.yml").read_text()
     )
-    lock, *suite, report = action["runs"]["steps"]
-    assert lock["uses"] == "./.github/actions/python-airflow-api-lock"
+    python, lock, *suite, report = action["runs"]["steps"]
+    assert python["uses"] == "./.github/actions/setup-python"
+    assert all(step.get("uses") != python["uses"] for step in suite)
+    assert "python .github/scripts/check_airflow_api_lock.py" in lock["run"]
     assert "if" not in lock
     [setup] = [
         step

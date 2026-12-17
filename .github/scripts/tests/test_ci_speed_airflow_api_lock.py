@@ -29,7 +29,7 @@ def test_stale_lock_reports_only_the_missing_extra_and_keeps_the_lock(tmp_path):
         """[project]
 name = "openmetadata-managed-apis"
 version = "1.0"
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 dependencies = ["openmetadata-ingestion[airflow]"]
 
 [tool.uv.sources]
@@ -43,7 +43,7 @@ openmetadata-ingestion = { path = "../ingestion", package = false }
         """[project]
 name = "openmetadata-ingestion"
 version = "1.0"
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 
 [project.optional-dependencies]
 airflow = []
