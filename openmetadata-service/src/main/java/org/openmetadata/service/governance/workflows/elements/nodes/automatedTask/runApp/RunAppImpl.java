@@ -112,14 +112,16 @@ public class RunAppImpl {
 
   private static Optional<App> findApp(String appName) {
     AppRepository appRepository = (AppRepository) Entity.getEntityRepository(Entity.APPLICATION);
+    Optional<App> app = Optional.empty();
     try {
-      return Optional.of(
-          appRepository.getByName(
-              null, appName, new EntityUtil.Fields(Set.of("bot", "pipelines"))));
+      app =
+          Optional.of(
+              appRepository.getByName(
+                  null, appName, new EntityUtil.Fields(Set.of("bot", "pipelines"))));
     } catch (EntityNotFoundException ex) {
       LOG.warn("App: '{}' is not Installed. Skipping", appName);
-      return Optional.empty();
     }
+    return app;
   }
 
   private static App withConfig(App app, Map<String, Object> config) {

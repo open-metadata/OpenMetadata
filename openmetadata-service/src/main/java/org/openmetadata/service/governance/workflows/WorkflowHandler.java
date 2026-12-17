@@ -1997,13 +1997,16 @@ public class WorkflowHandler {
    * so at ~10k running instances a 100-id chunk took 15-18s on Postgres and MySQL alike.
    */
   public void cancelInstancesForEntities(Collection<UUID> entityIds, String reason) {
-    if (entityIds == null || entityIds.isEmpty()) {
-      return;
+    if (entityIds != null && !entityIds.isEmpty()) {
+      RuntimeService runtimeService = processEngine.getRuntimeService();
+      if (runtimeService.createProcessInstanceQuery().count() > 0) {
+        cancelInstancesFor(runtimeService, entityIds, reason);
+      }
     }
-    RuntimeService runtimeService = processEngine.getRuntimeService();
-    if (runtimeService.createProcessInstanceQuery().count() == 0) {
-      return;
-    }
+  }
+
+  private void cancelInstancesFor(
+      RuntimeService runtimeService, Collection<UUID> entityIds, String reason) {
     String namespacedVar = getNamespacedVariableName(GLOBAL_NAMESPACE, RELATED_ENTITY_ID_VARIABLE);
     List<UUID> ids = new ArrayList<>(entityIds.size());
     for (UUID id : entityIds) {

@@ -110,24 +110,21 @@ public final class DeadlockRetry {
     // drivers wrap the deadlock further with a connection-release or cleanup exception that
     // ends up as the terminal cause. Checking only the leaf would miss those cases and silently
     // skip the retry.
+    boolean deadlock = false;
     Throwable current = throwable;
     int guard = 0;
-    while (current != null && guard++ < 32) {
-      if (current instanceof SQLException sqlException && isDeadlockSqlException(sqlException)
-          || current instanceof FlowableOptimisticLockingException
-              && !ENGINE_ANSWERS_CONFLICTS.get()) {
-        return true;
-      }
-      String message = current.getMessage();
-      if (message != null && message.contains(DEADLOCK_MESSAGE)) {
-        return true;
-      }
-      if (current.getCause() == current) {
-        break;
-      }
-      current = current.getCause();
+    while (!deadlock && current != null && guard++ < 32) {
+      deadlock = isDeadlockLink(current);
+      current = current.getCause() == current ? null : current.getCause();
     }
-    return false;
+    return deadlock;
+  }
+
+  private static boolean isDeadlockLink(Throwable link) {
+    String message = link.getMessage();
+    return link instanceof SQLException sqlException && isDeadlockSqlException(sqlException)
+        || link instanceof FlowableOptimisticLockingException && !ENGINE_ANSWERS_CONFLICTS.get()
+        || message != null && message.contains(DEADLOCK_MESSAGE);
   }
 
   private static boolean isDeadlockSqlException(SQLException sqlException) {

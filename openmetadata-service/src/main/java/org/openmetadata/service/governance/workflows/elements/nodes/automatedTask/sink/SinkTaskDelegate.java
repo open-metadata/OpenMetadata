@@ -191,46 +191,10 @@ public class SinkTaskDelegate implements JavaDelegate {
               retry ? SinkResultSummary.from(run.result()).settled() : run.result());
       varHandler.setNodeRunVariable(RunWait.WAITING_VARIABLE, retry);
       if (retry) {
-        varHandler.setNodeRunVariable(RETRY_ATTEMPT_VARIABLE, attempt + 1);
-        varHandler.setNodeRunVariable(RETRY_ENTITIES_VARIABLE, run.failedLinks());
-        varHandler.setNodeRunVariable(RETRY_DELAY_VARIABLE, retryPolicy.delayBefore(attempt));
-        varHandler.setNodeRunVariable(
-            SETTLED_VARIABLE, JsonUtils.pojoToJson(SinkResultSummary.from(result)));
-        LOG.info(
-            "[{}] Sink writes {} failed entities again after {}",
-            getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
-            run.failedLinks().size(),
-            retryPolicy.delayBefore(attempt));
-        return;
+        scheduleRetry(execution, varHandler, run, attempt, retryPolicy, result);
+      } else {
+        publishResult(execution, varHandler, result, run, batchMode && entityList != null);
       }
-
-      // Set output variables
-      varHandler.setNodeVariable(
-          "syncResult", JsonUtils.pojoToJson(SinkResultSummary.from(result)));
-      varHandler.setNodeVariable("syncedCount", result.getSyncedCount());
-      varHandler.setNodeVariable("failedCount", result.getFailedCount());
-      varHandler.setNodeVariable("skippedCount", result.getSkippedCount());
-      // A stopped run reports failure as well: an edge leaves on the result value it names, and
-      // Flowable fails a node whose conditional edges match none.
-      varHandler.setNodeVariable(RESULT_VARIABLE, result.isSuccess() ? "success" : "failure");
-      varHandler.setFailure(!result.isSuccess());
-      if (!result.isSuccess() && !run.stopRequested() && !isFailureHandledByBranch(execution)) {
-        // Persisted so the trigger process, which owns the WorkflowInstance, can read it back
-        // through the call activity's output mapping; the transient flag above does not outlive
-        // this transaction. A failure the workflow routes to its own branch is not raised, nor is
-        // a stop an administrator asked for: the WorkflowInstance records that one itself.
-        varHandler.setGlobalVariable(FAILURE_VARIABLE, true);
-      }
-
-      LOG.info(
-          "[{}] Sink completed: synced={}, failed={}, skipped={}, success={}, batchMode={}",
-          getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
-          result.getSyncedCount(),
-          result.getFailedCount(),
-          result.getSkippedCount(),
-          result.isSuccess(),
-          batchMode && entityList != null);
-
     } catch (Exception exc) {
       LOG.error(
           "[{}] Sink operation failed: ",
@@ -253,6 +217,58 @@ public class SinkTaskDelegate implements JavaDelegate {
     }
   }
 
+  /** Leaves the next pass what it needs: the entities to write again, when, and the totals. */
+  private static void scheduleRetry(
+      DelegateExecution execution,
+      WorkflowVariableHandler varHandler,
+      SinkRun run,
+      int attempt,
+      SinkProvider.RetryPolicy retryPolicy,
+      SinkResult settledSoFar) {
+    varHandler.setNodeRunVariable(RETRY_ATTEMPT_VARIABLE, attempt + 1);
+    varHandler.setNodeRunVariable(RETRY_ENTITIES_VARIABLE, run.failedLinks());
+    varHandler.setNodeRunVariable(RETRY_DELAY_VARIABLE, retryPolicy.delayBefore(attempt));
+    varHandler.setNodeRunVariable(
+        SETTLED_VARIABLE, JsonUtils.pojoToJson(SinkResultSummary.from(settledSoFar)));
+    LOG.info(
+        "[{}] Sink writes {} failed entities again after {}",
+        getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
+        run.failedLinks().size(),
+        retryPolicy.delayBefore(attempt));
+  }
+
+  /** Sets the node's outputs from the last pass. */
+  private void publishResult(
+      DelegateExecution execution,
+      WorkflowVariableHandler varHandler,
+      SinkResult result,
+      SinkRun run,
+      boolean batchMode) {
+    varHandler.setNodeVariable("syncResult", JsonUtils.pojoToJson(SinkResultSummary.from(result)));
+    varHandler.setNodeVariable("syncedCount", result.getSyncedCount());
+    varHandler.setNodeVariable("failedCount", result.getFailedCount());
+    varHandler.setNodeVariable("skippedCount", result.getSkippedCount());
+    // A stopped run reports failure as well: an edge leaves on the result value it names, and
+    // Flowable fails a node whose conditional edges match none.
+    varHandler.setNodeVariable(RESULT_VARIABLE, result.isSuccess() ? "success" : "failure");
+    varHandler.setFailure(!result.isSuccess());
+    if (!result.isSuccess() && !run.stopRequested() && !isFailureHandledByBranch(execution)) {
+      // Persisted so the trigger process, which owns the WorkflowInstance, can read it back
+      // through the call activity's output mapping; the transient flag above does not outlive
+      // this transaction. A failure the workflow routes to its own branch is not raised, nor is
+      // a stop an administrator asked for: the WorkflowInstance records that one itself.
+      varHandler.setGlobalVariable(FAILURE_VARIABLE, true);
+    }
+    LOG.info(
+        "[{}] Sink completed: synced={}, failed={}, skipped={}, success={}, batchMode={}",
+        getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
+        result.getSyncedCount(),
+        result.getFailedCount(),
+        result.getSkippedCount(),
+        result.isSuccess(),
+        batchMode);
+  }
+
   /**
    * A failed pass is written again while retries remain, unless an administrator stopped it or a
    * failure names no entity to write again.
@@ -267,13 +283,14 @@ public class SinkTaskDelegate implements JavaDelegate {
 
   /** The node's result so far: what earlier passes settled, if any, plus this pass. */
   private static SinkResult total(String settled, SinkResult pass) {
-    if (settled == null) {
-      return pass;
+    SinkResult total = pass;
+    if (settled != null) {
+      SinkResultTotals totals = new SinkResultTotals();
+      totals.add(JsonUtils.readValue(settled, SinkResultSummary.class).settled());
+      totals.add(pass);
+      total = totals.toResult();
     }
-    SinkResultTotals totals = new SinkResultTotals();
-    totals.add(JsonUtils.readValue(settled, SinkResultSummary.class).settled());
-    totals.add(pass);
-    return totals.toResult();
+    return total;
   }
 
   private boolean isFailureHandledByBranch(DelegateExecution execution) {

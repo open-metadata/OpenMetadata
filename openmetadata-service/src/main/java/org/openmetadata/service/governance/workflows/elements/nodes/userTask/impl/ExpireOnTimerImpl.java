@@ -2,6 +2,7 @@ package org.openmetadata.service.governance.workflows.elements.nodes.userTask.im
 
 import static org.openmetadata.service.governance.workflows.Workflow.RESULT_VARIABLE;
 
+import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.common.engine.api.delegate.Expression;
@@ -59,25 +60,32 @@ public class ExpireOnTimerImpl implements JavaDelegate {
   }
 
   private void closeTaskWithResolution(DelegateExecution execution, String resolutionTypeValue) {
+    // In the timer job's transaction: a failure fails the job, and Flowable retries it.
+    taskIdOf(execution)
+        .ifPresent(
+            taskId ->
+                resolveTaskExpired(taskId, resolveActingUser(execution), resolutionTypeValue));
+  }
+
+  /** The task the timer closes; empty, with the reason logged, when the run holds no valid id. */
+  private static Optional<UUID> taskIdOf(DelegateExecution execution) {
     Object taskEntityId = execution.getVariable("taskEntityId");
+    Optional<UUID> taskId = Optional.empty();
     if (!(taskEntityId instanceof String taskIdStr) || taskIdStr.isBlank()) {
       LOG.warn(
           "[ExpireOnTimer] No taskEntityId variable in process instance {}; cannot close task on expiry",
           execution.getProcessInstanceId());
-      return;
+    } else {
+      try {
+        taskId = Optional.of(UUID.fromString(taskIdStr));
+      } catch (IllegalArgumentException badUuid) {
+        LOG.error(
+            "[ExpireOnTimer] taskEntityId '{}' is not a valid UUID; cannot close task on expiry",
+            taskIdStr,
+            badUuid);
+      }
     }
-    UUID taskId;
-    try {
-      taskId = UUID.fromString(taskIdStr);
-    } catch (IllegalArgumentException badUuid) {
-      LOG.error(
-          "[ExpireOnTimer] taskEntityId '{}' is not a valid UUID; cannot close task on expiry",
-          taskIdStr,
-          badUuid);
-      return;
-    }
-    // In the timer job's transaction: a failure fails the job, and Flowable retries it.
-    resolveTaskExpired(taskId, resolveActingUser(execution), resolutionTypeValue);
+    return taskId;
   }
 
   private void resolveTaskExpired(UUID taskId, String actingUser, String resolutionTypeValue) {

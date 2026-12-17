@@ -6810,25 +6810,25 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   private void runInTransactionWithRetry(Runnable flushBody) {
     boolean ownsRetry = enterRetryableBoundary();
     try {
-      if (!ownsRetry) {
+      if (ownsRetry) {
+        DeadlockRetry.execute(
+            () ->
+                Entity.getJdbi()
+                    .inTransaction(
+                        handle ->
+                            TransactionRollbackTracker.runAttempt(
+                                () -> {
+                                  RepositoryTransactionContext.runWith(
+                                      handle.attach(CollectionDAO.class), flushBody);
+                                  return null;
+                                })));
+      } else {
         inSavepoint(
             () -> {
               flushBody.run();
               return null;
             });
-        return;
       }
-      DeadlockRetry.execute(
-          () ->
-              Entity.getJdbi()
-                  .inTransaction(
-                      handle ->
-                          TransactionRollbackTracker.runAttempt(
-                              () -> {
-                                RepositoryTransactionContext.runWith(
-                                    handle.attach(CollectionDAO.class), flushBody);
-                                return null;
-                              })));
     } finally {
       exitRetryableBoundary(ownsRetry);
     }

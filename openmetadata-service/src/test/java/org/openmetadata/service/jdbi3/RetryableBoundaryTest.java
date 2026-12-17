@@ -48,7 +48,7 @@ import org.openmetadata.service.util.jdbi.OMSqlLogger;
  *
  * <p>JDBI joins a nested {@code inTransaction} to the handle already bound to the thread, so nested
  * boundaries share one database transaction; each nested one runs in a savepoint that undoes it when
- * it fails. A deadlock rolls the whole transaction back, so only the outermost boundary may retry — an inner retry would replay its
+ * it fails. A deadlock rolls the whole transaction back, so only the outermost boundary may retry: an inner retry would replay its
  * own body against a transaction the database has already discarded and commit a fragment of the
  * unit of work. Nesting is reachable in production: a hard delete runs {@code entitySpecificCleanup}
  * inside its boundary, and those hooks cascade into full entity deletes of their own.

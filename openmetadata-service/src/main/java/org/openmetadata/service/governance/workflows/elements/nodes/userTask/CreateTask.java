@@ -1045,14 +1045,15 @@ public class CreateTask implements TaskListener {
 
   // A draft task is committed before its run starts, or written by this same transaction.
   static Task findExistingTask(TaskRepository taskRepository, UUID requestedTaskId) {
-    if (requestedTaskId == null) {
-      return null;
+    Task existing = null;
+    if (requestedTaskId != null) {
+      try {
+        existing = taskRepository.find(requestedTaskId, Include.ALL);
+      } catch (EntityNotFoundException ignored) {
+        // Not written yet: the caller creates it.
+      }
     }
-    try {
-      return taskRepository.find(requestedTaskId, Include.ALL);
-    } catch (EntityNotFoundException ignored) {
-      return null;
-    }
+    return existing;
   }
 
   private boolean partialDecisions(DelegateTask delegateTask) {

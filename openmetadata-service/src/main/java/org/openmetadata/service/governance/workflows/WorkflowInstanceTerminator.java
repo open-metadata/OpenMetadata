@@ -154,15 +154,17 @@ public class WorkflowInstanceTerminator {
   }
 
   public TerminationOutcome terminate(TerminationRequest request) {
+    TerminationOutcome outcome;
     try {
-      return WorkflowTransaction.run(() -> terminateInTransaction(request));
+      outcome = WorkflowTransaction.run(() -> terminateInTransaction(request));
     } catch (RuntimeException e) {
       // Translated at the boundary, after the transaction rolled back: nothing was changed.
       if (!isLockConflict(e)) {
         throw e;
       }
-      return stopInsteadOfDeleting(request, e);
+      outcome = stopInsteadOfDeleting(request, e);
     }
+    return outcome;
   }
 
   /**

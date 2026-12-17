@@ -40,11 +40,14 @@ public final class TaskIdGenerator {
   private static long getNextSequenceId() {
     try (Handle handle = Entity.getJdbi().open()) {
       CollectionDAO.TaskDAO tasks = handle.attach(CollectionDAO.class).taskDAO();
+      long next;
       if (Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())) {
         tasks.incrementSequenceMysql();
-        return tasks.getLastInsertIdMysql();
+        next = tasks.getLastInsertIdMysql();
+      } else {
+        next = tasks.getNextTaskIdPostgres();
       }
-      return tasks.getNextTaskIdPostgres();
+      return next;
     }
   }
 }

@@ -70,6 +70,7 @@ public class WebhookSinkProvider implements SinkProvider {
 
   @Override
   public SinkResult write(SinkContext context, EntityInterface<?> entity) {
+    SinkResult result;
     try {
       String payload = serializeEntity(entity, context.getOutputFormat());
       try (Response response = sendRequest(payload)) {
@@ -77,34 +78,37 @@ public class WebhookSinkProvider implements SinkProvider {
         boolean success = statusCode >= 200 && statusCode < 300;
 
         if (success) {
-          return SinkResult.builder()
-              .success(true)
-              .syncedCount(1)
-              .failedCount(0)
-              .syncedEntities(List.of(entity.getFullyQualifiedName()))
-              .metadata(Map.of("statusCode", statusCode))
-              .build();
+          result =
+              SinkResult.builder()
+                  .success(true)
+                  .syncedCount(1)
+                  .failedCount(0)
+                  .syncedEntities(List.of(entity.getFullyQualifiedName()))
+                  .metadata(Map.of("statusCode", statusCode))
+                  .build();
         } else {
           String responseBody = response.readEntity(String.class);
-          return SinkResult.builder()
-              .success(false)
-              .syncedCount(0)
-              .failedCount(1)
-              .errors(
-                  List.of(
-                      SinkResult.SinkError.builder()
-                          .entityFqn(entity.getFullyQualifiedName())
-                          .errorMessage("HTTP " + statusCode + ": " + responseBody)
-                          .errorCode(String.valueOf(statusCode))
-                          .build()))
-              .metadata(Map.of("statusCode", statusCode))
-              .build();
+          result =
+              SinkResult.builder()
+                  .success(false)
+                  .syncedCount(0)
+                  .failedCount(1)
+                  .errors(
+                      List.of(
+                          SinkResult.SinkError.builder()
+                              .entityFqn(entity.getFullyQualifiedName())
+                              .errorMessage("HTTP " + statusCode + ": " + responseBody)
+                              .errorCode(String.valueOf(statusCode))
+                              .build()))
+                  .metadata(Map.of("statusCode", statusCode))
+                  .build();
         }
       }
     } catch (Exception e) {
       LOG.error("Failed to send entity to webhook: {}", entity.getFullyQualifiedName(), e);
-      return SinkResult.failure(entity.getFullyQualifiedName(), e);
+      result = SinkResult.failure(entity.getFullyQualifiedName(), e);
     }
+    return result;
   }
 
   @Override
