@@ -29,6 +29,9 @@ const LEGEND_HIDDEN = { show: false };
 // 85% keeps that 6px margin down to the 80px minimum width (40px * 15%).
 const MIN_WIDTH = 80;
 const OUTER_RADIUS_PERCENT = 85;
+// The centre label shrinks with the ring (cqw of the donut's width) so a
+// "33.33%" label stays inside the hole, which is 63.75% of that width.
+const LABEL_CQW = 13.5;
 
 /**
  * Donut ring (grey track + coloured data) with a centred percentage. Shared by
@@ -43,14 +46,18 @@ export const SummaryDonut = ({
   size = 120,
 }: SummaryDonutProps) => {
   return (
-    <div style={{ width: size, minWidth: Math.min(size, MIN_WIDTH) }}>
+    <div
+      className="tw:@container"
+      style={{ width: size, minWidth: Math.min(size, MIN_WIDTH) }}>
       <PieChart
         track
         ariaLabel={ariaLabel}
         centerLabel={
           <Typography
             className="tw:text-primary"
-            style={{ fontSize: Math.round(size * 0.135) }}
+            style={{
+              fontSize: `min(${Math.round(size * 0.135)}px, ${LABEL_CQW}cqw)`,
+            }}
             weight="semibold">
             {percentage}
           </Typography>

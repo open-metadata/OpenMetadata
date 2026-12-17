@@ -144,7 +144,7 @@ describe('SummaryDonut component', () => {
     expect(screen.getByText('42')).toBeInTheDocument();
   });
 
-  it('scales the chart and the label with size', () => {
+  it('scales the chart with size', () => {
     render(
       <SummaryDonut
         ariaLabel="Tests"
@@ -154,8 +154,8 @@ describe('SummaryDonut component', () => {
       />
     );
 
+    // jsdom drops `min()` font sizes; the label is measured in TestCasesList.browser.test.tsx.
     expect(pieProps()?.height).toBe(100);
-    expect(screen.getByText('80%')).toHaveStyle({ fontSize: '14px' });
   });
 
   it('passes the padding angle', () => {

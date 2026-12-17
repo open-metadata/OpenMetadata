@@ -875,24 +875,46 @@ const SUMMARY_CARDS = [
   'Data Assets Coverage',
 ];
 
-// How far each summary donut sticks out past the right edge of its card.
+const summaryCard = (title: string) => {
+  const chart = page
+    .getByRole('img', { name: new RegExp(`^${title}\\.`) })
+    .element();
+  const card = chart.closest('.pie-chart-summary-panel');
+  const content = card?.firstElementChild;
+  const label = [...(card?.querySelectorAll('*') ?? [])].find(
+    (element) =>
+      element.children.length === 0 && /%$/.test(element.textContent ?? '')
+  );
+
+  return { chart, content, label };
+};
+
+// How far each summary donut sticks out past its card's padding.
 const donutOverflows = () =>
   SUMMARY_CARDS.map((title) => {
-    const chart = page
-      .getByRole('img', { name: new RegExp(`^${title}\\.`) })
-      .element();
-    const card = chart.closest('.pie-chart-summary-panel');
+    const { chart, content } = summaryCard(title);
+    const contentRight = content
+      ? content.getBoundingClientRect().right -
+        Number.parseFloat(getComputedStyle(content).paddingRight)
+      : 0;
 
-    return Math.max(
-      0,
-      chart.getBoundingClientRect().right -
-        (card?.getBoundingClientRect().right ?? 0)
+    return Math.max(0, chart.getBoundingClientRect().right - contentRight);
+  });
+
+// Whether each centre label fits the donut's hole, 63.75% of its width.
+const labelsFit = () =>
+  SUMMARY_CARDS.map((title) => {
+    const { chart, label } = summaryCard(title);
+
+    return (
+      (label?.getBoundingClientRect().width ?? Infinity) <=
+      chart.getBoundingClientRect().width * 0.6375
     );
   });
 
-// #40742: in the full app at 1280px with the sidebar expanded the cards are
-// 329px wide, and 244px at 1024px. renderApp has no sidebar, so these viewports
-// give the cards those widths.
+// #40742: in the full app with the sidebar expanded the cards are 329px wide
+// at 1280px, 302px at 1200px and 244px at 1024px. renderApp has no sidebar,
+// so these viewports give the cards those widths.
 describe('Data Quality test cases summary cards', () => {
   afterEach(() =>
     page.viewport(DEFAULT_VIEWPORT.width, DEFAULT_VIEWPORT.height)
@@ -900,6 +922,7 @@ describe('Data Quality test cases summary cards', () => {
 
   test.each([
     [1280, 1052],
+    [1200, 970],
     [1024, 796],
   ])(
     'keep their donuts inside the card at %ipx with the sidebar expanded',
@@ -915,6 +938,7 @@ describe('Data Quality test cases summary cards', () => {
         .toBeVisible();
 
       await expect.poll(donutOverflows).toEqual([0, 0, 0]);
+      expect(labelsFit()).toEqual([true, true, true]);
     },
     scaled(90_000)
   );

@@ -49,12 +49,15 @@ const SummaryPieChartCard = ({
   return (
     <Card className="pie-chart-summary-panel tw:@container tw:h-full tw:min-w-0">
       <Card.Content>
+        {/* Below 320px the Total Tests row (title, legend, 80px donut) no
+            longer fits, so the card stacks. Otherwise the title wraps first
+            (shrink-100) and the donut only shrinks once it has. */}
         <Box
           align="center"
-          className="tw:@max-2xs:flex-col tw:@max-2xs:items-start"
+          className="tw:@max-xs:flex-col tw:@max-xs:items-stretch"
           gap={4}
           justify="between">
-          <Box direction="col" gap={2}>
+          <Box className="tw:shrink-100" direction="col" gap={2}>
             <div className="summary-title-row tw:mr-2 tw:flex tw:items-center tw:gap-2 tw:@max-md:flex-col tw:@max-md:items-start">
               {iconData && (
                 <div
@@ -66,7 +69,7 @@ const SummaryPieChartCard = ({
                 </div>
               )}
               <Typography
-                className="tw:whitespace-nowrap tw:text-secondary"
+                className="tw:text-secondary"
                 size="text-md"
                 weight="medium">
                 {title}
