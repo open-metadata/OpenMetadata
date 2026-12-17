@@ -949,7 +949,6 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     return retained;
   }
 
-  /** How many of {@code fqns} {@code counted} holds; all of them when it is null. */
   /**
    * Whether a traversal counted over {@code counted} goes on from {@code fqn} to the next depth. It
    * goes on only through counted nodes, so a node is found at the depth the root reaches it through
@@ -959,6 +958,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     return LineageVisibility.counts(counted, fqn);
   }
 
+  /** How many of {@code fqns} {@code counted} holds; all of them when it is null. */
   protected static int countCounted(Collection<String> fqns, Set<String> counted) {
     return counted == null ? fqns.size() : (int) fqns.stream().filter(counted::contains).count();
   }
