@@ -12,7 +12,8 @@
  */
 
 import { AxiosError } from 'axios';
-import { get, isString } from 'lodash';
+import { get, isNil, isString } from 'lodash';
+import { NO_DATA_PLACEHOLDER } from '../constants/constants';
 import { VALIDATE_ESCAPE_START_END_REGEX } from '../constants/regex.constants';
 import { ClientErrors } from '../enums/Axios.enum';
 import i18n from './i18next/LocalUtil';
@@ -197,9 +198,11 @@ export const isValidJSONString = (data?: string): boolean => {
   return false;
 };
 
-export const bytesToSize = (bytes: number) => {
+export const bytesToSize = (bytes?: number | null) => {
   const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
-  if (bytes === 0) {
+  if (isNil(bytes)) {
+    return NO_DATA_PLACEHOLDER;
+  } else if (bytes === 0) {
     return `${bytes} ${sizes[0]}`;
   } else if (bytes < 0) {
     return `N/A`;

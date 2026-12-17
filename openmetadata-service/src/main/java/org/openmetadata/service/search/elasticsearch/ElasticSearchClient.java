@@ -29,6 +29,7 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.security.KeyStoreException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -72,6 +73,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkConnectionBudget;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
+import org.openmetadata.service.search.IoThreadWatcher;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchEngine;
 import org.openmetadata.service.search.SearchHealthStatus;
@@ -97,6 +99,7 @@ public class ElasticSearchClient implements SearchClient {
   // New Java API client support for migration
   @Getter protected final ElasticsearchClient newClient;
   private final Rest5Client lowLevelClient;
+  private final IoThreadWatcher ioThreadWatcher = new IoThreadWatcher("elasticsearch-io");
 
   /** Caps bulk requests in flight on this client's connection pool, across all bulk sinks. */
   @Getter private final BulkConnectionBudget bulkConnectionBudget;
@@ -251,6 +254,11 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public boolean hasDeadIoThread() {
+    return ioThreadWatcher.hasDeadThread();
+  }
+
+  @Override
   @SuppressWarnings("unchecked")
   public <T> T getHighLevelClient() {
     return (T) newClient;
@@ -366,6 +374,11 @@ public class ElasticSearchClient implements SearchClient {
   @Override
   public void updateIndexSettings(String indexName, String settingsJson) {
     indexManager.updateIndexSettings(indexName, settingsJson);
+  }
+
+  @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    return indexManager.waitForPrimaryShards(indexName, timeout);
   }
 
   @Override
@@ -841,6 +854,8 @@ public class ElasticSearchClient implements SearchClient {
               httpAsyncClientBuilder.evictExpiredConnections();
               httpAsyncClientBuilder.evictIdleConnections(
                   org.apache.hc.core5.util.TimeValue.ofSeconds(30));
+              // Replaces Rest5Client's own thread factory, which it sets before this callback runs.
+              httpAsyncClientBuilder.setThreadFactory(ioThreadWatcher.threadFactory());
 
               httpAsyncClientBuilder.useSystemProperties();
 
