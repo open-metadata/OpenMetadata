@@ -364,6 +364,32 @@ class JenaFusekiDatasetAdminTest {
     }
   }
 
+  @Test
+  void aFusekiWithoutTheExtensionReportsTheMissingPolicyFilterOnceNotOnEveryProbe() {
+    optionsHeaders = Map.of(FusekiWriteCapabilities.REQUEST_ID, "1");
+    final Logger logger = (Logger) LoggerFactory.getLogger(JenaFusekiStorage.class);
+    final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try (JenaFusekiStorage storage = storage()) {
+      assertFalse(storage.supportsPolicyAst());
+      assertFalse(storage.supportsPolicyAst());
+      assertFalse(storage.refreshPolicyAstSupport());
+      final List<String> warnings =
+          appender.list.stream()
+              .filter(event -> event.getLevel() == Level.WARN)
+              .map(ILoggingEvent::getFormattedMessage)
+              .filter(
+                  message -> message.contains(RdfPolicyFilterUnavailableException.FUSEKI_MESSAGE))
+              .toList();
+      assertEquals(1, warnings.size(), warnings.toString());
+      assertTrue(warnings.get(0).contains(":" + server.getAddress().getPort() + "/"));
+    } finally {
+      logger.detachAppender(appender);
+      appender.stop();
+    }
+  }
+
   /**
    * With Knowledge Graph enforcement on and no policy filter, every non-admin caller is refused
    * before a query reaches the store, with a message that does not describe the deployment; an

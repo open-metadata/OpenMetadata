@@ -1,7 +1,7 @@
 # A Fuseki without the policy filter is reported to administrators, and scoped graph reads fail closed with 503
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-17 (initial)
+- **Revisions:** v1 2026-12-17 (initial); v2 2026-12-17 (a dataset without the extension is logged at startup too)
 - **Deciders:** Felipe Maciel Cardoso
 - **Guard:** `JenaFusekiDatasetAdminTest`, `RdfRepositoryPolicyFilterCheckTest`, `SystemRepositoryCreateNewSettingTest`, `RbacPreferencesResourceTest`, `RdfResourcePolicyPushdownTest`, `AgentSparqlTransportTest`, `AgentSparqlToolErrorsTest`, `SparqlQueryToolPolicyPushdownTest`, `RdfResourceIT#rdfStatusReportsTheConnectedStoresPolicyFilterCapability`
 - **Related:** Issue #40589, PR #40777, PR #40598, ADR:2026-12-01-rdf-sparql-reads-enforce-policy-ast-pushdown-on-fuseki, ADR:2026-12-04-rbac-preferences-hold-one-enforcement-toggle-per-surface, ADR:2026-09-16-agent-sparql-execution, ADR:2026-10-14-fuseki-image-of-record
@@ -21,8 +21,9 @@ two ways to go wrong here: an unfiltered answer, or an error that does not say w
   already probes and refreshes (`FusekiWriteCapabilities.policyAstSupported`, from the
   `X-OpenMetadata-Policy-Ast` header on the dataset `OPTIONS` answer). There is no separate cache.
 - **Startup.** A background check, off the startup path, probes the serving dataset. A dataset
-  without the filter logs a warning naming the dataset and what to install; a store that cannot be
-  reached logs a warning that the capability could not be confirmed.
+  without the filter logs a warning naming the dataset and what to install, including a dataset that
+  lacks the OpenMetadata extension altogether (once per serving dataset, not on each re-probe); a
+  store that cannot be reached logs a warning that the capability could not be confirmed.
 - **Status.** The authenticated `GET /v1/rdf/status` answer carries `policyAstSupported`
   (`rdfStatus.json`). It is `false` when RDF is disabled or the capability is unconfirmed.
 - **The Knowledge Graph enforcement toggle is saved, never refused.** On the off-to-on transition of
