@@ -17,11 +17,31 @@ jest.mock('./loadConnectionSchema', () => ({
   loadConnectionSchema: jest.fn(() => Promise.resolve(clickzettaSchema)),
 }));
 
+import { SERVICE_TYPE_WITH_DISPLAY_NAME } from '../constants/ServiceType.constant';
+import { getFormattedDataAssetServiceType } from './DataAssetServiceUtils';
+import { FormattedDatabaseServiceType } from './EntityUtils.interface';
+import { getServiceIcon } from './ServiceIconUtils';
 import { DatabaseServiceType } from '../generated/entity/services/databaseService';
 import { getDatabaseConfig } from './DatabaseServicePureUtils';
 import { loadConnectionSchema } from './loadConnectionSchema';
 
 describe('DatabaseServicePureUtils', () => {
+  it('shows the SAP application service with its own OData form', async () => {
+    const type = DatabaseServiceType.SapS4HanaApplication;
+    const label = 'SAP S/4HANA Application';
+
+    expect(SERVICE_TYPE_WITH_DISPLAY_NAME.get(type)).toBe(label);
+    expect(getFormattedDataAssetServiceType(type)).toBe(label);
+    expect(FormattedDatabaseServiceType[type]).toBe(label);
+    expect(getServiceIcon(type)).toBeDefined();
+
+    await getDatabaseConfig(type);
+
+    expect(loadConnectionSchema).toHaveBeenCalledWith(
+      'connections/database/sapS4HanaApplicationConnection.json'
+    );
+  });
+
   it('loads the Clickzetta connection schema', async () => {
     const config = await getDatabaseConfig(DatabaseServiceType.Clickzetta);
 

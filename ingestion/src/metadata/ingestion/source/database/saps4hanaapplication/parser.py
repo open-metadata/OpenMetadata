@@ -99,6 +99,21 @@ def _add_associations(root: etree._Element, tables: dict[str, EntitySet]) -> Non
             tables[source].references.append(Reference(columns, target, referred))
 
 
+def _entity_hierarchy(name: str, types: dict[str, etree._Element]) -> list[etree._Element]:
+    hierarchy = []
+    visited = set()
+    while name:
+        if name in visited:
+            raise ValueError(f"Cyclic OData base type {name}")
+        visited.add(name)
+        if name not in types:
+            raise ValueError(f"Unknown OData type {name}")
+        entity = types[name]
+        hierarchy.append(entity)
+        name = entity.get("BaseType")
+    return hierarchy[::-1]
+
+
 def parse_metadata(document: bytes) -> list[EntitySet]:
     root = etree.fromstring(document, parser=etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True))
     if root.getroottree().docinfo.doctype or not root.findall(".//{*}EntityContainer"):
@@ -111,11 +126,11 @@ def parse_metadata(document: bytes) -> list[EntitySet]:
                     types[f"{prefix}.{entity.attrib['Name']}"] = entity
     tables = []
     for item in root.iterfind(".//{*}EntityContainer/{*}EntitySet"):
-        entity = types.get(item.attrib["EntityType"])
-        if entity is None:
-            raise ValueError(f"Unknown OData type for {item.attrib['Name']}")
-        keys = [key.attrib["Name"] for key in entity.iterfind("{*}Key/{*}PropertyRef")]
-        columns = [_column(prop, i) for i, prop in enumerate(entity.iterfind("{*}Property"), 1)]
+        hierarchy = _entity_hierarchy(item.attrib["EntityType"], types)
+        entity = hierarchy[-1]
+        keys = [key.attrib["Name"] for base in hierarchy for key in base.iterfind("{*}Key/{*}PropertyRef")]
+        properties = (prop for base in hierarchy for prop in base.iterfind("{*}Property"))
+        columns = [_column(prop, i) for i, prop in enumerate(properties, 1)]
         if columns:
             tables.append(EntitySet(item.attrib["Name"], columns, keys, entity.get(SAP_LABEL)))
     _add_associations(root, {table.name: table for table in tables})

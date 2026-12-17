@@ -290,3 +290,40 @@ def test_gateway_access(http):
 def test_insecure_url():
     with pytest.raises(ValueError):
         SapClient(config().model_copy(update={"hostPort": "http://sap.example.com"}))
+
+
+def test_versioned_service_names():
+    services = [f"/sap/opu/odata4/sap/group/srvd_a2x/sap/{name}/0001/" for name in ("orders", "partners")]
+    assert [s.name for s in SapClient(config(services=services)).services()] == ["orders_0001", "partners_0001"]
+
+
+def test_derived_types_keep_base_keys_and_columns():
+    document = XML.replace(
+        b"<EntityContainer",
+        b"""
+    <EntityType Name="Child" BaseType="Order.ItemType"/>
+    <EntityType Name="Grandchild" BaseType="Order.Child"><Property Name="Note" Type="Edm.String"/></EntityType>
+    <EntityContainer""",
+    ).replace(
+        b"</EntityContainer>",
+        b"""
+    <EntitySet Name="Children" EntityType="Order.Child"/>
+    <EntitySet Name="Grandchildren" EntityType="Order.Grandchild"/>
+    </EntityContainer>""",
+    )
+    base, child, grandchild = parse_metadata(document)
+    assert child.columns == base.columns
+    assert grandchild.keys == child.keys == ["ID", "Line"]
+    assert [c.name.root for c in grandchild.columns] == ["ID", "Line", "Amount", "Note"]
+
+
+@pytest.mark.parametrize("parent", [b"Order.Missing", b"Order.ItemType"])
+def test_bad_base_type_fails_instead_of_dropping_metadata(parent):
+    with pytest.raises(ValueError, match="OData"):
+        parse_metadata(XML.replace(b'Name="ItemType"', b'Name="ItemType" BaseType="' + parent + b'"'))
+
+
+def test_application_connection_uses_api_routing():
+    from metadata.utils.constants import NON_SQA_DATABASE_CONNECTIONS
+
+    assert config().type.value in NON_SQA_DATABASE_CONNECTIONS

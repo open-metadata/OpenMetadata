@@ -98,7 +98,11 @@ class SapClient:
         ):
             raise ValueError("Expected a local SAP OData service")
         path = parsed.path.rstrip("/")
-        return Service(name or path.split("/")[-1], path)
+        segments = path.rsplit("/", 2)
+        identifier = segments[-1]
+        if path.startswith("/sap/opu/odata4/") and identifier.isdecimal():
+            identifier = f"{segments[-2]}_{identifier}"
+        return Service(name or identifier, path)
 
     def services(self) -> Iterator[Service]:
         if self.config.services is not None:
