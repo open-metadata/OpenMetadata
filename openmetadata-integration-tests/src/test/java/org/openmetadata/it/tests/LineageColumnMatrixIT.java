@@ -79,11 +79,16 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 
 /**
- * Column lineage between every pair of the eight asset types the lineage page draws column edges
- * for. Each type keeps its "columns" somewhere else (table and data model columns, container data
- * model columns, topic and API endpoint schema fields, search index fields, ML features, dashboard
- * charts), and the server silently drops a column endpoint it cannot resolve, so every pair has to
- * be checked on its own.
+ * Column lineage on each of the eight asset types the lineage page draws column edges for. Each
+ * type keeps its "columns" somewhere else (table and data model columns, container data model
+ * columns, topic and API endpoint schema fields, search index fields, ML features, dashboard
+ * charts), and the server silently drops a column endpoint it cannot resolve.
+ *
+ * <p>The server resolves the from and the to column of an edge independently, each from its own
+ * entity type, and writes the search document of the to entity. So a cycle of eight pairs, which
+ * puts every type once on each side, runs every type-specific branch that all 64 pairs would. The
+ * cycle keeps one pair whose ends share a service (dashboard to data model, which skips the service
+ * lineage edge); every other pair crosses services.
  *
  * <p>Each pair runs what the lineage page runs: add the edge with one column mapping, read it back
  * from {@code /getLineage}, export it as CSV, remove the column mapping by re-saving the edge
@@ -101,16 +106,6 @@ public class LineageColumnMatrixIT {
   private static final String DASHBOARD_DATA_MODEL = "dashboardDataModel";
   private static final String SEARCH_INDEX = "searchIndex";
   private static final String MLMODEL = "mlmodel";
-  private static final List<String> COLUMN_LINEAGE_TYPES =
-      List.of(
-          TABLE,
-          CONTAINER,
-          TOPIC,
-          API_ENDPOINT,
-          DASHBOARD,
-          DASHBOARD_DATA_MODEL,
-          SEARCH_INDEX,
-          MLMODEL);
   private static final String CHILD_NAME = "matrix_col";
   private static final Duration INDEX_TIMEOUT = Duration.ofSeconds(90);
 
@@ -140,14 +135,21 @@ public class LineageColumnMatrixIT {
     apiCollection = createApiCollection().getFullyQualifiedName();
   }
 
-  static Stream<Arguments> everySourceTargetPair() {
-    return COLUMN_LINEAGE_TYPES.stream()
-        .flatMap(from -> COLUMN_LINEAGE_TYPES.stream().map(to -> Arguments.of(from, to)));
+  static Stream<Arguments> eachTypeOnceOnEachSide() {
+    return Stream.of(
+        Arguments.of(TABLE, CONTAINER),
+        Arguments.of(CONTAINER, TOPIC),
+        Arguments.of(TOPIC, API_ENDPOINT),
+        Arguments.of(API_ENDPOINT, DASHBOARD),
+        Arguments.of(DASHBOARD, DASHBOARD_DATA_MODEL),
+        Arguments.of(DASHBOARD_DATA_MODEL, SEARCH_INDEX),
+        Arguments.of(SEARCH_INDEX, MLMODEL),
+        Arguments.of(MLMODEL, TABLE));
   }
 
   @ParameterizedTest(name = "{0} -> {1}")
-  @MethodSource("everySourceTargetPair")
-  void columnLineage_everySourceTargetPair(String fromType, String toType) throws Exception {
+  @MethodSource("eachTypeOnceOnEachSide")
+  void columnLineage_eachTypeOnceOnEachSide(String fromType, String toType) throws Exception {
     ColumnEndpoint from = createEndpoint(fromType);
     ColumnEndpoint to = createEndpoint(toType);
     String pair = from.column() + "->" + to.column();
