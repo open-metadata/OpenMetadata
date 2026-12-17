@@ -2950,7 +2950,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     OpenMetadataClient readerClient =
         SdkClients.createClient(reader.getEmail(), reader.getEmail(), new String[] {});
     Table table = createPiiColumnTable(ns, "ssn", List.of(owner.getEntityReference()));
-    TestCase testCase = createPiiColumnTestCase(ns, table, "ssn");
+    TestCase testCase = createPiiColumnTestCase(ns, table, "ssn", "pii_column_link");
     TestCaseResult createdResult =
         admin
             .testCaseResults()
@@ -3194,12 +3194,23 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     OpenMetadataClient readerClient =
         SdkClients.createClient(reader.getEmail(), reader.getEmail(), new String[] {});
     Table table = createPiiColumnTable(ns, columnName, List.of());
-    TestCase testCase = createPiiColumnTestCase(ns, table, linkedColumn);
+    TestCase testCase = createPiiColumnTestCase(ns, table, linkedColumn, "pii_column_link");
     addTestCaseResult(admin, testCase, TestCaseStatus.Failed, 1L);
+    // The same link form on the untagged sibling must stay readable: masking fails closed when the
+    // column does not resolve, so only this case shows the link form resolves.
+    TestCase plainCase =
+        createPiiColumnTestCase(
+            ns,
+            table,
+            linkedColumn.replace("ssn", "email").replace("SSN", "EMAIL"),
+            "plain_column_link");
 
     assertPiiColumnTag(admin.testCases().get(testCase.getId().toString(), "tags"));
     assertMaskedTestCase(
         readerClient.testCases().get(testCase.getId().toString(), "testCaseResult"), testCase);
+    TestCase plain = readerClient.testCases().get(plainCase.getId().toString());
+    assertEquals(plainCase.getName(), plain.getName());
+    assertEquals(plainCase.getDescription(), plain.getDescription());
   }
 
   private Table createPiiColumnTable(
@@ -3215,7 +3226,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                     List.of(
                         new TagLabel()
                             .withTagFQN(PIIMasker.SENSITIVE_PII_TAG)
-                            .withSource(TagLabel.TagSource.CLASSIFICATION)))));
+                            .withSource(TagLabel.TagSource.CLASSIFICATION))),
+            new Column()
+                .withName(columnName.replace("ssn", "email"))
+                .withDataType(ColumnDataType.STRING)));
     table.setOwners(owners);
     admin.tables().update(table.getId().toString(), table);
     Table storedTable = admin.tables().get(table.getId().toString(), "columns,tags");
@@ -3223,18 +3237,17 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         storedTable.getColumns().getFirst().getTags().stream()
             .anyMatch(tag -> PIIMasker.SENSITIVE_PII_TAG.equals(tag.getTagFQN())),
         "The column must carry the tag used by the PII masker");
-    ns.trackRoot(Entity.TABLE, table.getId());
     return table;
   }
 
   private static TestCase createPiiColumnTestCase(
-      TestNamespace ns, Table table, String linkedColumn) {
+      TestNamespace ns, Table table, String linkedColumn, String name) {
     TestCase testCase =
         SdkClients.adminClient()
             .testCases()
             .create(
                 new CreateTestCase()
-                    .withName(ns.prefix("pii_column_link"))
+                    .withName(ns.prefix(name))
                     .withDescription("Sensitive description")
                     .withEntityLink(
                         "<#E::table::"
@@ -3280,7 +3293,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             new Column().withName("email").withDataType(ColumnDataType.STRING)));
     table.setOwners(List.of(owner.getEntityReference()));
     admin.tables().update(table.getId().toString(), table);
-    ns.trackRoot(Entity.TABLE, table.getId());
 
     TestCase testCase =
         admin
@@ -7886,6 +7898,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                     .queryParam(
                         "entityLink",
                         String.format("<#E::table::%s>", table.getFullyQualifiedName()))
+                    .queryParam("includeAllTests", "true")
                     .queryParam("limit", "100")
                     .build());
     ResultList<TestCase> results =
