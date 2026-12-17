@@ -950,6 +950,15 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   }
 
   /** How many of {@code fqns} {@code counted} holds; all of them when it is null. */
+  /**
+   * Whether a traversal counted over {@code counted} goes on from {@code fqn} to the next depth. It
+   * goes on only through counted nodes, so a node is found at the depth the root reaches it through
+   * nodes the caller may see, and not through one it may not.
+   */
+  protected static boolean expands(Set<String> counted, String fqn) {
+    return LineageVisibility.counts(counted, fqn);
+  }
+
   protected static int countCounted(Collection<String> fqns, Set<String> counted) {
     return counted == null ? fqns.size() : (int) fqns.stream().filter(counted::contains).count();
   }
@@ -1002,20 +1011,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
 
   protected int getRequestedDepthForDirection(
       EntityCountLineageRequest request, LineageDirection direction) {
-    Integer requestedDepth =
-        direction == LineageDirection.UPSTREAM
-            ? request.getUpstreamDepth()
-            : request.getDownstreamDepth();
-
-    if (requestedDepth != null) {
-      return Math.max(requestedDepth, 0);
-    }
-
-    if (request.getDirection() == direction) {
-      return getTraversalDepth(request.getNodeDepth(), request.getMaxDepth());
-    }
-
-    return 0;
+    return SearchLineagePermissionFilter.requestedDepth(request, direction);
   }
 
   private List<DepthInfo> toDepthInfoList(Map<Integer, Integer> depthCounts) {

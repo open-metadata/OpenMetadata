@@ -888,7 +888,8 @@ public class OSLineageGraphBuilder
                 structuralFilter,
                 includeDeleted,
                 startTime,
-                endTime),
+                endTime,
+                counted),
             counted);
 
     Set<String> allFqnHashes = new HashSet<>();
@@ -1025,7 +1026,8 @@ public class OSLineageGraphBuilder
                       hasNodeLevelQueryFilter ? structuralQueryFilter : request.getQueryFilter(),
                       request.getIncludeDeleted(),
                       request.getStartTime(),
-                      request.getEndTime())),
+                      request.getEndTime(),
+                      counted)),
               counted);
 
       List<String> allEntities = new ArrayList<>();
@@ -1260,7 +1262,7 @@ public class OSLineageGraphBuilder
                 continue;
               }
               entitiesAtDepth.add(entityFqn);
-              if (!visitedFqns.contains(entityFqn)) {
+              if (!visitedFqns.contains(entityFqn) && expands(counted, entityFqn)) {
                 nextLevel.put(FullyQualifiedName.buildHash(entityFqn), entityFqn);
               }
             } else {
@@ -1270,7 +1272,7 @@ public class OSLineageGraphBuilder
                 if (data.getFromEntity() != null) {
                   String fromFqn = data.getFromEntity().getFullyQualifiedName();
                   entitiesAtDepth.add(fromFqn);
-                  if (!visitedFqns.contains(fromFqn)) {
+                  if (!visitedFqns.contains(fromFqn) && expands(counted, fromFqn)) {
                     nextLevel.put(FullyQualifiedName.buildHash(fromFqn), fromFqn);
                   }
                 }
@@ -1304,7 +1306,8 @@ public class OSLineageGraphBuilder
       String queryFilter,
       boolean includeDeleted,
       Long startTime,
-      Long endTime)
+      Long endTime,
+      Set<String> counted)
       throws IOException {
     Set<String> visitedFqns = new HashSet<>();
     visitedFqns.add(fqn);
@@ -1349,7 +1352,7 @@ public class OSLineageGraphBuilder
                 continue;
               }
               entitiesAtDepth.add(entityFqn);
-              if (!visitedFqns.contains(entityFqn)) {
+              if (!visitedFqns.contains(entityFqn) && expands(counted, entityFqn)) {
                 nextLevel.put(FullyQualifiedName.buildHash(entityFqn), entityFqn);
               }
             } else {
@@ -1359,7 +1362,7 @@ public class OSLineageGraphBuilder
                 if (data.getFromEntity() != null) {
                   String fromFqn = data.getFromEntity().getFullyQualifiedName();
                   entitiesAtDepth.add(fromFqn);
-                  if (!visitedFqns.contains(fromFqn)) {
+                  if (!visitedFqns.contains(fromFqn) && expands(counted, fromFqn)) {
                     nextLevel.put(FullyQualifiedName.buildHash(fromFqn), fromFqn);
                   }
                 }
@@ -1540,7 +1543,9 @@ public class OSLineageGraphBuilder
                 continue;
               }
               allEntitiesUpToDepth.put(entityFqn, new EntityData(entityFqn, depth, esDoc));
-              if (depth < targetDepth && !visitedFqns.contains(entityFqn)) {
+              if (depth < targetDepth
+                  && !visitedFqns.contains(entityFqn)
+                  && expands(counted, entityFqn)) {
                 nextLevel.put(FullyQualifiedName.buildHash(entityFqn), entityFqn);
               }
             } else {
@@ -1550,7 +1555,9 @@ public class OSLineageGraphBuilder
                       esDoc, request.getStartTime(), request.getEndTime());
               for (EsLineageData data : upStreamEntities) {
                 String fromFqn = data.getFromEntity().getFullyQualifiedName();
-                if (depth < targetDepth && !visitedFqns.contains(fromFqn)) {
+                if (depth < targetDepth
+                    && !visitedFqns.contains(fromFqn)
+                    && expands(counted, fromFqn)) {
                   nextLevel.put(FullyQualifiedName.buildHash(fromFqn), fromFqn);
                 }
               }

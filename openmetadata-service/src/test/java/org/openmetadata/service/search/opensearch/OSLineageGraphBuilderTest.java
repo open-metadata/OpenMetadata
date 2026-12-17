@@ -1241,6 +1241,54 @@ class OSLineageGraphBuilderTest {
     }
   }
 
+  /**
+   * root → hidden → leaf and root → a → b → leaf, with hidden not counted. Depths are counted on
+   * the decided graph: leaf is reached only through b, so it counts once, at the third hop.
+   */
+  @Test
+  void getLineagePaginationInfo_partialVisibility_countsDepthsThroughCountedNodesOnly()
+      throws IOException {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<OsUtils> utilsMock = mockStatic(OsUtils.class)) {
+
+      entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      stubOsUtilsGetSearchRequest(utilsMock);
+
+      String hidden = "service.database.schema.hidden_table";
+      String a = "service.database.schema.a_table";
+      String b = "service.database.schema.b_table";
+      String leaf = "service.database.schema.leaf_table";
+      Map<JsonData, Map<String, Object>> docs = new HashMap<>();
+      Map<String, Object> leafDoc =
+          entityDoc(leaf, List.of(lineageEdge(hidden, leaf), lineageEdge(b, leaf)));
+      List<Hit<JsonData>> firstHop =
+          List.of(
+              hitFor(docs, entityDoc(hidden, List.of(lineageEdge(ROOT_FQN, hidden)))),
+              hitFor(docs, entityDoc(a, List.of(lineageEdge(ROOT_FQN, a)))));
+      List<Hit<JsonData>> secondHop =
+          List.of(hitFor(docs, leafDoc), hitFor(docs, entityDoc(b, List.of(lineageEdge(a, b)))));
+      List<Hit<JsonData>> thirdHop = List.of(hitFor(docs, leafDoc));
+      utilsMock
+          .when(() -> OsUtils.jsonDataToMap(any(JsonData.class)))
+          .thenAnswer(invocation -> docs.getOrDefault(invocation.getArgument(0), Map.of()));
+      stubOsClientSearch();
+      when(hitsMetadata.hits()).thenReturn(firstHop, secondHop, thirdHop, List.of());
+
+      LineagePaginationInfo seen =
+          new OSLineageGraphBuilder(esClient)
+              .getLineagePaginationInfo(
+                  downstreamCounted().withDownstreamDepth(4),
+                  LineageVisibility.EVERYTHING.with(
+                      LineageDirection.DOWNSTREAM, Set.of(ROOT_FQN, a, b, leaf), true));
+
+      Map<Integer, Integer> byDepth = new HashMap<>();
+      seen.getDownstreamDepthInfo()
+          .forEach(depth -> byDepth.put(depth.getDepth(), depth.getEntityCount()));
+      assertEquals(Map.of(0, 1, 1, 1, 2, 1, 3, 1), byDepth);
+      assertEquals(4, seen.getTotalDownstreamEntities());
+    }
+  }
+
   @SuppressWarnings("unchecked")
   @Test
   void searchLineageByEntityCount_noFilter_pageBoundary_lastEntityReachableAtExactMultiple()
