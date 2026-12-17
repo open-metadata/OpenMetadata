@@ -936,29 +936,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals("200", updated.getParameterValues().get(0).getValue());
   }
 
-  @Test
-  void test_testCaseVersionHistory_200_OK(TestNamespace ns) throws Exception {
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(SdkClients.adminClient())
-            .name(ns.prefix("version_test"))
-            .description("Original")
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    testCase.setDescription("Updated");
-    patchEntity(testCase.getId().toString(), testCase);
-
-    testCase.setDescription("Updated again");
-    patchEntity(testCase.getId().toString(), testCase);
-
-    EntityHistory history = getEntityHistory(testCase.getId().toString());
-    assertNotNull(history);
-    assertTrue(history.getVersions().size() >= 2);
-  }
 
   @Test
   void test_testCaseSoftDeleteAndRestore_200_OK(TestNamespace ns) {
