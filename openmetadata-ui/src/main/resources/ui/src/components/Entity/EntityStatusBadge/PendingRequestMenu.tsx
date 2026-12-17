@@ -10,9 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Button, ButtonUtility } from '@openmetadata/ui-core-components';
-import { Clock, XClose } from '@openmetadata/ui-core-components/icons';
-import { useState } from 'react';
+import { Button } from '@openmetadata/ui-core-components';
+import { Clock } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { PLACEHOLDER_TASK_ID, ROUTES } from '../../../constants/constants';
@@ -26,29 +25,23 @@ import {
   STAGE_TRIGGER_CLASS,
 } from './EntityStageBadge.constants';
 import { StagePill } from './StagePill';
-import { WithdrawRequestModal } from './WithdrawRequestModal';
 
 interface PendingRequestMenuProps {
-  status: EntityStatus;
   requestedStage: EntityStatus;
   entityType?: string;
   fqn?: string;
   requestTaskId?: string;
-  onWithdraw?: () => void | Promise<void>;
 }
 
-/** The pending request's badge: opens the request; its requester can withdraw it once confirmed. */
+/** The pending request's badge, which opens its task; it is withdrawn from the asset's ⋮ menu. */
 export const PendingRequestMenu = ({
-  status,
   requestedStage,
   entityType,
   fqn,
   requestTaskId,
-  onWithdraw,
 }: PendingRequestMenuProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [isConfirmingWithdraw, setIsConfirmingWithdraw] = useState(false);
 
   // The request opens where the asset's other tasks are, already selected there.
   const getRequestTaskPath = (taskId: string) =>
@@ -73,40 +66,17 @@ export const PendingRequestMenu = ({
     </StagePill>
   );
 
-  return (
-    <>
-      {requestTaskId ? (
-        <Button
-          noTextPadding
-          className={STAGE_TRIGGER_CLASS}
-          color="tertiary"
-          data-testid="lifecycle-request-trigger"
-          size="sm"
-          onPress={() => navigate(getRequestTaskPath(requestTaskId))}>
-          {pill}
-        </Button>
-      ) : (
-        pill
-      )}
-      {onWithdraw && (
-        <ButtonUtility
-          color="tertiary"
-          data-testid="withdraw-lifecycle-request"
-          icon={XClose}
-          size="xs"
-          tooltip={t('label.withdraw-request')}
-          onClick={() => setIsConfirmingWithdraw(true)}
-        />
-      )}
-      {onWithdraw && (
-        <WithdrawRequestModal
-          requestedStage={requestedStage}
-          status={status}
-          visible={isConfirmingWithdraw}
-          onClose={() => setIsConfirmingWithdraw(false)}
-          onWithdraw={onWithdraw}
-        />
-      )}
-    </>
+  return requestTaskId ? (
+    <Button
+      noTextPadding
+      className={STAGE_TRIGGER_CLASS}
+      color="tertiary"
+      data-testid="lifecycle-request-trigger"
+      size="sm"
+      onPress={() => navigate(getRequestTaskPath(requestTaskId))}>
+      {pill}
+    </Button>
+  ) : (
+    pill
   );
 };

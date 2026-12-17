@@ -38,6 +38,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ManageButtonItemLabel } from '../../../components/common/ManageButtonContentItem/ManageButtonContentItem.component';
 import { EntityHeader } from '../../../components/Entity/EntityHeader/EntityHeader.component';
 import { EntityStatusBadge } from '../../../components/Entity/EntityStatusBadge/EntityStatusBadge.component';
+import { useLifecycleManageMenu } from '../../../components/Entity/EntityStatusBadge/useLifecycleManageMenu';
 import Voting from '../../../components/Entity/Voting/Voting.component';
 import { AssetsTabRef } from '../../../components/Glossary/GlossaryTerms/tabs/AssetsTabs.component';
 import EntityNameModal from '../../../components/Modals/EntityNameModal/EntityNameModal.component';
@@ -793,6 +794,12 @@ const DomainDetails = ({
     entityStatus: domain.entityStatus,
     canRequest: can(Operation.CreateTask) && !isVersionsView,
   });
+  const lifecycleMenu = useLifecycleManageMenu(
+    domain.entityStatus,
+    lifecycleRequests,
+    () => setShowActions(false),
+    getEntityName(domain)
+  );
 
   // Wrapped in an IIFE so the permission-driven ternaries are scoped to
   // their own function for cyclomatic-complexity purposes.
@@ -886,6 +893,7 @@ const DomainDetails = ({
           },
         ] as ManageMenuItem[])
       : []),
+    ...lifecycleMenu.items,
   ])();
 
   const tabs = useMemo(() => {
@@ -990,16 +998,12 @@ const DomainDetails = ({
       <Box className="tw:ml-2">
         <EntityStatusBadge
           entityId={domain.id}
-          entityName={getEntityName(domain)}
           entityType={EntityType.DOMAIN}
           fqn={domain.fullyQualifiedName}
-          requestStages={lifecycleRequests.stages}
           requestTaskId={lifecycleRequests.pending?.taskId}
           requestedStage={lifecycleRequests.pending?.stage}
           showDivider={false}
           status={domain.entityStatus}
-          onRequest={lifecycleRequests.request}
-          onWithdraw={lifecycleRequests.withdraw}
         />
       </Box>
     ) : null;
@@ -1256,6 +1260,7 @@ const DomainDetails = ({
 
   return (
     <>
+      {lifecycleMenu.modals}
       <HeaderBreadcrumb items={breadcrumbItems} />
       <div
         className={classNames('domain-page-container', {

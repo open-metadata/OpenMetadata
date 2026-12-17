@@ -113,6 +113,7 @@ import { StatItem } from '../../DataAssets/DataAssetsHeader/StatItem.component';
 import ContractLatestResultBadge from '../../DataContract/ContractLatestResultBadge/ContractLatestResultBadge';
 import { EntityHeader } from '../../Entity/EntityHeader/EntityHeader.component';
 import { EntityStatusBadge } from '../../Entity/EntityStatusBadge/EntityStatusBadge.component';
+import { useLifecycleManageMenu } from '../../Entity/EntityStatusBadge/useLifecycleManageMenu';
 import Voting from '../../Entity/Voting/Voting.component';
 import { EntityDetailsObjectInterface } from '../../Explore/ExplorePage.interface';
 import { AssetsTabRef } from '../../Glossary/GlossaryTerms/tabs/AssetsTabs.component';
@@ -707,21 +708,30 @@ const DataProductsDetailsPage = ({
     entityStatus: dataProduct.entityStatus,
     canRequest: can(Operation.CreateTask),
   });
+  const lifecycleMenu = useLifecycleManageMenu(
+    dataProduct.entityStatus,
+    lifecycleRequests,
+    () => setShowActions(false),
+    getEntityName(dataProduct)
+  );
 
-  const manageButtonContent: ManageMenuItem[] = getManageButtonContent({
-    editAllPermission,
-    editDisplayNamePermission,
-    deleteDataProductPermission,
-    dataProduct,
-    t,
-    handleOpenAnnouncementDrawer,
-    setShowActions,
-    setIsNameEditing,
-    setIsStyleEditing,
-    setIsMetadataEditing,
-    setIsDelete,
-    setIsOdpsImportOpen,
-  });
+  const manageButtonContent: ManageMenuItem[] = [
+    ...getManageButtonContent({
+      editAllPermission,
+      editDisplayNamePermission,
+      deleteDataProductPermission,
+      dataProduct,
+      t,
+      handleOpenAnnouncementDrawer,
+      setShowActions,
+      setIsNameEditing,
+      setIsStyleEditing,
+      setIsMetadataEditing,
+      setIsDelete,
+      setIsOdpsImportOpen,
+    }),
+    ...lifecycleMenu.items,
+  ];
 
   const handleAssetSave = () => {
     fetchDataProductAssets();
@@ -940,16 +950,12 @@ const DataProductsDetailsPage = ({
       <Box className="tw:ml-2">
         <EntityStatusBadge
           entityId={dataProduct.id}
-          entityName={getEntityName(dataProduct)}
           entityType={EntityType.DATA_PRODUCT}
           fqn={dataProduct.fullyQualifiedName}
-          requestStages={lifecycleRequests.stages}
           requestTaskId={lifecycleRequests.pending?.taskId}
           requestedStage={lifecycleRequests.pending?.stage}
           showDivider={false}
           status={entityStatus}
-          onRequest={lifecycleRequests.request}
-          onWithdraw={lifecycleRequests.withdraw}
         />
       </Box>
     ) : null;
@@ -1180,6 +1186,7 @@ const DataProductsDetailsPage = ({
 
   return (
     <>
+      {lifecycleMenu.modals}
       <HeaderBreadcrumb items={breadcrumbItems} />
       <div className="domain-page-container">{content}</div>
     </>

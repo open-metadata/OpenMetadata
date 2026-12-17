@@ -176,9 +176,23 @@ const openDomain = async (page: Page, domain: Domain) => {
   await waitForAllLoadersToDisappear(page);
 };
 
-const openStageMenu = async (page: Page) => {
-  await page.getByTestId('entity-status-request-trigger').click();
-  await expect(page.getByTestId('entity-status-request-menu')).toBeVisible();
+const openManageMenu = async (page: Page) => {
+  await page.getByTestId('manage-button').click();
+};
+
+// Opens Change Status from the ⋮ menu and lists the stages the request dialog offers.
+const openStageOptions = async (page: Page) => {
+  await openManageMenu(page);
+  await page.getByTestId('change-status-button').click();
+  await expect(page.getByTestId('status-request-modal')).toBeVisible();
+  await page.getByTestId('status-request-stage').click();
+  await expect(page.getByTestId('status-request-stage-menu')).toBeVisible();
+};
+
+const closeStageOptions = async (page: Page) => {
+  await page.keyboard.press('Escape');
+  await page.getByTestId('status-request-cancel').click();
+  await expect(page.getByTestId('status-request-modal')).toHaveCount(0);
 };
 
 const openRequestTasks = async (
@@ -241,9 +255,8 @@ const submitRequestFromChip = async (
   stage: 'deprecated' | 'archived',
   reason: string
 ) => {
-  await openStageMenu(page);
-  await page.getByTestId(`request-${stage}-button`).click();
-  await expect(page.getByTestId('status-request-modal')).toBeVisible();
+  await openStageOptions(page);
+  await page.getByTestId(`status-request-stage-${stage}`).click();
   await page.getByRole('textbox', { name: /Reason/ }).fill(reason);
   const requestResponse = page.waitForResponse(
     (response) =>
@@ -311,10 +324,9 @@ test.describe('Lifecycle request', () => {
     dataStewardPage,
   }) => {
     await openDomain(page, offered);
-    await openStageMenu(page);
+    await openStageOptions(page);
 
-    await page.getByTestId('request-deprecated-button').click();
-    await expect(page.getByTestId('status-request-modal')).toBeVisible();
+    await page.getByTestId('status-request-stage-deprecated').click();
     await page
       .getByRole('textbox', { name: /Reason/ })
       .fill('Replaced by a newer domain');
@@ -327,9 +339,9 @@ test.describe('Lifecycle request', () => {
 
     expect((await requestResponse).status()).toBe(201);
     await expect(page.getByTestId('lifecycle-request-badge')).toBeVisible();
-    await expect(page.getByTestId('entity-status-request-trigger')).toHaveCount(
-      0
-    );
+    await openManageMenu(page);
+    await expect(page.getByTestId('change-status-button')).toHaveCount(0);
+    await page.keyboard.press('Escape');
 
     const { apiContext, afterAction } = await getApiContext(dataStewardPage);
     await decideOpenRequest(apiContext, offered, 'Approved');
@@ -347,9 +359,13 @@ test.describe('Lifecycle request', () => {
       .toBe(0);
     await expect(page.getByText('Deprecated', { exact: true })).toBeVisible();
     // A Deprecated domain can still be archived, but not deprecated again.
-    await openStageMenu(page);
-    await expect(page.getByTestId('request-archived-button')).toBeVisible();
-    await expect(page.getByTestId('request-deprecated-button')).toHaveCount(0);
+    await openStageOptions(page);
+    await expect(
+      page.getByTestId('status-request-stage-archived')
+    ).toBeVisible();
+    await expect(
+      page.getByTestId('status-request-stage-deprecated')
+    ).toHaveCount(0);
   });
 
   test('a domain its lifecycle does not offer Deprecate to shows no request entry', async ({
@@ -366,9 +382,9 @@ test.describe('Lifecycle request', () => {
     await openDomain(page, notOffered);
 
     expect(await (await offer).json()).toEqual([]);
-    await expect(page.getByTestId('entity-status-request-trigger')).toHaveCount(
-      0
-    );
+    await openManageMenu(page);
+    await expect(page.getByTestId('change-status-button')).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await expect(page.getByTestId('lifecycle-request-badge')).toHaveCount(0);
   });
 
@@ -377,10 +393,14 @@ test.describe('Lifecycle request', () => {
     dataStewardPage,
   }) => {
     await openDomain(page, offered);
-    await openStageMenu(page);
-    await expect(page.getByTestId('request-deprecated-button')).toBeVisible();
-    await expect(page.getByTestId('request-archived-button')).toBeVisible();
-    await page.keyboard.press('Escape');
+    await openStageOptions(page);
+    await expect(
+      page.getByTestId('status-request-stage-deprecated')
+    ).toBeVisible();
+    await expect(
+      page.getByTestId('status-request-stage-archived')
+    ).toBeVisible();
+    await closeStageOptions(page);
 
     await submitRequestFromChip(page, 'archived', 'Data moved to the archive');
     const { apiContext, afterAction } = await getApiContext(dataStewardPage);
@@ -406,7 +426,7 @@ test.describe('Lifecycle request', () => {
   }) => {
     await openDomain(page, offered);
     const stageBefore = await page
-      .getByTestId('entity-status-request-trigger')
+      .getByTestId('entity-status-badge-trigger')
       .innerText();
     await submitRequestFromChip(page, 'deprecated', 'No longer used');
 
@@ -424,11 +444,13 @@ test.describe('Lifecycle request', () => {
         { timeout: 60_000 }
       )
       .toBe(0);
-    await expect(page.getByTestId('entity-status-request-trigger')).toHaveText(
+    await expect(page.getByTestId('entity-status-badge-trigger')).toHaveText(
       stageBefore
     );
-    await openStageMenu(page);
-    await expect(page.getByTestId('request-deprecated-button')).toBeVisible();
+    await openStageOptions(page);
+    await expect(
+      page.getByTestId('status-request-stage-deprecated')
+    ).toBeVisible();
   });
 
   test('the owner can view a request but only the requester can withdraw it', async ({
@@ -443,6 +465,7 @@ test.describe('Lifecycle request', () => {
     await expect(
       dataStewardPage.getByTestId('lifecycle-request-trigger')
     ).toBeVisible();
+    await openManageMenu(dataStewardPage);
     await expect(
       dataStewardPage.getByTestId('withdraw-lifecycle-request')
     ).toHaveCount(0);
@@ -452,6 +475,7 @@ test.describe('Lifecycle request', () => {
       (response) =>
         response.url().includes(`/api/v1/tasks/${request.id}`) && response.ok()
     );
+    await openManageMenu(page);
     await page.getByTestId('withdraw-lifecycle-request').click();
     const confirmation = page.getByTestId('confirmation-modal');
     await expect(confirmation).toContainText('Withdraw request?');
@@ -460,9 +484,8 @@ test.describe('Lifecycle request', () => {
     await expect(confirmation).toHaveCount(0);
 
     await expect(page.getByTestId('lifecycle-request-badge')).toHaveCount(0);
-    await expect(
-      page.getByTestId('entity-status-request-trigger')
-    ).toBeVisible();
+    await openManageMenu(page);
+    await expect(page.getByTestId('change-status-button')).toBeVisible();
     const { apiContext: check, afterAction: done } = await getApiContext(page);
     expect(await openRequestTasks(check, offered)).toHaveLength(0);
     await done();

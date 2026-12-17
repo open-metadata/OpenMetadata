@@ -53,6 +53,12 @@ export interface LifecycleRequests {
   withdraw?: () => Promise<void>;
 }
 
+/** For a header whose asset type has no lifecycle requests: nothing to offer or withdraw. */
+export const NO_LIFECYCLE_REQUESTS: LifecycleRequests = {
+  stages: [],
+  request: () => Promise.resolve(false),
+};
+
 /** Whether the asset's lifecycle takes requests on it now, or one is waiting. */
 export const hasLifecycleRequests = ({ stages, pending }: LifecycleRequests) =>
   stages.length > 0 || pending !== undefined;
