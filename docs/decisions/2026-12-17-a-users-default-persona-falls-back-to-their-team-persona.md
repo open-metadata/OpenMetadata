@@ -8,6 +8,7 @@
   `test_sendingBackTheTeamDefaultDoesNotStoreIt`, `test_choosingOneOfSeveralTeamPersonasIsStored`,
   `test_softDeletedTeamGivesNoDefaultOnSingleOrListRead`,
   `test_teamChangeResponseCarriesTheNewTeamDefault`,
+  `test_sessionEditsAfterATeamChangeDoNotStoreTheTeamDefault`,
   `test_userDefaultPersonaIndependentOfTeamPersona`); `TeamPersonaOrgDefaultIT`
 - **Related:** #23101, #26052, #27895, #30278, #34352, ADR:2026-11-03-only-admins-assign-personas
 
@@ -30,8 +31,10 @@ and picking one (for example alphabetically) would confuse users and admins.
 - A team default is returned marked `inherited: true`. It is computed on read and never stored.
 - An update that sends back the fallback the user already reads (team or organization persona)
   while they have no choice of their own is not a choice and stores nothing, so leaving the team
-  or changing its persona still moves the member. Any other value is stored as their own.
-- Single reads, list reads and write responses resolve the same way.
+  or changing its persona still moves the member. A value marked `inherited: true` is such a
+  fallback; the mark survives the update, so it holds for edits the server consolidates within a
+  session. Any other value is stored as their own.
+- Single reads, list reads and user PATCH responses resolve the same way.
 - The team persona beats the organization default. A member of a single-persona Group no longer
   reads the organization default. The persona picker lists only their own and inherited personas,
   so to land in it again an admin assigns it to them (or sets it as their default) and it is

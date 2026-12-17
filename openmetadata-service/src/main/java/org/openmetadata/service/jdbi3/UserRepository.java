@@ -321,9 +321,14 @@ public class UserRepository extends EntityRepository<User> {
    */
   private void validateDefaultPersona(User user) {
     if (user.getDefaultPersona() != null) {
-      user.setDefaultPersona(
+      EntityReference persona =
           Entity.getEntityReferenceById(
-              Entity.PERSONA, user.getDefaultPersona().getId(), NON_DELETED));
+              Entity.PERSONA, user.getDefaultPersona().getId(), NON_DELETED);
+      // Keep the mark of a team default read back, so the updater does not store it as a choice.
+      user.setDefaultPersona(
+          Boolean.TRUE.equals(user.getDefaultPersona().getInherited())
+              ? inheritedReference(persona)
+              : persona);
     }
   }
 
@@ -2470,18 +2475,24 @@ public class UserRepository extends EntityRepository<User> {
       EntityReference updatedDefaultPersona = updated.getDefaultPersona();
 
       // A user without their own default reads back the fallback (team or organization persona).
-      // Sending that value back unchanged is not a choice, so it must not be stored as one;
-      // prepare() re-hydrates the reference, so compare ids rather than the inherited flag.
-      EntityReference fallbackDefaultPersona =
-          originalDefaultPersona == null
-              ? fallbackDefaultPersona(
-                  getInheritedPersonas(original),
-                  UserRepository.this::systemDefaultPersonaReference)
-              : null;
+      // Sending that value back unchanged is not a choice, so it must not be stored as one. A team
+      // default keeps its inherited mark through prepare(), which also covers a consolidated
+      // session update, where neither side holds the teams the value was resolved from. A client
+      // that drops the mark is caught by comparing ids with the fallback of either side's teams.
       boolean isFallbackBeingApplied =
           updatedDefaultPersona != null
-              && fallbackDefaultPersona != null
-              && updatedDefaultPersona.getId().equals(fallbackDefaultPersona.getId());
+              && originalDefaultPersona == null
+              && (Boolean.TRUE.equals(updatedDefaultPersona.getInherited())
+                  || Stream.of(original, updated)
+                      .map(
+                          user ->
+                              fallbackDefaultPersona(
+                                  getInheritedPersonas(user),
+                                  UserRepository.this::systemDefaultPersonaReference))
+                      .anyMatch(
+                          fallback ->
+                              fallback != null
+                                  && fallback.getId().equals(updatedDefaultPersona.getId())));
 
       if (!isFallbackBeingApplied) {
         if (originalDefaultPersona != null) {

@@ -843,6 +843,36 @@ public class TeamDefaultPersonaIT {
         response.getInheritedPersonas().stream().map(EntityReference::getId).toList());
   }
 
+  /**
+   * Edits by the same admin within the session are consolidated: the later ones diff the version
+   * from before the team change, whose teams are not the ones the default was resolved from.
+   */
+  @Test
+  void test_sessionEditsAfterATeamChangeDoNotStoreTheTeamDefault(TestNamespace ns) {
+    Persona oldPersona = createPersona(ns, "sessionOldPersona");
+    Persona newPersona = createPersona(ns, "sessionNewPersona");
+    Team oldTeam = createGroupTeam(ns, "sessionOldTeam", oldPersona.getId());
+    Team newTeam = createGroupTeam(ns, "sessionNewTeam", newPersona.getId());
+    User user = createTestUser(ns, "sessionUser", List.of(oldTeam.getId()));
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String path = "/v1/users/" + user.getId();
+
+    patch(
+        admin,
+        path,
+        "[{\"op\":\"replace\",\"path\":\"/teams\",\"value\":[{\"id\":\""
+            + newTeam.getId()
+            + "\",\"type\":\"team\"}]}]");
+    patch(admin, path, "[{\"op\":\"add\",\"path\":\"/displayName\",\"value\":\"Session\"}]");
+    EntityReference whileInNewTeam = defaultPersonaOf(user);
+    patch(admin, path, "[{\"op\":\"replace\",\"path\":\"/teams\",\"value\":[]}]");
+    EntityReference afterLeaving = defaultPersonaOf(user);
+
+    assertEquals(newPersona.getId(), whileInNewTeam.getId());
+    assertEquals(Boolean.TRUE, whileInNewTeam.getInherited());
+    assertNotEquals(newPersona.getId(), afterLeaving == null ? null : afterLeaving.getId());
+  }
+
   @Test
   void test_sendingBackTheTeamDefaultDoesNotStoreIt(TestNamespace ns) {
     Persona teamPersona = createPersona(ns, "readBackPersona");
