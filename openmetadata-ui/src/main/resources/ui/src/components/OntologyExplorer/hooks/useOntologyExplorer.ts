@@ -24,6 +24,7 @@ import { RelationshipType } from '../../../generated/entity/data/relationshipTyp
 import { EntityReference } from '../../../generated/entity/type';
 import { EntityData } from '../../../pages/TasksPage/TasksPage.interface';
 import {
+  getGlossariesById,
   getGlossariesList,
   getGlossaryTermAssets,
   getGlossaryTerms,
@@ -85,6 +86,11 @@ import {
   getOntologyHealthSummary,
   resolveOntologyTermLabel,
 } from '../utils/ontologyHealth';
+import {
+  MAX_RELATION_NODES,
+  MAX_RELATION_EDGES,
+  useRelationPages,
+} from './useRelationPages';
 import { useOntologyGraphDerived } from './useOntologyGraphDerived';
 const MODEL_TERM_FIELDS = [
   TabSpecificField.RELATED_TERMS,
@@ -410,6 +416,91 @@ export function useOntologyExplorer({
     GlossaryTerm[]
   >([]);
 
+  const relationPages = useRelationPages(
+    scope === 'glossary' ? glossaryId : undefined,
+    scope === 'term' ? entityId : undefined
+  );
+  const {
+    graph: scopedGraph,
+    busy: scopedBusy,
+    failed: scopedFailure,
+    refresh: refreshRelations,
+  } = relationPages;
+  const scopedId = resolveScopedGlossaryId(scope, glossaryId, termGlossaryId);
+
+  const [relatedMetrics, setRelatedMetrics] = useState<Metric[]>([]);
+  const hasScopedTerms = Boolean(scopedGraph?.nodes.length);
+  const relationRoot = relationPages.rootId;
+  useEffect(() => {
+    if (!hasScopedTerms) {
+      return;
+    }
+    const controller = new AbortController();
+    getMetrics({ fields: 'tags', limit: 300 }, { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) {
+          setRelatedMetrics(data);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setRelatedMetrics([]);
+        }
+      });
+
+    return () => controller.abort();
+  }, [hasScopedTerms, scopedId]);
+
+  useEffect(() => {
+    if (scope === 'global') {
+      return;
+    }
+    const rootFqn = scopedGraph?.nodes.find(
+      (node) => node.id === relationRoot
+    )?.fullyQualifiedName;
+    const metrics = relationRoot
+      ? relatedMetrics.filter((metric) =>
+          metric.tags?.some((tag) => tag.tagFQN === rootFqn)
+        )
+      : relatedMetrics;
+    const projected = mergeMetricsIntoGraph(scopedGraph, metrics, t);
+    const withinLimits =
+      projected &&
+      projected.nodes.length <= MAX_RELATION_NODES &&
+      projected.edges.length <= MAX_RELATION_EDGES;
+    setGraphData(withinLimits ? projected : scopedGraph);
+    if (!scopedGraph) {
+      setSelectedNode(null);
+    }
+  }, [scope, scopedGraph, relatedMetrics, relationRoot, t]);
+
+  useEffect(() => {
+    if (scope !== 'global' && explorationMode === 'model') {
+      setLoading(scopedBusy && !scopedGraph);
+      setFetchError(Boolean(scopedFailure && !scopedGraph));
+      setIsLoadingMore(scopedBusy && Boolean(scopedGraph));
+    }
+  }, [scope, scopedBusy, scopedGraph, scopedFailure, explorationMode]);
+
+  useEffect(() => {
+    if (!scopedId) {
+      return;
+    }
+    let active = true;
+    setGlossaries([]);
+    getGlossariesById(scopedId)
+      .then((glossary) => {
+        if (active) {
+          setGlossaries([glossary]);
+        }
+      })
+      .catch(() => setGlossaryListComplete(false));
+
+    return () => {
+      active = false;
+    };
+  }, [scopedId]);
+
   // --- Refs ---
 
   const graphDataRef = useRef<OntologyGraphData | null>(null);
@@ -475,7 +566,7 @@ export function useOntologyExplorer({
     relationTypes,
     settings,
     scope,
-    entityId,
+    entityId: explorationMode === 'data' ? relationPages.rootId : undefined,
     glossaryId,
     termGlossaryId,
     dataSource,
@@ -560,7 +651,7 @@ export function useOntologyExplorer({
               Object.assign(mergedResponse, response);
             });
           }
-        } else {
+        } else if (scope === 'global') {
           Object.assign(mergedResponse, await getGlossaryTermsAssetCounts());
         }
 
@@ -811,68 +902,34 @@ export function useOntologyExplorer({
     [glossaries, t]
   );
 
-  const fetchGraphDataFromDatabase = useCallback(
-    async (glossaryIdParam?: string, allGlossaries?: Glossary[]) => {
-      const glossariesToUse = allGlossaries ?? glossariesRef.current;
-      const glossariesToFetch = glossaryIdParam
-        ? glossariesToUse.filter((g) => g.id === glossaryIdParam)
-        : glossariesToUse;
+  const fetchFilteredGlossary = useCallback(
+    async (id: string) => {
+      const glossary = glossariesRef.current.find((item) => item.id === id);
+      const terms = glossary ? await fetchAllTermsForGlossary(glossary) : [];
+      await resolveRelatedTerms(terms);
 
-      const CONCURRENCY = 8;
-      const allTerms: GlossaryTerm[] = [];
-      for (let i = 0; i < glossariesToFetch.length; i += CONCURRENCY) {
-        const batch = glossariesToFetch.slice(i, i + CONCURRENCY);
-        const results = await Promise.allSettled(
-          batch.map((g) => fetchAllTermsForGlossary(g))
-        );
-        results.forEach((r) => {
-          if (r.status === 'fulfilled') {
-            allTerms.push(...r.value);
-          }
-        });
-      }
-
-      if (glossaryIdParam) {
-        await resolveRelatedTerms(allTerms);
-      }
-
-      return buildGraphFromAllTermsCb(allTerms, glossariesToFetch);
+      return buildGraphFromAllTermsCb(terms, glossary ? [glossary] : []);
     },
-    // Note: glossaries intentionally excluded — allGlossaries param is always passed
     [buildGraphFromAllTermsCb]
   );
 
-  const loadOntologyModel = useCallback(
-    async (glossaryIdParam?: string) => {
-      const [glossaryResult, metrics] = await Promise.all([
-        fetchAllGlossariesPaginated(),
-        fetchVisibleMetrics().catch(() => [] as Metric[]),
-      ]);
-      const model = glossaryIdParam
-        ? await fetchGraphDataFromDatabase(
-            glossaryIdParam,
-            glossaryResult.glossaries
-          )
-        : buildGraphFromAllTermsCb(
-            await loadNextTermPage(glossaryResult.glossaries),
-            glossaryResult.glossaries
-          );
+  const loadOntologyModel = useCallback(async () => {
+    const [glossaryResult, metrics] = await Promise.all([
+      fetchAllGlossariesPaginated(),
+      fetchVisibleMetrics().catch(() => [] as Metric[]),
+    ]);
+    const model = buildGraphFromAllTermsCb(
+      await loadNextTermPage(glossaryResult.glossaries),
+      glossaryResult.glossaries
+    );
 
-      return {
-        graphData: mergeMetricsIntoGraph(model, metrics, t),
-        glossaries: glossaryResult.glossaries,
-        isGlossaryListComplete: glossaryResult.complete,
-        metrics,
-      } satisfies OntologyModelLoadResult;
-    },
-    [
-      fetchGraphDataFromDatabase,
-      fetchVisibleMetrics,
-      loadNextTermPage,
-      buildGraphFromAllTermsCb,
-      t,
-    ]
-  );
+    return {
+      graphData: mergeMetricsIntoGraph(model, metrics, t),
+      glossaries: glossaryResult.glossaries,
+      isGlossaryListComplete: glossaryResult.complete,
+      metrics,
+    } satisfies OntologyModelLoadResult;
+  }, [fetchVisibleMetrics, loadNextTermPage, buildGraphFromAllTermsCb, t]);
 
   const commitOntologyModel = useCallback((result: OntologyModelLoadResult) => {
     setGlossaries(result.glossaries);
@@ -887,32 +944,29 @@ export function useOntologyExplorer({
     lastLoadCompletedRef.current = Date.now();
   }, []);
 
-  const fetchAllGlossaryData = useCallback(
-    async (glossaryIdParam?: string) => {
-      const generation = ++modelLoadGenerationRef.current;
-      setLoading(true);
-      try {
-        const result = await loadOntologyModel(glossaryIdParam);
-        if (generation === modelLoadGenerationRef.current) {
-          commitOntologyModel(result);
-        }
-      } catch (error) {
-        if (generation === modelLoadGenerationRef.current) {
-          showErrorToast(
-            isAxiosError(error) ? error : String(error),
-            t('server.entity-fetch-error')
-          );
-          setFetchError(true);
-          setGraphData(null);
-        }
-      } finally {
-        if (generation === modelLoadGenerationRef.current) {
-          setLoading(false);
-        }
+  const fetchAllGlossaryData = useCallback(async () => {
+    const generation = ++modelLoadGenerationRef.current;
+    setLoading(true);
+    try {
+      const result = await loadOntologyModel();
+      if (generation === modelLoadGenerationRef.current) {
+        commitOntologyModel(result);
       }
-    },
-    [commitOntologyModel, loadOntologyModel, t]
-  );
+    } catch (error) {
+      if (generation === modelLoadGenerationRef.current) {
+        showErrorToast(
+          isAxiosError(error) ? error : String(error),
+          t('server.entity-fetch-error')
+        );
+        setFetchError(true);
+        setGraphData(null);
+      }
+    } finally {
+      if (generation === modelLoadGenerationRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [commitOntologyModel, loadOntologyModel, t]);
 
   const loadAssetsForDataMode = useCallback(async () => {
     const data = graphDataRef.current;
@@ -935,7 +989,7 @@ export function useOntologyExplorer({
         data.nodes,
         glossaryFilterIds,
         scope,
-        entityId
+        relationRoot
       );
       await fetchTermAssetCounts(termNodes, glossaryFilterIds);
       if (dataModeAbortGenRef.current !== gen) {
@@ -947,7 +1001,7 @@ export function useOntologyExplorer({
         setLoading(false);
       }
     }
-  }, [filters.glossaryIds, scope, entityId, fetchTermAssetCounts]);
+  }, [filters.glossaryIds, scope, relationRoot, fetchTermAssetCounts]);
 
   const mergeGraphResults = useCallback((results: OntologyGraphData[]) => {
     setGraphData((prev) => mergeIncomingGraphResults(prev, results));
@@ -972,7 +1026,7 @@ export function useOntologyExplorer({
       setLoading(true);
       try {
         const results = await Promise.all(
-          unloaded.map((id) => fetchGraphDataFromDatabase(id))
+          unloaded.map((id) => fetchFilteredGlossary(id))
         );
         unloaded.forEach((id) => filterFetchedGlossariesRef.current.add(id));
         setGraphData((prev) =>
@@ -988,7 +1042,7 @@ export function useOntologyExplorer({
         setLoading(false);
       }
     },
-    [fetchGraphDataFromDatabase, t]
+    [fetchFilteredGlossary, t]
   );
 
   // --- Effects ---
@@ -1019,14 +1073,8 @@ export function useOntologyExplorer({
   useEffect(() => {
     if (scope === 'global') {
       fetchAllGlossaryData();
-    } else if (scope === 'glossary' && glossaryId) {
-      fetchAllGlossaryData(glossaryId);
-    } else if (scope === 'term' && entityId) {
-      fetchAllGlossaryData(termGlossaryId);
-    } else {
-      setLoading(false);
     }
-  }, [scope, glossaryId, entityId, termGlossaryId, fetchAllGlossaryData]);
+  }, [scope, fetchAllGlossaryData]);
 
   useEffect(() => {
     if (explorationMode !== 'data') {
@@ -1376,16 +1424,13 @@ export function useOntologyExplorer({
     }
     if (scope === 'global') {
       fetchAllGlossaryData();
-    } else if (scope === 'glossary' && glossaryId) {
-      fetchAllGlossaryData(glossaryId);
-    } else if (scope === 'term') {
-      fetchAllGlossaryData(termGlossaryId);
+    } else {
+      refreshRelations();
     }
   }, [
     explorationMode,
     scope,
-    glossaryId,
-    termGlossaryId,
+    refreshRelations,
     fetchAllGlossaryData,
     loadAssetsForDataMode,
   ]);
@@ -1615,6 +1660,7 @@ export function useOntologyExplorer({
   );
 
   return {
+    relationPages,
     graphRef,
     loading,
     fetchError,
