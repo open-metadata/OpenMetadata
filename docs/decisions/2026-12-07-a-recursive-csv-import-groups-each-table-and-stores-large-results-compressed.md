@@ -98,3 +98,5 @@ server logs the failure and returns the row results for the edits already commit
   repeated row ends that write batch early.
   A blank cell that keeps the stored value (a tag's style, a term's properties) keeps what the
   earlier row stored.
+- **Indexed fields.** The search write loads the fields a reindex reads and keeps the ones the
+  import already loaded, which that load would clear.
