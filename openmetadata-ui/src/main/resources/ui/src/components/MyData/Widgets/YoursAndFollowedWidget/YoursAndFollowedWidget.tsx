@@ -19,7 +19,7 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
-import { useIsAiMode } from '../../../../hooks/useAppMode';
+import { useIsAiShell } from '../../../../hooks/useIsAiShell';
 import { useOwnedAndFollowed } from '../../../../hooks/useOwnedAndFollowed';
 import { usePersonalSpaceStore } from '../../../../hooks/usePersonalSpaceStore';
 import { WidgetCommonProps } from '../../../../interface/customization.interface';
@@ -54,7 +54,7 @@ const YoursAndFollowedWidget: React.FC<YoursAndFollowedWidgetProps> = ({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const currentUser = useApplicationStore((state) => state.currentUser);
-  const isAiMode = useIsAiMode();
+  const isAiMode = useIsAiShell();
   const openPersonalSpace = usePersonalSpaceStore((state) => state.open);
   const [pickedFilter, setPickedFilter] = useState<TrackedFilter>();
   const {

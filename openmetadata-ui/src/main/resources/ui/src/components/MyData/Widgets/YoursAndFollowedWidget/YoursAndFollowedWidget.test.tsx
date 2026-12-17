@@ -17,6 +17,7 @@ import {
   useOwnedAndFollowed,
 } from '../../../../hooks/useOwnedAndFollowed';
 import { usePersonalSpaceStore } from '../../../../hooks/usePersonalSpaceStore';
+import { registerAppModeSessionPredicate } from '../../../../utils/appModeSession';
 import YoursAndFollowedWidget from './YoursAndFollowedWidget';
 
 jest.mock('react-i18next', () => ({
@@ -189,6 +190,23 @@ describe('YoursAndFollowedWidget', () => {
       myDataTab: 'following',
     });
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('opens the modal while an AI session holds the shell in Classic mode', () => {
+    registerAppModeSessionPredicate(() => true);
+    renderWidget();
+
+    try {
+      fireEvent.click(screen.getByTestId('action'));
+
+      expect(usePersonalSpaceStore.getState()).toMatchObject({
+        activePanel: 'my-data',
+        myDataTab: 'owned',
+      });
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      registerAppModeSessionPredicate(() => false);
+    }
   });
 
   it('opens the modal on My Data from the Owned pill in AI mode', () => {
