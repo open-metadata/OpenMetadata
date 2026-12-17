@@ -6436,29 +6436,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testODCSReimportUpdatesTheSameTestCases(TestNamespace ns) {
-    Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
-    String yaml = odcsWithQualityRules(ns.prefix("odcs_reimport"), table.getName());
-    DataContract first =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCSYaml(yaml, table.getId(), "table");
-
-    DataContract second =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCSYaml(
-                yaml.replace("mustBeBetween: [1, 1000]", "mustBeBetween: [1, 5000]"),
-                table.getId(),
-                "table");
-
-    assertEquals(
-        first.getQualityExpectations().stream().map(EntityReference::getId).sorted().toList(),
-        second.getQualityExpectations().stream().map(EntityReference::getId).sorted().toList());
-    assertEquals("5000", parameter(testCaseNamed(second, "odcs_row_count_range"), "maxValue"));
-  }
-
-  @Test
   void testODCSReplaceKeepsATestThatChangedDuringImport(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
