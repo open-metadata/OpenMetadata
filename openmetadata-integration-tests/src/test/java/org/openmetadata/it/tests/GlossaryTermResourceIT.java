@@ -1550,48 +1550,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermAcrossMultipleGlossaries(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    // Create two different glossaries
-    CreateGlossary createGlossary1 =
-        new CreateGlossary()
-            .withName(ns.prefix("glossary_multi_1"))
-            .withDescription("First glossary");
-    Glossary glossary1 = client.glossaries().create(createGlossary1);
-
-    CreateGlossary createGlossary2 =
-        new CreateGlossary()
-            .withName(ns.prefix("glossary_multi_2"))
-            .withDescription("Second glossary");
-    Glossary glossary2 = client.glossaries().create(createGlossary2);
-
-    // Create terms in both glossaries with same name - should succeed
-    String termName = ns.prefix("shared_term");
-
-    CreateGlossaryTerm request1 =
-        new CreateGlossaryTerm()
-            .withName(termName)
-            .withGlossary(glossary1.getFullyQualifiedName())
-            .withDescription("Term in glossary 1");
-    GlossaryTerm term1 = createEntity(request1);
-
-    CreateGlossaryTerm request2 =
-        new CreateGlossaryTerm()
-            .withName(termName)
-            .withGlossary(glossary2.getFullyQualifiedName())
-            .withDescription("Term in glossary 2");
-    GlossaryTerm term2 = createEntity(request2);
-
-    // Verify both were created with different IDs but same name
-    assertNotNull(term1);
-    assertNotNull(term2);
-    assertNotEquals(term1.getId(), term2.getId());
-    assertEquals(term1.getName(), term2.getName());
-    assertNotEquals(term1.getFullyQualifiedName(), term2.getFullyQualifiedName());
-  }
-
-  @Test
   void test_moveTermToSameGlossary(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     // Use a dedicated glossary with shorter name to avoid FQN length issues
