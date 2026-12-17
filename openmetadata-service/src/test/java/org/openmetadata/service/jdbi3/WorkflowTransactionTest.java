@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
@@ -135,6 +136,25 @@ class WorkflowTransactionTest {
           return null;
         });
 
+    verify(connection).commit();
+  }
+
+  @Test
+  void aFailedNestedRunRollsBackAndReleasesItsSavepoint() throws SQLException {
+    WorkflowTransaction.run(
+        () -> {
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  WorkflowTransaction.run(
+                      () -> {
+                        throw new IllegalStateException("nested write failed");
+                      }));
+          return null;
+        });
+
+    verify(connection).rollback(any(Savepoint.class));
+    assertTrue(statements.stream().anyMatch(sql -> sql.startsWith("RELEASE SAVEPOINT om_nested_")));
     verify(connection).commit();
   }
 

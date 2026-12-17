@@ -46,6 +46,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.stream.IntStream;
+import org.flowable.bpmn.model.EndEvent;
+import org.flowable.bpmn.model.ServiceTask;
+import org.flowable.bpmn.model.SubProcess;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -62,6 +65,7 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.governance.workflows.SubWorkflowFailureListener;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -1008,7 +1012,7 @@ class SinkTaskDelegateTest {
   void aPassWritesTheEntitiesItFailedAgainAfterTheTimerThenEndsWithTheTotals() {
     List<List<String>> writes = new ArrayList<>();
     Map<String, Object> variables =
-        runPasses(retrying(2, writes, (write, fqn) -> write == 0 && fqn.contains("t1")), 1);
+        runPasses(retrying(2, writes, (write, fqn) -> write == 0 && fqn.contains("t1")), 1, true);
 
     assertEquals(true, variables.get("process_waiting"));
     assertEquals(List.of("<#E::table::svc.db.sch.t1>"), variables.get("process_retryEntities"));
@@ -1029,12 +1033,24 @@ class SinkTaskDelegateTest {
   void theLastRetryEndsTheNodeWithTheEntitiesStillFailing() {
     List<List<String>> writes = new ArrayList<>();
     Map<String, Object> variables =
-        runPasses(retrying(1, writes, (write, fqn) -> fqn.contains("t1")), 2);
+        runPasses(retrying(1, writes, (write, fqn) -> fqn.contains("t1")), 2, true);
 
     assertEquals(2, writes.size());
     assertEquals(false, variables.get("process_waiting"));
     assertEquals("failure", variables.get("process_result"));
     assertEquals(2, variables.get("process_syncedCount"));
+    assertEquals(1, variables.get("process_failedCount"));
+  }
+
+  @Test
+  void aNodeOfADefinitionDeployedBeforeTheWaitWritesOnceAndEndsWithItsFailures() {
+    List<List<String>> writes = new ArrayList<>();
+    Map<String, Object> variables =
+        runPasses(retrying(2, writes, (write, fqn) -> fqn.contains("t1")), 1, false);
+
+    assertEquals(1, writes.size());
+    assertEquals(false, variables.get("process_waiting"));
+    assertEquals("failure", variables.get("process_result"));
     assertEquals(1, variables.get("process_failedCount"));
   }
 
@@ -1047,8 +1063,23 @@ class SinkTaskDelegateTest {
         IntStream.range(0, 5).mapToObj(policy::delayBefore).toList());
   }
 
-  /** Runs {@code passes} passes of a batch of three entities over node variables kept in a map. */
-  private Map<String, Object> runPasses(SinkProvider provider, int passes) {
+  /**
+   * Runs {@code passes} passes of a batch of three entities over node variables kept in a map, in a
+   * node that has the wait or, as a definition deployed before it, not.
+   */
+  private Map<String, Object> runPasses(SinkProvider provider, int passes, boolean withWait) {
+    SubProcess node = new SubProcess();
+    node.setId("process");
+    ServiceTask step = new ServiceTask();
+    step.setId("process.executeSink");
+    EndEvent end = new EndEvent();
+    end.setId("process.endEvent");
+    node.addFlowElement(step);
+    node.addFlowElement(end);
+    if (withWait) {
+      RunWait.add(node, step, end, "PT5S");
+    }
+    when(execution.getCurrentFlowElement()).thenReturn(step);
     Map<String, Object> variables = new HashMap<>();
     variables.put(
         "global_entityList",

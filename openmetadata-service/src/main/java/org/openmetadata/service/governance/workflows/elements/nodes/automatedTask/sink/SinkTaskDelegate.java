@@ -184,7 +184,7 @@ public class SinkTaskDelegate implements JavaDelegate {
         run = executeSingleEntityMode(context, sinkProvider, inputNamespaces, varHandler);
       }
       SinkProvider.RetryPolicy retryPolicy = sinkProvider.retryPolicy();
-      boolean retry = shouldRetry(run, attempt, retryPolicy);
+      boolean retry = shouldRetry(run, attempt, retryPolicy) && RunWait.canWait(execution);
       SinkResult result =
           total(
               (String) varHandler.getNodeRunVariable(SETTLED_VARIABLE),

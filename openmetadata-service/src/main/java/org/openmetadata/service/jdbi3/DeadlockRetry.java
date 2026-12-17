@@ -92,11 +92,12 @@ public final class DeadlockRetry {
    * conflict goes back to it on the first attempt; database deadlocks are still replayed.
    */
   public static <T> T leavingConflictsToTheEngine(Supplier<T> command) {
+    Boolean enclosing = ENGINE_ANSWERS_CONFLICTS.get();
     ENGINE_ANSWERS_CONFLICTS.set(Boolean.TRUE);
     try {
       return command.get();
     } finally {
-      ENGINE_ANSWERS_CONFLICTS.remove();
+      ENGINE_ANSWERS_CONFLICTS.set(enclosing);
     }
   }
 

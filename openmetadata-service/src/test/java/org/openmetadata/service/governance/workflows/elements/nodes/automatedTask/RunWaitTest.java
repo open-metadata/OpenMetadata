@@ -14,7 +14,9 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -43,6 +45,7 @@ import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.bpmn.model.SubProcess;
 import org.flowable.bpmn.model.TimerEventDefinition;
+import org.flowable.engine.delegate.DelegateExecution;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Start;
@@ -115,6 +118,27 @@ class RunWaitTest {
   }
 
   @Test
+  void aRunNotStartedByTheNodeTimeoutIsNeverStarted() {
+    Map<String, Object> store = variablesIn(new HashMap<>());
+    store.put(DEADLINE_VARIABLE, System.currentTimeMillis() - 1);
+    List<Start> starts = new ArrayList<>();
+
+    Optional<Boolean> outcome =
+        RunWait.runStep(
+            variables,
+            60_000,
+            false,
+            () -> {
+              starts.add(Start.STARTED);
+              return Start.STARTED;
+            },
+            since -> Optional.empty());
+
+    assertEquals(Optional.of(false), outcome);
+    assertTrue(starts.isEmpty(), "the app freed up too late to be started");
+  }
+
+  @Test
   void aRunThatNeedsNoWaitingEndsTheNodeOnTheFirstPass() {
     assertEquals(Optional.of(true), firstPass(Start.NOT_NEEDED, true));
     assertEquals(Optional.of(false), firstPass(Start.REFUSED, true));
@@ -147,6 +171,35 @@ class RunWaitTest {
             "Run-Metadata.run->Run-Metadata.end", "${!" + waiting + "}",
             "Run-Metadata.wait->Run-Metadata.run", ""),
         flows(node));
+  }
+
+  @Test
+  void aNodeOfADefinitionDeployedBeforeTheWaitFailsBeforeItsStepStarts() {
+    assertTrue(RunWait.canWait(executionAt(runNode(true))));
+    assertFalse(RunWait.canWait(executionAt(runNode(false))));
+    assertThrows(
+        IllegalStateException.class, () -> RunWait.requireWait(executionAt(runNode(false))));
+  }
+
+  /** The step of a node whose subprocess has the wait, or not. */
+  private static ServiceTask runNode(boolean withWait) {
+    SubProcess node = new SubProcess();
+    node.setId("Run-Metadata");
+    ServiceTask run = task("Run-Metadata.run");
+    EndEvent end = new EndEvent();
+    end.setId("Run-Metadata.end");
+    node.addFlowElement(run);
+    node.addFlowElement(end);
+    if (withWait) {
+      RunWait.add(node, run, end, "PT30S");
+    }
+    return run;
+  }
+
+  private static DelegateExecution executionAt(ServiceTask step) {
+    DelegateExecution execution = mock(DelegateExecution.class);
+    when(execution.getCurrentFlowElement()).thenReturn(step);
+    return execution;
   }
 
   private Optional<Boolean> firstPass(Start start, boolean waitForCompletion) {

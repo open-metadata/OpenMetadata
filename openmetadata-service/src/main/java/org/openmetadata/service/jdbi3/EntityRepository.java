@@ -6577,13 +6577,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           cancelWorkflowInstances(List.of(entityInterface.getId()));
         });
     removeCustomPropertyReferencesFromSearch(holders.get(), List.of(entityInterface.getId()));
-    // An enclosing unit of work drains this after its own commit; without one it runs right away:
-    // the negative-cache marker would otherwise 404 a surviving row.
     // Re-invalidate after the transaction commits. Any read that slipped in between the
     // pre-delete invalidate and the commit could have re-populated the cache from the
     // still-visible DB row; clearing again here guarantees the next read goes back to the
     // (now empty) DB and observes the deletion.
     invalidate(entityInterface);
+    // An enclosing unit of work drains this after its own commit; without one it runs right away:
+    // the negative-cache marker would otherwise 404 a surviving row.
     PostCommitActionQueue.runOrDefer(() -> markEntityNotFound(entityInterface));
   }
 
@@ -7140,6 +7140,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       final Handle handle, final String savepoint, final RuntimeException failure) {
     try {
       handle.rollbackToSavepoint(savepoint);
+      // The database keeps a savepoint it rolled back to, but Jdbi forgets it: release it by name,
+      // or each caught failure nests the next savepoint one level deeper.
+      handle.execute("RELEASE SAVEPOINT " + savepoint);
     } catch (RuntimeException gone) {
       failure.addSuppressed(gone);
     }

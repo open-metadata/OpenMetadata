@@ -21,12 +21,14 @@ import static org.openmetadata.service.governance.workflows.WorkflowVariableHand
 import java.util.Optional;
 import java.util.function.LongFunction;
 import java.util.function.Supplier;
+import org.flowable.bpmn.model.FlowElementsContainer;
 import org.flowable.bpmn.model.FlowNode;
 import org.flowable.bpmn.model.IntermediateCatchEvent;
 import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.bpmn.model.SubProcess;
 import org.flowable.bpmn.model.TimerEventDefinition;
+import org.flowable.engine.delegate.DelegateExecution;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 
 /**
@@ -40,6 +42,7 @@ public final class RunWait {
   public static final String WAITING_VARIABLE = "waiting";
   public static final String STARTED_AT_VARIABLE = "runStartedAt";
   static final String DEADLINE_VARIABLE = "waitDeadline";
+  private static final String TIMER = "wait";
 
   /** How often a node waiting for a run checks it, or tries again to start it. */
   public static final String RUN_POLL_INTERVAL = "PT30S";
@@ -66,12 +69,29 @@ public final class RunWait {
         // Looked up by a quoted name: a node name may hold '-' or '.', which would not parse as a
         // variable reference. It is a BPMN id, an XML NCName, so it holds no quote to escape.
         "variables:get('" + getNamespacedVariableName(subProcess.getId(), WAITING_VARIABLE) + "')";
-    IntermediateCatchEvent timer =
-        timer(getFlowableElementId(subProcess.getId(), "wait"), interval);
+    IntermediateCatchEvent timer = timer(getFlowableElementId(subProcess.getId(), TIMER), interval);
     subProcess.addFlowElement(timer);
     subProcess.addFlowElement(flow(step, timer, "${" + isWaiting + "}"));
     subProcess.addFlowElement(flow(step, end, "${!" + isWaiting + "}"));
     subProcess.addFlowElement(new SequenceFlow(timer.getId(), step.getId()));
+  }
+
+  /**
+   * Whether the node running {@code execution} has the wait. A run of a definition deployed before
+   * nodes waited on a timer has none: such a node ends right after its step, waiting or not.
+   */
+  public static boolean canWait(DelegateExecution execution) {
+    FlowElementsContainer node = execution.getCurrentFlowElement().getParentContainer();
+    return node instanceof SubProcess subProcess
+        && subProcess.getFlowElement(getFlowableElementId(subProcess.getId(), TIMER)) != null;
+  }
+
+  /** Fails a node that has no wait before its step starts a run it could not wait for. */
+  public static void requireWait(DelegateExecution execution) {
+    if (!canWait(execution)) {
+      throw new IllegalStateException(
+          "This workflow run was deployed before its nodes could wait for a run: run it again");
+    }
   }
 
   /**
@@ -92,12 +112,16 @@ public final class RunWait {
       variables.setNodeRunVariable(DEADLINE_VARIABLE, deadline);
     }
     Long startedAt = (Long) variables.getNodeRunVariable(STARTED_AT_VARIABLE);
-    Optional<Boolean> outcome =
-        startedAt == null
-            ? afterStart(variables, now, start.get(), waitForCompletion)
-            : outcomeSince.apply(startedAt);
-    long due = deadline;
-    return outcome.or(() -> now < due ? Optional.empty() : Optional.of(false));
+    boolean open = now < deadline;
+    Optional<Boolean> outcome;
+    if (startedAt != null) {
+      outcome = outcomeSince.apply(startedAt);
+    } else {
+      // Past the deadline a run that has not started is not started: the node fails.
+      outcome =
+          open ? afterStart(variables, now, start.get(), waitForCompletion) : Optional.empty();
+    }
+    return outcome.or(() -> open ? Optional.empty() : Optional.of(false));
   }
 
   /** Records a step's outcome: empty keeps the node waiting, a value ends it with that result. */

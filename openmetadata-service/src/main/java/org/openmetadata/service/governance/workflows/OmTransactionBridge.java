@@ -20,6 +20,7 @@ import java.util.Deque;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.TransactionIsolationLevel;
 import org.apache.ibatis.transaction.Transaction;
@@ -84,8 +85,19 @@ final class OmTransactionBridge extends AbstractCommandInterceptor
       CommandConfig config, Command<T> command, CommandExecutor executor) {
     return config.getTransactionPropagation() == TransactionPropagation.REQUIRED
         ? DeadlockRetry.leavingConflictsToTheEngine(
-            () -> WorkflowTransaction.run(() -> runMarked(true, config, command, executor)))
+            () -> inOmTransaction(() -> runMarked(true, config, command, executor)))
         : runMarked(false, config, command, executor);
+  }
+
+  /**
+   * Joins the transaction open on this thread as it is, or opens one. A joined command takes no
+   * savepoint: its failure fails the whole attempt, so a savepoint would undo nothing the attempt
+   * keeps, and a delete ending hundreds of runs would hold one Postgres subtransaction per run.
+   */
+  private static <T> T inOmTransaction(Supplier<T> command) {
+    return WorkflowTransaction.currentConnection().isPresent()
+        ? command.get()
+        : WorkflowTransaction.run(command);
   }
 
   /** The rule {@code CommandContextInterceptor} applies next in the chain. */

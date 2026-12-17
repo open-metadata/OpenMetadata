@@ -1050,7 +1050,7 @@ public class CreateTask implements TaskListener {
       try {
         existing = taskRepository.find(requestedTaskId, Include.ALL);
       } catch (EntityNotFoundException ignored) {
-        // Not written yet: the caller creates it.
+        LOG.debug("[CreateTask] Requested draft task '{}' was not found", requestedTaskId);
       }
     }
     return existing;

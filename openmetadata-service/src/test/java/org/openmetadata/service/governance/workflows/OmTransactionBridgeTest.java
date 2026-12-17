@@ -62,6 +62,7 @@ class OmTransactionBridgeTest {
   private final List<String> workflowTransactions = new ArrayList<>();
   private OmTransactionBridge bridge;
   private MockedStatic<WorkflowTransaction> transaction;
+  private boolean omTransactionOpen;
 
   @BeforeEach
   void setUp() {
@@ -71,9 +72,16 @@ class OmTransactionBridgeTest {
         .thenAnswer(
             invocation -> {
               workflowTransactions.add("run");
-              return invocation.<Supplier<?>>getArgument(0).get();
+              omTransactionOpen = true;
+              try {
+                return invocation.<Supplier<?>>getArgument(0).get();
+              } finally {
+                omTransactionOpen = false;
+              }
             });
-    transaction.when(WorkflowTransaction::currentConnection).thenReturn(Optional.of(omConnection));
+    transaction
+        .when(WorkflowTransaction::currentConnection)
+        .thenAnswer(invocation -> omTransactionOpen ? Optional.of(omConnection) : Optional.empty());
     bridge = new OmTransactionBridge();
     // Stands in for the rest of the chain: opens the command's MyBatis session as Flowable would.
     CommandInterceptor next = mock(CommandInterceptor.class);
@@ -110,6 +118,18 @@ class OmTransactionBridgeTest {
     verify(omConnection, never()).commit();
     verify(omConnection, never()).rollback();
     verify(omConnection, never()).close();
+  }
+
+  @Test
+  void aRequiredCommandJoinsTheOmTransactionOpenOnTheThreadAsItIs() throws Exception {
+    omTransactionOpen = true;
+
+    assertEquals("done", execute(new CommandConfig()));
+
+    assertTrue(workflowTransactions.isEmpty(), "no nested boundary, so no savepoint");
+    ManagedTransaction joined =
+        assertInstanceOf(ManagedTransaction.class, sessionTransaction.get());
+    assertSame(omConnection, joined.getConnection());
   }
 
   @Test

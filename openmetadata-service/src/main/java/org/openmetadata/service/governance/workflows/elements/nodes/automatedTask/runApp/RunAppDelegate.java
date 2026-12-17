@@ -30,6 +30,7 @@ public class RunAppDelegate implements JavaDelegate {
   public void execute(DelegateExecution execution) {
     WorkflowVariableHandler varHandler = new WorkflowVariableHandler(execution);
     try {
+      RunWait.requireWait(execution);
       InputNamespaces inputNamespaces = InputNamespaces.from(inputNamespaceMapExpr, execution);
 
       String appName = (String) appNameExpr.getValue(execution);

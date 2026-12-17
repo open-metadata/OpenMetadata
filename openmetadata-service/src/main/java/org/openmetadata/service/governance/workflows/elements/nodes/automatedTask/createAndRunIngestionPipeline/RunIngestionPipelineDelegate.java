@@ -30,6 +30,7 @@ public class RunIngestionPipelineDelegate implements JavaDelegate {
   public void execute(DelegateExecution execution) {
     WorkflowVariableHandler varHandler = new WorkflowVariableHandler(execution);
     try {
+      RunWait.requireWait(execution);
       boolean shouldRun = Boolean.parseBoolean((String) shouldRunExpr.getValue(execution));
       boolean waitForCompletion =
           Boolean.parseBoolean((String) waitForCompletionExpr.getValue(execution));

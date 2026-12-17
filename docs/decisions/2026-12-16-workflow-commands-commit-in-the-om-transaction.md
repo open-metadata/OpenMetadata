@@ -7,7 +7,8 @@
   `WorkflowLocksTest`; `RetryableBoundaryTest`; `DeadlockRetryTest`; `RunWaitTest`;
   `SinkTaskDelegateTest`; `WebhookSinkProviderTest`;
   `WorkflowDefinitionResourceIT.test_aStepWaitingForAnAppRunWaitsOnATimerUntilTheRunEnds`;
-  `WorkflowDefinitionResourceIT.test_batchSinkWritesTheEntitiesItFailedAgainAfterATimer`
+  `WorkflowDefinitionResourceIT.test_batchSinkWritesTheEntitiesItFailedAgainAfterATimer`;
+  `EntityHardDeletionAtomicityIT.workflowCancellationCommitsOrRollsBackWithTheEnclosingTransaction`
 - **Related:** #40649; ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change
   (v3 replaces its task lock with this record);
   ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order (the same shape: one
@@ -65,7 +66,9 @@ transaction-pooling proxies.
 - **A repository write nested in an open transaction runs in a savepoint**, as Spring's NESTED
   does. A workflow step catches its own failure to take its failure path; when its write fails,
   the savepoint undoes that write and leaves the transaction usable (Postgres aborts it otherwise),
-  so the run continues without any of it.
+  so the run continues without any of it. An engine command that joins an open transaction takes
+  none: its failure fails the attempt anyway, and a hard delete ending hundreds of runs would
+  otherwise hold one Postgres subtransaction per run.
 - **Side effects leave after the commit:** WebSocket notifications and the end of a superseded run
   go through `PostCommitActionQueue`, as does the approval close an entity's status change makes.
 - **No job sleeps: a node that waits does so on a BPMN timer** (`RunWait`). Its step runs once,
@@ -102,10 +105,12 @@ transaction-pooling proxies.
   workflow definition decides; the lock-wait bound caps what a waiter pays. A writer that still
   cannot get the row gives up after the boundary's four attempts, about 40 seconds, with a 409; a
   periodic batch's termination records its stop request instead and answers 202.
-- A run of a workflow definition deployed before this change does not survive the upgrade: the
-  next job of its ingestion or app node fails, the run is recorded as failed, and the workflow can
-  be run again. Such a run was mostly waiting inside a job the stopped server held. A sink node of
-  such a run has no timer to wait on, so a pass that would retry ends the node without its result.
+- A run of a workflow definition deployed before this change keeps that definition, which has no
+  wait timer. Its first ingestion or app node after the upgrade, including one it was waiting in,
+  fails before it starts anything (`RunWait.requireWait`), so the run is recorded as failed and can
+  be run again; without the guard the node would start its run and either end at once or fail its
+  outgoing condition, starting the run again on every job retry. Its sink nodes write once and do
+  not retry.
 - The bridge relies on Flowable's public configuration hooks and MyBatis' managed transaction: a
   Flowable upgrade must pass the bridge's tests.
 - Revisit if Flowable moves to its own pool again or the engine runs out of process: the rule
