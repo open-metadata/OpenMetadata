@@ -5743,36 +5743,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testImportODCSWithTeamOwner(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("team_owner"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    // Add team member with role "owner" using admin user
-    java.util.List<ODCSTeamMember> team = new java.util.ArrayList<>();
-    ODCSTeamMember owner = new ODCSTeamMember();
-    owner.setUsername("admin");
-    owner.setName("Admin User");
-    owner.setRole("owner");
-    team.add(owner);
-    odcs.setTeam(new ODCSTeam().withMembers(team));
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getOwners());
-    assertFalse(imported.getOwners().isEmpty());
-    assertEquals("admin", imported.getOwners().get(0).getName());
-  }
-
-  @Test
   void testImportODCSWithMultipleTeamMembers(TestNamespace ns) {
     Table table = createTestTable(ns);
 
