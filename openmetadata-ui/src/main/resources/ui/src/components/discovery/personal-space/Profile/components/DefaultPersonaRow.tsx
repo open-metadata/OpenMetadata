@@ -83,10 +83,18 @@ const DefaultPersonaRow: React.FC<DefaultPersonaRowProps> = ({
   return (
     <InlineEditCard
       canEdit={canEdit}
-      description={copy(
-        'message.default-persona-description',
-        'message.default-persona-description-of-user'
-      )}
+      description={
+        // The server marks a default that comes from the user's team, not their own choice.
+        userData.defaultPersona?.inherited
+          ? copy(
+              'message.default-persona-inherited-description',
+              'message.default-persona-inherited-description-of-user'
+            )
+          : copy(
+              'message.default-persona-description',
+              'message.default-persona-description-of-user'
+            )
+      }
       isSaveDisabled={draftDefaultId === userData.defaultPersona?.id}
       renderEdit={() => (
         <Autocomplete

@@ -165,6 +165,30 @@ const UserProfilePersonas = ({
         />
       </div>
 
+      <div className="tw:mb-2 tw:flex tw:w-full tw:items-center tw:justify-start tw:gap-2">
+        <div className="tw:m-0.5 tw:flex tw:size-4 tw:shrink-0 tw:items-center tw:justify-center">
+          <PersonaIcon aria-hidden size={16} />
+        </div>
+        <Typography className="text-sm font-medium">
+          {t('label.inherited-entity', { entity: t('label.persona-plural') })}
+        </Typography>
+      </div>
+      <div
+        className="tw:mb-2.5 tw:flex tw:justify-start tw:gap-2"
+        data-testid="inherited-persona-chip">
+        <div className="tw:m-0.5 tw:flex tw:items-center tw:justify-center">
+          <Divider className="tw:mx-2 tw:h-full" orientation="vertical" />
+        </div>
+        <Chip
+          showNoDataPlaceholder
+          data={userData.inheritedPersonas ?? []}
+          entityType={EntityType.PERSONA}
+          noDataPlaceholder={t('label.no-entity', {
+            entity: t('label.persona-plural'),
+          })}
+        />
+      </div>
+
       {/** Default persona**/}
       {defaultPersonaRender}
     </div>

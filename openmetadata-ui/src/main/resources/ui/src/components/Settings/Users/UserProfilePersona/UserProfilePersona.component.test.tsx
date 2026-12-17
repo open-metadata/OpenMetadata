@@ -79,6 +79,16 @@ describe('UserProfilePersonas', () => {
     expect(container.querySelector('.inherit-icon')).toBeNull();
   });
 
+  it('should list the personas inherited from teams', () => {
+    renderComponent({ personas: [], inheritedPersonas: [DATA_SEEKER] });
+
+    expect(
+      within(screen.getByTestId('inherited-persona-chip')).getByText(
+        'Data Seeker'
+      )
+    ).toBeInTheDocument();
+  });
+
   it('should show the explicitly selected default persona', () => {
     const defaultChip = renderComponent({
       personas: [],

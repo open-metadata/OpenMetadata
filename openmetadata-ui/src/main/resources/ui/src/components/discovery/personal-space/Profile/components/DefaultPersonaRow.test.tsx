@@ -56,15 +56,18 @@ jest.mock('./InlineEditCard', () => ({
     view,
     renderEdit,
     canEdit,
+    description,
     isSaveDisabled,
   }: {
     view?: ReactNode;
+    description?: string;
     renderEdit: (ctx: { cancel: () => void; save: () => void }) => ReactNode;
     canEdit?: boolean;
     isSaveDisabled?: boolean;
   }) => (
     <div>
       <span data-testid="can-edit">{String(canEdit)}</span>
+      <span data-testid="description">{description}</span>
       <span data-testid="save-disabled">{String(isSaveDisabled)}</span>
       {view}
       {renderEdit({ cancel: jest.fn(), save: jest.fn() })}
@@ -102,6 +105,37 @@ describe('DefaultPersonaRow', () => {
     );
     expect(screen.getByTestId('default-persona-select')).toBeInTheDocument();
     expect(screen.getByTestId('save-disabled')).toHaveTextContent('true');
+  });
+
+  it('says the default comes from a team when the server marks it inherited', async () => {
+    const inheritedDefault = {
+      ...userData,
+      defaultPersona: { ...userData.defaultPersona, inherited: true },
+    } as User;
+    await act(async () => {
+      render(
+        <DefaultPersonaRow
+          updateUserDetails={jest.fn()}
+          userData={inheritedDefault}
+        />
+      );
+    });
+
+    expect(screen.getByTestId('description')).toHaveTextContent(
+      'message.default-persona-inherited-description'
+    );
+  });
+
+  it('describes an own default persona as before', async () => {
+    await act(async () => {
+      render(
+        <DefaultPersonaRow updateUserDetails={jest.fn()} userData={userData} />
+      );
+    });
+
+    expect(screen.getByTestId('description')).toHaveTextContent(
+      'message.default-persona-description'
+    );
   });
 
   it('lets the user edit their own default persona', async () => {

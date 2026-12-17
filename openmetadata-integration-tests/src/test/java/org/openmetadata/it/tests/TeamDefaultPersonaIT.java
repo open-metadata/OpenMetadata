@@ -14,11 +14,13 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -42,6 +44,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 
@@ -728,25 +731,90 @@ public class TeamDefaultPersonaIT {
     assertEquals(teamPersona.getId(), fetched.getInheritedPersonas().get(0).getId());
   }
 
-  /**
-   * A member with no default of their own resolves to the system default (global state this test
-   * does not own), so only the invariant is asserted: the team persona is never promoted to it.
-   */
+  // ===================================================================
+  // TEAM PERSONA AS THE DEFAULT OF A MEMBER WITHOUT ONE
+  // ADR:2026-12-17-a-users-default-persona-falls-back-to-their-team-persona
+  // ===================================================================
+
   @Test
-  void test_teamPersonaIsNotAppliedAsDefaultOfMemberWithoutOne(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Persona teamPersona = createPersona(ns, "noOwnDefaultTeamPersona");
-    Team team = createGroupTeam(ns, "noOwnDefaultTeam", teamPersona.getId());
+  void test_memberWithoutOwnDefaultDefaultsToTeamPersona(TestNamespace ns) {
+    Persona teamPersona = createPersona(ns, "teamDefaultPersona");
+    Team team = createGroupTeam(ns, "teamDefaultTeam", teamPersona.getId());
+    User user = createTestUser(ns, "teamDefaultUser", List.of(team.getId()));
 
-    User user = createTestUser(ns, "noOwnDefaultUser", List.of(team.getId()));
-    User fetched = client.users().get(user.getId().toString(), "personas,defaultPersona,teams");
+    EntityReference single =
+        SdkClients.adminClient()
+            .users()
+            .get(user.getId().toString(), "defaultPersona")
+            .getDefaultPersona();
+    ListParams params =
+        new ListParams().setFields("defaultPersona").setLimit(10).addFilter("team", team.getName());
+    List<User> listed = SdkClients.adminClient().users().list(params).getData();
 
-    assertEquals(
-        List.of(teamPersona.getId()),
-        fetched.getInheritedPersonas().stream().map(EntityReference::getId).toList());
+    assertEquals(teamPersona.getId(), single.getId());
+    assertEquals(Boolean.TRUE, single.getInherited());
+    assertEquals(1, listed.size(), "The group should list exactly its one member");
+    assertEquals(teamPersona.getId(), listed.get(0).getDefaultPersona().getId());
+    assertEquals(Boolean.TRUE, listed.get(0).getDefaultPersona().getInherited());
+  }
+
+  @Test
+  void test_teamsThatShareAPersonaGiveItAsDefault(TestNamespace ns) {
+    Persona persona = createPersona(ns, "sharedTeamPersona");
+    Team team1 = createGroupTeam(ns, "sharedPersonaTeam1", persona.getId());
+    Team team2 = createGroupTeam(ns, "sharedPersonaTeam2", persona.getId());
+    User user = createTestUser(ns, "sharedPersonaUser", List.of(team1.getId(), team2.getId()));
+
+    assertEquals(persona.getId(), defaultPersonaOf(user).getId());
+  }
+
+  /** The fallback is then the system default, global state this test does not own. */
+  @Test
+  void test_teamsWithDifferentPersonasGiveNoTeamDefault(TestNamespace ns) {
+    Persona persona1 = createPersona(ns, "splitTeamPersona1");
+    Persona persona2 = createPersona(ns, "splitTeamPersona2");
+    Team team1 = createGroupTeam(ns, "splitPersonaTeam1", persona1.getId());
+    Team team2 = createGroupTeam(ns, "splitPersonaTeam2", persona2.getId());
+    User user = createTestUser(ns, "splitPersonaUser", List.of(team1.getId(), team2.getId()));
+
+    EntityReference fallback = defaultPersonaOf(user);
+
     assertTrue(
-        fetched.getDefaultPersona() == null
-            || !teamPersona.getId().equals(fetched.getDefaultPersona().getId()));
+        fallback == null || !List.of(persona1.getId(), persona2.getId()).contains(fallback.getId()),
+        "Teams that disagree must not pick a default for the member");
+  }
+
+  @Test
+  void test_sendingBackTheTeamDefaultDoesNotStoreIt(TestNamespace ns) {
+    Persona teamPersona = createPersona(ns, "readBackPersona");
+    Team team = createGroupTeam(ns, "readBackTeam", teamPersona.getId());
+    User user = createTestUser(ns, "readBackUser", List.of(team.getId()));
+    OpenMetadataClient admin = SdkClients.adminClient();
+
+    patch(admin, "/v1/users/" + user.getId(), setDefaultPersonaPatch(teamPersona));
+    User member = admin.users().get(user.getId().toString(), "teams");
+    member.setTeams(new ArrayList<>());
+    admin.users().update(member.getId().toString(), member);
+
+    EntityReference afterLeaving = defaultPersonaOf(user);
+    assertTrue(
+        afterLeaving == null || !teamPersona.getId().equals(afterLeaving.getId()),
+        "The team default read back and sent unchanged must not become the member's own");
+  }
+
+  @Test
+  void test_choosingOneOfSeveralTeamPersonasIsStored(TestNamespace ns) {
+    Persona persona1 = createPersona(ns, "chooseTeamPersona1");
+    Persona persona2 = createPersona(ns, "chooseTeamPersona2");
+    Team team1 = createGroupTeam(ns, "chooseTeam1", persona1.getId());
+    Team team2 = createGroupTeam(ns, "chooseTeam2", persona2.getId());
+    User user = createTestUser(ns, "chooseUser", List.of(team1.getId(), team2.getId()));
+
+    patch(SdkClients.adminClient(), "/v1/users/" + user.getId(), setDefaultPersonaPatch(persona2));
+
+    EntityReference chosen = defaultPersonaOf(user);
+    assertEquals(persona2.getId(), chosen.getId());
+    assertNotEquals(Boolean.TRUE, chosen.getInherited(), "A stored choice is the member's own");
   }
 
   @Test
@@ -1036,6 +1104,13 @@ public class TeamDefaultPersonaIT {
     return SdkClients.adminClient()
         .teams()
         .get(team.getId().toString(), "defaultPersona")
+        .getDefaultPersona();
+  }
+
+  private static EntityReference defaultPersonaOf(User user) {
+    return SdkClients.adminClient()
+        .users()
+        .get(user.getId().toString(), "defaultPersona")
         .getDefaultPersona();
   }
 
