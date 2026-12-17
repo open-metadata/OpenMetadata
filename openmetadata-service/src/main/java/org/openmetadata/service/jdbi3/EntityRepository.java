@@ -13893,7 +13893,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           });
 
       // Add tags related to newly added columns
-      for (Column added : addedColumns) {
+      for (Column added : EntityUtil.getFlattenedEntityField(addedColumns)) {
         applyTagsAddInFlush(
             listOrEmpty(added.getTags()).stream()
                 .map(tag -> tag.withAppliedBy(updatingUser.getName()))

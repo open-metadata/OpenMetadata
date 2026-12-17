@@ -28,7 +28,9 @@ public final class ColumnUtil {
 
   // ADR:2026-12-17-a-column-update-reserves-exact-names-before-case-only-renames
   static BiPredicate<Column, Column> disambiguateColumnMatch(
-      List<Column> original, List<Column> updated, BiPredicate<Column, Column> columnMatch) {
+      final List<Column> original,
+      final List<Column> updated,
+      final BiPredicate<Column, Column> columnMatch) {
     final Set<String> repeatedNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     final Set<String> originalNames = indexColumnNames(original, repeatedNames);
     final Set<String> updatedNames = indexColumnNames(updated, repeatedNames);
@@ -46,7 +48,8 @@ public final class ColumnUtil {
             && columnMatch.test(first, second);
   }
 
-  private static Set<String> indexColumnNames(List<Column> columns, Set<String> repeatedNames) {
+  private static Set<String> indexColumnNames(
+      final List<Column> columns, final Set<String> repeatedNames) {
     final Set<String> names = new HashSet<>();
     for (Column column : columns) {
       if (!names.add(column.getName())) {
@@ -57,7 +60,7 @@ public final class ColumnUtil {
   }
 
   private static Map<String, List<Column>> groupUnmatchedColumns(
-      List<Column> columns, Set<String> otherNames) {
+      final List<Column> columns, final Set<String> otherNames) {
     // Reserve exact names across type changes so the add/delete path can carry metadata forward.
     return columns.stream()
         .filter(column -> !otherNames.contains(column.getName()))
@@ -69,9 +72,9 @@ public final class ColumnUtil {
   }
 
   private static Map<String, String> findCaseOnlyMatches(
-      Map<String, List<Column>> unmatchedOriginal,
-      Map<String, List<Column>> unmatchedUpdated,
-      BiPredicate<Column, Column> columnMatch) {
+      final Map<String, List<Column>> unmatchedOriginal,
+      final Map<String, List<Column>> unmatchedUpdated,
+      final BiPredicate<Column, Column> columnMatch) {
     final Map<String, String> matches = new HashMap<>();
     for (Map.Entry<String, List<Column>> group : unmatchedOriginal.entrySet()) {
       final List<Column> candidates = unmatchedUpdated.getOrDefault(group.getKey(), List.of());
@@ -89,7 +92,9 @@ public final class ColumnUtil {
   }
 
   private static Column findUniqueColumnMatch(
-      Column column, List<Column> candidates, BiPredicate<Column, Column> columnMatch) {
+      final Column column,
+      final List<Column> candidates,
+      final BiPredicate<Column, Column> columnMatch) {
     final List<Column> matches =
         candidates.stream()
             .filter(candidate -> columnMatch.test(column, candidate))
