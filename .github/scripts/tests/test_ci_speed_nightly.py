@@ -129,6 +129,20 @@ def test_every_team_has_a_slack_step():
         assert f"${{{{ steps.summary.outputs.slack_{team} }}}}" in paths, team
 
 
+
+def test_slack_alerts_default_to_main_and_can_be_toggled_per_run():
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    toggle = workflow[True]["workflow_dispatch"]["inputs"]["slack_notify"]
+    assert (toggle["options"], toggle["default"]) == (["auto", "always", "never"], "auto")
+    job = workflow["jobs"]["nightly-status"]
+    assert job["env"]["SLACK_NOTIFY"] == (
+        "${{ inputs.slack_notify == 'always' || "
+        "(inputs.slack_notify != 'never' && github.ref == 'refs/heads/main') }}"
+    )
+    slack_steps = [step for step in job["steps"] if "payload-file-path" in step.get("with", {})]
+    assert slack_steps
+    assert all("env.SLACK_NOTIFY == 'true'" in step["if"] for step in slack_steps)
+
 @pytest.mark.parametrize(
     ("workload", "selected", "ref"),
     [
