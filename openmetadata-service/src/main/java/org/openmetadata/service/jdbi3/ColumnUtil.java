@@ -27,6 +27,7 @@ public final class ColumnUtil {
 
   private ColumnUtil() {}
 
+  // ADR:2026-12-17-a-column-update-reserves-exact-names-before-case-only-renames
   static BiPredicate<Column, Column> disambiguateColumnMatch(
       List<Column> original, List<Column> updated, BiPredicate<Column, Column> columnMatch) {
     final Set<String> repeatedNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
