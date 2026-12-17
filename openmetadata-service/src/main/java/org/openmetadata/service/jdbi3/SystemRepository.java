@@ -110,10 +110,12 @@ import org.openmetadata.service.config.ObjectStorageConfiguration;
 import org.openmetadata.service.config.source.ConfigSources;
 import org.openmetadata.service.config.source.DeploymentSettingPreparer;
 import org.openmetadata.service.config.source.DualSourceSetting;
+import org.openmetadata.service.config.source.JsonPointers;
 import org.openmetadata.service.config.source.SettingsChangeAnnouncer;
 import org.openmetadata.service.config.source.SettingsChangeWatcher;
 import org.openmetadata.service.config.source.SettingsSecrets;
 import org.openmetadata.service.config.source.SettingsWriteGuard;
+import org.openmetadata.service.config.source.StoredSettingChanges;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -176,6 +178,8 @@ import org.openmetadata.service.util.ValidationErrorBuilder.FieldPaths;
 @Repository
 public class SystemRepository implements DeploymentSettingPreparer {
   private static final String FAILED_TO_UPDATE_SETTINGS = "Failed to Update Settings {}";
+  private static final String AUTHENTICATION_ROOT = "/authenticationConfiguration";
+  private static final String AUTHORIZER_ROOT = "/authorizerConfiguration";
   private static final String GLOSSARY_TERM_RELATION_SETTINGS_CHANGED =
       "Glossary term relation settings changed while the JSON Patch was being applied";
   private static final String INVALID_GLOSSARY_TERM_RELATION_SETTINGS_PATCH =
@@ -394,6 +398,16 @@ public class SystemRepository implements DeploymentSettingPreparer {
    */
   public StoredSecurityConfiguration updateSecurityConfigurationIfCurrent(
       SecurityConfiguration updated, StoredSecurityConfiguration stored) {
+    return updateSecurityConfigurationIfCurrent(updated, stored, Set.of());
+  }
+
+  /**
+   * Like {@link #updateSecurityConfigurationIfCurrent(SecurityConfiguration,
+   * StoredSecurityConfiguration)}, storing only the fields that change and those at {@code
+   * setPointers}, the JSON pointers into the security configuration a request set explicitly.
+   */
+  public StoredSecurityConfiguration updateSecurityConfigurationIfCurrent(
+      SecurityConfiguration updated, StoredSecurityConfiguration stored, Set<String> setPointers) {
     Settings authentication =
         new Settings()
             .withConfigType(SettingsType.AUTHENTICATION_CONFIGURATION)
@@ -405,8 +419,13 @@ public class SystemRepository implements DeploymentSettingPreparer {
     assertDeploymentFieldsUnchanged(authentication);
     assertDeploymentFieldsUnchanged(authorizer);
     SecuritySettingsUpdate authenticationUpdate =
-        securityUpdate(authentication, stored.authenticationJson());
-    SecuritySettingsUpdate authorizerUpdate = securityUpdate(authorizer, stored.authorizerJson());
+        securityUpdate(
+            authentication,
+            stored.authenticationJson(),
+            pointersUnder(setPointers, AUTHENTICATION_ROOT));
+    SecuritySettingsUpdate authorizerUpdate =
+        securityUpdate(
+            authorizer, stored.authorizerJson(), pointersUnder(setPointers, AUTHORIZER_ROOT));
     dao.updateSecuritySettingsIfCurrent(authenticationUpdate, authorizerUpdate);
     settingUpdated(SettingsType.AUTHENTICATION_CONFIGURATION);
     settingUpdated(SettingsType.AUTHORIZER_CONFIGURATION);
@@ -465,11 +484,45 @@ public class SystemRepository implements DeploymentSettingPreparer {
     return new StoredSecurityConfiguration(configuration, authenticationJson, authorizerJson);
   }
 
-  private SecuritySettingsUpdate securityUpdate(Settings setting, String expectedJson) {
+  /**
+   * The update of one security row: the stored JSON changed only where the save changes a value or
+   * sets one explicitly, so a schema default the generated class fills in is not written back and
+   * the deployment's value keeps applying to a field the row leaves out
+   * (ADR:2026-12-17-sso-form-saves-only-what-the-admin-changed).
+   */
+  private SecuritySettingsUpdate securityUpdate(
+      Settings setting, String expectedJson, Set<String> setPointers) {
+    final SettingsType type = setting.getConfigType();
+    final JsonNode written =
+        JsonUtils.readTree(prepareSettingForUpdate(setting, valueOf(type, expectedJson)));
+    final JsonNode stored = JsonUtils.readTree(expectedJson);
     return new SecuritySettingsUpdate(
-        setting.getConfigType().value(),
+        type.value(),
         expectedJson,
-        prepareSettingForUpdate(setting, valueOf(setting.getConfigType(), expectedJson)));
+        JsonUtils.pojoToJson(
+            StoredSettingChanges.of(stored, asRead(type, stored), written, setPointers)));
+  }
+
+  /** A stored security row as the server reads it, the defaults of its class filled in. */
+  private JsonNode asRead(final SettingsType type, final JsonNode stored) {
+    final Object value;
+    if (type == SettingsType.AUTHENTICATION_CONFIGURATION) {
+      AuthenticationConfiguration authentication =
+          JsonUtils.convertValue(stored, AuthenticationConfiguration.class);
+      ensureLdapConfigDefaultValues(authentication.getLdapConfiguration());
+      value = authentication;
+    } else {
+      value = JsonUtils.convertValue(stored, AuthorizerConfiguration.class);
+    }
+    return JsonUtils.valueToTree(value);
+  }
+
+  /** The pointers under {@code root}, made relative to it. */
+  private static Set<String> pointersUnder(final Set<String> pointers, final String root) {
+    return pointers.stream()
+        .filter(pointer -> JsonPointers.isUnder(pointer, root))
+        .map(pointer -> pointer.substring(root.length()))
+        .collect(Collectors.toUnmodifiableSet());
   }
 
   /**

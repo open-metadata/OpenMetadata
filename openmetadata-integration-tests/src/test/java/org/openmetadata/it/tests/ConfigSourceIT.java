@@ -342,6 +342,44 @@ public class ConfigSourceIT {
   }
 
   /**
+   * #38496: a save stores what it changes, not the schema defaults the server fills in, so a field
+   * the row leaves out keeps taking the deployment's value.
+   */
+  @Test
+  void aSecuritySaveStoresOnlyWhatItChanges() throws Exception {
+    storeAuthenticationWithout("maxActiveSessionsPerUser");
+    boolean autoRedirect =
+        !currentSecurity().at("/authenticationConfiguration/enableAutoRedirect").asBoolean();
+
+    patchSecurity("replace", "/authenticationConfiguration/enableAutoRedirect", autoRedirect);
+
+    JsonNode stored = JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH));
+    assertEquals(autoRedirect, stored.path("enableAutoRedirect").asBoolean());
+    assertTrue(stored.path("maxActiveSessionsPerUser").isMissingNode(), stored::toString);
+  }
+
+  /** #38496: a field the admin sets is stored even when the value is its default. */
+  @Test
+  void aSecurityFieldSetToItsDefaultIsStored() throws Exception {
+    storeAuthenticationWithout("maxActiveSessionsPerUser");
+
+    patchSecurity("replace", "/authenticationConfiguration/maxActiveSessionsPerUser", 5);
+
+    assertEquals(
+        5,
+        JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH))
+            .path("maxActiveSessionsPerUser")
+            .asInt());
+  }
+
+  private void storeAuthenticationWithout(String field) {
+    ObjectNode authentication = (ObjectNode) JsonUtils.readTree(originalRow.json());
+    authentication.remove(field);
+    dao.insertSettings(AUTH, authentication.toString());
+    reloadSecurity();
+  }
+
+  /**
    * collate#4484: a version that predates {@code maxActiveSessionsPerUser} stored the setting
    * without it, or with the schema default; the upgrade start applies the deployment value.
    */
