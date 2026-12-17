@@ -2677,6 +2677,37 @@ describe('SSOConfigurationForm', () => {
         ]);
       });
 
+      it('should keep the ACS URL when repairing a SAML browser callback saved as the ACS URL', async () => {
+        const acsUrl = 'https://app.example.com/api/v1/saml/acs';
+        const { callbackUrl: _callbackUrl, ...samlAuthentication } =
+          samlConfig.authenticationConfiguration;
+        const legacySamlConfig = {
+          ...samlConfig,
+          authenticationConfiguration: {
+            ...samlAuthentication,
+            samlConfiguration: {
+              ...samlAuthentication.samlConfiguration,
+              sp: { entityId: 'https://app.example.com', callback: acsUrl },
+            },
+          },
+        } as SecurityConfiguration;
+
+        await renderSaved(legacySamlConfig);
+        await save();
+
+        const { newDocument } = applyPatch(
+          structuredClone(legacySamlConfig),
+          mockPatchSecurityConfiguration.mock.calls[0][0]
+        );
+        const authentication = newDocument.authenticationConfiguration;
+
+        expect(authentication.samlConfiguration?.sp?.acs).toBe(acsUrl);
+        expect(authentication.samlConfiguration?.sp?.callback).not.toBe(acsUrl);
+        expect(authentication.callbackUrl).toBe(
+          authentication.samlConfiguration?.sp?.callback
+        );
+      });
+
       it('should save a field the admin set back to its default', async () => {
         const { container } = await renderSaved(googleConfidentialConfig);
         const autoRedirect = fieldById(

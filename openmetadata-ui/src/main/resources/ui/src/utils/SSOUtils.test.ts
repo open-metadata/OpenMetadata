@@ -3689,6 +3689,19 @@ describe('saving only the fields the admin edited', () => {
     ]);
   });
 
+  // What the form displays where the stored configuration has no value.
+  const displayedDefaults = {
+    authenticationConfiguration: {
+      useNonce: true,
+      enableAutoRedirect: false,
+      samlConfiguration: {
+        security: { tokenValidity: 3600 },
+        sp: { acs: undefined },
+      },
+    },
+    authorizerConfiguration: { allowedDomains: [] },
+  } as unknown as FormData;
+
   it('keeps every replacement and removal, and only the additions the admin made', () => {
     const patch = [
       {
@@ -3716,16 +3729,35 @@ describe('saving only the fields the admin edited', () => {
     ] as Operation[];
 
     expect(
-      keepEditedAdditions(patch, [
-        ['authenticationConfiguration', 'enableAutoRedirect'],
+      keepEditedAdditions(
+        patch,
         [
-          'authenticationConfiguration',
-          'samlConfiguration',
-          'security',
-          'tokenValidity',
+          ['authenticationConfiguration', 'enableAutoRedirect'],
+          [
+            'authenticationConfiguration',
+            'samlConfiguration',
+            'security',
+            'tokenValidity',
+          ],
+          ['authorizerConfiguration', 'allowedDomains'],
         ],
-        ['authorizerConfiguration', 'allowedDomains'],
-      ])
+        displayedDefaults
+      )
     ).toEqual([patch[0], patch[1], patch[3], patch[4], patch[5]]);
+  });
+
+  it('keeps an addition a clean-up repair derives, which is not a displayed default', () => {
+    const patch = [
+      {
+        op: 'add',
+        path: '/authenticationConfiguration/samlConfiguration/sp/acs',
+        value: 'https://om.example.com/api/v1/saml/acs',
+      },
+      { op: 'add', path: '/authenticationConfiguration/useNonce', value: true },
+    ] as Operation[];
+
+    expect(keepEditedAdditions(patch, [], displayedDefaults)).toEqual([
+      patch[0],
+    ]);
   });
 });

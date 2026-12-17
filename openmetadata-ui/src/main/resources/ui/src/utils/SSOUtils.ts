@@ -26,7 +26,7 @@ import OktaIcon from '../assets/img/icon-okta.png';
 import { ErrorSchema } from '@rjsf/utils';
 import { AxiosError } from 'axios';
 import { compare, Operation } from 'fast-json-patch';
-import { cloneDeep, isNil } from 'lodash';
+import { cloneDeep, get, isEqual, isNil } from 'lodash';
 import {
   AuthenticationConfiguration,
   AuthorizerConfiguration,
@@ -759,21 +759,26 @@ const isPathPrefix = (prefix: string[], path: string[]): boolean =>
   prefix.every((segment, index) => segment === path[index]);
 
 /**
- * Drops the additions the admin did not make. The form holds every schema default RJSF fills in
- * for display, and the clean-up fills a few more; sending those would store values the admin never
+ * Drops the displayed defaults from a save. The form holds every schema default RJSF fills in for
+ * display, and the clean-up fills a few more; sending those would store values the admin never
  * set, and a stored value outranks the deployment configuration. A replacement or removal only
  * comes from an edit or an intended clean-up, so it always stays. An addition stays when it is an
- * edited field, inside one, or the new object holding one.
+ * edited field, inside one, or the new object holding one, or when its value is not the default
+ * the form displays there: a clean-up repair, such as the SAML ACS URL moved out of the browser
+ * callback, writes a real value the stored configuration needs.
+ * ADR:2026-12-17-sso-form-saves-only-what-the-admin-changed
  */
 export const keepEditedAdditions = (
   patch: Operation[],
-  editedPaths: string[][]
+  editedPaths: string[][],
+  displayedDefaults: FormData | undefined
 ): Operation[] =>
-  patch.filter(({ op, path }) => {
-    const segments = getPointerSegments(path);
+  patch.filter((operation) => {
+    const segments = getPointerSegments(operation.path);
 
     return (
-      op !== 'add' ||
+      operation.op !== 'add' ||
+      !isEqual(operation.value, get(displayedDefaults, segments)) ||
       editedPaths.some(
         (edited) =>
           isPathPrefix(edited, segments) || isPathPrefix(segments, edited)

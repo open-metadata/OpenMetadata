@@ -894,9 +894,11 @@ export const useSsoConfiguration = ({
         authorizerManagedPaths,
         'authorizerConfiguration'
       );
-      const allPatches = keepEditedAdditions(compare(savedData, candidate), [
-        ...editedPathsRef.current.values(),
-      ]);
+      const allPatches = keepEditedAdditions(
+        compare(savedData, candidate),
+        [...editedPathsRef.current.values()],
+        normalizeFormData(savedData)
+      );
       // Applied before sending, so a patch that cannot apply fails before the server stores it.
       const storedData = applyPatch(
         cloneDeep(savedData),
@@ -909,7 +911,12 @@ export const useSsoConfiguration = ({
 
       return storedData;
     },
-    [savedData, authenticationManagedPaths, authorizerManagedPaths]
+    [
+      savedData,
+      normalizeFormData,
+      authenticationManagedPaths,
+      authorizerManagedPaths,
+    ]
   );
 
   // Helper: Save new configuration with validation
