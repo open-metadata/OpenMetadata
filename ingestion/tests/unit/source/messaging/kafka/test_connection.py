@@ -197,6 +197,26 @@ def test_unreadable_secret_reference_in_config_map_names_the_reference_and_the_p
     assert isinstance(error.value.__cause__, KeyError)
 
 
+def test_a_credential_typed_as_a_reference_does_not_reach_the_logs(caplog):
+    from metadata.ingestion.source.messaging.kafka.connection import get_connection
+
+    config = _kafka_config(consumerConfig={"ssl.key.password": "secret:hunter2"})
+    secrets_manager = MagicMock()
+    secrets_manager.get_string_value.side_effect = KeyError("no secret named hunter2")
+
+    with (
+        patch(f"{CONNECTION_MODULE}.AdminClient"),
+        patch("metadata.utils.secrets.secrets_manager_factory.SecretsManagerFactory") as mock_factory,
+        caplog.at_level("DEBUG"),
+        pytest.raises(SecretReferenceError) as error,
+    ):
+        mock_factory.return_value.get_secrets_manager.return_value = secrets_manager
+        get_connection(config)
+
+    assert "hunter2" not in str(error.value)
+    assert "hunter2" not in caplog.text
+
+
 def test_secret_reference_holding_a_cleared_credential_leaves_the_entry_out():
     """A secret stored as `null` is a cleared credential: the server leaves a cleared entry out of
     the config, so the client config must not carry it either, not even as an empty string."""
