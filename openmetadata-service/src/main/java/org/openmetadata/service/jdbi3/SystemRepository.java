@@ -7,6 +7,7 @@ import static org.openmetadata.schema.type.EventType.ENTITY_DELETED;
 import static org.openmetadata.schema.type.EventType.ENTITY_UPDATED;
 import static org.openmetadata.service.apps.bundles.insights.DataInsightsApp.getDataStreamName;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -82,6 +83,7 @@ import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.security.client.OidcClientConfig;
 import org.openmetadata.schema.security.credentials.AWSBaseConfig;
 import org.openmetadata.schema.security.scim.ScimConfiguration;
+import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.service.configuration.slackApp.SlackAppConfiguration;
 import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.schema.settings.Settings;
@@ -119,6 +121,7 @@ import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.exception.SettingsManagedByEnvironmentException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.jdbi3.SystemTokenDAOs.StoredSettingJson;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO.SecuritySettingsUpdate;
 import org.openmetadata.service.llm.LLMClientHolder;
@@ -262,18 +265,31 @@ public class SystemRepository implements DeploymentSettingPreparer {
     return dao.getAggregatedServicesCount(filter.getCondition());
   }
 
+  /** Lists every stored setting that can be read; one unreadable row does not hide the others. */
   public ResultList<Settings> listAllConfigs() {
-    List<Settings> settingsList = null;
+    List<Settings> settingsList = new ArrayList<>();
+    for (StoredSettingJson row : dao.getAllConfigJson()) {
+      Settings settings = readableSettings(row.configType(), row.json());
+      if (settings != null) {
+        settingsList.add(settings);
+      }
+    }
+    return new ResultList<>(settingsList, null, null, settingsList.size());
+  }
+
+  /** The stored setting, or null when it is not stored or no longer matches its schema. */
+  private static Settings readableSettings(final String configType, final String json) {
+    Settings settings = null;
     try {
-      settingsList = dao.getAllConfig();
-    } catch (Exception ex) {
-      LOG.error("Error while trying fetch all Settings {}", ex.getMessage());
+      settings =
+          json == null
+              ? null
+              : CollectionDAO.SettingsRowMapper.getSettings(
+                  SettingsType.fromValue(configType), json);
+    } catch (JsonParsingException | IllegalArgumentException ex) {
+      LOG.error("Skipping stored setting {} that does not match its schema", configType, ex);
     }
-    int count = 0;
-    if (settingsList != null) {
-      count = settingsList.size();
-    }
-    return new ResultList<>(settingsList, null, null, count);
+    return settings;
   }
 
   public Settings getConfigWithKey(String key) {
@@ -570,11 +586,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
   @Transaction
   public Response createOrUpdate(final Settings setting) {
     OpenMetadataBaseUrlValidator.validate(setting);
-    final Settings oldValue = dao.getConfigWithKey(setting.getConfigType().toString());
-    preserveEmailSettings(setting, oldValue);
-    updateSetting(setting, storedValueOf(oldValue));
+    final SettingsType type = setting.getConfigType();
+    final String storedJson = dao.getConfigJsonWithKey(type.value());
+    preserveEmailSettings(setting, readableSettings(type.value(), storedJson));
+    updateSetting(setting, valueOf(type, storedJson));
     prepareFetchedSettings(setting);
-    if (oldValue == null) {
+    if (storedJson == null) {
       return (new RestUtil.PutResponse<>(Response.Status.CREATED, setting, ENTITY_CREATED))
           .toResponse();
     } else {
@@ -892,18 +909,34 @@ public class SystemRepository implements DeploymentSettingPreparer {
       JsonUtils.validateJsonSchema(authorizerConfig, AuthorizerConfiguration.class);
       setting.setConfigValue(authorizerConfig);
     }
-    return storageJsonOf(setting);
+    return readableStorageJsonOf(setting);
+  }
+
+  /**
+   * Refuses a value the settings reads cannot map back to its type, such as an unknown enum value:
+   * once stored, it would hide the setting from every read and fail every later write.
+   * ADR:2026-12-15-a-setting-is-stored-only-if-its-read-maps-it
+   */
+  private static String readableStorageJsonOf(final Settings setting) {
+    final String json = storageJsonOf(setting);
+    try {
+      CollectionDAO.SettingsRowMapper.getSettings(setting.getConfigType(), json);
+    } catch (JsonParsingException | IllegalArgumentException ex) {
+      throw new BadRequestException(
+          String.format(
+              "Invalid %s: %s",
+              setting.getConfigType().value(),
+              ex.getCause() instanceof JsonProcessingException cause
+                  ? cause.getOriginalMessage()
+                  : ex.getMessage()),
+          ex);
+    }
+    return json;
   }
 
   /** The stored value of a setting, with its secrets decrypted; null when it is not stored. */
   private JsonNode storedValueOf(final SettingsType type) {
     return valueOf(type, dao.getConfigJsonWithKey(type.value()));
-  }
-
-  private static JsonNode storedValueOf(final Settings stored) {
-    return stored == null || stored.getConfigValue() == null
-        ? null
-        : decryptedValue(stored.getConfigType(), JsonUtils.valueToTree(stored.getConfigValue()));
   }
 
   private static JsonNode valueOf(final SettingsType type, final String storedJson) {
@@ -1398,97 +1431,59 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   @VisibleForTesting
   StepValidation getEmbeddingsValidation(OpenMetadataApplicationConfig applicationConfig) {
-    StepValidation embeddingsValidation = new StepValidation();
     String description = "Embeddings are used to allow Semantic Search";
     SearchRepository searchRepository = Entity.getSearchRepository();
-
     String configMessage = getEmbeddingConfigurationMessage();
-
     if (searchRepository.getVectorIndexService() == null) {
-      return retryInitAndReportError(
-          searchRepository, embeddingsValidation, description, configMessage);
+      searchRepository.initializeVectorSearchService();
     }
-
-    try {
-      StepValidation embeddingResult =
-          validateEmbeddingGeneration(
-              searchRepository.getEmbeddingClient(),
-              embeddingsValidation,
-              description,
-              configMessage);
-
-      if (Boolean.FALSE.equals(embeddingResult.getPassed())) {
-        return embeddingResult;
-      }
-
-      return embeddingsWorking(embeddingResult, description, configMessage);
-    } catch (Exception e) {
-      LOG.error("Error during embedding generation validation", e);
-      return embeddingsValidation
-          .withDescription(description)
-          .withMessage("Embedding generation failed: " + e.getMessage() + ". " + configMessage)
-          .withPassed(false);
+    StepValidation result;
+    if (searchRepository.getVectorIndexService() == null) {
+      result = embeddingInitializationFailed(searchRepository, description, configMessage);
+    } else {
+      result = validateInitializedEmbeddings(searchRepository, description, configMessage);
     }
+    return result;
   }
 
-  private StepValidation retryInitAndReportError(
-      SearchRepository searchRepository,
-      StepValidation embeddingsValidation,
-      String description,
-      String configMessage) {
-    searchRepository.initializeVectorSearchService();
-
-    if (searchRepository.getVectorIndexService() != null) {
+  private StepValidation validateInitializedEmbeddings(
+      SearchRepository searchRepository, String description, String configMessage) {
+    StepValidation result = new StepValidation().withDescription(description);
+    Optional<String> mappingError = searchRepository.reconcileEmbeddingMappings();
+    if (mappingError.isPresent()) {
+      result.withMessage(mappingError.get()).withPassed(false);
+    } else {
       try {
-        StepValidation embeddingResult =
+        result =
             validateEmbeddingGeneration(
-                searchRepository.getEmbeddingClient(),
-                embeddingsValidation,
-                description,
-                configMessage);
-        if (Boolean.FALSE.equals(embeddingResult.getPassed())) {
-          return embeddingResult;
-        }
-        return embeddingsWorking(embeddingResult, description, configMessage);
-      } catch (Exception e) {
-        LOG.error("Error during embedding generation validation after retry", e);
-        return embeddingsValidation
-            .withDescription(description)
-            .withMessage("Embedding generation failed: " + e.getMessage() + ". " + configMessage)
+                searchRepository.getEmbeddingClient(), result, description, configMessage);
+      } catch (RuntimeException failure) {
+        LOG.error("Error during embedding generation validation", failure);
+        result
+            .withMessage(
+                "Embedding generation failed: " + failure.getMessage() + ". " + configMessage)
             .withPassed(false);
       }
     }
-
-    String initError = searchRepository.getVectorServiceInitError();
-    String errorSuffix = initError != null ? " Error: " + initError + "." : "";
-    if (searchRepository.getEmbeddingClient() == null) {
-      return embeddingsValidation
-          .withDescription(description)
-          .withMessage(
-              "Embedding client could not be initialized."
-                  + errorSuffix
-                  + " Check the embedding provider configuration. "
-                  + configMessage)
-          .withPassed(false);
-    }
-
-    return embeddingsValidation
-        .withDescription(description)
-        .withMessage(
-            "Vector search service could not be initialized. "
-                + "The embedding client is configured but the vector service failed to start."
-                + errorSuffix
-                + " "
-                + configMessage)
-        .withPassed(false);
+    return result;
   }
 
-  private static StepValidation embeddingsWorking(
-      StepValidation embeddingsValidation, String description, String configMessage) {
-    return embeddingsValidation
+  private static StepValidation embeddingInitializationFailed(
+      SearchRepository searchRepository, String description, String configMessage) {
+    String initError = searchRepository.getVectorServiceInitError();
+    String errorSuffix = initError != null ? " Error: " + initError + "." : "";
+    String message =
+        searchRepository.getEmbeddingClient() == null
+            ? "Embedding client could not be initialized."
+                + errorSuffix
+                + " Check the embedding provider configuration."
+            : "Vector search service could not be initialized. "
+                + "The embedding client is configured but the vector service failed to start."
+                + errorSuffix;
+    return new StepValidation()
         .withDescription(description)
-        .withMessage("Embeddings are working correctly. " + configMessage)
-        .withPassed(true);
+        .withMessage(message + " " + configMessage)
+        .withPassed(false);
   }
 
   private StepValidation validateEmbeddingGeneration(
@@ -1531,9 +1526,14 @@ public class SystemRepository implements DeploymentSettingPreparer {
           .withPassed(false);
     }
 
+    String outcome =
+        Entity.getSearchRepository().getSearchType()
+                == ElasticSearchConfiguration.SearchType.OPENSEARCH
+            ? "Embedding generation succeeded. Historical vector coverage was not checked."
+            : "Embeddings are working correctly.";
     return embeddingsValidation
         .withDescription(description)
-        .withMessage(String.format("Embeddings are working correctly. %s", configMessage))
+        .withMessage(String.format("%s %s", outcome, configMessage))
         .withPassed(true);
   }
 

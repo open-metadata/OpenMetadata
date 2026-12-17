@@ -242,7 +242,9 @@ import org.openmetadata.service.socket.SocketAddressFilter;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.swagger.SwaggerBundle;
 import org.openmetadata.service.swagger.SwaggerBundleConfiguration;
+import org.openmetadata.service.tasks.DatabaseTaskLocks;
 import org.openmetadata.service.tasks.DerivedAssigneeRefreshJob;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.CustomParameterNameProvider;
 import org.openmetadata.service.util.PerRequestContextCleanupFilter;
@@ -370,6 +372,8 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
                 .configure(catalogConfig.getStartupConfiguration(), Entity.getSystemRepository()));
     Entity.setJobDAO(jdbi.onDemand(JobDAO.class));
     Entity.setJdbi(jdbi);
+    TaskResolutionScope.useTaskLocks(
+        new DatabaseTaskLocks(jdbi, Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())));
     CsvAsyncJobManager.initialize(jdbi.onDemand(JobDAO.class));
     CsvAsyncJobManager.configureLimits(catalogConfig.getBackgroundJobLimitsConfiguration());
 
@@ -857,7 +861,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
   }
 
   private void registerHealthCheck(Environment environment) {
-    // Liveness probe target — pure process-aliveness, intentionally NOT coupled to
+    // Liveness probe target — in-process state only, intentionally NOT coupled to
     // any downstream system. See OpenMetadataServerHealthCheck for the design rationale.
     environment
         .healthChecks()
@@ -1737,6 +1741,9 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
       Channels.closeTransports();
       RdfUpdater.stop();
       AsyncService.getInstance().shutdown();
+      // Before the lanes close: the refresh's queued changes go to the retry queue and the one in
+      // progress stops, so its lane parts still queued are shed with the rest.
+      closeChildChunkAccessRefresh();
       EntityLifecycleEventDispatcher.getInstance().shutdown();
       AppScheduler.shutDown();
       // Before RDF teardown: closing the engine can still fire workflow listeners that write
@@ -1744,6 +1751,13 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
       WorkflowHandler.shutDown();
       RdfUpdater.disable();
       LOG.info("Stopping the application");
+    }
+  }
+
+  private static void closeChildChunkAccessRefresh() {
+    SearchRepository searchRepository = Entity.getSearchRepository();
+    if (searchRepository != null) {
+      searchRepository.closeChildChunkAccessRefresh();
     }
   }
 
