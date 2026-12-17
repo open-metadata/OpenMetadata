@@ -13,7 +13,10 @@
 
 package org.openmetadata.service.secrets;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.openmetadata.service.cache.CacheConfig;
 import org.openmetadata.service.cache.CacheKeys;
@@ -58,26 +61,91 @@ interface EntityCacheEviction extends AutoCloseable {
         : none();
   }
 
+  /** Deletes keys, and throws when Redis does not. */
+  @FunctionalInterface
+  interface Deleter {
+    void delete(String... keys);
+  }
+
   final class Redis implements EntityCacheEviction {
     private final CacheProvider provider;
     private final CachedEntityDao entities;
     private final CachedReadBundle bundles;
 
-    Redis(CacheProvider provider, CacheConfig config) {
+    /**
+     * The cache layers name the keys to drop, and {@code deleter} drops them. {@code
+     * RedisCacheProvider.del} logs a failure and returns, which would report a row as evicted while
+     * Redis still serves its old references.
+     */
+    Redis(CacheProvider provider, Deleter deleter, CacheConfig config) {
       CacheKeys keys = new CacheKeys(config.redis.keyspace);
+      CacheProvider checked = new DeleteThrough(provider, deleter);
       this.provider = provider;
-      this.entities = new CachedEntityDao(provider, keys, config);
-      this.bundles = new CachedReadBundle(provider, keys, config);
+      this.entities = new CachedEntityDao(checked, keys, config);
+      this.bundles = new CachedReadBundle(checked, keys, config);
     }
 
     private static Redis connect(CacheConfig config) {
       RedisCacheProvider provider = new RedisCacheProvider(config);
-      if (!provider.available()) {
+      if (!provider.available() || provider.getSyncCommands() == null) {
         provider.close();
         throw new SecretPathMigration.Refused(
             "Redis is configured (cache.provider: redis) but cannot be reached.");
       }
-      return new Redis(provider, config);
+      return new Redis(provider, keys -> provider.getSyncCommands().del(keys), config);
+    }
+
+    /** The provider, with deletes sent through the deleter. */
+    private record DeleteThrough(CacheProvider provider, Deleter deleter) implements CacheProvider {
+      @Override
+      public void del(String... keys) {
+        deleter.delete(keys);
+      }
+
+      @Override
+      public Optional<String> get(String key) {
+        return provider.get(key);
+      }
+
+      @Override
+      public void set(String key, String value, Duration ttl) {
+        provider.set(key, value, ttl);
+      }
+
+      @Override
+      public boolean setIfAbsent(String key, String value, Duration ttl) {
+        return provider.setIfAbsent(key, value, ttl);
+      }
+
+      @Override
+      public Optional<String> hget(String key, String field) {
+        return provider.hget(key, field);
+      }
+
+      @Override
+      public void hset(String key, Map<String, String> fields, Duration ttl) {
+        provider.hset(key, fields, ttl);
+      }
+
+      @Override
+      public void hdel(String key, String... fields) {
+        provider.hdel(key, fields);
+      }
+
+      @Override
+      public boolean available() {
+        return provider.available();
+      }
+
+      @Override
+      public Map<String, Object> getStats() {
+        return provider.getStats();
+      }
+
+      @Override
+      public void close() {
+        // The eviction closes the provider it was given.
+      }
     }
 
     @Override

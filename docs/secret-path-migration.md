@@ -55,7 +55,8 @@ references. Nobody enters a password again.
 
    This only deletes copies an earlier run moved, and only when no service, ingestion pipeline,
    workflow or bot in this database refers to them and the new copy can be read. If any row could
-   not be read, it deletes nothing; fix that row and run it again. The command
+   not be read, or holds a value no configured Fernet key decrypts, it deletes nothing; fix that
+   row (`rotate-fernet-key` reports such values) and run it again. The command
    cannot see other deployments. Make sure the deployment the database came from, and any other
    deployment sharing the secrets manager, no longer uses these ids.
 
@@ -66,7 +67,12 @@ references. Nobody enters a password again.
   settings built for that field.
 - **Re-pointed.** A reference one configuration holds to another one's secret, for example a test
   suite pipeline using its service's password, follows that secret to its new id.
-- **Left alone.** A reference you entered yourself, `secret:/<your own path>`.
+- **Left alone.**
+  - A reference you entered yourself, `secret:/<your own path>`.
+  - A `secret:` reference in a field that holds no credential, such as a description, even when it
+    names a secret that moves. The report lists it under "Outside the schema".
+  - A move an earlier run recorded in the other direction. A deployment moved back to a former
+    cluster name moves forward again; the earlier moves neither steer nor delete anything.
 
 The command never writes a new version, a change event or a search update, and it skips an entity
 that changed while it ran.
@@ -84,9 +90,10 @@ The summary has one row per entity type:
 | Missing | The old id does not exist in the secrets manager |
 | Unreadable | The old id could not be read, usually a permission |
 | Changed during run | The entity was edited while the command ran; run it again |
-| Failed | The entity could not be saved; the problem table shows why |
+| Failed | The entity could not be read or saved, or holds a value no configured Fernet key decrypts; the problem table shows why |
 | Outside the schema | A reference under the old namespace in a value the entity's schema does not describe |
 | Shared, kept | A reference under the old namespace to a secret no run moved |
+| Cache not cleared | The entity moved, but Redis refused to drop its cached copy. Servers can serve the old reference until that entry expires; clear the entity cache before `--delete-old` |
 
 Exit codes:
 

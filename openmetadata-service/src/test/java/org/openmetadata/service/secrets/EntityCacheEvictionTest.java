@@ -13,14 +13,14 @@
 
 package org.openmetadata.service.secrets;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -46,24 +46,41 @@ class EntityCacheEvictionTest {
   void aRewrittenEntityLeavesTheSharedCacheUnderItsIdAndItsName() {
     CacheProvider redis = mock(CacheProvider.class);
     List<String> deleted = new ArrayList<>();
-    doAnswer(
-            call -> {
-              Arrays.stream(call.getArguments()).map(String.class::cast).forEach(deleted::add);
-              return null;
-            })
-        .when(redis)
-        .del(any(String[].class));
-    CacheConfig config = new CacheConfig();
-    config.provider = CacheConfig.Provider.redis;
     UUID id = UUID.randomUUID();
 
-    try (EntityCacheEviction eviction = new EntityCacheEviction.Redis(redis, config)) {
+    try (EntityCacheEviction eviction =
+        new EntityCacheEviction.Redis(
+            redis, keys -> deleted.addAll(List.of(keys)), redisConfig())) {
       eviction.evict("databaseService", id, "warehouse");
     }
 
     assertTrue(deleted.stream().anyMatch(key -> key.contains(id.toString())), deleted.toString());
     String nameHash = FullyQualifiedName.buildHash("warehouse");
     assertTrue(deleted.stream().anyMatch(key -> key.endsWith(nameHash)), deleted.toString());
+    verify(redis, never()).del(any(String[].class));
     verify(redis).close();
+  }
+
+  @Test
+  void aDeleteRedisRefusesFailsTheEvictionInsteadOfPassingForDone() {
+    CacheProvider redis = mock(CacheProvider.class);
+    EntityCacheEviction eviction =
+        new EntityCacheEviction.Redis(
+            redis,
+            keys -> {
+              throw new IllegalStateException(
+                  "READONLY You can't write against a read only replica");
+            },
+            redisConfig());
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> eviction.evict("databaseService", UUID.randomUUID(), "warehouse"));
+  }
+
+  private static CacheConfig redisConfig() {
+    CacheConfig config = new CacheConfig();
+    config.provider = CacheConfig.Provider.redis;
+    return config;
   }
 }

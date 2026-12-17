@@ -80,8 +80,13 @@ class SecretPathMigrationTest {
 
   private final Set<String> unreadable = new HashSet<>();
   private final Map<String, String> extensionRows = new HashMap<>();
+  private final Map<String, String> vault = new HashMap<>();
   private InMemorySecretsManager source;
   private InMemorySecretsManager target;
+
+  /** The manager of the deployment as it runs now; it reads and saves the rows. */
+  private InMemorySecretsManager current;
+
   private ServiceRows services;
   private MovedSecrets moves;
   private List<SecretsManagerUpdateExtension> extensions;
@@ -89,17 +94,9 @@ class SecretPathMigrationTest {
   @BeforeEach
   void setUp() {
     Fernet.getInstance().setFernetKey(FERNET_KEY);
-    source = new InMemorySecretsManager(config(SOURCE));
-    target =
-        new InMemorySecretsManager(config(new SecretNamespace("om", "target"))) {
-          @Override
-          String getSecret(String secretName) {
-            if (unreadable.contains(secretName)) {
-              throw new SecretsManagerException("access denied");
-            }
-            return super.getSecret(secretName);
-          }
-        };
+    source = sharedVaultManager(SOURCE);
+    target = sharedVaultManager(new SecretNamespace("om", "target"));
+    current = target;
     services = new ServiceRows();
     moves = new MovedSecrets(this::extensionDao, target);
     extensions = new ArrayList<>();
@@ -192,6 +189,107 @@ class SecretPathMigrationTest {
     SecretPathMigrationReport report = run(Mode.APPLY, false);
 
     assertEquals(1, report.total(Count.UNTYPED));
+    assertEquals(SecretPathMigrationReport.EXIT_PENDING, report.exitCode());
+  }
+
+  // Review of PR #40848: a name matching the owner's secret is still not a credential field.
+  @Test
+  void theSameReferenceOutsideACredentialFieldIsNeitherMovedNorRepointed() {
+    UUID warehouse = services.add("warehouse", "warehouse-password");
+    UUID lake = services.add("lake", SecretsManager.SECRET_FIELD_PREFIX + oldId("warehouse"));
+    services.describeWithReference(warehouse, oldId("warehouse"));
+    services.describeWithReference(lake, oldId("warehouse"));
+    String warehouseDescription = services.description(warehouse);
+    String lakeDescription = services.description(lake);
+
+    SecretPathMigrationReport report = run(Mode.APPLY, false);
+
+    assertEquals(newId("warehouse"), services.reference(warehouse));
+    assertEquals(newId("warehouse"), services.reference(lake));
+    assertEquals(warehouseDescription, services.description(warehouse));
+    assertEquals(lakeDescription, services.description(lake));
+    assertEquals(2, report.total(Count.UNTYPED));
+  }
+
+  // Review of PR #40848: moves recorded in the other direction must not steer a run back.
+  @Test
+  void aRunBackToTheFirstClusterIgnoresTheMovesTheFirstRunRecorded() {
+    UUID warehouse = services.add("warehouse", "warehouse-password");
+    UUID lake = services.add("lake", SecretsManager.SECRET_FIELD_PREFIX + oldId("warehouse"));
+    run(Mode.APPLY, false);
+    assertEquals(newId("warehouse"), services.reference(lake));
+
+    current = source;
+    SecretPathMigrationReport back = runFrom(target.namespace(), true);
+
+    assertEquals(oldId("warehouse"), services.reference(warehouse));
+    assertEquals(oldId("warehouse"), services.reference(lake));
+    assertEquals(0, back.deletions(Deletion.DELETED));
+    assertTrue(vault().containsKey(oldId("warehouse")));
+    assertEquals(SecretPathMigrationReport.EXIT_DONE, back.exitCode());
+  }
+
+  // Review of PR #40848: the longer prefix decides when one namespace is nested in the other.
+  @Test
+  void anOldNamespaceInsideTheCurrentOneIsStillRecognisedAsOld() {
+    source = sharedVaultManager(new SecretNamespace("om", "prod"));
+    target = sharedVaultManager(new SecretNamespace("", "om"));
+    current = target;
+    UUID warehouse = services.add("warehouse", "warehouse-password");
+    services.describeWithReference(warehouse, "/om/prod/database/elsewhere/token");
+
+    SecretPathMigrationReport report = runFrom(source.namespace(), false);
+
+    assertEquals(1, report.total(Count.MOVED));
+    assertEquals(newId("warehouse"), services.reference(warehouse));
+    assertEquals(1, report.total(Count.UNTYPED));
+    assertEquals(SecretPathMigrationReport.EXIT_PENDING, report.exitCode());
+  }
+
+  // Review of PR #40848: a value no configured key opens may hide a reference to an old copy.
+  @Test
+  void deleteOldKeepsEveryOldCopyWhileAStoredValueCannotBeDecrypted() {
+    UUID warehouse = services.add("warehouse", "warehouse-password");
+    run(Mode.APPLY, false);
+    Fernet.getInstance().setFernetKey("mFNuF9gyyS4zNItmwvFq8wAf9TUFnNwj6m6pW1P5RjE=");
+    String foreignToken =
+        Fernet.getInstance().encrypt(SecretsManager.SECRET_FIELD_PREFIX + oldId("warehouse"));
+    Fernet.getInstance().setFernetKey(FERNET_KEY);
+    services.describe(warehouse, foreignToken);
+
+    SecretPathMigrationReport report = run(Mode.APPLY, true);
+
+    assertEquals(0, report.deletions(Deletion.DELETED));
+    assertEquals(1, report.deletions(Deletion.KEPT_SCAN_INCOMPLETE));
+    assertTrue(vault().containsKey(oldId("warehouse")));
+    assertEquals(SecretPathMigrationReport.EXIT_PENDING, report.exitCode());
+  }
+
+  // Review of PR #40848: a failed eviction leaves servers reading the old reference from Redis.
+  @Test
+  void aCacheEvictionThatFailsIsReportedAsWorkLeft() {
+    services.add("warehouse", "warehouse-password");
+    EntityCacheEviction failing =
+        new EntityCacheEviction() {
+          @Override
+          public void evict(String entityType, UUID id, String fullyQualifiedName) {
+            throw new IllegalStateException("Redis refused the delete");
+          }
+
+          @Override
+          public void close() {
+            // Nothing was opened.
+          }
+        };
+    Deployment deployment =
+        new Deployment(
+            target, List.of(services), moves, () -> failing, List::of, OpenMetadataConnection::new);
+
+    SecretPathMigrationReport report =
+        new SecretPathMigration(deployment).run(new Options(SOURCE, Mode.APPLY, false, CONFIRMED));
+
+    assertEquals(1, report.total(Count.MOVED));
+    assertEquals(1, report.total(Count.CACHE_KEPT));
     assertEquals(SecretPathMigrationReport.EXIT_PENDING, report.exitCode());
   }
 
@@ -334,6 +432,12 @@ class SecretPathMigrationTest {
         .run(new Options(SOURCE, mode, deleteOld, CONFIRMED));
   }
 
+  /** An applied run of the current deployment, moving from {@code from}. */
+  private SecretPathMigrationReport runFrom(SecretNamespace from, boolean deleteOld) {
+    return new SecretPathMigration(deployment(current, services))
+        .run(new Options(from, Mode.APPLY, deleteOld, CONFIRMED));
+  }
+
   private Deployment deployment(SecretsManager manager, SecretHolder holder) {
     return new Deployment(
         manager,
@@ -384,7 +488,49 @@ class SecretPathMigrationTest {
   }
 
   private Map<String, String> vault() {
-    return target.getSecretsMap();
+    return vault;
+  }
+
+  /** A manager for {@code namespace} over the one vault every deployment of a test shares. */
+  private InMemorySecretsManager sharedVaultManager(SecretNamespace namespace) {
+    return new InMemorySecretsManager(config(namespace)) {
+      @Override
+      void storeSecret(String secretName, String secretValue) {
+        vault.put(secretName, secretValue);
+      }
+
+      @Override
+      void updateSecret(String secretName, String secretValue) {
+        vault.put(secretName, secretValue);
+      }
+
+      @Override
+      protected void deleteSecretInternal(String secretName) {
+        vault.remove(secretName);
+      }
+
+      @Override
+      String getSecret(String secretName) {
+        if (unreadable.contains(secretName)) {
+          throw new SecretsManagerException("access denied");
+        }
+        if (!vault.containsKey(secretName)) {
+          throw new NoSuchSecret(secretName);
+        }
+        return vault.get(secretName);
+      }
+
+      @Override
+      protected boolean isNotFoundException(Exception exception) {
+        return exception instanceof NoSuchSecret;
+      }
+    };
+  }
+
+  private static final class NoSuchSecret extends RuntimeException {
+    private NoSuchSecret(String secretName) {
+      super("No secret named " + secretName);
+    }
   }
 
   private static SecretsManager.SecretsConfig config(SecretNamespace namespace) {
@@ -433,16 +579,22 @@ class SecretPathMigrationTest {
     UUID add(String name, String password) {
       UUID id = UUID.randomUUID();
       rows.put(id, json(id, name, password));
-      vault().putAll(source.getSecretsMap());
       return id;
     }
 
     /** Puts {@code reference} where the service's schema keeps no credential. */
     void describeWithReference(UUID id, String reference) {
+      describe(id, Fernet.getInstance().encrypt(SecretsManager.SECRET_FIELD_PREFIX + reference));
+    }
+
+    void describe(UUID id, String description) {
       DatabaseService service = JsonUtils.readValue(rows.get(id), DatabaseService.class);
-      service.setDescription(
-          Fernet.getInstance().encrypt(SecretsManager.SECRET_FIELD_PREFIX + reference));
+      service.setDescription(description);
       rows.put(id, JsonUtils.pojoToJson(service));
+    }
+
+    String description(UUID id) {
+      return JsonUtils.readValue(rows.get(id), DatabaseService.class).getDescription();
     }
 
     String reference(UUID id) {
@@ -489,7 +641,7 @@ class SecretPathMigrationTest {
     @Override
     public Optional<SecretInventory> inventory(StoredRow row, SecretNamespace namespace) {
       DatabaseService service = JsonUtils.readValue(row.json(), DatabaseService.class);
-      return Optional.of(target.secretInventory(service, ServiceType.DATABASE, namespace));
+      return Optional.of(current.secretInventory(service, ServiceType.DATABASE, namespace));
     }
 
     @Override
@@ -501,7 +653,7 @@ class SecretPathMigrationTest {
         service
             .getConnection()
             .setConfig(
-                target.encryptServiceConnectionConfig(
+                current.encryptServiceConnectionConfig(
                     service.getConnection().getConfig(),
                     "Snowflake",
                     service.getName(),

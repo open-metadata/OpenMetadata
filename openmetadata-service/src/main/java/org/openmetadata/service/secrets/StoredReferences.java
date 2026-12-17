@@ -22,6 +22,7 @@ import com.macasaet.fernet.TokenValidationException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.fernet.Fernet;
 
@@ -40,8 +41,30 @@ final class StoredReferences {
 
   static List<StoredReference> in(JsonNode row, Fernet fernet) {
     List<StoredReference> references = new ArrayList<>();
-    collect(row, "", fernet, references);
+    walk(
+        row,
+        "",
+        (pointer, text) ->
+            referencedName(text, fernet)
+                .ifPresent(name -> references.add(new StoredReference(pointer, name))));
     return List.copyOf(references);
+  }
+
+  /**
+   * How many stored values are Fernet tokens no configured key opens. Such a value may hide a
+   * reference, so a scan that met one cannot vouch that a secret is unreferenced.
+   */
+  static int unopenable(JsonNode row, Fernet fernet) {
+    int[] count = {0};
+    walk(
+        row,
+        "",
+        (pointer, text) -> {
+          if (Fernet.isTokenized(text) && openQuietly(text, fernet) == null) {
+            count[0]++;
+          }
+        });
+    return count[0];
   }
 
   /** The secret name at {@code pointer}, when the value there is a reference. */
@@ -63,19 +86,16 @@ final class StoredReferences {
     }
   }
 
-  private static void collect(
-      JsonNode node, String pointer, Fernet fernet, List<StoredReference> references) {
+  /** Calls {@code visitor} with the pointer and text of every string value in the row. */
+  private static void walk(JsonNode node, String pointer, BiConsumer<String, String> visitor) {
     if (node.isTextual()) {
-      referencedName(node.textValue(), fernet)
-          .ifPresent(name -> references.add(new StoredReference(pointer, name)));
+      visitor.accept(pointer, node.textValue());
     } else if (node.isObject()) {
       node.properties()
-          .forEach(
-              field ->
-                  collect(field.getValue(), child(pointer, field.getKey()), fernet, references));
+          .forEach(field -> walk(field.getValue(), child(pointer, field.getKey()), visitor));
     } else if (node.isArray()) {
       for (int index = 0; index < node.size(); index++) {
-        collect(node.get(index), pointer + "/" + index, fernet, references);
+        walk(node.get(index), pointer + "/" + index, visitor);
       }
     }
   }
@@ -91,7 +111,7 @@ final class StoredReferences {
         : Optional.empty();
   }
 
-  /** A token no configured key opens is the Fernet rotation's concern, not a reference to move. */
+  /** The value as stored in the clear, or null for a token no configured key opens. */
   private static String openQuietly(String value, Fernet fernet) {
     String clear = null;
     try {

@@ -51,7 +51,8 @@ public final class SecretPathMigrationReport {
     CHANGED("Changed during run"),
     FAILED("Failed"),
     UNTYPED("Outside the schema"),
-    SHARED_KEPT("Shared, kept");
+    SHARED_KEPT("Shared, kept"),
+    CACHE_KEPT("Cache not cleared");
 
     private final String column;
 
@@ -77,7 +78,8 @@ public final class SecretPathMigrationReport {
           Count.UNREADABLE,
           Count.CHANGED,
           Count.FAILED,
-          Count.UNTYPED);
+          Count.UNTYPED,
+          Count.CACHE_KEPT);
 
   record Detail(String entityType, String entity, String secret, String problem) {}
 

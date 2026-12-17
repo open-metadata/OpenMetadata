@@ -37,7 +37,6 @@ import org.openmetadata.service.secrets.SecretPathMigration.Mode;
 import org.openmetadata.service.secrets.SecretPathMigration.Options;
 import org.openmetadata.service.secrets.SecretPathMigrationReport.Count;
 import org.openmetadata.service.secrets.SecretPathMigrationReport.Deletion;
-import org.openmetadata.service.secrets.SecretsManager.SecretInventory;
 import org.openmetadata.service.secrets.SecretsManagerUpdateExtension.PathMigration;
 import org.openmetadata.service.secrets.StoredReferences.StoredReference;
 
@@ -56,20 +55,6 @@ import org.openmetadata.service.secrets.StoredReferences.StoredReference;
 @Slf4j
 final class SecretPathMigrationRun {
 
-  /** How a stored reference relates to the namespace being moved away from. */
-  private enum Kind {
-    /** The owner's own secret at the id the old settings built for that field. */
-    OWN,
-    /** Already under the current namespace. */
-    CURRENT,
-    /** Another owner's secret under the old namespace. */
-    SHARED,
-    /** Under the old namespace, inside a value the entity's schema does not describe. */
-    UNTYPED,
-    /** A path someone entered, outside both namespaces. */
-    FOREIGN
-  }
-
   private final Deployment deployment;
   private final SecretsManager manager;
   private final SecretNamespace from;
@@ -77,8 +62,8 @@ final class SecretPathMigrationRun {
   private final boolean deleteOld;
   private final EntityCacheEviction cache;
   private final Fernet fernet = Fernet.getInstance();
-  private final String oldPrefix;
-  private final String currentPrefix;
+  private final MoveNamespaces namespaces;
+  private final RowReferences.Reader reader;
   private final SecretPathMigrationReport report;
   private int failedRows;
 
@@ -89,13 +74,16 @@ final class SecretPathMigrationRun {
     this.apply = options.mode() == Mode.APPLY;
     this.deleteOld = options.deleteOld();
     this.cache = cache;
-    this.oldPrefix = manager.referencePrefix(from);
-    this.currentPrefix = manager.referencePrefix(manager.namespace());
-    this.report = new SecretPathMigrationReport(oldPrefix, currentPrefix, apply);
+    this.namespaces =
+        new MoveNamespaces(
+            manager.referencePrefix(from), manager.referencePrefix(manager.namespace()));
+    this.reader = new RowReferences.Reader(manager, from, namespaces, fernet);
+    this.report =
+        new SecretPathMigrationReport(namespaces.oldPrefix(), namespaces.currentPrefix(), apply);
   }
 
   SecretPathMigrationReport execute() {
-    Map<String, MovedSecret> earlierMoves = deployment.movedSecrets().all();
+    Map<String, MovedSecret> earlierMoves = forwardMoves();
     Set<String> ownNames = new HashSet<>();
     forEachRow((holder, row) -> moveOwnSecrets(holder, row, ownNames));
     Moves moves = moves(earlierMoves, ownNames);
@@ -122,12 +110,25 @@ final class SecretPathMigrationRun {
 
   /** In report mode nothing is recorded yet, so a secret also counts as moved once it would be. */
   private Moves moves(Map<String, MovedSecret> earlierMoves, Set<String> ownNames) {
-    Map<String, MovedSecret> recorded = apply ? deployment.movedSecrets().all() : earlierMoves;
+    Map<String, MovedSecret> recorded = apply ? forwardMoves() : earlierMoves;
     Set<String> names = new HashSet<>(recorded.keySet());
     if (!apply) {
       names.addAll(ownNames);
     }
     return new Moves(recorded, Set.copyOf(names));
+  }
+
+  /**
+   * Recorded moves from the old namespace into the current one. Moves another run recorded in a
+   * different direction neither re-point references nor make a copy deletable here.
+   */
+  private Map<String, MovedSecret> forwardMoves() {
+    return deployment.movedSecrets().all().entrySet().stream()
+        .filter(
+            move ->
+                namespaces.isForward(
+                    canonical(move.getValue().from()), canonical(move.getValue().to())))
+        .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
   }
 
   private void forEachRow(BiConsumer<SecretHolder, StoredRow> visitor) {
@@ -150,14 +151,13 @@ final class SecretPathMigrationRun {
   // Pass 1: the owner's own secrets.
 
   private void moveOwnSecrets(SecretHolder holder, StoredRow row, Set<String> ownNames) {
-    holder
-        .inventory(row, from)
-        .ifPresent(inventory -> moveOwnSecrets(holder, row, inventory, ownNames));
+    reader
+        .read(holder, row)
+        .ifPresent(references -> moveOwnSecrets(holder, row, references.own(), ownNames));
   }
 
   private void moveOwnSecrets(
-      SecretHolder holder, StoredRow row, SecretInventory inventory, Set<String> ownNames) {
-    List<StoredReference> own = ownReferences(row, inventory);
+      SecretHolder holder, StoredRow row, List<StoredReference> own, Set<String> ownNames) {
     own.forEach(reference -> ownNames.add(canonical(reference.name())));
     Map<String, String> values = readValues(holder, row, own);
     if (!values.isEmpty() && apply) {
@@ -165,13 +165,6 @@ final class SecretPathMigrationRun {
     } else if (!values.isEmpty()) {
       report.count(holder.entityType(), Count.TO_MOVE, values.size());
     }
-  }
-
-  private List<StoredReference> ownReferences(StoredRow row, SecretInventory inventory) {
-    Set<String> own = canonical(manager.ownReferences(inventory));
-    return StoredReferences.in(row.tree(), fernet).stream()
-        .filter(reference -> own.contains(canonical(reference.name())))
-        .toList();
   }
 
   private Map<String, String> readValues(
@@ -242,20 +235,16 @@ final class SecretPathMigrationRun {
   private record Moves(Map<String, MovedSecret> recorded, Set<String> names) {}
 
   private void repointSharedReferences(SecretHolder holder, StoredRow row, Moves moves) {
-    holder
-        .inventory(row, from)
-        .ifPresent(inventory -> repointSharedReferences(holder, row, inventory, moves));
+    reader
+        .read(holder, row)
+        .ifPresent(references -> repointSharedReferences(holder, row, references, moves));
   }
 
-  // Only references the entity's schema describes go back through its storage path.
+  // Only references in credential fields go back through the entity's storage path.
   private void repointSharedReferences(
-      SecretHolder holder, StoredRow row, SecretInventory inventory, Moves moves) {
-    Set<String> typed = canonical(inventory.references());
-    Set<String> ownHere = apply ? Set.of() : canonical(manager.ownReferences(inventory));
+      SecretHolder holder, StoredRow row, RowReferences references, Moves moves) {
     List<StoredReference> movedAway =
-        StoredReferences.in(row.tree(), fernet).stream()
-            .filter(reference -> typed.contains(canonical(reference.name())))
-            .filter(reference -> !ownHere.contains(canonical(reference.name())))
+        references.shared().stream()
             .filter(reference -> moves.names().contains(canonical(reference.name())))
             .toList();
     if (!movedAway.isEmpty() && apply) {
@@ -290,13 +279,24 @@ final class SecretPathMigrationRun {
     try {
       if (holder.saveIfUnchanged(row, updated, afterStore)) {
         report.count(holder.entityType(), done, amount);
-        cache.evict(holder.entityType(), row.id(), row.fullyQualifiedName());
+        evict(holder, row);
       } else {
         report.problem(holder.entityType(), entityName(row), "", Count.CHANGED);
       }
     } catch (RuntimeException e) {
       LOG.warn("Could not save [{}] {}: {}", holder.entityType(), row.id(), failure(e));
       report.problem(holder.entityType(), entityName(row), failure(e), Count.FAILED);
+    }
+  }
+
+  // The row is already saved, so a rerun would not evict it again: the report has to say so.
+  private void evict(SecretHolder holder, StoredRow row) {
+    try {
+      cache.evict(holder.entityType(), row.id(), row.fullyQualifiedName());
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not evict [{}] {} from the cache: {}", holder.entityType(), row.id(), failure(e));
+      report.problem(holder.entityType(), entityName(row), failure(e), Count.CACHE_KEPT);
     }
   }
 
@@ -308,33 +308,44 @@ final class SecretPathMigrationRun {
       Set<String> movedNames,
       Map<String, MovedSecret> deletable,
       Set<String> referenced) {
-    List<StoredReference> references = StoredReferences.in(row.tree(), fernet);
-    references.stream()
+    JsonNode tree = row.tree();
+    StoredReferences.in(tree, fernet).stream()
         .map(reference -> canonical(reference.name()))
         .filter(deletable::containsKey)
         .forEach(referenced::add);
-    holder
-        .inventory(row, from)
-        .ifPresent(inventory -> countLeft(holder, row, references, inventory, movedNames));
+    countUnopenableValues(holder, row, tree);
+    reader
+        .read(holder, row)
+        .ifPresent(references -> countLeft(holder, row, references, movedNames));
+  }
+
+  /** A value no configured key opens may hide a reference, so the row counts as not read. */
+  private void countUnopenableValues(SecretHolder holder, StoredRow row, JsonNode tree) {
+    int unopenable = StoredReferences.unopenable(tree, fernet);
+    if (unopenable > 0) {
+      failedRows++;
+      report.problem(
+          holder.entityType(),
+          entityName(row),
+          unopenable + " stored values no configured Fernet key opens",
+          Count.FAILED);
+    }
   }
 
   private void countLeft(
-      SecretHolder holder,
-      StoredRow row,
-      List<StoredReference> references,
-      SecretInventory inventory,
-      Set<String> movedNames) {
-    Set<String> own = canonical(manager.ownReferences(inventory));
-    Set<String> typed = canonical(inventory.references());
-    references.forEach(
-        reference -> countLeft(holder, row, reference, kindOf(reference, own, typed), movedNames));
+      SecretHolder holder, StoredRow row, RowReferences references, Set<String> movedNames) {
+    references
+        .all()
+        .forEach(
+            reference ->
+                countLeft(holder, row, reference, references.kindOf(reference), movedNames));
   }
 
   private void countLeft(
       SecretHolder holder,
       StoredRow row,
       StoredReference reference,
-      Kind kind,
+      RowReferences.Kind kind,
       Set<String> movedNames) {
     switch (kind) {
       case OWN -> countLeftAtOldId(holder, Count.REMAINING);
@@ -352,21 +363,6 @@ final class SecretPathMigrationRun {
     if (apply || count == Count.SHARED_KEPT) {
       report.count(holder.entityType(), count, 1);
     }
-  }
-
-  private Kind kindOf(StoredReference reference, Set<String> own, Set<String> typed) {
-    String name = canonical(reference.name());
-    Kind kind;
-    if (own.contains(name)) {
-      kind = Kind.OWN;
-    } else if (name.startsWith(currentPrefix)) {
-      kind = Kind.CURRENT;
-    } else if (!name.startsWith(oldPrefix)) {
-      kind = Kind.FOREIGN;
-    } else {
-      kind = typed.contains(name) ? Kind.SHARED : Kind.UNTYPED;
-    }
-    return kind;
   }
 
   // Pass 4: old copies an earlier run moved.
@@ -443,15 +439,11 @@ final class SecretPathMigrationRun {
   }
 
   private boolean isCurrent(String name) {
-    return canonical(name).startsWith(currentPrefix);
+    return namespaces.sideOf(canonical(name)) == MoveNamespaces.Side.CURRENT;
   }
 
   private String canonical(String name) {
     return manager.canonicalSecretName(name);
-  }
-
-  private Set<String> canonical(Collection<String> names) {
-    return names.stream().map(this::canonical).collect(Collectors.toSet());
   }
 
   private static String entityName(StoredRow row) {
