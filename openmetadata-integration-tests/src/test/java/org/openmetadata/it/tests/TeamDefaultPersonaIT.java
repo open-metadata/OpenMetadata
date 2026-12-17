@@ -928,7 +928,16 @@ public class TeamDefaultPersonaIT {
     User user = createTestUser(ns, "readBackUser", List.of(team.getId()));
     OpenMetadataClient admin = SdkClients.adminClient();
 
-    patch(admin, "/v1/users/" + user.getId(), setDefaultPersonaPatch(teamPersona));
+    User response =
+        JsonUtils.readValue(
+            patchAndReturn(admin, "/v1/users/" + user.getId(), setDefaultPersonaPatch(teamPersona)),
+            User.class);
+    assertEquals(teamPersona.getId(), response.getDefaultPersona().getId());
+    assertEquals(
+        Boolean.TRUE,
+        response.getDefaultPersona().getInherited(),
+        "A PATCH that changes nothing still answers with the team default marked inherited");
+
     User member = admin.users().get(user.getId().toString(), "teams");
     member.setTeams(new ArrayList<>());
     admin.users().update(member.getId().toString(), member);

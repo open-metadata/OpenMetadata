@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Divider, Typography } from '@openmetadata/ui-core-components';
+import { Box, Divider, Typography } from '@openmetadata/ui-core-components';
 import { Persona as PersonaIcon } from '@openmetadata/ui-core-components/icons';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -123,7 +123,8 @@ const UserProfilePersonas = ({
         {/* The server marks a default that comes from the user's team, not their own choice. */}
         {activeDefaultPersona?.inherited && (
           <Typography
-            className="tw:mb-2.5 tw:ml-8 tw:text-secondary"
+            className="tw:mb-2.5 tw:ml-8"
+            color="secondary"
             data-testid="default-persona-inherited"
             size="text-xs">
             {isLoggedInUser
@@ -183,20 +184,21 @@ const UserProfilePersonas = ({
         />
       </div>
 
-      <div className="tw:mb-2 tw:flex tw:w-full tw:items-center tw:justify-start tw:gap-2">
-        <div className="tw:m-0.5 tw:flex tw:size-4 tw:shrink-0 tw:items-center tw:justify-center">
+      <Box align="center" className="tw:mb-2 tw:w-full" gap={2}>
+        <Box
+          align="center"
+          className="tw:m-0.5 tw:size-4 tw:shrink-0"
+          justify="center">
           <PersonaIcon aria-hidden size={16} />
-        </div>
-        <Typography className="text-sm font-medium">
+        </Box>
+        <Typography size="text-sm" weight="medium">
           {t('label.inherited-entity', { entity: t('label.persona-plural') })}
         </Typography>
-      </div>
-      <div
-        className="tw:mb-2.5 tw:flex tw:justify-start tw:gap-2"
-        data-testid="inherited-persona-chip">
-        <div className="tw:m-0.5 tw:flex tw:items-center tw:justify-center">
+      </Box>
+      <Box className="tw:mb-2.5" data-testid="inherited-persona-chip" gap={2}>
+        <Box align="center" className="tw:m-0.5" justify="center">
           <Divider className="tw:mx-2 tw:h-full" orientation="vertical" />
-        </div>
+        </Box>
         <Chip
           showNoDataPlaceholder
           data={userData.inheritedPersonas ?? []}
@@ -205,7 +207,7 @@ const UserProfilePersonas = ({
             entity: t('label.persona-plural'),
           })}
         />
-      </div>
+      </Box>
 
       {/** Default persona**/}
       {defaultPersonaRender}

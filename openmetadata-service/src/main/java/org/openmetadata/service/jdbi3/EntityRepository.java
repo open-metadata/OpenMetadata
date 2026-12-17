@@ -5112,6 +5112,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     ListCountCache.invalidate(entityType);
   }
 
+  /**
+   * Runs instead of {@link #postUpdate(Object, Object)} when an update changes nothing, so a
+   * repository can still fill the response-only fields postUpdate would have filled. It must not
+   * write anything: nothing changed.
+   */
+  protected void postUnchangedUpdate(T updated) {
+    // Most entities carry no response-only fields.
+  }
+
   protected void postUpdate(T original, T updated) {
     try (var ignored = phase("lifecycleDispatch")) {
       EntityLifecycleEventDispatcher.getInstance()
@@ -12389,6 +12398,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // the search index. The incremental description captures the per-request change that
       // needs to be reconciled in ES even when the consolidated version doesn't change.
       if (!versionChanged && !entityChanged && !incrementalFieldsChanged()) {
+        postUnchangedUpdate(updated);
         return;
       }
       // Post-update work, search included, sees the entity as a read returns it: one that drops its

@@ -534,6 +534,17 @@ public class UserRepository extends EntityRepository<User> {
    */
   @Override
   protected void postUpdate(User original, User updated) {
+    resolveResponsePersonas(updated);
+    super.postUpdate(original, updated);
+  }
+
+  /** An update that sends back the team default changes nothing, but its response needs the mark. */
+  @Override
+  protected void postUnchangedUpdate(User updated) {
+    resolveResponsePersonas(updated);
+  }
+
+  private void resolveResponsePersonas(User updated) {
     boolean carriesPersonas =
         updated.getDefaultPersona() != null || updated.getInheritedPersonas() != null;
     if (carriesPersonas) {
@@ -541,7 +552,6 @@ public class UserRepository extends EntityRepository<User> {
       updated.setInheritedPersonas(inheritedPersonas);
       updated.setDefaultPersona(getDefaultPersona(updated, inheritedPersonas));
     }
-    super.postUpdate(original, updated);
   }
 
   @Override
