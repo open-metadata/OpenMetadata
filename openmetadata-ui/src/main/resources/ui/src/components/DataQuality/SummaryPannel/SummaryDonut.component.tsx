@@ -24,8 +24,11 @@ export interface SummaryDonutProps {
 }
 
 const LEGEND_HIDDEN = { show: false };
-// ECharts expands hovered slices by 5px; leave another pixel for the stroke.
-const HOVER_PADDING = 6;
+// The donut shrinks with a narrow card, so the radii are percentages of the
+// rendered width. ECharts grows a hovered slice by 5px plus a 1px stroke:
+// 85% keeps that 6px margin down to the 80px minimum width (40px * 15%).
+const MIN_WIDTH = 80;
+const OUTER_RADIUS_PERCENT = 85;
 
 /**
  * Donut ring (grey track + coloured data) with a centred percentage. Shared by
@@ -39,10 +42,10 @@ export const SummaryDonut = ({
   paddingAngle = 0,
   size = 120,
 }: SummaryDonutProps) => {
-  const outerRadius = size / 2 - HOVER_PADDING;
-
   return (
-    <div style={{ width: size }}>
+    <div
+      className="tw:min-w-0"
+      style={{ width: size, minWidth: Math.min(size, MIN_WIDTH) }}>
       <PieChart
         track
         ariaLabel={ariaLabel}
@@ -56,9 +59,9 @@ export const SummaryDonut = ({
         }
         data={chartData}
         height={size}
-        innerRadius={outerRadius * 0.75}
+        innerRadius={`${OUTER_RADIUS_PERCENT * 0.75}%`}
         legend={LEGEND_HIDDEN}
-        outerRadius={outerRadius}
+        outerRadius={`${OUTER_RADIUS_PERCENT}%`}
         padAngle={paddingAngle}
       />
     </div>

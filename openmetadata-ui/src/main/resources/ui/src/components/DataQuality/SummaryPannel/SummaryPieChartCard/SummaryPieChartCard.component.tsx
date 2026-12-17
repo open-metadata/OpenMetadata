@@ -49,7 +49,11 @@ const SummaryPieChartCard = ({
   return (
     <Card className="pie-chart-summary-panel tw:@container tw:h-full tw:min-w-0">
       <Card.Content>
-        <Box align="center" gap={4} justify="between">
+        <Box
+          align="center"
+          className="tw:@max-2xs:flex-col tw:@max-2xs:items-start"
+          gap={4}
+          justify="between">
           <Box direction="col" gap={2}>
             <div className="summary-title-row tw:mr-2 tw:flex tw:items-center tw:gap-2 tw:@max-md:flex-col tw:@max-md:items-start">
               {iconData && (
@@ -73,7 +77,7 @@ const SummaryPieChartCard = ({
             </Typography>
           </Box>
 
-          <Box align="center" gap={4}>
+          <Box align="center" className="tw:min-w-0" gap={4}>
             {showLegends && (
               <Box direction="col" gap={1}>
                 {chartData.map((item, index) => {
@@ -90,7 +94,7 @@ const SummaryPieChartCard = ({
                         style={{ backgroundColor }} // style-guard-allow: per-series chart palette colour
                       />
                       <Typography
-                        className="tw:whitespace-nowrap tw:text-tertiary"
+                        className="tw:text-tertiary"
                         size="text-sm"
                         weight="medium">
                         {item.name}{' '}
