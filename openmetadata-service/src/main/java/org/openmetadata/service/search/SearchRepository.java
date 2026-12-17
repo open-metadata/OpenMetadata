@@ -630,6 +630,19 @@ public class SearchRepository {
           "votes",
           "pipelineStatus");
 
+  // The table's update of its column documents that retries on a version conflict runs again over
+  // every document the query still matches, so it leaves a document alone whose updatedAt is newer
+  // than the table state it carries, as a newer write of the same table put there in between.
+  private static final String NEWER_COLUMN_DOCUMENT_KEPT_UPDATE_SCRIPT =
+      """
+      if (params.updatedAt != null && ctx._source.updatedAt != null
+          && ctx._source.updatedAt > params.updatedAt) {
+        ctx.op = 'noop';
+      } else {
+      """
+          + DEFAULT_UPDATE_SCRIPT
+          + "}";
+
   /**
    * A follow or unfollow changes the document's follower set, not its list: a repeated follow adds
    * nothing, and follows by different users commute, because each write applies only its own
@@ -1997,7 +2010,8 @@ public class SearchRepository {
       // Only inherited fields changed - use efficient update. A column cannot be followed and its
       // entry carries no followers, so a follow or unfollow leaves the column entries alone
       // (ADR:2026-12-16-column-search-documents-carry-no-followers).
-      updateTableColumnsInheritedFields(table, changesInheritedReferences(changeDescription));
+      written =
+          updateTableColumnsInheritedFields(table, changesInheritedReferences(changeDescription));
     } else {
       written = false;
     }
@@ -2086,87 +2100,100 @@ public class SearchRepository {
         .map(FieldChange::getName);
   }
 
-  private void updateTableColumnsInheritedFields(Table table, boolean retriesConflicts) {
-    IndexMapping columnIndexMapping = columnIndexMappingIfEnabled();
-    if (columnIndexMapping == null) {
-      return;
-    }
-
-    try {
-      // Build the inherited fields update map
-      Map<String, Object> inheritedFields = new HashMap<>();
-
-      // Update table reference fields
-      Map<String, Object> tableRef = new HashMap<>();
-      tableRef.put("id", table.getId().toString());
-      tableRef.put("name", table.getName());
-      tableRef.put(
-          "displayName",
-          table.getDisplayName() != null && !table.getDisplayName().isBlank()
-              ? table.getDisplayName()
-              : table.getName());
-      tableRef.put("fullyQualifiedName", table.getFullyQualifiedName());
-      tableRef.put("description", table.getDescription());
-      tableRef.put("deleted", table.getDeleted());
-      tableRef.put("type", Entity.TABLE);
-      inheritedFields.put("table", tableRef);
-
-      // Update inherited fields from table
-      inheritedFields.put("deleted", table.getDeleted() != null && table.getDeleted());
-      inheritedFields.put("updatedAt", table.getUpdatedAt());
-      inheritedFields.put("updatedBy", table.getUpdatedBy());
-      inheritedFields.put("version", table.getVersion());
-
-      if (table.getService() != null) {
-        inheritedFields.put("service", SearchIndexUtils.toEntityRefMap(table.getService()));
-      }
-      if (table.getDatabase() != null) {
-        inheritedFields.put("database", SearchIndexUtils.toEntityRefMap(table.getDatabase()));
-      }
-      if (table.getDatabaseSchema() != null) {
-        inheritedFields.put(
-            "databaseSchema", SearchIndexUtils.toEntityRefMap(table.getDatabaseSchema()));
-      }
-      if (table.getServiceType() != null) {
-        inheritedFields.put("serviceType", table.getServiceType().toString());
-      }
-      if (table.getOwners() != null) {
-        inheritedFields.put("owners", buildEntityRefListWithDisplayName(table.getOwners()));
-      }
-      if (table.getDomains() != null) {
-        inheritedFields.put("domains", buildEntityRefListWithDisplayName(table.getDomains()));
-      }
-
-      int totalVotes =
-          nullOrEmpty(table.getVotes())
-              ? 0
-              : Math.max(table.getVotes().getUpVotes() - table.getVotes().getDownVotes(), 0);
-      inheritedFields.put("totalVotes", totalVotes);
-
-      writeColumnInheritedFields(
-          getWriteIndexNames(columnIndexMapping),
-          table.getId().toString(),
-          new ImmutablePair<>(DEFAULT_UPDATE_SCRIPT, inheritedFields),
-          retriesConflicts);
-
-      LOG.debug(
-          "Efficiently updated inherited fields for columns of table [{}]",
-          table.getFullyQualifiedName());
-    } catch (Exception e) {
-      LOG.error(
-          "Issue updating inherited fields for columns of table [{}]: {}. Falling back to full reindex.",
-          table.getFullyQualifiedName(),
-          e.getMessage());
+  // Returns whether the columns were written from the table: by the update or, when that failed, by
+  // rebuilding them. When neither worked they keep their older values, and the change's propagation
+  // writes them, with its own replay of the conflicts it leaves.
+  private boolean updateTableColumnsInheritedFields(Table table, boolean retriesConflicts) {
+    boolean written = true;
+    final IndexMapping columnIndexMapping = columnIndexMappingIfEnabled();
+    if (columnIndexMapping != null) {
       try {
-        deleteTableColumns(table);
-        indexTableColumns(table);
-      } catch (Exception fallbackEx) {
+        writeColumnInheritedFields(
+            getWriteIndexNames(columnIndexMapping),
+            table.getId().toString(),
+            columnInheritedFields(table),
+            retriesConflicts);
+
+        LOG.debug(
+            "Efficiently updated inherited fields for columns of table [{}]",
+            table.getFullyQualifiedName());
+      } catch (Exception e) {
         LOG.error(
-            "Fallback column reindex also failed for [{}]",
+            "Issue updating inherited fields for columns of table [{}]: {}. Falling back to full reindex.",
             table.getFullyQualifiedName(),
-            fallbackEx);
+            e.getMessage());
+        written = rebuildTableColumns(table);
       }
     }
+    return written;
+  }
+
+  private boolean rebuildTableColumns(Table table) {
+    boolean rebuilt = false;
+    try {
+      deleteTableColumns(table);
+      indexTableColumns(table);
+      rebuilt = true;
+    } catch (Exception fallbackEx) {
+      LOG.error(
+          "Fallback column reindex also failed for [{}]",
+          table.getFullyQualifiedName(),
+          fallbackEx);
+    }
+    return rebuilt;
+  }
+
+  private Map<String, Object> columnInheritedFields(Table table) {
+    // Build the inherited fields update map
+    Map<String, Object> inheritedFields = new HashMap<>();
+
+    // Update table reference fields
+    Map<String, Object> tableRef = new HashMap<>();
+    tableRef.put("id", table.getId().toString());
+    tableRef.put("name", table.getName());
+    tableRef.put(
+        "displayName",
+        table.getDisplayName() != null && !table.getDisplayName().isBlank()
+            ? table.getDisplayName()
+            : table.getName());
+    tableRef.put("fullyQualifiedName", table.getFullyQualifiedName());
+    tableRef.put("description", table.getDescription());
+    tableRef.put("deleted", table.getDeleted());
+    tableRef.put("type", Entity.TABLE);
+    inheritedFields.put("table", tableRef);
+
+    // Update inherited fields from table
+    inheritedFields.put("deleted", table.getDeleted() != null && table.getDeleted());
+    inheritedFields.put("updatedAt", table.getUpdatedAt());
+    inheritedFields.put("updatedBy", table.getUpdatedBy());
+    inheritedFields.put("version", table.getVersion());
+
+    if (table.getService() != null) {
+      inheritedFields.put("service", SearchIndexUtils.toEntityRefMap(table.getService()));
+    }
+    if (table.getDatabase() != null) {
+      inheritedFields.put("database", SearchIndexUtils.toEntityRefMap(table.getDatabase()));
+    }
+    if (table.getDatabaseSchema() != null) {
+      inheritedFields.put(
+          "databaseSchema", SearchIndexUtils.toEntityRefMap(table.getDatabaseSchema()));
+    }
+    if (table.getServiceType() != null) {
+      inheritedFields.put("serviceType", table.getServiceType().toString());
+    }
+    if (table.getOwners() != null) {
+      inheritedFields.put("owners", buildEntityRefListWithDisplayName(table.getOwners()));
+    }
+    if (table.getDomains() != null) {
+      inheritedFields.put("domains", buildEntityRefListWithDisplayName(table.getDomains()));
+    }
+
+    int totalVotes =
+        nullOrEmpty(table.getVotes())
+            ? 0
+            : Math.max(table.getVotes().getUpVotes() - table.getVotes().getDownVotes(), 0);
+    inheritedFields.put("totalVotes", totalVotes);
+    return inheritedFields;
   }
 
   /**
@@ -2180,13 +2207,20 @@ public class SearchRepository {
   private void writeColumnInheritedFields(
       List<String> columnIndexes,
       String tableId,
-      Pair<String, Map<String, Object>> update,
+      Map<String, Object> inheritedFields,
       boolean retriesConflicts)
       throws IOException {
     if (retriesConflicts) {
-      searchClient.updateChildren(columnIndexes, TABLE_ID, List.of(tableId), update);
+      searchClient.updateChildren(
+          columnIndexes,
+          TABLE_ID,
+          List.of(tableId),
+          new ImmutablePair<>(NEWER_COLUMN_DOCUMENT_KEPT_UPDATE_SCRIPT, inheritedFields));
     } else {
-      searchClient.updateChildren(columnIndexes, new ImmutablePair<>(TABLE_ID, tableId), update);
+      searchClient.updateChildren(
+          columnIndexes,
+          new ImmutablePair<>(TABLE_ID, tableId),
+          new ImmutablePair<>(DEFAULT_UPDATE_SCRIPT, inheritedFields));
     }
   }
 
@@ -4349,7 +4383,7 @@ public class SearchRepository {
   private static InheritedReferenceReconciler.Parent movedParent(final EntityReference parent) {
     return new InheritedReferenceReconciler.Parent(
         parent.getFullyQualifiedName(),
-        parent.getId(),
+        InheritedReferenceListPropagation.isReconciled(parent.getType()) ? parent.getId() : null,
         () ->
             SearchIndexRetryQueue.enqueueWithPropagation(
                 parent, domainChangeForReplay(), InheritedReferenceReconciler.REQUEUE_REASON));

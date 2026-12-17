@@ -174,6 +174,8 @@ class SearchRepositoryBehaviorTest {
   private static final String UPDATE_CHILDREN = "updateChildren";
   private static final String UPDATE_CHILDREN_IN_BACKGROUND = "updateChildrenInBackground";
   private static final String TEST_CASE_INDEX = "cluster_test_case_search_index";
+  private static final String TABLE_INDEX = "cluster_table_search_index";
+  private static final int MOVED_TABLES_OF_THREE_PAGES = 300;
   private static final String TABLE_ID_FIELD = "table.id";
   private static final String UPDATED_AT = "updatedAt";
   private static final String DATABASE_FQN = "svc.db";
@@ -182,6 +184,7 @@ class SearchRepositoryBehaviorTest {
   private static final long COLUMNS_INDEXED = 1_000L;
   private static final long TABLE_READ_BY_THE_PAGE = 2_000L;
   private static final long TABLE_CHANGED = 3_000L;
+  private static final long TABLE_CHANGED_AGAIN = 4_000L;
 
   private static final String GLOBAL_ALIAS = "cluster_" + SearchClient.GLOBAL_SEARCH_ALIAS;
   private static final String DATA_ASSET_ALIAS = "cluster_" + SearchClient.DATA_ASSET_SEARCH_ALIAS;
@@ -3544,6 +3547,55 @@ class SearchRepositoryBehaviorTest {
   }
 
   /**
+   * The own documents of the moved tables are written a page of the descendant reconcile's size at
+   * a time, not one request per table: a move of 300 tables is 3 writes (128, 128 and 44 tables) of
+   * their table documents, each a synchronous, refreshed update-by-query on the engine.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void aMoveOfManyTablesWritesTheirOwnDocumentsInPages() throws Exception {
+    setPrivateField(repository, "childChunkAccess", mock(ChildChunkAccessRefresh.class));
+    final List<Runnable> queued = queuedReconciles();
+    final List<UUID> ids =
+        IntStream.range(0, MOVED_TABLES_OF_THREE_PAGES).mapToObj(i -> UUID.randomUUID()).toList();
+    final EntityReference sales = domain("Sales");
+    final EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    when(tables.getDao().findReferencesByIds(anyList(), eq(Include.ALL)))
+        .thenAnswer(invocation -> tablesNamed(invocation.getArgument(0)));
+    doAnswer(
+            invocation ->
+                ((List<UUID>) invocation.getArgument(1))
+                    .stream()
+                        .map(id -> new Table().withId(id).withDomains(List.of(sales)))
+                        .toList())
+        .when(tables)
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+
+    repository.propagateInheritedDomainsToChildren(
+        ids.stream().map(id -> new EntityReference().withId(id).withType(Entity.TABLE)).toList(),
+        List.of(sales));
+    queued.forEach(Runnable::run);
+
+    final List<Integer> tablesPerWrite = new ArrayList<>();
+    for (final var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
+      final Object[] args = invocation.getArguments();
+      if (UPDATE_CHILDREN.equals(invocation.getMethod().getName())
+          && args.length == 4
+          && List.of(TABLE_INDEX).equals(args[0])
+          && ID_FIELD.equals(args[1])) {
+        tablesPerWrite.add(((List<String>) args[2]).size());
+      }
+    }
+    assertEquals(
+        List.of(
+            InheritedReferenceListPropagation.PAGE_SIZE,
+            InheritedReferenceListPropagation.PAGE_SIZE,
+            MOVED_TABLES_OF_THREE_PAGES - 2 * InheritedReferenceListPropagation.PAGE_SIZE),
+        tablesPerWrite,
+        "the tables of each write to the table index");
+  }
+
+  /**
    * A moved test case has no descendants to reconcile, but a page of its table's database or schema
    * writes its document, so its own document is queued; a moved topic is below no reconciled level
    * and is not.
@@ -3581,6 +3633,33 @@ class SearchRepositoryBehaviorTest {
         List.of(sales.getId().toString()),
         domainsWrittenToTestCases().get(testCase.getId().toString()),
         "the moved test case's own document is written from the catalog");
+  }
+
+  /**
+   * A moved service has descendants to reconcile but sits below no reconciled level, so no page
+   * writes its document and its move does not read it from the catalog again.
+   */
+  @Test
+  void aMovedServiceIsNotWrittenAgainFromTheCatalog() throws Exception {
+    setPrivateField(repository, "childChunkAccess", mock(ChildChunkAccessRefresh.class));
+    final List<Runnable> queued = queuedReconciles();
+    final UUID serviceId = UUID.randomUUID();
+    final EntityRepository<?> services = Entity.getEntityRepository(Entity.DATABASE_SERVICE);
+    when(services.getDao().findReferencesByIds(anyList(), eq(Include.ALL)))
+        .thenReturn(
+            List.of(
+                new EntityReference()
+                    .withId(serviceId)
+                    .withType(Entity.DATABASE_SERVICE)
+                    .withFullyQualifiedName("svc")));
+
+    repository.propagateInheritedDomainsToChildren(
+        List.of(new EntityReference().withId(serviceId).withType(Entity.DATABASE_SERVICE)),
+        List.of(domain("Sales")));
+    assertEquals(1, queued.size(), "its descendants are reconciled");
+    queued.forEach(Runnable::run);
+
+    verify(services, never()).get(isNull(), anyList(), isNull(), eq(Include.ALL));
   }
 
   // One test case under each table, which the catalog reads back with the given domain.
@@ -3740,6 +3819,110 @@ class SearchRepositoryBehaviorTest {
         "the column documents after every write");
   }
 
+  /**
+   * The table's write that retries on a conflict is applied again to every document the query still
+   * matches. When a newer write of the same table, such as another owner change, lands on the
+   * column documents before that retry, the older write does not put its state over it.
+   */
+  @Test
+  void aTableOwnerChangeDoesNotOverwriteANewerWriteOfItsColumnsOnRetry() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    final EntityReference olderOwner = user("older-owner");
+    final EntityReference newerOwner = user("newer-owner");
+    final Table older =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withFullyQualifiedName(DATABASE_FQN + ".s.orders")
+            .withUpdatedAt(TABLE_CHANGED)
+            .withOwners(List.of(olderOwner));
+    final Table newer =
+        JsonUtils.deepCopy(older, Table.class)
+            .withUpdatedAt(TABLE_CHANGED_AGAIN)
+            .withOwners(List.of(newerOwner));
+    final ColumnDocument columns =
+        ColumnDocument.of(
+            searchClient,
+            older.getId(),
+            () ->
+                invokePrivateMethod(
+                    repo,
+                    "syncTableColumns",
+                    new Class<?>[] {Table.class, ChangeDescription.class},
+                    newer,
+                    ownersAdded()));
+
+    invokePrivateMethod(
+        repo,
+        "syncTableColumns",
+        new Class<?>[] {Table.class, ChangeDescription.class},
+        older,
+        ownersAdded());
+
+    assertEquals(
+        List.of(newerOwner.getId().toString()),
+        columns.ownerIds(),
+        "the column documents after every write");
+  }
+
+  /**
+   * A table whose column documents could not be written from the table, and not rebuilt either, is
+   * not reported as written: its propagation writes them, and replays that write on a conflict.
+   */
+  @Test
+  void aTableWhoseColumnWriteAndRebuildFailedLeavesItsColumnsToThePropagation() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    final Table table =
+        followedTableWithOneColumn(
+            new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER));
+    doThrow(new IOException("conflicts left after retries"))
+        .when(searchClient)
+        .updateChildren(anyList(), eq(TABLE_ID_FIELD), anyList(), any(Pair.class));
+    doThrow(new IOException("engine down"))
+        .when(searchClient)
+        .deleteEntityByFields(anyList(), anyList());
+
+    final Object written =
+        invokePrivateMethod(
+            repo,
+            "syncTableColumns",
+            new Class<?>[] {Table.class, ChangeDescription.class},
+            table,
+            ownersAdded());
+
+    assertEquals(false, written);
+  }
+
+  /** A column write that failed but was rebuilt from the table is written. */
+  @Test
+  void aTableWhoseColumnWriteFailedButWasRebuiltHasItsColumnsWritten() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    final Table table =
+        followedTableWithOneColumn(
+            new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER));
+    doThrow(new IOException("conflicts left after retries"))
+        .when(searchClient)
+        .updateChildren(anyList(), eq(TABLE_ID_FIELD), anyList(), any(Pair.class));
+
+    final Object written =
+        invokePrivateMethod(
+            repo,
+            "syncTableColumns",
+            new Class<?>[] {Table.class, ChangeDescription.class},
+            table,
+            ownersAdded());
+
+    assertEquals(true, written);
+    verify(searchClient).deleteEntityByFields(anyList(), anyList());
+    verify(searchClient).createEntities(anyString(), anyList());
+  }
+
   private static EntityReference user(final String name) {
     return new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER).withName(name);
   }
@@ -3747,15 +3930,17 @@ class SearchRepositoryBehaviorTest {
   /** A write the engine applies while another is between its read and its write. */
   @FunctionalInterface
   private interface Interleaved {
-    void write() throws IOException;
+    void write() throws Exception;
   }
 
   /**
    * The column documents of one table as the engine keeps them, with a version that every write
    * moves. The table's own write reads them, lets the {@code interleaved} write run once, and then
    * writes: in the background it skips them when their version moved (conflicts=proceed), as a
-   * reconciled write it retries and writes. A reconcile page writes its read unless the documents
-   * hold a newer {@code updatedAt}.
+   * reconciled write it retries and writes, unless its script holds back a write that is older than
+   * the document (it mentions the document's {@code updatedAt} and sets {@code ctx.op = 'noop'}). A
+   * reconcile page writes its read unless the documents hold a newer {@code updatedAt}, and, like
+   * the page's script, leaves their {@code updatedAt} alone.
    */
   private static final class ColumnDocument {
     private final String tableId;
@@ -3786,10 +3971,10 @@ class SearchRepositoryBehaviorTest {
       doAnswer(
               invocation -> {
                 final Pair<String, Map<String, Object>> update = invocation.getArgument(3);
-                if (SearchClient.DEFAULT_UPDATE_SCRIPT.equals(update.getKey())) {
-                  document.tableWrite(update, true);
-                } else {
+                if (update.getValue().containsKey("children")) {
                   document.pageWrite(update.getValue());
+                } else {
+                  document.tableWrite(update, true);
                 }
                 return null;
               })
@@ -3800,15 +3985,19 @@ class SearchRepositoryBehaviorTest {
 
     private void tableWrite(
         final Pair<String, Map<String, Object>> update, final boolean retriesConflicts)
-        throws IOException {
+        throws Exception {
       final int read = version;
       if (!interleavedRan) {
         interleavedRan = true;
         interleaved.write();
       }
-      if (retriesConflicts || version == read) {
-        final JsonNode fields = JsonUtils.valueToTree(update.getValue());
-        write(fields.path(Entity.FIELD_OWNERS), fields.path(UPDATED_AT).asLong());
+      final JsonNode fields = JsonUtils.valueToTree(update.getValue());
+      final long writtenAt = fields.path(UPDATED_AT).asLong();
+      final boolean holdsBackOlder =
+          update.getKey().contains("ctx._source.updatedAt")
+              && update.getKey().contains("ctx.op = 'noop'");
+      if ((retriesConflicts || version == read) && !(holdsBackOlder && updatedAt > writtenAt)) {
+        write(fields.path(Entity.FIELD_OWNERS), writtenAt);
       }
     }
 
@@ -3817,7 +4006,7 @@ class SearchRepositoryBehaviorTest {
       final long readAt = child.path(UPDATED_AT).asLong();
       if (child.has("fields") && updatedAt <= readAt) {
         pageWrote = true;
-        write(child.path("fields").path(Entity.FIELD_OWNERS), readAt);
+        write(child.path("fields").path(Entity.FIELD_OWNERS), updatedAt);
       }
     }
 

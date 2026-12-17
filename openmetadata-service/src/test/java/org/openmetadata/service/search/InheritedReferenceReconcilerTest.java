@@ -198,7 +198,13 @@ class InheritedReferenceReconcilerTest {
     final List<Runnable> queued = new CopyOnWriteArrayList<>();
     final InheritedReferenceReconciler reconciler =
         new InheritedReferenceReconciler(
-            reconcile -> ran.addAll(reconcile.parents()), queued::add, Duration.ZERO);
+            reconcile -> {
+              if (reconcile.ownDocumentsOnly()) {
+                ran.addAll(reconcile.parents());
+              }
+            },
+            queued::add,
+            Duration.ZERO);
     final UUID id = UUID.randomUUID();
     InheritedReferenceReconciler.batch(
         () -> {
@@ -214,6 +220,80 @@ class InheritedReferenceReconcilerTest {
 
     assertEquals(1, ran.size());
     assertEquals(id, ran.getFirst().id());
+  }
+
+  /**
+   * The parents that write themselves have their own documents written together, once, before the
+   * descendants of any parent are walked, one parent at a time.
+   */
+  @Test
+  void theOwnDocumentsOfAChangeAreWrittenTogetherBeforeItsDescendants() {
+    final List<String> ran = new CopyOnWriteArrayList<>();
+    final InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile ->
+                ran.add(
+                    (reconcile.ownDocumentsOnly() ? "own " : "descendants ")
+                        + String.join(",", reconcile.parentFqns())),
+            Runnable::run,
+            Duration.ZERO);
+
+    reconciler.schedule(
+        new Reconcile(
+            Entity.TABLE,
+            List.of(
+                new Parent("svc.db.s.a", UUID.randomUUID(), () -> {}),
+                new Parent("svc.db.s.b", () -> {}),
+                new Parent("svc.db.s.c", UUID.randomUUID(), () -> {})),
+            Set.of(Entity.FIELD_DOMAINS),
+            Set.of()));
+
+    assertEquals(
+        List.of(
+            "own svc.db.s.a,svc.db.s.c",
+            "descendants svc.db.s.a",
+            "descendants svc.db.s.b",
+            "descendants svc.db.s.c"),
+        ran);
+  }
+
+  /** A change whose parents write none of themselves has no step for their own documents. */
+  @Test
+  void aChangeWhoseParentsDoNotWriteThemselvesRunsNoStepForOwnDocuments() {
+    final List<Boolean> ownDocumentsOnly = new CopyOnWriteArrayList<>();
+    final InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> ownDocumentsOnly.add(reconcile.ownDocumentsOnly()),
+            Runnable::run,
+            Duration.ZERO);
+
+    reconciler.schedule(change("svc.db.s.a"));
+
+    assertEquals(List.of(false), ownDocumentsOnly);
+  }
+
+  /** When the own documents cannot be written, none of the parents is finished: all are requeued. */
+  @Test
+  void aFailureWritingTheOwnDocumentsRequeuesEveryParent() {
+    final List<String> requeuedParents = new CopyOnWriteArrayList<>();
+    final InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              throw new IOException("version conflicts left after retries");
+            },
+            Runnable::run,
+            Duration.ZERO);
+
+    reconciler.schedule(
+        new Reconcile(
+            Entity.TABLE,
+            List.of(
+                new Parent("svc.db.s.a", UUID.randomUUID(), () -> requeuedParents.add("a")),
+                new Parent("svc.db.s.b", () -> requeuedParents.add("b"))),
+            Set.of(Entity.FIELD_DOMAINS),
+            Set.of()));
+
+    assertEquals(List.of("a", "b"), requeuedParents);
   }
 
   /** A parent named twice, by changes that neither write it, is requeued with the first change. */
@@ -320,8 +400,8 @@ class InheritedReferenceReconcilerTest {
   }
 
   /**
-   * A batch queues its collected changes after its body, even when the body threw; a change
-   * missing its fields is refused where it is built, so it cannot fail that step and drop the rest.
+   * A change missing its fields is refused where it is built, so merging the changes of a batch
+   * cannot fail on it.
    */
   @Test
   void aChangeWithoutItsFieldsIsRefusedWhereItIsBuilt() {

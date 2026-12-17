@@ -84,7 +84,9 @@ final class InheritedReferenceReconciler {
    * <p>The {@code id} is set for a parent whose own document the change also writes: an asset that
    * a move re-homed. A move changes the asset's relationships and its search document but leaves
    * its {@code updatedAt}, so a page of an ancestor that read the asset before the move would write
-   * the earlier value over it; the change writes the asset again from a read after that page.
+   * the earlier value over it; the change writes the asset again from a read after that page, with
+   * the other parents' own documents of the change, a page of them at a time, before it walks any
+   * parent's descendants.
    */
   record Parent(String fqn, UUID id, Runnable requeue) {
     Parent {
@@ -108,12 +110,25 @@ final class InheritedReferenceReconciler {
    * where it is built, so merging the changes of a batch cannot fail on them.
    */
   record Reconcile(
-      String parentType, List<Parent> parents, Set<String> fields, Set<String> skipped) {
+      String parentType,
+      List<Parent> parents,
+      Set<String> fields,
+      Set<String> skipped,
+      boolean ownDocumentsOnly) {
     Reconcile {
       Objects.requireNonNull(parentType, "parentType");
       parents = List.copyOf(parents);
       fields = Set.copyOf(fields);
       skipped = Set.copyOf(skipped);
+    }
+
+    /** The change of the parents, to write their descendants and, for some, their own document. */
+    Reconcile(
+        final String parentType,
+        final List<Parent> parents,
+        final Set<String> fields,
+        final Set<String> skipped) {
+      this(parentType, parents, fields, skipped, false);
     }
 
     /** The change of one parent, or of none when it has no name. */
@@ -140,7 +155,17 @@ final class InheritedReferenceReconciler {
     }
 
     private Reconcile withParents(final List<Parent> others) {
-      return new Reconcile(parentType, others, fields, skipped);
+      return new Reconcile(parentType, others, fields, skipped, ownDocumentsOnly);
+    }
+
+    // The parents that write themselves, to have only their own documents written, together.
+    private Reconcile ownDocuments() {
+      return new Reconcile(
+          parentType,
+          parents.stream().filter(Parent::writesItself).toList(),
+          fields,
+          skipped,
+          true);
     }
 
     String describe() {
@@ -330,12 +355,18 @@ final class InheritedReferenceReconciler {
     }
   }
 
-  // One parent at a time, so that a failure or a stop sends to the retry queue only the parent in
-  // progress and those after it.
+  // The own documents of the parents that write themselves first, in pages, so that a move of many
+  // assets does not take a request and a refresh of the index for each; a failure there requeues
+  // every parent. The descendants of one parent at a time, so that a failure or a stop sends to the
+  // retry queue only the parent in progress and those after it.
   private void runOrRequeue(final Reconcile reconcile) {
     final List<Parent> parents = reconcile.parents();
     int finished = 0;
     try {
+      final Reconcile own = reconcile.ownDocuments();
+      if (!own.parents().isEmpty()) {
+        work.run(own);
+      }
       for (final Parent parent : parents) {
         work.run(reconcile.withParents(List.of(parent)));
         finished++;

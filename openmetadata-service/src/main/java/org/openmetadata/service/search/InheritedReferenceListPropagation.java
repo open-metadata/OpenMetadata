@@ -4,6 +4,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.Entity.FIELD_DOMAINS;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 
+import com.google.common.collect.Lists;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.util.HashMap;
@@ -182,14 +183,32 @@ final class InheritedReferenceListPropagation {
   }
 
   /**
-   * As above, for the descendants of each parent of {@code reconcile} in turn; {@code written} gets
-   * each page's descendants once their documents are written.
+   * As above: the descendants of each parent of {@code reconcile} in turn, {@code written} getting
+   * each page's descendants once their documents are written; or, for a change of {@linkplain
+   * Reconcile#ownDocumentsOnly() own documents only}, the documents of its parents, {@value
+   * #PAGE_SIZE} at a time.
    */
   void reconcile(final Reconcile reconcile, final Consumer<List<EntityReference>> written)
       throws IOException {
     if (!reconcile.fields().isEmpty()) {
-      for (final Parent parent : reconcile.parents()) {
-        reconcileParent(reconcile, parent, written);
+      if (reconcile.ownDocumentsOnly()) {
+        writeOwnDocuments(reconcile);
+      } else {
+        for (final Parent parent : reconcile.parents()) {
+          reconcileParent(reconcile, parent, written);
+        }
+      }
+    }
+  }
+
+  private void writeOwnDocuments(final Reconcile reconcile) throws IOException {
+    if (isIndexed(reconcile.parentType())) {
+      final Scope scope = scopeOf(reconcile, reconcile.describe(), reconcile.parentType());
+      for (final List<Parent> page : Lists.partition(reconcile.parents(), PAGE_SIZE)) {
+        checkNotInterrupted(scope);
+        PerRequestContextCleaner.clear();
+        writeRows(
+            search.getSearchClient(), scope, page.stream().map(Parent::id).toList(), rows -> {});
       }
     }
   }
@@ -197,13 +216,6 @@ final class InheritedReferenceListPropagation {
   private void reconcileParent(
       final Reconcile reconcile, final Parent parent, final Consumer<List<EntityReference>> written)
       throws IOException {
-    if (parent.writesItself() && isIndexed(reconcile.parentType())) {
-      writeRows(
-          search.getSearchClient(),
-          scopeOf(reconcile, parent.fqn(), reconcile.parentType()),
-          List.of(parent.id()),
-          page -> {});
-    }
     for (final String childType : childTypes(reconcile.parentType(), reconcile.skipped())) {
       reconcilePages(
           search.getSearchClient(), scopeOf(reconcile, parent.fqn(), childType), written);
@@ -268,12 +280,16 @@ final class InheritedReferenceListPropagation {
     } while (rows.size() == PAGE_SIZE);
   }
 
-  private static List<EntityIdFqnPair> nextPage(final Scope scope, final String cursor)
-      throws InterruptedIOException {
+  private static void checkNotInterrupted(final Scope scope) throws InterruptedIOException {
     if (Thread.currentThread().isInterrupted()) {
       throw new InterruptedIOException(
-          "Stopped reconciling the " + scope.childType() + " descendants of " + scope.fqn());
+          "Stopped reconciling the " + scope.childType() + " documents of " + scope.fqn());
     }
+  }
+
+  private static List<EntityIdFqnPair> nextPage(final Scope scope, final String cursor)
+      throws InterruptedIOException {
+    checkNotInterrupted(scope);
     PerRequestContextCleaner.clear();
     return scope.repository().getDao().listDescendantsAfter(scope.fqn(), cursor, PAGE_SIZE, true);
   }

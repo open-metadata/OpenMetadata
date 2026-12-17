@@ -1,9 +1,9 @@
 # Inherited owners and domains in search follow the nearest ancestor that holds one
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none); v4 2026-12-17 (a table's owner or domain change writes its column documents with a write that retries version conflicts; a failed change of many parents requeues only those not done; a descendant created concurrently with the skip check); v5 2026-12-17 (a domain or data product move queues the moved assets' own documents on the same queue, not only their descendants)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none); v4 2026-12-17 (a table's owner or domain change writes its column documents with a write that retries version conflicts; a failed change of many parents requeues only those not done; a descendant created concurrently with the skip check); v5 2026-12-17 (a domain or data product move queues the moved assets' own documents on the same queue, not only their descendants); v6 2026-12-17 (a change's own-document writes are batched in pages before its descendants; the table's column write leaves a newer column document alone; a column write that failed is left to the propagation)
 - **Deciders:** Felipe Maciel Cardoso
-- **Guard:** `NearestInheritedValuePropagationIT`, `InheritedReferenceReconcilerTest`, `InheritedReferenceListPropagationTest`, `SearchRepositoryBehaviorTest`
+- **Guard:** `NearestInheritedDatabaseValuePropagationIT`, `NearestInheritedApiAndDriveValuePropagationIT`, `NearestInheritedGlossaryTagAndDashboardValuePropagationIT`, `InheritedReferenceReconcilerTest`, `InheritedReferenceListPropagationTest`, `SearchRepositoryBehaviorTest`
 - **Related:** #40779, ADR:2026-11-03-a-failed-background-propagation-is-replayed, ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity
 
 ## Context
@@ -74,8 +74,10 @@ domains then disagreed with what the API returns.
   reference and change, not the parent entity.
 - **Queue slots.** One slot holds one change, which can cover many parents of one type. A domain
   or data product move queues one change per chunk of up to 1,024 moved assets, covering each
-  asset's own document and its descendants (one write per asset for its own document, and for a
-  table one more for its column documents), and a bulk write
+  asset's own document and its descendants. The own documents of a change's assets are written first,
+  `PAGE_SIZE` (128) at a time, each page one read of the catalog and one update-by-query on the
+  asset index (and for tables one on the column index); the descendants are then walked one parent
+  at a time, as for any change. A bulk write
   queues one change per parent type and set of fields for all its entities. A single change first
   lists one descendant per child type it would reconcile, and takes no slot when there is none, as
   for a table without test suites or test cases. The order above still holds: every change is
@@ -114,7 +116,10 @@ its read of the table. For an owner or domain change that write is a synchronous
 that retries the documents a concurrent write changed, rather than a background one that skips
 them: a page that read the table before the change and writes the columns in between makes the
 table's write retry, and a page that writes after it finds the newer `updatedAt` and leaves the
-documents alone. It costs one refreshed update-by-query over one table's columns on the request
+documents alone. The retried write leaves a column document alone whose `updatedAt` is newer than
+the table state it carries, so a newer write of the same table that landed in between is kept. If
+that write fails and the columns cannot be rebuilt from the table either, the table is not
+reported as having written them, and the propagation writes them. It costs one refreshed update-by-query over one table's columns on the request
 thread. A bulk write's table changes reach their columns through the plain background
 update-by-query instead, whose version conflicts are replayed from the search retry queue
 (ADR:2026-11-03-a-failed-background-propagation-is-replayed) rather than avoided. Writers that
