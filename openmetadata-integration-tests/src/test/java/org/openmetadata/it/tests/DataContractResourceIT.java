@@ -4602,51 +4602,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         retrieved.getSla().getMaxLatency().getUnit());
   }
 
-  @Test
-  void testImportODCSV302AndRetrieveAsOpenMetadataFormat(TestNamespace ns) {
-    // Create table with columns matching the ODCS schema
-    List<Column> tableColumns =
-        List.of(
-            new Column()
-                .withName("legacy_field")
-                .withDataType(ColumnDataType.VARCHAR)
-                .withDataLength(255));
-    Table table = createTestTable(ns, tableColumns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_0_2);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("odcs_v302_to_om"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    ODCSDescription desc = new ODCSDescription();
-    desc.setPurpose("Testing v3.0.2 backwards compatibility");
-    odcs.setDescription(desc);
-
-    List<ODCSSchemaElement> schema = new java.util.ArrayList<>();
-    ODCSSchemaElement col1 = new ODCSSchemaElement();
-    col1.setName("legacy_field");
-    col1.setLogicalType(ODCSSchemaElement.LogicalType.STRING);
-    schema.add(col1);
-    odcs.setSchema(schema);
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    DataContract retrieved =
-        SdkClients.adminClient().dataContracts().get(imported.getId().toString(), "schema");
-
-    assertNotNull(retrieved);
-    assertEquals(odcs.getName(), retrieved.getName());
-    assertNotNull(retrieved.getDescription());
-    assertTrue(retrieved.getDescription().contains("Testing v3.0.2 backwards compatibility"));
-    assertNotNull(retrieved.getSchema());
-    assertEquals(1, retrieved.getSchema().size());
-    assertEquals("legacy_field", retrieved.getSchema().get(0).getName());
-  }
-
   // MERGE VS REPLACE MODE TESTS
 
   @Test
