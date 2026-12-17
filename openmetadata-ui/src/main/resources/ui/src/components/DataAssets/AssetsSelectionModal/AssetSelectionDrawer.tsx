@@ -55,12 +55,12 @@ export const AssetSelectionDrawer = ({
     onCancel,
   });
 
-  // Closing during a save would cancel the refresh it ends with.
+  // Closing while a saved change waits to be indexed would skip the page's refresh.
   const handleCancel = useCallback(() => {
-    if (!state.isSaveLoading) {
+    if (!state.isRefreshPending) {
       onCancel();
     }
-  }, [onCancel, state.isSaveLoading]);
+  }, [onCancel, state.isRefreshPending]);
 
   const handleOpenChange = useCallback(
     (isOpen: boolean) => {
@@ -123,6 +123,7 @@ export const AssetSelectionDrawer = ({
           errorCount={state.failedStatus?.failedRequest?.length ?? 0}
           hasAssetJobResponse={!isUndefined(state.assetJobResponse)}
           isLoading={state.isLoading || isUndefined(state.activeEntity)}
+          isRefreshPending={state.isRefreshPending}
           isSaveLoading={state.isSaveLoading}
           selectedCount={state.selectedItems?.size ?? 0}
           onCancel={handleCancel}

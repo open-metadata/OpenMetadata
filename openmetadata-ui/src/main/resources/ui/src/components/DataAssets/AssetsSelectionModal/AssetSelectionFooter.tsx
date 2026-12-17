@@ -27,6 +27,7 @@ export interface AssetSelectionFooterProps {
   errorCount: number;
   isLoading: boolean;
   isSaveLoading: boolean;
+  isRefreshPending?: boolean;
   hasAssetJobResponse: boolean;
   onCancel?: () => void;
   onSave: () => void;
@@ -37,6 +38,7 @@ const AssetSelectionFooter = ({
   errorCount,
   isLoading,
   isSaveLoading,
+  isRefreshPending = false,
   hasAssetJobResponse,
   onCancel,
   onSave,
@@ -78,7 +80,7 @@ const AssetSelectionFooter = ({
         <Button
           color="tertiary"
           data-testid="cancel-btn"
-          isDisabled={isSaveLoading}
+          isDisabled={isRefreshPending}
           onClick={onCancel}>
           {t('label.cancel')}
         </Button>

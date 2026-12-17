@@ -178,6 +178,8 @@ export const useAssetSelectionState = ({
   const [totalCount, setTotalCount] = useState(0);
 
   const [isSaveLoading, setIsSaveLoading] = useState<boolean>(false);
+  // True only while a successful save waits for search to index it.
+  const [isRefreshPending, setIsRefreshPending] = useState(false);
   const [assetJobResponse, setAssetJobResponse] = useState<CSVExportResponse>();
   // Mirrors the in-flight job id for the socket listener, which would otherwise
   // close over a stale `assetJobResponse`.
@@ -405,9 +407,11 @@ export const useAssetSelectionState = ({
     async (res: unknown) => {
       if (isUndefined((res as CSVExportResponse).jobId)) {
         if ((res as BulkOperationResult).status === Status.Success) {
+          setIsRefreshPending(true);
           await new Promise((resolve) => {
             saveDelayRef.current = setTimeout(resolve, ES_UPDATE_DELAY);
           });
+          setIsRefreshPending(false);
           onSave?.();
           onCancel?.();
         } else {
@@ -731,6 +735,7 @@ export const useAssetSelectionState = ({
     selectedItems,
     isLoading,
     isSaveLoading,
+    isRefreshPending,
     assetJobResponse,
     aggregations,
     quickFilterQuery,
