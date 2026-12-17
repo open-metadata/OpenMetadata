@@ -34,6 +34,7 @@ from metadata.generated.schema.entity.data.table import (
     Column,
     DataType,
     FileFormat,
+    PartitionIntervalTypes,
     Table,
     TableType,
 )
@@ -1830,3 +1831,41 @@ class TestGlueDeltaDetection:
     def test_no_parameters_stays_regular_or_external(self, glue_source):
         """A table with no Parameters must not trip the Delta branch."""
         assert self._detect(glue_source, self._table(None)) is TableType.External
+
+
+class TestGluePartitionKeys:
+    """Glue PartitionKeys were ingested as plain columns but never as the table's partition, so the
+    UI showed no partition column for a partitioned Glue table."""
+
+    @staticmethod
+    def _ingest(glue_source, partition_keys):
+        glue_source.context.get().__dict__["table_data"] = GlueTable(
+            Name="events",
+            TableType="EXTERNAL_TABLE",
+            StorageDescriptor=StorageDetails(
+                Columns=[GlueColumn(Name="event_id", Type="string")],
+                Location="s3://bucket/events/",
+            ),
+            PartitionKeys=partition_keys,
+        )
+        with patch("metadata.ingestion.source.database.glue.metadata.fqn") as mock_fqn:
+            mock_fqn.build = mock_fqn_build
+            return next(glue_source.yield_table(("events", TableType.External))).right
+
+    def test_partition_keys_become_the_table_partition(self, glue_source):
+        request = self._ingest(
+            glue_source,
+            [GlueColumn(Name="base_ts", Type="string"), GlueColumn(Name="region", Type="string")],
+        )
+
+        partition = [(c.columnName, c.intervalType) for c in request.tablePartition.columns]
+        assert partition == [
+            ("base_ts", PartitionIntervalTypes.COLUMN_VALUE),
+            ("region", PartitionIntervalTypes.COLUMN_VALUE),
+        ]
+        assert [model_str(c.name) for c in request.columns] == ["event_id", "base_ts", "region"]
+        assert request.tableType is TableType.External
+
+    @pytest.mark.parametrize("partition_keys", [[], None], ids=["empty", "null"])
+    def test_unpartitioned_table_has_no_partition(self, glue_source, partition_keys):
+        assert self._ingest(glue_source, partition_keys).tablePartition is None

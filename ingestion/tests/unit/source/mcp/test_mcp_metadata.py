@@ -177,7 +177,25 @@ class TestMcpSourceBuildCreateRequest:
         assert request.serverType == ServerType.Custom
         assert request.transportType == TransportType.Stdio
         assert request.connectionConfig.command == "echo"
-        assert request.connectionConfig.args == ["hello"]
+        assert request.connectionConfig.args == ["*********"]
+
+    def test_build_request_sends_connection_values_masked(self, mock_source):
+        server = McpServerInfo(
+            name="github",
+            transport="Stdio",
+            command="npx",
+            args=["--token", "ghp-arg-secret"],
+            env={"GITHUB_TOKEN": "ghp-env-secret"},
+            url="https://user:url-secret@example.com/mcp",
+        )
+
+        request = mock_source._build_create_request(server)
+
+        dumped = request.connectionConfig.model_dump_json()
+        assert "secret" not in dumped
+        assert request.connectionConfig.command == "npx"
+        assert request.connectionConfig.env == {"GITHUB_TOKEN": "*********"}
+        assert request.connectionConfig.url == "*********"
 
     def test_build_request_with_tools(self, mock_source):
         server = McpServerInfo(
