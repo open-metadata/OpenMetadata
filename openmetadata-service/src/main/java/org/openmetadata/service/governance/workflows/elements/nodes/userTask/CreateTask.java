@@ -24,6 +24,8 @@ import static org.openmetadata.service.governance.workflows.Workflow.SUPERSEDED_
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_VERSION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.UPDATED_BY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
+import static org.openmetadata.service.governance.workflows.Workflow.YIELDED_TO_REVIEW_DECISION;
+import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
 
@@ -91,11 +93,11 @@ import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.workflows.TriggeringChange;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
-import org.openmetadata.service.governance.workflows.WorkflowRunTermination;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.helper.WorkflowVariableResolver;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedChange;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.PriorStart;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
@@ -109,8 +111,11 @@ import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.tasks.IncidentWorkflowStages;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
+import org.openmetadata.service.util.AsyncService;
+import org.openmetadata.service.util.AsyncService.DatabaseOperation;
 import org.openmetadata.service.util.DurationUtil;
 import org.openmetadata.service.util.FreshReadScope;
 import org.openmetadata.service.util.WebsocketNotificationHandler;
@@ -201,17 +206,23 @@ public class CreateTask implements TaskListener {
               : buildWorkflowPayload(taskType, inputNamespaces, varHandler);
 
       // Create or update the Task entity for the current workflow stage
-      Task task =
-          createOrUpdateTask(
-              delegateTask,
-              entity,
-              assignees,
-              taskType,
-              taskCategory,
-              workflowInstanceId,
-              approvalThreshold,
-              rejectionThreshold,
-              payload);
+      Task task = null;
+      if (yieldsToReviewDecision(delegateTask, varHandler, entity, workflowInstanceId)) {
+        endRunWithoutTask(delegateTask, YIELDED_TO_REVIEW_DECISION);
+      } else {
+        task =
+            createOrUpdateTask(
+                delegateTask,
+                entity,
+                assignees,
+                taskType,
+                taskCategory,
+                workflowInstanceId,
+                approvalThreshold,
+                rejectionThreshold,
+                payload);
+        task = taskUnlessYielded(delegateTask, varHandler, entity, workflowInstanceId, task);
+      }
 
       if (task == null) {
         return;
@@ -824,9 +835,36 @@ public class CreateTask implements TaskListener {
         workflowInstanceId,
         updatedBy);
 
-    return task;
+    return approvalStillOpen(delegateTask, taskRepository, task);
   }
 
+  /**
+   * The task just created, or null when it is an approval already cancelled and the run is ended:
+   * superseding waits for a reviewer deciding the prior approval, and a decision that takes the
+   * entity out of review cancels every open approval of it, this one included. The run would wait
+   * on it forever.
+   */
+  private Task approvalStillOpen(
+      DelegateTask delegateTask, TaskRepository taskRepository, Task task) {
+    boolean closed = isCancelledApproval(taskRepository, task);
+    if (closed) {
+      endRunWithoutTask(delegateTask, YIELDED_TO_REVIEW_DECISION);
+    }
+    return closed ? null : task;
+  }
+
+  private static boolean isCancelledApproval(TaskRepository taskRepository, Task task) {
+    Task committed =
+        task.getCategory() == TaskCategory.Approval
+            ? taskRepository.findCommittedTask(task.getId())
+            : null;
+    return committed != null && committed.getStatus() == TaskEntityStatus.Cancelled;
+  }
+
+  /**
+   * Supersedes the approvals still open from earlier runs of the same workflow: the new task
+   * continues their approval cycle.
+   */
   void supersedePriorApprovalTask(
       DelegateTask delegateTask,
       TaskRepository taskRepository,
@@ -835,40 +873,39 @@ public class CreateTask implements TaskListener {
       UUID currentWorkflowDefinitionId,
       UUID currentWorkflowInstanceId,
       String updatedBy) {
-    // Best-effort cleanup: failing to supersede a prior task must never abort creation of the new
-    // approval task, so all exceptions are contained here instead of bubbling up as a BpmnError.
-    if (taskCategory == TaskCategory.Approval) {
-      try {
-        // A change request's review keeps one live approval per (entity, workflow, requester): a
-        // new held edit supersedes only the same requester's prior review, so other requesters'
-        // reviews survive. Every other run keeps the entity-level supersede (requesterToMatch =
-        // null).
-        String requesterToMatch = reviewsChangeRequest(delegateTask) ? updatedBy : null;
-        LifecycleMove move = withCurrentStage(readLifecycleMove(delegateTask), entity);
-        List<Task> priors =
-            reviewsStaleRevision(delegateTask)
-                ? List.of()
-                : taskRepository.listNonTerminalTasksByEntityAndCategory(
-                    entity.getFullyQualifiedName(), taskCategory);
-        priors.stream()
-            .filter(
-                prior ->
-                    isSupersedablePriorApprovalTask(
-                            prior,
-                            currentWorkflowDefinitionId,
-                            currentWorkflowInstanceId,
-                            requesterToMatch)
-                        && decidesSameMove(prior, move))
-            .forEach(
-                prior ->
-                    cancelAndTerminatePriorApproval(
-                        delegateTask, taskRepository, prior, updatedBy));
-      } catch (Exception e) {
-        LOG.warn(
-            "[CreateTask] Failed to supersede prior approval task(s) for entity '{}': {}",
-            entity.getFullyQualifiedName(),
-            e.getMessage());
+    if (taskCategory == TaskCategory.Approval && !reviewsStaleRevision(delegateTask)) {
+      // A change request's review keeps one live approval per (entity, workflow, requester): a
+      // new held edit supersedes only the same requester's prior review, so other requesters'
+      // reviews survive. Every other run keeps the entity-level supersede (requesterToMatch =
+      // null).
+      String requesterToMatch = reviewsChangeRequest(delegateTask) ? updatedBy : null;
+      LifecycleMove move = withCurrentStage(readLifecycleMove(delegateTask), entity);
+      for (Task prior :
+          findPriorOpenApprovals(
+              taskRepository,
+              entity,
+              currentWorkflowDefinitionId,
+              currentWorkflowInstanceId,
+              requesterToMatch)) {
+        if (decidesSameMove(prior, move)) {
+          supersedeQuietly(delegateTask, taskRepository, prior, updatedBy);
+        }
       }
+    }
+  }
+
+  // Best effort per prior: failing to supersede one must neither abort creating this run's task nor
+  // skip the other priors.
+  private void supersedeQuietly(
+      DelegateTask delegateTask, TaskRepository taskRepository, Task prior, String updatedBy) {
+    try {
+      cancelAndTerminatePriorApproval(delegateTask, taskRepository, prior, updatedBy);
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "[CreateTask] Failed to supersede prior approval task '{}' (workflowInstance '{}'): {}",
+          prior.getId(),
+          prior.getWorkflowInstanceId(),
+          e.getMessage());
     }
   }
 
@@ -973,15 +1010,120 @@ public class CreateTask implements TaskListener {
     return definitionId;
   }
 
+  // The prior was listed before this close and a reviewer may be deciding it, on any server: the
+  // close waits for that resolution and runs only if it left the task open. A decided task keeps
+  // its outcome and its run, which ends on its own; a resolution starting during the close finds
+  // the task cancelled. A run continuing inside a resolution, on its request thread, does not wait:
+  // the close is deferred to the end of the resolution holding the prior on this server, and a
+  // prior another server holds stays open beside this run's task.
   private void cancelAndTerminatePriorApproval(
       DelegateTask delegateTask, TaskRepository taskRepository, Task prior, String updatedBy) {
     LOG.info(
         "[CreateTask] Superseding prior approval task '{}' (workflowInstance '{}') with a newer run",
         prior.getId(),
         prior.getWorkflowInstanceId());
-    taskRepository.closeTask(prior, updatedBy, SUPERSEDED_BY_NEWER_RUN);
-    WorkflowRunTermination.terminateOnceTaskCloses(
-        inferWorkflowDefinitionRef(delegateTask), prior.getId(), prior.getWorkflowInstanceId());
+    boolean held =
+        TaskResolutionScope.holdOrDefer(
+            prior.getId(),
+            () -> {
+              if (taskRepository.closeIfStillOpen(
+                  prior.getId(), updatedBy, SUPERSEDED_BY_NEWER_RUN)) {
+                dispatchPriorInstanceTermination(
+                    inferWorkflowDefinitionRef(delegateTask),
+                    prior.getId(),
+                    prior.getWorkflowInstanceId());
+              }
+            });
+    if (!held) {
+      LOG.warn(
+          "[CreateTask] Prior approval task '{}' is held by another server and stays open",
+          prior.getId());
+    }
+  }
+
+  private void dispatchPriorInstanceTermination(
+      String mainWorkflowName, UUID priorTaskId, UUID priorInstanceId) {
+    // Run on the shared async executor in its own transaction so deleting the superseded Flowable
+    // process can never poison the current task-creation transaction. Flowable runs as a standalone
+    // engine with its own JDBC connection, so the close above already committed in a separate OM
+    // transaction before this dispatch. The worker reads the prior task straight from the database
+    // (not the entity cache) to observe that committed status, and only terminates the process
+    // while the task is still Cancelled: a still-live approval is never orphaned, and a reviewer's
+    // decision recorded over the cancel leaves the run that carries it to finish.
+    AsyncService.getInstance()
+        .submitDatabaseTask(
+            DatabaseOperation.WORKFLOW_TASK,
+            priorInstanceId.toString(),
+            () -> {
+              terminateSupersededInstance(mainWorkflowName, priorTaskId, priorInstanceId);
+              return null;
+            })
+        .exceptionally(
+            ex -> {
+              LOG.error(
+                  "[CreateTask] Failed to terminate superseded workflow instance '{}'",
+                  priorInstanceId,
+                  ex);
+              return null;
+            });
+  }
+
+  private void terminateSupersededInstance(
+      String mainWorkflowName, UUID priorTaskId, UUID priorInstanceId) {
+    TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    Task prior = taskRepository.findCommittedTask(priorTaskId);
+    if (prior != null && prior.getStatus() == TaskEntityStatus.Cancelled) {
+      endSupersededRun(taskRepository, prior, mainWorkflowName);
+    } else {
+      LOG.debug(
+          "[CreateTask] Prior approval task '{}' is not cancelled (status={}); leaving its workflow "
+              + "process intact",
+          priorTaskId,
+          prior == null ? null : prior.getStatus());
+    }
+  }
+
+  // The run's tasks still open in other branches are held across the delete, read again once held,
+  // so a reviewer resolving one finishes first and its decision stands, and a task that resolution
+  // opened is held too. The tasks still open are closed only once the run's process is gone: a
+  // process the delete failed to remove still runs them.
+  private static void endSupersededRun(
+      TaskRepository taskRepository, Task prior, String mainWorkflowName) {
+    Task hydratedPrior = taskRepository.hydrateStoredTask(prior);
+    TaskResolutionScope.HeldTasks held =
+        TaskResolutionScope.holdAllAsReadAgain(
+            () ->
+                taskRepository.listOtherOpenTasksOfRun(hydratedPrior).stream()
+                    .map(Task::getId)
+                    .toList(),
+            otherOpenTaskIds ->
+                endRunAndCloseItsTasks(taskRepository, prior, mainWorkflowName, otherOpenTaskIds));
+    if (!held.isHeld()) {
+      LOG.warn(
+          "[CreateTask] Superseded run '{}' keeps running: its open tasks are still being resolved",
+          prior.getWorkflowInstanceId());
+    } else if (!held.isDone()) {
+      LOG.warn(
+          "[CreateTask] Superseded run '{}' keeps its open tasks: its process could not be deleted",
+          prior.getWorkflowInstanceId());
+    }
+  }
+
+  private static boolean endRunAndCloseItsTasks(
+      TaskRepository taskRepository,
+      Task prior,
+      String mainWorkflowName,
+      List<UUID> otherOpenTaskIds) {
+    boolean isRunEnded =
+        WorkflowHandler.getInstance()
+            .terminateWorkflowInstance(
+                prior.getWorkflowInstanceId(), mainWorkflowName, SUPERSEDED_BY_NEWER_RUN);
+    if (isRunEnded) {
+      otherOpenTaskIds.forEach(
+          taskId ->
+              taskRepository.closeIfStillOpen(taskId, GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN));
+    }
+    return isRunEnded;
   }
 
   /**
@@ -1686,47 +1828,129 @@ public class CreateTask implements TaskListener {
 
   private void terminateDeletedWorkflowManagedDraftTask(
       DelegateTask delegateTask, UUID requestedTaskId) {
-    String processInstanceId = delegateTask.getProcessInstanceId();
-    RuntimeService runtimeService = WorkflowHandler.getInstance().getRuntimeService();
-    String terminationReason =
+    // Reason string matches WorkflowFailureListener's "Workflow-managed draft task " prefix.
+    endRunWithoutTask(
+        delegateTask,
         String.format(
             "Workflow-managed draft task %s was deleted before workflow materialization",
-            requestedTaskId);
+            requestedTaskId));
+  }
 
+  /**
+   * Ends the run waiting on this user task before it has a task: through the node's termination
+   * message when it has one, which records the run's end, or else by deleting its process with
+   * {@code reason}, which WorkflowFailureListener must whitelist.
+   */
+  private void endRunWithoutTask(DelegateTask delegateTask, String reason) {
+    String processInstanceId = delegateTask.getProcessInstanceId();
+    RuntimeService runtimeService = WorkflowHandler.getInstance().getRuntimeService();
     try {
-      String terminationMessageName =
-          deriveTerminationMessageName(delegateTask.getTaskDefinitionKey());
-      if (terminationMessageName != null) {
-        Execution execution =
-            runtimeService
-                .createExecutionQuery()
-                .processInstanceId(processInstanceId)
-                .messageEventSubscriptionName(terminationMessageName)
-                .singleResult();
-        if (execution != null) {
-          LOG.info(
-              "[CreateTask] Draft task '{}' was deleted before materialization; "
-                  + "terminating workflow instance '{}' via message '{}'",
-              requestedTaskId,
-              processInstanceId,
-              terminationMessageName);
-          runtimeService.messageEventReceived(terminationMessageName, execution.getId());
-          return;
-        }
+      Execution execution = findTerminationSubscription(delegateTask, runtimeService);
+      if (execution != null) {
+        LOG.info(
+            "[CreateTask] Ending workflow instance '{}' without a task via its termination message: {}",
+            processInstanceId,
+            reason);
+        runtimeService.messageEventReceived(
+            deriveTerminationMessageName(delegateTask.getTaskDefinitionKey()), execution.getId());
+      } else {
+        LOG.info(
+            "[CreateTask] Deleting workflow instance '{}' without a task: {}",
+            processInstanceId,
+            reason);
+        runtimeService.deleteProcessInstance(processInstanceId, reason);
       }
-
-      LOG.info(
-          "[CreateTask] Draft task '{}' was deleted before materialization; deleting workflow instance '{}'",
-          requestedTaskId,
-          processInstanceId);
-      // Reason string matches WorkflowFailureListener's "Workflow-managed draft task " prefix.
-      runtimeService.deleteProcessInstance(processInstanceId, terminationReason);
     } catch (FlowableObjectNotFoundException e) {
       LOG.debug(
-          "[CreateTask] Workflow instance '{}' already ended while handling deleted draft task '{}'",
+          "[CreateTask] Workflow instance '{}' already ended before it could be ended: {}",
           processInstanceId,
-          requestedTaskId);
+          reason);
     }
+  }
+
+  private Execution findTerminationSubscription(
+      DelegateTask delegateTask, RuntimeService runtimeService) {
+    String terminationMessageName =
+        deriveTerminationMessageName(delegateTask.getTaskDefinitionKey());
+    return terminationMessageName == null
+        ? null
+        : runtimeService
+            .createExecutionQuery()
+            .processInstanceId(delegateTask.getProcessInstanceId())
+            .messageEventSubscriptionName(terminationMessageName)
+            .singleResult();
+  }
+
+  /**
+   * Whether this run, started by a parent's change, leaves the asset to the review deciding it:
+   * the asset's review already ended (the rule its trigger applied when it started, read again now)
+   * or a reviewer is resolving the approval it would supersede. The reviewer's decision stands and
+   * the run opens no task (ADR:2026-12-09-derived-task-assignees-follow-the-entity,
+   * ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
+   */
+  private boolean yieldsToReviewDecision(
+      DelegateTask delegateTask,
+      WorkflowVariableHandler varHandler,
+      EntityInterface<?> entity,
+      UUID workflowInstanceId) {
+    return varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, INHERITED_CHANGE_VARIABLE) != null
+        && (leavesDecided(delegateTask, entity)
+            || isPriorApprovalBeingResolved(delegateTask, entity, workflowInstanceId));
+  }
+
+  /**
+   * The task this run opened, or null when the run yields after opening it: a reviewer decided the
+   * asset's review while the run opened its task, and that decision stands over this run as well.
+   */
+  private Task taskUnlessYielded(
+      DelegateTask delegateTask,
+      WorkflowVariableHandler varHandler,
+      EntityInterface<?> entity,
+      UUID workflowInstanceId,
+      Task task) {
+    Task kept = task;
+    if (task != null
+        && yieldsToReviewDecision(delegateTask, varHandler, entity, workflowInstanceId)) {
+      TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+      taskRepository.closeIfStillOpen(task.getId(), GOVERNANCE_BOT, YIELDED_TO_REVIEW_DECISION);
+      endRunWithoutTask(delegateTask, YIELDED_TO_REVIEW_DECISION);
+      kept = null;
+    }
+    return kept;
+  }
+
+  private boolean leavesDecided(DelegateTask delegateTask, EntityInterface<?> entity) {
+    String workflowName = inferWorkflowDefinitionRef(delegateTask);
+    WorkflowDefinition workflow =
+        workflowName == null
+            ? null
+            : Entity.findByNameOrNull(Entity.WORKFLOW_DEFINITION, workflowName, Include.ALL);
+    return workflow != null && InheritedChange.leavesDecided(workflow, currentState(entity));
+  }
+
+  // Runs on the engine's job threads, which no request clears: the review state is read as
+  // committed, not from a cache filled before the reviewer decided. The status is a stored field,
+  // so no relationship is loaded.
+  private static EntityInterface<?> currentState(EntityInterface<?> entity) {
+    try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+      return Entity.getEntity(
+          entity.getEntityReference().getType(), entity.getId(), "", Include.ALL);
+    }
+  }
+
+  private boolean isPriorApprovalBeingResolved(
+      DelegateTask delegateTask, EntityInterface<?> entity, UUID workflowInstanceId) {
+    TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    UUID workflowDefinitionId =
+        resolveWorkflowDefinitionId(
+            delegateTask,
+            WorkflowVariableResolver.stringVariable(
+                delegateTask, WorkflowStartVariables.WORKFLOW_DEFINITION_ID));
+    return findPriorOpenApprovals(
+            taskRepository, entity, workflowDefinitionId, workflowInstanceId, null)
+        .stream()
+        .map(Task::getId)
+        .anyMatch(TaskResolutionScope::isResolving);
   }
 
   private String deriveTerminationMessageName(String taskDefinitionKey) {
