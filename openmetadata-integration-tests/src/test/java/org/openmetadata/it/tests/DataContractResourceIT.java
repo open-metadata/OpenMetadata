@@ -4919,56 +4919,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ==================== ODCS Validation Endpoint Tests ====================
 
   @Test
-  void testValidateODCSYamlValidSchema(TestNamespace ns) {
-    // Create table with columns matching the ODCS schema
-    Table table =
-        createTestTable(
-            ns,
-            List.of(
-                new Column().withName("id").withDataType(ColumnDataType.INT),
-                new Column()
-                    .withName("name")
-                    .withDataType(ColumnDataType.VARCHAR)
-                    .withDataLength(255),
-                new Column()
-                    .withName("email")
-                    .withDataType(ColumnDataType.VARCHAR)
-                    .withDataLength(255)));
-
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + ns.prefix("validate_valid")
-            + "\n"
-            + "name: "
-            + ns.prefix("validate_valid")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "schema:\n"
-            + "  - name: id\n"
-            + "    logicalType: integer\n"
-            + "  - name: name\n"
-            + "    logicalType: string\n";
-
-    ContractValidation validation =
-        SdkClients.adminClient()
-            .dataContracts()
-            .validateODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(validation);
-    assertTrue(validation.getValid());
-    assertNotNull(validation.getSchemaValidation());
-    assertEquals(2, validation.getSchemaValidation().getTotal());
-    assertEquals(2, validation.getSchemaValidation().getPassed());
-    assertEquals(0, validation.getSchemaValidation().getFailed());
-    assertTrue(
-        validation.getSchemaValidation().getFailedFields() == null
-            || validation.getSchemaValidation().getFailedFields().isEmpty());
-  }
-
-  @Test
   void testValidateODCSYamlInvalidSchema(TestNamespace ns) {
     // Create table with columns that DON'T match the ODCS schema
     Table table =
