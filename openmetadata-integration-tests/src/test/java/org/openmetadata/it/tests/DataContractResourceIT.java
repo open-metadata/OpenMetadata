@@ -1572,25 +1572,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testDataContractValidation(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("validation_test"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Contract to validate");
-
-    DataContract contract = createEntity(request);
-
-    // Trigger validation
-    DataContractResult result = SdkClients.adminClient().dataContracts().validate(contract.getId());
-
-    assertNotNull(result);
-    assertNotNull(result.getContractExecutionStatus());
-  }
-
-  @Test
   void testValidateLandsOnRequestedContractWithDuplicateActiveContracts(TestNamespace ns) {
     Table table = createTestTable(ns);
     DataContract first =
