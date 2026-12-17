@@ -111,6 +111,7 @@ import org.openmetadata.service.config.source.ConfigSources;
 import org.openmetadata.service.config.source.DeploymentSettingPreparer;
 import org.openmetadata.service.config.source.DualSourceSetting;
 import org.openmetadata.service.config.source.JsonPointers;
+import org.openmetadata.service.config.source.SchemaDefaults;
 import org.openmetadata.service.config.source.SettingsChangeAnnouncer;
 import org.openmetadata.service.config.source.SettingsChangeWatcher;
 import org.openmetadata.service.config.source.SettingsSecrets;
@@ -488,7 +489,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
    * The update of one security row: the stored JSON changed only where the save changes a value or
    * sets one explicitly, so a schema default the generated class fills in is not written back and
    * the deployment's value keeps applying to a field the row leaves out
-   * (ADR:2026-12-17-sso-form-saves-only-what-the-admin-changed).
+   * (ADR:2026-12-17-a-security-save-stores-only-what-the-admin-changed).
    */
   private SecuritySettingsUpdate securityUpdate(
       Settings setting, String expectedJson, Set<String> setPointers) {
@@ -500,19 +501,22 @@ public class SystemRepository implements DeploymentSettingPreparer {
         type.value(),
         expectedJson,
         JsonUtils.pojoToJson(
-            StoredSettingChanges.of(stored, asRead(type, stored), written, setPointers)));
+            StoredSettingChanges.of(stored, asRead(type, stored, written), written, setPointers)));
   }
 
-  /** A stored security row as the server reads it, the defaults of its class filled in. */
-  private JsonNode asRead(final SettingsType type, final JsonNode stored) {
+  /**
+   * A stored security row as the server reads it, the defaults of its class filled in, also inside
+   * the objects {@code written} adds.
+   */
+  private JsonNode asRead(final SettingsType type, final JsonNode stored, final JsonNode written) {
     final Object value;
     if (type == SettingsType.AUTHENTICATION_CONFIGURATION) {
       AuthenticationConfiguration authentication =
-          JsonUtils.convertValue(stored, AuthenticationConfiguration.class);
+          SchemaDefaults.filledIn(stored, written, AuthenticationConfiguration.class);
       ensureLdapConfigDefaultValues(authentication.getLdapConfiguration());
       value = authentication;
     } else {
-      value = JsonUtils.convertValue(stored, AuthorizerConfiguration.class);
+      value = SchemaDefaults.filledIn(stored, written, AuthorizerConfiguration.class);
     }
     return JsonUtils.valueToTree(value);
   }

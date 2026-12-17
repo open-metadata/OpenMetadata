@@ -372,6 +372,17 @@ public class ConfigSourceIT {
             .asInt());
   }
 
+  /** #38496: a form adds the defaults it displays; an added value at its default is not stored. */
+  @Test
+  void aSecurityFieldAddedAtItsDefaultIsNotStored() throws Exception {
+    storeAuthenticationWithout("maxActiveSessionsPerUser");
+
+    patchSecurity("add", "/authenticationConfiguration/maxActiveSessionsPerUser", 5);
+
+    JsonNode stored = JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH));
+    assertTrue(stored.path("maxActiveSessionsPerUser").isMissingNode(), stored::toString);
+  }
+
   private void storeAuthenticationWithout(String field) {
     ObjectNode authentication = (ObjectNode) JsonUtils.readTree(originalRow.json());
     authentication.remove(field);

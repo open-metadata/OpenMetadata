@@ -22,9 +22,10 @@ import java.util.Set;
 /**
  * The value a write of a setting stores: the stored JSON, changed only where the written value
  * differs from the stored value as the server reads it, schema defaults filled in, or where the
- * request set a field explicitly. A default the generated class fills in is never written back
+ * request set a field explicitly. Every object the write holds is kept, empty when nothing in it
+ * changed: code that reads the setting may need an object whose class has no default for it. A default the generated class fills in is never written back
  * unless it changed, so a field the row leaves out keeps taking the deployment's value
- * (ADR:2026-12-17-sso-form-saves-only-what-the-admin-changed).
+ * (ADR:2026-12-17-a-security-save-stores-only-what-the-admin-changed).
  */
 public final class StoredSettingChanges {
   private StoredSettingChanges() {}
@@ -65,7 +66,9 @@ public final class StoredSettingChanges {
     final JsonNode result;
     if (values.written() == null || isSet) {
       result = values.written();
-    } else if (values.written().equals(values.read()) && !hasSetInside) {
+    } else if (values.written().equals(values.read())
+        && !hasSetInside
+        && !values.written().isObject()) {
       result = values.stored();
     } else if (values.areObjects()) {
       result = mergedObject(values, pointer, setPointers);

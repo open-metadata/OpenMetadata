@@ -23,7 +23,7 @@ import {
 import validator from '@rjsf/validator-ajv8';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
-import { cloneDeep, isEmpty, merge, upperFirst } from 'lodash';
+import { cloneDeep, isEmpty, upperFirst } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -62,10 +62,7 @@ import {
   cleanupProviderSpecificFields,
   clearFieldError,
   createFreshFormData,
-  DISPLAYED_AUTHORIZER_FALLBACKS,
-  dropDisplayedDefaults,
   findChangedFields,
-  getEditedFieldPaths,
   handleClientTypeChange,
   hasFieldValidationErrors,
   isValidNonBasicProvider,
@@ -214,14 +211,6 @@ export const useSsoConfiguration = ({
   const [passedTestLoginKey, setPassedTestLoginKey] = useState<string>();
   const testedPayloadKeyRef = useRef<string>();
   const fieldErrorsRef = useRef<ErrorSchema>({});
-  // Fields the admin changed since the last load or save, keyed by their joined path. Only these
-  // leave the form on a save; the rest of the form is RJSF-filled defaults shown for display.
-  const editedPathsRef = useRef(new Map<string, string[]>());
-  const markEdited = (paths: string[][]) => {
-    for (const path of paths) {
-      editedPathsRef.current.set(JSON.stringify(path), path);
-    }
-  };
 
   // Helper function to setup configuration state - extracted to avoid redundancy
   const setupConfigurationState = useCallback(
@@ -246,7 +235,6 @@ export const useSsoConfiguration = ({
 
       // The saved snapshot is what a save compares against, so the form gets
       // its own copy and nothing done to the form can change the snapshot.
-      editedPathsRef.current.clear();
       setSavedData(configData);
       setInternalData(cloneDeep(configData));
       setShowForm(true);
@@ -367,14 +355,6 @@ export const useSsoConfiguration = ({
         ssoLoginUrl?: string;
         idpX509Certificate?: string;
       }) => {
-        markEdited(
-          Object.keys(fields).map((field) => [
-            'authenticationConfiguration',
-            'samlConfiguration',
-            'idp',
-            field,
-          ])
-        );
         setInternalData((prev) => {
           if (!prev) {
             return prev;
@@ -792,14 +772,6 @@ export const useSsoConfiguration = ({
       authConfig?.clientType
     );
 
-    // Normalized on both sides, RJSF filling in defaults is not an edit, while setting a field
-    // back to its default still is.
-    markEdited(
-      getEditedFieldPaths(
-        normalizeFormData(internalData),
-        normalizeFormData(newFormData)
-      )
-    );
     setInternalData(newFormData);
     handleProviderChange(newFormData);
   };
@@ -875,11 +847,11 @@ export const useSsoConfiguration = ({
     [handleValidationError, handleApiError]
   );
 
-  // Helper: Save existing configuration using PATCH. Resolves to the configuration now stored.
+  // Helper: Save existing configuration using PATCH
   const saveExistingConfiguration = useCallback(
-    async (cleanedFormData: FormData): Promise<FormData | undefined> => {
+    async (cleanedFormData: FormData): Promise<boolean> => {
       if (!savedData) {
-        return undefined;
+        return false;
       }
 
       // A field the deployment owns keeps its saved value, so a stale form cannot send a change
@@ -895,40 +867,14 @@ export const useSsoConfiguration = ({
         authorizerManagedPaths,
         'authorizerConfiguration'
       );
-      // Edits made while the request is out land in a fresh set, so they are not lost with it.
-      const sentEdits = editedPathsRef.current;
-      editedPathsRef.current = new Map();
-      const storedData = dropDisplayedDefaults(
-        candidate,
-        savedData,
-        [...sentEdits.values()],
-        merge(
-          { authorizerConfiguration: { ...DISPLAYED_AUTHORIZER_FALLBACKS } },
-          normalizeFormData(savedData)
-        )
-      );
-      const allPatches = compare(savedData, storedData);
-      try {
-        if (allPatches.length > 0) {
-          await patchSecurityConfiguration(allPatches);
-        }
-      } catch (error) {
-        editedPathsRef.current = new Map([
-          ...sentEdits,
-          ...editedPathsRef.current,
-        ]);
-
-        throw error;
+      const allPatches = compare(savedData, candidate);
+      if (allPatches.length > 0) {
+        await patchSecurityConfiguration(allPatches);
       }
 
-      return storedData;
+      return true;
     },
-    [
-      savedData,
-      normalizeFormData,
-      authenticationManagedPaths,
-      authorizerManagedPaths,
-    ]
+    [savedData, authenticationManagedPaths, authorizerManagedPaths]
   );
 
   // Helper: Save new configuration with validation
@@ -1115,15 +1061,13 @@ export const useSsoConfiguration = ({
       const { cleanedFormData, payload } = built;
 
       // Save configuration (PATCH for existing, PUT with validation for new)
-      let storedData: FormData | undefined;
       try {
-        if (hasExistingConfig && savedData) {
-          storedData = await saveExistingConfiguration(cleanedFormData);
-        } else if (await saveNewConfiguration(payload)) {
-          storedData = cleanedFormData;
-        }
+        const success =
+          hasExistingConfig && savedData
+            ? await saveExistingConfiguration(cleanedFormData)
+            : await saveNewConfiguration(payload);
 
-        if (!storedData) {
+        if (!success) {
           return;
         }
       } catch (error) {
@@ -1133,7 +1077,7 @@ export const useSsoConfiguration = ({
       }
 
       // Handle post-save actions
-      await handlePostSaveActions(storedData);
+      await handlePostSaveActions(cleanedFormData);
     } catch (error) {
       const errorMessage =
         error instanceof Error
@@ -1153,7 +1097,6 @@ export const useSsoConfiguration = ({
 
     // For existing/configured SSO, discard changes and stay on the same page
     if (hasExistingConfig && savedData) {
-      editedPathsRef.current.clear();
       setInternalData(savedData);
 
       return;

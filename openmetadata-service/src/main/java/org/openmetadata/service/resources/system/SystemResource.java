@@ -160,8 +160,7 @@ public class SystemResource {
   public static final String COLLECTION_PATH = "/v1/system";
   private static final long SEARCH_FITNESS_TIMEOUT_SECONDS = 30;
   private static final String ENTITY_RULES_LIST_POINTER = "/entitySemantics";
-  private static final Set<String> VALUE_WRITING_OPERATIONS =
-      Set.of("add", "replace", "move", "copy");
+  private static final String REPLACE_OPERATION = "replace";
 
   // Settings that hold no secrets and that the UI must read to render entity pages for every
   // authenticated user — glossary term relation types populate the Related Terms dropdown and the
@@ -1449,13 +1448,15 @@ public class SystemResource {
   }
 
   /**
-   * The paths a patch writes a value to: the admin set them, so they are stored even when the value
-   * is the default (ADR:2026-12-17-sso-form-saves-only-what-the-admin-changed).
+   * The paths a patch replaces: the admin changed a value the configuration showed, so it is stored
+   * even when the new value is the default. An {@code add} is stored only when it differs from the
+   * default, since a form adds the defaults it displays
+   * (ADR:2026-12-17-a-security-save-stores-only-what-the-admin-changed).
    */
   private static Set<String> pathsSetBy(JsonPatch patch) {
     return patch.toJsonArray().stream()
         .map(JsonValue::asJsonObject)
-        .filter(operation -> VALUE_WRITING_OPERATIONS.contains(operation.getString("op")))
+        .filter(operation -> REPLACE_OPERATION.equals(operation.getString("op")))
         .map(operation -> operation.getString("path"))
         .collect(Collectors.toUnmodifiableSet());
   }

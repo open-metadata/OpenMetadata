@@ -12,7 +12,6 @@
  */
 
 import { ErrorSchema } from '@rjsf/utils';
-import { cloneDeep, merge } from 'lodash';
 import { ClientType } from '../generated/configuration/securityConfiguration';
 import { AuthProvider } from '../generated/settings/settings';
 import authenticationSchema from '../jsons/configuration/authenticationConfiguration.json';
@@ -24,13 +23,11 @@ import {
   createDOMFocusHandler,
   createFormKeyDownHandler,
   createFreshFormData,
-  dropDisplayedDefaults,
   extractFieldName,
   findChangedFields,
   FormData,
   getDefaultClientType,
   getDefaultsForProvider,
-  getEditedFieldPaths,
   getProviderDisplayName,
   getProviderIcon,
   handleClientTypeChange,
@@ -3669,131 +3666,4 @@ describe('principal claim mapping schema', () => {
     'rejects invalid mapping %s',
     (mapping) => expect(pattern.test(mapping)).toBe(false)
   );
-});
-
-describe('saving only the fields the admin edited', () => {
-  const before = {
-    authenticationConfiguration: { provider: 'okta', clientId: 'a' },
-    authorizerConfiguration: { allowedDomains: ['a.com'] },
-  } as unknown as FormData;
-
-  it('lists the path of every field that differs', () => {
-    const after = {
-      authenticationConfiguration: { provider: 'okta', clientId: 'b' },
-      authorizerConfiguration: { allowedDomains: ['a.com', 'b.com'] },
-    } as unknown as FormData;
-
-    expect(getEditedFieldPaths(before, after)).toEqual([
-      ['authorizerConfiguration', 'allowedDomains', '1'],
-      ['authenticationConfiguration', 'clientId'],
-    ]);
-  });
-
-  const saved = {
-    authenticationConfiguration: {
-      provider: 'saml',
-      clientId: 'a',
-      oidcConfiguration: { id: 'a' },
-      samlConfiguration: {
-        sp: { callback: 'https://om.example.com/api/v1/saml/acs' },
-      },
-    },
-    authorizerConfiguration: { principalDomain: 'a.com' },
-  } as unknown as FormData;
-
-  // What the form displays where the stored configuration has no value.
-  const displayedDefaults = {
-    authenticationConfiguration: {
-      useNonce: true,
-      enableAutoRedirect: false,
-      samlConfiguration: {
-        security: { strictMode: false, tokenValidity: 3600 },
-      },
-    },
-    authorizerConfiguration: {
-      allowedDomains: [],
-      enforcePrincipalDomain: false,
-    },
-  } as unknown as FormData;
-
-  const formWith = (changes: object) =>
-    merge(cloneDeep(saved), cloneDeep(displayedDefaults), changes);
-
-  it('drops every displayed default nobody edited, and keeps edits and stored values', () => {
-    const candidate = formWith({
-      authenticationConfiguration: { clientId: 'b' },
-    });
-    delete candidate.authenticationConfiguration.oidcConfiguration;
-
-    expect(
-      dropDisplayedDefaults(candidate, saved, [], displayedDefaults)
-    ).toEqual({
-      ...saved,
-      authenticationConfiguration: {
-        provider: 'saml',
-        clientId: 'b',
-        samlConfiguration: saved.authenticationConfiguration.samlConfiguration,
-      },
-    });
-  });
-
-  it('keeps a field the admin set back to its default', () => {
-    const result = dropDisplayedDefaults(
-      formWith({}),
-      saved,
-      [['authenticationConfiguration', 'enableAutoRedirect']],
-      displayedDefaults
-    );
-
-    expect(result.authenticationConfiguration).toHaveProperty(
-      'enableAutoRedirect',
-      false
-    );
-    expect(result.authenticationConfiguration).not.toHaveProperty('useNonce');
-  });
-
-  it('keeps only the edited field of an object the stored configuration lacks', () => {
-    const result = dropDisplayedDefaults(
-      formWith({
-        authenticationConfiguration: {
-          samlConfiguration: { security: { tokenValidity: 7200 } },
-        },
-      }),
-      saved,
-      [
-        [
-          'authenticationConfiguration',
-          'samlConfiguration',
-          'security',
-          'tokenValidity',
-        ],
-      ],
-      displayedDefaults
-    );
-
-    expect(result.authenticationConfiguration.samlConfiguration).toEqual({
-      ...saved.authenticationConfiguration.samlConfiguration,
-      security: { tokenValidity: 7200 },
-    });
-  });
-
-  it('keeps a value a clean-up repair writes, which is not a displayed default', () => {
-    const acs = 'https://om.example.com/api/v1/saml/acs';
-    const result = dropDisplayedDefaults(
-      formWith({
-        authenticationConfiguration: {
-          samlConfiguration: {
-            sp: { acs, callback: 'https://om.example.com/callback' },
-          },
-        },
-      }),
-      saved,
-      [],
-      displayedDefaults
-    );
-
-    expect(result.authenticationConfiguration.samlConfiguration).toEqual({
-      sp: { acs, callback: 'https://om.example.com/callback' },
-    });
-  });
 });

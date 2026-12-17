@@ -27,8 +27,7 @@ class StoredSettingChangesTest {
   private static final JsonNode READ =
       json(
           "{'provider':'google','useNonce':'true','adminEmails':[],"
-              + "'oidc':{'id':'client','secret':'s','tokenValidity':3600},"
-              + "'security':{'strict':false}}");
+              + "'oidc':{'id':'client','secret':'s','tokenValidity':3600}}");
 
   @Test
   void anUnchangedWriteStoresWhatIsStored() {
@@ -39,11 +38,34 @@ class StoredSettingChangesTest {
   void aChangedFieldIsStoredWithoutTheDefaultsAroundIt() {
     JsonNode written = READ.deepCopy();
     ((ObjectNode) written.get("oidc")).put("id", "other");
+
+    assertEquals(
+        json("{'provider':'google','oidc':{'id':'other','secret':'s'}}"),
+        StoredSettingChanges.of(STORED, READ, written, Set.of()));
+  }
+
+  @Test
+  void anAddedObjectKeepsOnlyWhatDiffersFromItsDefaults() {
+    JsonNode read = READ.deepCopy();
+    ((ObjectNode) read).set("security", json("{'strict':false,'tokenValidity':3600}"));
+    JsonNode written = read.deepCopy();
     ((ObjectNode) written.get("security")).put("strict", true);
 
     assertEquals(
-        json("{'provider':'google','oidc':{'id':'other','secret':'s'},'security':{'strict':true}}"),
-        StoredSettingChanges.of(STORED, READ, written, Set.of()));
+        json(
+            "{'provider':'google','oidc':{'id':'client','secret':'s'},'security':{'strict':true}}"),
+        StoredSettingChanges.of(STORED, read, written, Set.of()));
+  }
+
+  /** The class may have no default for the object, so a reader would find none. */
+  @Test
+  void anAddedObjectHoldingOnlyDefaultsIsKeptEmpty() {
+    JsonNode read = READ.deepCopy();
+    ((ObjectNode) read).set("security", json("{'strict':false}"));
+
+    assertEquals(
+        json("{'provider':'google','oidc':{'id':'client','secret':'s'},'security':{}}"),
+        StoredSettingChanges.of(STORED, read, read, Set.of()));
   }
 
   @Test
@@ -61,7 +83,7 @@ class StoredSettingChangesTest {
   }
 
   @Test
-  void aSetArrayElementStoresTheArray() {
+  void aChangedArrayIsStoredWhole() {
     JsonNode written = READ.deepCopy();
     ((ObjectNode) written).set("adminEmails", json("['admin@example.com']"));
 
@@ -69,7 +91,7 @@ class StoredSettingChangesTest {
         json(
             "{'provider':'google','adminEmails':['admin@example.com'],"
                 + "'oidc':{'id':'client','secret':'s'}}"),
-        StoredSettingChanges.of(STORED, READ, written, Set.of("/adminEmails/-")));
+        StoredSettingChanges.of(STORED, READ, written, Set.of()));
   }
 
   @Test
@@ -85,8 +107,9 @@ class StoredSettingChangesTest {
   @Test
   void aStoredValueAtItsDefaultStaysStored() {
     JsonNode stored = json("{'provider':'google','useNonce':'true'}");
+    JsonNode read = json("{'provider':'google','useNonce':'true','adminEmails':[]}");
 
-    assertEquals(stored, StoredSettingChanges.of(stored, READ, READ, Set.of()));
+    assertEquals(stored, StoredSettingChanges.of(stored, read, read, Set.of()));
   }
 
   private static JsonNode json(String singleQuoted) {
