@@ -90,7 +90,6 @@ class QuicksightSource(DashboardServiceSource):
     def __init__(self, config: WorkflowSource, metadata: OpenMetadata):
         super().__init__(config, metadata)
         self.aws_account_id = self.service_connection.awsAccountId
-        self.dashboard_url = None
         self.aws_region = self.config.serviceConnection.root.config.awsConfig.awsRegion  # pyright: ignore[reportAttributeAccessIssue]
         self.default_args = {
             "AwsAccountId": self.aws_account_id,
@@ -142,6 +141,10 @@ class QuicksightSource(DashboardServiceSource):
         ]
         return dashboards  # noqa: RET504
 
+    def _dashboard_url(self, dashboard_id: str) -> str:
+        """Built from the dashboard alone: a dashboard whose every sheet is filtered out still has its URL."""
+        return f"https://{self.aws_region}.quicksight.aws.amazon.com/sn/dashboards/{dashboard_id}"
+
     def get_dashboard_name(self, dashboard: DashboardDetail) -> str:
         """
         Get Dashboard Name
@@ -160,7 +163,7 @@ class QuicksightSource(DashboardServiceSource):
         """
         dashboard_request = CreateDashboardRequest(
             name=EntityName(dashboard_details.DashboardId),
-            sourceUrl=SourceUrl(self.dashboard_url),
+            sourceUrl=SourceUrl(self._dashboard_url(dashboard_details.DashboardId)),
             displayName=dashboard_details.Name,
             description=(
                 Markdown(dashboard_details.Version.Description)
@@ -196,15 +199,11 @@ class QuicksightSource(DashboardServiceSource):
                         self.status.filter(chart.Name, "Chart Pattern not allowed")
                         continue
 
-                    self.dashboard_url = (
-                        f"https://{self.aws_region}.quicksight.aws.amazon.com/sn/dashboards"
-                        f"/{dashboard_details.DashboardId}"
-                    )
                     chart_request = CreateChartRequest(
                         name=EntityName(chart.ChartId),
                         displayName=chart.Name,
                         chartType=ChartType.Other.value,
-                        sourceUrl=SourceUrl(self.dashboard_url),
+                        sourceUrl=SourceUrl(self._dashboard_url(dashboard_details.DashboardId)),
                         service=FullyQualifiedEntityName(self.context.get().dashboard_service),
                     )
                     yield Either(right=chart_request)
@@ -612,6 +611,10 @@ class QuicksightSource(DashboardServiceSource):
         Each QuickSight dataset produces a separate DataModel entity,
         identified by dataset_id rather than datasource_id.
         """
+        if not self.source_config.includeDataModels:
+            # Reset so lineage does not reuse the previous dashboard's data models.
+            self.data_models = []
+            return
         self.data_models: list[DescribeDataSourceResponse] = self._get_dashboard_datamodels(dashboard_details)
         dataset_groups: dict[str, list[DescribeDataSourceResponse]] = defaultdict(list)
         for data_model in self.data_models:
