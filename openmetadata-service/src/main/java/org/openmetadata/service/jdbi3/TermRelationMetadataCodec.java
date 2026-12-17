@@ -67,6 +67,7 @@ final class TermRelationMetadataCodec {
   TermRelationMetadata create(
       TermRelationMetadata requested,
       RelationshipType relationshipType,
+      String authoredRelationType,
       UUID sourceTermId,
       String createdBy,
       long createdAt) {
@@ -74,6 +75,7 @@ final class TermRelationMetadataCodec {
     return normalized
         .withId(Objects.requireNonNullElseGet(normalized.getId(), UUID::randomUUID))
         .withRelationshipTypeId(relationshipType.getId())
+        .withAuthoredRelationType(authoredRelationType)
         .withSourceTermId(sourceTermId)
         .withCreatedBy(Objects.requireNonNullElse(normalized.getCreatedBy(), createdBy))
         .withCreatedAt(Objects.requireNonNullElse(normalized.getCreatedAt(), createdAt));
@@ -88,6 +90,7 @@ final class TermRelationMetadataCodec {
         .withSourceTermId(source.getSourceTermId())
         .withRelationType(
             Objects.requireNonNullElse(source.getRelationType(), DEFAULT_RELATION_TYPE))
+        .withAuthoredRelationType(source.getAuthoredRelationType())
         .withProvenance(Objects.requireNonNullElse(source.getProvenance(), DEFAULT_PROVENANCE))
         .withStatus(Objects.requireNonNullElse(source.getStatus(), DEFAULT_STATUS))
         .withCreatedBy(source.getCreatedBy())

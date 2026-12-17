@@ -142,14 +142,16 @@ class GlossaryTermRepositoryOntologyTest {
             .withProvenance(RelationProvenance.MANUAL)
             .withStatus(EntityStatus.APPROVED);
 
-    assertTrue(GlossaryTermRepository.toOntologySemanticEdge(relation, metadata, null, false).isEmpty());
+    assertTrue(
+        GlossaryTermRepository.toOntologySemanticEdge(relation, metadata, null, false).isEmpty());
 
     RelationshipType relationshipType =
         new RelationshipType()
             .withId(UUID.randomUUID())
             .withName("relatedTo")
             .withFullyQualifiedName("relatedTo");
-    var edge = GlossaryTermRepository.toOntologySemanticEdge(relation, metadata, relationshipType, true);
+    var edge =
+        GlossaryTermRepository.toOntologySemanticEdge(relation, metadata, relationshipType, true);
 
     assertTrue(edge.isPresent());
     assertEquals(from, edge.orElseThrow().getFrom());
@@ -165,6 +167,7 @@ class GlossaryTermRepositoryOntologyTest {
     TermRelationMetadata metadata =
         new TermRelationMetadata()
             .withRelationType("produces")
+            .withAuthoredRelationType("produces")
             .withSourceTermId(authoredSource)
             .withProvenance(RelationProvenance.MANUAL)
             .withStatus(EntityStatus.APPROVED);
@@ -186,6 +189,7 @@ class GlossaryTermRepositoryOntologyTest {
     TermRelationMetadata metadata =
         new TermRelationMetadata()
             .withRelationType("producedBy")
+            .withAuthoredRelationType("produces")
             .withSourceTermId(authoredSource)
             .withProvenance(RelationProvenance.MANUAL)
             .withStatus(EntityStatus.APPROVED);
@@ -208,6 +212,7 @@ class GlossaryTermRepositoryOntologyTest {
     TermRelationMetadata symmetricMetadata =
         new TermRelationMetadata()
             .withRelationType("relatedTo")
+            .withAuthoredRelationType("relatedTo")
             .withSourceTermId(authoredSource)
             .withProvenance(RelationProvenance.MANUAL)
             .withStatus(EntityStatus.APPROVED);
@@ -246,6 +251,73 @@ class GlossaryTermRepositoryOntologyTest {
     assertTrue(migratedEdge.isPresent());
     assertEquals(authoredTarget, migratedEdge.orElseThrow().getFrom());
     assertEquals(authoredSource, migratedEdge.orElseThrow().getTo());
+
+    // Legacy rows without authoredRelationType fall back to the live inverse configuration.
+    TermRelationMetadata legacySwappedMetadata =
+        new TermRelationMetadata()
+            .withRelationType("produces")
+            .withSourceTermId(authoredSource)
+            .withProvenance(RelationProvenance.MANUAL)
+            .withStatus(EntityStatus.APPROVED);
+    var legacySwappedEdge =
+        GlossaryTermRepository.toOntologySemanticEdge(
+            stored, legacySwappedMetadata, relationshipType("produces", null), false);
+    assertTrue(legacySwappedEdge.isPresent());
+    assertEquals(authoredSource, legacySwappedEdge.orElseThrow().getFrom());
+    assertEquals(authoredTarget, legacySwappedEdge.orElseThrow().getTo());
+
+    var legacyPairedEdge =
+        GlossaryTermRepository.toOntologySemanticEdge(
+            stored,
+            legacySwappedMetadata,
+            relationshipType("produces", "producedBy"),
+            true);
+    assertTrue(legacyPairedEdge.isPresent());
+    assertEquals(authoredTarget, legacyPairedEdge.orElseThrow().getFrom());
+    assertEquals(authoredSource, legacyPairedEdge.orElseThrow().getTo());
+  }
+
+  @Test
+  void inverseEditsDoNotReverseExistingEdges() {
+    UUID authoredSource = UUID.fromString("22222222-2222-2222-2222-222222222222");
+    UUID authoredTarget = UUID.fromString("11111111-1111-1111-1111-111111111111");
+    OntologyRelationRow stored = relation(authoredTarget, authoredSource, Relationship.RELATED_TO);
+
+    // Authored with an inverse pair, so storage flipped the type. Clearing both inverse
+    // fields afterwards must not swap the endpoints back under the flipped label.
+    TermRelationMetadata flippedMetadata =
+        new TermRelationMetadata()
+            .withRelationType("producedBy")
+            .withAuthoredRelationType("produces")
+            .withSourceTermId(authoredSource)
+            .withProvenance(RelationProvenance.MANUAL)
+            .withStatus(EntityStatus.APPROVED);
+    var clearedEdge =
+        GlossaryTermRepository.toOntologySemanticEdge(
+            stored, flippedMetadata, relationshipType("producedBy", null), false);
+
+    assertTrue(clearedEdge.isPresent());
+    assertEquals(authoredTarget, clearedEdge.orElseThrow().getFrom());
+    assertEquals(authoredSource, clearedEdge.orElseThrow().getTo());
+    assertEquals("producedBy", clearedEdge.orElseThrow().getRelationType());
+
+    // Authored without an inverse, so storage kept the type. Adding an inverse afterwards
+    // must not leave the swapped row rendering backwards.
+    TermRelationMetadata keptMetadata =
+        new TermRelationMetadata()
+            .withRelationType("produces")
+            .withAuthoredRelationType("produces")
+            .withSourceTermId(authoredSource)
+            .withProvenance(RelationProvenance.MANUAL)
+            .withStatus(EntityStatus.APPROVED);
+    var addedEdge =
+        GlossaryTermRepository.toOntologySemanticEdge(
+            stored, keptMetadata, relationshipType("produces", "producedBy"), true);
+
+    assertTrue(addedEdge.isPresent());
+    assertEquals(authoredSource, addedEdge.orElseThrow().getFrom());
+    assertEquals(authoredTarget, addedEdge.orElseThrow().getTo());
+    assertEquals("produces", addedEdge.orElseThrow().getRelationType());
   }
 
   @Test
