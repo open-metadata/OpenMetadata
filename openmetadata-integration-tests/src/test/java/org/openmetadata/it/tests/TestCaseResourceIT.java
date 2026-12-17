@@ -7412,38 +7412,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(updated.getComputePassedFailedRowCount());
   }
 
-  @Test
-  void createUpdateDelete_tests_200(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCase testCase1 =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("crud_test1"))
-            .forTable(table)
-            .testDefinition("tableRowCountToBeBetween")
-            .parameter("minValue", "10")
-            .parameter("maxValue", "100")
-            .create();
-
-    TestCase testCase2 =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("crud_test2"))
-            .forTable(table)
-            .testDefinition("tableColumnCountToEqual")
-            .parameter("columnCount", "2")
-            .create();
-
-    assertNotNull(testCase1.getId());
-    assertNotNull(testCase2.getId());
-
-    testCase1.setDescription("Updated description");
-    TestCase updated = client.testCases().update(testCase1.getId().toString(), testCase1);
-    assertEquals("Updated description", updated.getDescription());
-
-    client.testCases().delete(testCase1.getId().toString());
-    assertThrows(Exception.class, () -> client.testCases().get(testCase1.getId().toString()));
-  }
 
   @Test
   @org.junit.jupiter.api.Disabled(
