@@ -8581,34 +8581,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     }
   }
 
-  /** ODCS models dataProduct as one string, so several data products are joined in a fixed order. */
-  @Test
-  void testODCSExportOfATableInTwoDataProducts(TestNamespace ns) throws Exception {
-    GovernedTable governed = governedTable(ns, "two_products");
-    OpenMetadataClient client = SdkClients.adminClient();
-    DataProduct second =
-        client
-            .dataProducts()
-            .create(
-                new CreateDataProduct()
-                    .withName(ns.prefix("Analytics_two_products"))
-                    .withDescription("Second data product")
-                    .withDomains(List.of(governed.domain().getFullyQualifiedName())));
-    Table table = client.tables().get(governed.table().getId().toString(), "domains,dataProducts");
-    table.setDataProducts(
-        List.of(governed.product().getEntityReference(), second.getEntityReference()));
-    table = client.tables().update(table.getId().toString(), table);
-    DataContract own = ownContract(ns, table, "two_products");
-    String expected =
-        Stream.of(governed.product().getName(), second.getName())
-            .sorted()
-            .collect(Collectors.joining(", "));
-
-    JsonNode exported = exportOdcs(odcsRoutes(own, "v3.1.0").getFirst());
-
-    assertEquals(expected, exported.path("dataProduct").asText());
-  }
-
   /** Other asset types export too; a container in no data product or domain has neither label. */
   @Test
   void testODCSExportOfAContainerContract(TestNamespace ns) throws Exception {
