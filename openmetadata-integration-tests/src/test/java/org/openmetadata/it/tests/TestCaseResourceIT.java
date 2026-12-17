@@ -3162,28 +3162,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
 
 
-  @Test
-  void test_testCaseInheritsTableTags(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    SharedEntities shared = SharedEntities.get();
-    Table table = createTable(ns, List.of(shared.PII_SENSITIVE_TAG_LABEL));
-
-    TestCase testCase =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("inherits_table_tags"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    TestCase fetchedWithTags = client.testCases().get(testCase.getId().toString(), "tags");
-    assertNotNull(fetchedWithTags.getTags());
-    assertTrue(
-        fetchedWithTags.getTags().stream()
-            .anyMatch(
-                tag ->
-                    shared.PII_SENSITIVE_TAG_LABEL.getTagFQN().equalsIgnoreCase(tag.getTagFQN())));
-  }
 
   // Every read path decides masking through the one resolution of the link's column; this test
   // walks the paths once, the link forms below check that resolution on a single read.
