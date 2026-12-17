@@ -2309,6 +2309,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     String childFqn = target.getFullyQualifiedName() + ".movedParent.movedChild";
     Awaitility.await("the child moves with its parent")
         .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
         .untilAsserted(
             () ->
                 assertEquals(
@@ -2342,6 +2343,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     String movedFqn = target.getFullyQualifiedName() + "." + term.getName();
     Awaitility.await("term moves to the other glossary")
         .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
         .untilAsserted(
             () ->
                 assertEquals(
