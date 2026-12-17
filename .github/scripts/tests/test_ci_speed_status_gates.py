@@ -227,9 +227,9 @@ def test_every_gate_passes_when_nothing_is_selected(workflow, gate):
     [
         pytest.param({"static": "true"}, {"static": "success"}, None, id="lint-only"),
         pytest.param(
-            {"static": "true", "airflow-api-lock": "true"},
-            {"static": "success", "airflow-lock": "failure"},
-            "airflow-api-lock: expected success, got failure",
+            {"static": "true", "airflow-apis": "true"},
+            {"static": "success", "airflow": "failure"},
+            "airflow-apis: expected success, got failure",
             id="stale-airflow-lock",
         ),
         pytest.param(

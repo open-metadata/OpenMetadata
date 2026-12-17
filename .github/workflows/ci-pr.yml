@@ -55,13 +55,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: ${{ needs.plan.outputs.static != 'true' && '.github/actions/ci-status-gate' || '' }}
-      - name: Check Airflow API lock
-        id: airflow-lock
-        if: ${{ needs.plan.result == 'success' && needs.plan.outputs.airflow-api-lock == 'true' }}
-        uses: ./.github/actions/python-airflow-api-lock
       - name: Run Python static checks
         id: static
-        if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.static == 'true' }}
+        if: ${{ needs.plan.result == 'success' && needs.plan.outputs.static == 'true' }}
         uses: ./.github/actions/python-static-checks
         with:
           python-version: ${{ needs.plan.outputs.python-lowest }}
@@ -73,11 +69,12 @@ jobs:
         with:
           python-version: ${{ needs.plan.outputs.python-highest }}
           prepare-models: 'true'
-      - name: Run Airflow API tests
+      - name: Check Airflow APIs
         id: airflow
-        if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.airflow-apis == 'true' && steps.airflow-lock.outcome != 'failure' }}
+        if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.airflow-apis == 'true' }}
         uses: ./.github/actions/python-airflow-apis
         with:
+          run-tests: ${{ needs.plan.outputs.airflow-api-tests }}
           python-version: ${{ needs.plan.outputs.python-lowest }}
       # The suites run as steps here, so the gate gets their outcomes in the
       # shape of `needs`.
@@ -88,7 +85,6 @@ jobs:
           needs: |
             {
               "plan": {"result": "${{ needs.plan.result }}"},
-              "airflow-api-lock": {"result": "${{ steps.airflow-lock.outcome }}"},
               "python-static-checks": {"result": "${{ steps.static.outcome }}"},
               "python-unit": {"result": "${{ steps.unit.outcome }}"},
               "airflow-apis": {"result": "${{ steps.airflow.outcome }}"}
@@ -96,7 +92,6 @@ jobs:
           expected: |
             {
               "plan": "success",
-              "airflow-api-lock": "${{ needs.plan.outputs.airflow-api-lock == 'true' && 'success' || 'skipped' }}",
               "python-static-checks": "${{ needs.plan.outputs.static == 'true' && 'success' || 'skipped' }}",
               "python-unit": "${{ needs.plan.outputs.python == 'true' && 'success' || 'skipped' }}",
               "airflow-apis": "${{ needs.plan.outputs.airflow-apis == 'true' && 'success' || 'skipped' }}"

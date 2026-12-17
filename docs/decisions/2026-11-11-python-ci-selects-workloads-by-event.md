@@ -207,17 +207,17 @@ workflows by the shared concurrency groups.
 
 ## Amendment: Airflow API lock validation (2026-12-16)
 
-PR and merge-queue CI select `airflow-api-lock` when ingestion or Airflow API dependency
-metadata, the Airflow API lock, or its uv tooling changes. The path filter in
-`.github/ci/paths.yml` selects this check independently of `airflow-apis`, which retains
-its API-module and composite-action paths. The lock-check runners check out the workflow's
-`github.sha` and use the repository's pinned uv. Manual Python runs select both workloads.
+PR and merge-queue CI select the `airflow-apis` workload for API-module and composite-action
+changes or when the `airflow-api-lock` path filter matches dependency metadata, the API lock,
+or uv tooling changes. Only the API-module and composite-action paths select the full API
+suite. Manual Python runs select the full suite. PR and merge-queue runners check out the
+workflow's `github.sha`.
 
-A failed lock check fails `py-tests-status` and skips the selected Airflow API suite.
-This is an exception to the suite independence described above. The API test command
-requires the same fresh lock, so the early check avoids starting a backend and generating
-models before hitting the same failure. Static checks and ingestion unit tests remain
-independent of the lock check.
+The existing Airflow API action checks the lock with the pinned uv before starting the
+test environment. SDK-only dependency changes run the check and skip the full suite.
+A failed lock check fails the Airflow API workload and `py-tests-status` without starting
+backend services or generating models for the suite. Static checks and ingestion unit
+tests remain independent of the Airflow API workload.
 
 PR CI publishes the result as `airflow-api-lock-<run_id>-<run_attempt>` containing
 `airflow-api-lock.json`. Its fields are `status` (`current`, `stale`, or `error`),

@@ -113,7 +113,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
             "pull_request",
             {"action": "ready_for_review", "pull_request": {"draft": False}},
             ["airflow-apis", "ui-unit", "json-yaml", "ci-rules", "quickstart-compose"],
-            {"airflow-apis", "static", "ui", "ui-unit"},
+            {"airflow-apis", "airflow-api-tests", "static", "ui", "ui-unit"},
         ),
         (
             "merge-queue",
@@ -127,7 +127,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
             "workflow_dispatch",
             {},
             [],
-            {"python", "airflow-apis", "airflow-api-lock", "static"},
+            {"python", "airflow-apis", "airflow-api-tests", "static"},
         ),
         (
             "pr",
@@ -151,7 +151,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java-it-redis",
                 "python",
                 "airflow-apis",
-                "airflow-api-lock",
+                "airflow-api-tests",
                 "static",
                 "ui",
                 "ui-unit",
@@ -164,7 +164,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
             "workflow_dispatch",
             {"inputs": {"workload": "python"}},
             [],
-            {"python", "airflow-apis", "airflow-api-lock", "static"},
+            {"python", "airflow-apis", "airflow-api-tests", "static"},
         ),
         (
             "merge-queue",
@@ -230,7 +230,7 @@ def test_planner_uses_event_checkout_and_exports_every_workload(tmp_path):
 
 @pytest.mark.parametrize(
     ("workflow", "job"),
-    [("ci-pr.yml", "py-tests-status"), ("ci-merge-queue.yml", "airflow-api-lock")],
+    [("ci-pr.yml", "py-tests-status"), ("ci-merge-queue.yml", "airflow-apis")],
 )
 def test_airflow_lock_check_uses_the_workflow_event_revision(workflow, job):
     config = yaml.safe_load((WORKFLOWS / workflow).read_text())
@@ -240,6 +240,22 @@ def test_airflow_lock_check_uses_the_workflow_event_revision(workflow, job):
         if step.get("uses", "").startswith("actions/checkout@")
     ]
     assert checkout["with"]["ref"] == "${{ github.sha }}"
+    [airflow] = [
+        step
+        for step in config["jobs"][job]["steps"]
+        if step.get("uses") == "./.github/actions/python-airflow-apis"
+    ]
+    assert airflow["with"]["run-tests"] == "${{ needs.plan.outputs.airflow-api-tests }}"
+
+
+def test_airflow_action_checks_the_lock_before_test_setup():
+    action = yaml.safe_load(
+        (ROOT / ".github/actions/python-airflow-apis/action.yml").read_text()
+    )
+    lock, *suite = action["runs"]["steps"]
+    assert lock["uses"] == "./.github/actions/python-airflow-api-lock"
+    assert "if" not in lock
+    assert all("inputs.run-tests == 'true'" in step["if"] for step in suite)
 
 
 @pytest.fixture(scope="module")
@@ -259,8 +275,8 @@ def path_filters():
         ("README.md", set(), set()),
         (
             "ingestion/setup.py",
-            {"python", "static", "airflow-api-lock"},
-            {"python", "static", "airflow-api-lock"},
+            {"python", "static", "airflow-apis"},
+            {"python", "static", "airflow-apis"},
         ),
         (
             "ingestion/uv.lock",

@@ -1,6 +1,9 @@
-name: Run Airflow API tests
-description: Start an OpenMetadata test stack, run the Airflow APIs suite, and report its results.
+name: Check Airflow API dependencies and run selected tests
+description: Validate the dependency lock, then run and report the API test suite when selected.
 inputs:
+  run-tests:
+    description: Start the backend and run the test suite after the lock passes.
+    default: 'true'
   python-version:
     description: Python interpreter for the API tests.
     required: true
@@ -13,8 +16,11 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check Airflow API lock
+      id: lock
+      uses: ./.github/actions/python-airflow-api-lock
     - name: Restore Maven dependencies
-      if: inputs.use-backend-image != 'true'
+      if: inputs.run-tests == 'true' && inputs.use-backend-image != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ~/.m2
@@ -22,21 +28,25 @@ runs:
         restore-keys: |
           ${{ runner.os }}-maven-
     - name: Start test environment
+      if: inputs.run-tests == 'true'
       uses: ./.github/actions/setup-openmetadata-test-environment
       with:
         use-backend-image: ${{ inputs.use-backend-image }}
         args: -m no-ui -i false -s ${{ inputs.use-backend-image }}
         maven-args: -Dmaven.test.skip=true
     - uses: ./.github/actions/setup-python
+      if: inputs.run-tests == 'true'
       with:
         python-version: ${{ inputs.python-version }}
     - name: Prepare generated models
+      if: inputs.run-tests == 'true'
       run: |
         sudo make install_antlr_cli
         make generate ARGS=--python-only
       shell: bash
     - name: Run Airflow API tests
       id: tests
+      if: inputs.run-tests == 'true'
       env:
         COLLECT_COVERAGE: ${{ inputs.collect-coverage }}
       run: |
@@ -48,7 +58,7 @@ runs:
         make -C openmetadata-airflow-apis test ARGS="${args[*]}" 2>&1 | tee openmetadata-airflow-apis/airflow-apis-test-run.log
       shell: bash
     - name: Report test results
-      if: ${{ always() }}
+      if: ${{ always() && inputs.run-tests == 'true' && steps.lock.outcome == 'success' }}
       uses: ./.github/actions/report-test-results
       with:
         step-outcome: ${{ steps.tests.outcome }}
