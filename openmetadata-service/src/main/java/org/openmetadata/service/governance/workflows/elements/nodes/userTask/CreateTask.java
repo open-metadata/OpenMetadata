@@ -960,9 +960,10 @@ public class CreateTask implements TaskListener {
    */
   static boolean decidesSameMove(Task prior, LifecycleMove move) {
     boolean same = true;
-    if (move != null) {
+    if (move != null && prior.getPayload() != null) {
       // The task payload is free-form JSON shared by every task type, so it is read as a map.
-      Object priorMove = JsonUtils.getMap(prior.getPayload()).get(LIFECYCLE_MOVE_KEY);
+      Map<String, Object> payload = JsonUtils.getMap(prior.getPayload());
+      Object priorMove = payload == null ? null : payload.get(LIFECYCLE_MOVE_KEY);
       same =
           priorMove == null
               || Objects.equals(

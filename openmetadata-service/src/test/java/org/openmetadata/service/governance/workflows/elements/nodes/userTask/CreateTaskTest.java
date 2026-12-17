@@ -944,6 +944,7 @@ class CreateTaskTest {
             .withTargetStage(EntityStatus.DEPRECATED);
 
     assertTrue(CreateTask.decidesSameMove(new Task().withPayload(Map.of()), deprecate));
+    assertTrue(CreateTask.decidesSameMove(new Task(), deprecate));
   }
 
   @Test
