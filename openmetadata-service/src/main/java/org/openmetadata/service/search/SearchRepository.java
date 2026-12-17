@@ -3833,10 +3833,10 @@ public class SearchRepository {
 
   // Queued, not run: a wide change rewrites its descendants a page at a time for minutes. A parent
   // with no descendant to write takes no slot of the queue.
-  private void reconcileInheritedReferenceLists(PropagatedChange propagated) {
+  private void reconcileInheritedReferenceLists(final PropagatedChange propagated) {
     if (InheritedReferenceListPropagation.hasDescendants(propagated.entityType())) {
-      ChangeDescription change = propagated.change();
-      Set<String> changedFields =
+      final ChangeDescription change = propagated.change();
+      final Set<String> changedFields =
           Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
               .flatMap(List::stream)
               .map(FieldChange::getName)
@@ -3845,10 +3845,10 @@ public class SearchRepository {
           fieldNames(
               Entity.getEntityRepository(propagated.entityType()).getSearchPropagationDescriptors(),
               descriptor -> descriptor.propagationType() == PropagationType.ENTITY_REFERENCE_LIST));
-      Set<String> fields =
+      final Set<String> fields =
           InheritedReferenceListPropagation.referenceFields(propagated.entityType(), changedFields);
       if (!fields.isEmpty()) {
-        String fqn = propagated.entity().getFullyQualifiedName();
+        final String fqn = propagated.entity().getFullyQualifiedName();
         inheritedReferences.schedule(
             new InheritedReferenceReconciler.Reconcile(
                 propagated.entityType(),
@@ -3865,22 +3865,16 @@ public class SearchRepository {
     }
   }
 
-  void reconcileInheritedReferences(InheritedReferenceReconciler.Reconcile reconcile)
+  void reconcileInheritedReferences(final InheritedReferenceReconciler.Reconcile reconcile)
       throws IOException {
-    InheritedReferenceListPropagation.reconcile(
-        this,
-        reconcile.parentType(),
-        reconcile.parentFqns(),
-        reconcile.fields(),
-        reconcile.skipped(),
-        nestedChunkRefresh(reconcile));
+    InheritedReferenceListPropagation.reconcile(this, reconcile, nestedChunkRefresh(reconcile));
   }
 
   // A nested glossary term is matched by no parent field of a term above its parent, so the chunk
   // refresh that lists a parent's children misses it; its chunks are refreshed from the pages the
   // reconcile wrote. The other hierarchies' children carry every ancestor's id.
   private Consumer<List<EntityReference>> nestedChunkRefresh(
-      InheritedReferenceReconciler.Reconcile reconcile) {
+      final InheritedReferenceReconciler.Reconcile reconcile) {
     return Entity.GLOSSARY_TERM.equals(reconcile.parentType())
         ? page ->
             childChunkAccess.schedule(
@@ -4173,7 +4167,7 @@ public class SearchRepository {
                         entityIndexMap.get(asset.getType()))
                         .stream())
             .toList();
-    ChangeDescription domainsMoved = domainChangeForReplay();
+    final ChangeDescription domainsMoved = domainChangeForReplay();
     ChildChunkAccessRefresh.Refresh refresh =
         new ChildChunkAccessRefresh.Refresh(
             List.copyOf(assets),
@@ -4228,7 +4222,7 @@ public class SearchRepository {
             ? List.of()
             : childAliasesWithCapability(
                 indexMapping, capability -> capability == null || !capability.isTimeSeries());
-    List<String> directAliases =
+    final List<String> directAliases =
         childWriteTargets(
             childAliases.stream()
                 .filter(
@@ -4238,11 +4232,11 @@ public class SearchRepository {
                 .toList());
     if (!directAliases.isEmpty() || InheritedReferenceListPropagation.hasDescendants(entityType)) {
       String parentField = resolveParentFieldName(entityType);
-      List<EntityReference> inheritedDomains = copyWithInheritedFlag(newDomains);
+      final List<EntityReference> inheritedDomains = copyWithInheritedFlag(newDomains);
       // Chunk so the terms query never approaches Elasticsearch's index.max_terms_count on an
       // extreme bulk move; a normal move stays a single update-by-query.
       for (int start = 0; start < assetIds.size(); start += MAX_PARENT_IDS_PER_TERMS_QUERY) {
-        List<UUID> chunk =
+        final List<UUID> chunk =
             List.copyOf(
                 assetIds.subList(
                     start, Math.min(start + MAX_PARENT_IDS_PER_TERMS_QUERY, assetIds.size())));
@@ -4255,12 +4249,12 @@ public class SearchRepository {
   private void updateChildrenForInheritedDomains(
       List<String> childAliases,
       String parentField,
-      List<UUID> parentIds,
-      List<EntityReference> inheritedDomains,
+      final List<UUID> parentIds,
+      final List<EntityReference> inheritedDomains,
       String entityType) {
     deferIfFlushScopeActive(
         () -> {
-          List<String> ids = parentIds.stream().map(UUID::toString).toList();
+          final List<String> ids = parentIds.stream().map(UUID::toString).toList();
           try {
             reconcileMovedAssetDescendants(entityType, parentIds);
             if (!childAliases.isEmpty()) {
@@ -4275,7 +4269,7 @@ public class SearchRepository {
           } catch (IOException e) {
             String reason =
                 SearchIndexRetryQueue.failureReason("propagateInheritedDomainsToChildren", e);
-            ChangeDescription change = domainChangeForReplay();
+            final ChangeDescription change = domainChangeForReplay();
             parentIds.forEach(
                 id ->
                     SearchIndexRetryQueue.enqueueWithPropagation(
@@ -4295,16 +4289,16 @@ public class SearchRepository {
 
   // One reconcile for the whole chunk (up to MAX_PARENT_IDS_PER_TERMS_QUERY parents), so a move of
   // many tables takes one slot of the queue, not one per table.
-  private void reconcileMovedAssetDescendants(String entityType, List<UUID> parentIds) {
+  private void reconcileMovedAssetDescendants(final String entityType, final List<UUID> parentIds) {
     if (InheritedReferenceListPropagation.hasDescendants(entityType)) {
-      List<EntityReference> parents =
+      final List<EntityReference> parents =
           Entity.getEntityRepository(entityType)
               .getDao()
               .findReferencesByIds(parentIds, Include.ALL)
               .stream()
               .map(parent -> parent.withType(entityType))
               .toList();
-      List<String> fqns =
+      final List<String> fqns =
           parents.stream()
               .map(EntityReference::getFullyQualifiedName)
               .filter(Objects::nonNull)

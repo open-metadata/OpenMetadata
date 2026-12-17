@@ -54,10 +54,10 @@ class InheritedReferenceReconcilerTest {
 
   @Test
   void theCallerReturnsBeforeTheReconcileRunsAndTheReconcileCompletes() throws Exception {
-    CountDownLatch release = new CountDownLatch(1);
-    CountDownLatch done = new CountDownLatch(1);
-    AtomicReference<Thread> ranOn = new AtomicReference<>();
-    InheritedReferenceReconciler reconciler =
+    final CountDownLatch release = new CountDownLatch(1);
+    final CountDownLatch done = new CountDownLatch(1);
+    final AtomicReference<Thread> ranOn = new AtomicReference<>();
+    final InheritedReferenceReconciler reconciler =
         InheritedReferenceReconciler.forServer(
             reconcile -> {
               ranOn.set(Thread.currentThread());
@@ -79,9 +79,9 @@ class InheritedReferenceReconcilerTest {
 
   @Test
   void changesRunOneAtATimeInTheOrderTheyWereQueued() throws Exception {
-    List<String> ran = new CopyOnWriteArrayList<>();
-    CountDownLatch done = new CountDownLatch(3);
-    InheritedReferenceReconciler reconciler =
+    final List<String> ran = new CopyOnWriteArrayList<>();
+    final CountDownLatch done = new CountDownLatch(3);
+    final InheritedReferenceReconciler reconciler =
         InheritedReferenceReconciler.forServer(
             reconcile -> {
               ran.add(reconcile.parentFqns().getFirst());
@@ -101,7 +101,7 @@ class InheritedReferenceReconcilerTest {
 
   @Test
   void aFailedPageGoesToTheRetryQueueAndIsCounted() {
-    InheritedReferenceReconciler reconciler =
+    final InheritedReferenceReconciler reconciler =
         new InheritedReferenceReconciler(
             reconcile -> {
               throw new IOException("version conflicts left after retries");
@@ -117,7 +117,7 @@ class InheritedReferenceReconcilerTest {
 
   @Test
   void aChangeTheQueueCannotHoldGoesToTheRetryQueueAndIsCounted() {
-    InheritedReferenceReconciler reconciler =
+    final InheritedReferenceReconciler reconciler =
         new InheritedReferenceReconciler(
             reconcile -> {},
             task -> {
@@ -133,8 +133,8 @@ class InheritedReferenceReconcilerTest {
 
   @Test
   void aStopRequeuesTheQueuedChangesAndTheOneInProgress() throws Exception {
-    CountDownLatch started = new CountDownLatch(1);
-    ThreadPoolExecutor executor =
+    final CountDownLatch started = new CountDownLatch(1);
+    final ThreadPoolExecutor executor =
         new ThreadPoolExecutor(
             1,
             1,
@@ -142,7 +142,7 @@ class InheritedReferenceReconcilerTest {
             TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(10),
             Thread.ofPlatform().daemon().factory());
-    InheritedReferenceReconciler reconciler =
+    final InheritedReferenceReconciler reconciler =
         new InheritedReferenceReconciler(
             reconcile -> {
               started.countDown();
@@ -162,8 +162,8 @@ class InheritedReferenceReconcilerTest {
 
   @Test
   void aBatchQueuesOneChangePerParentTypeAndFieldsThatCoversEveryParent() {
-    List<Reconcile> ran = new CopyOnWriteArrayList<>();
-    InheritedReferenceReconciler reconciler =
+    final List<Reconcile> ran = new CopyOnWriteArrayList<>();
+    final InheritedReferenceReconciler reconciler =
         new InheritedReferenceReconciler(ran::add, Runnable::run, Duration.ZERO);
 
     InheritedReferenceReconciler.batch(
@@ -188,7 +188,7 @@ class InheritedReferenceReconcilerTest {
 
   @Test
   void aMergedChangeThatFailsRequeuesEachOfItsParents() {
-    InheritedReferenceReconciler reconciler =
+    final InheritedReferenceReconciler reconciler =
         new InheritedReferenceReconciler(
             reconcile -> {
               throw new IOException("version conflicts left after retries");
@@ -209,8 +209,8 @@ class InheritedReferenceReconcilerTest {
 
   @Test
   void aChangeWithNoDescendantsTakesNoSlotOutsideABatch() {
-    List<Reconcile> ran = new CopyOnWriteArrayList<>();
-    InheritedReferenceReconciler reconciler =
+    final List<Reconcile> ran = new CopyOnWriteArrayList<>();
+    final InheritedReferenceReconciler reconciler =
         new InheritedReferenceReconciler(ran::add, Runnable::run, Duration.ZERO);
 
     reconciler.schedule(change("svc.db.s.empty"), () -> false);
@@ -220,12 +220,12 @@ class InheritedReferenceReconcilerTest {
         List.of(List.of("svc.db.s.full")), ran.stream().map(Reconcile::parentFqns).toList());
   }
 
-  private Reconcile change(String fqn) {
+  private Reconcile change(final String fqn) {
     return new Reconcile(
         Entity.DATABASE, fqn, Set.of(Entity.FIELD_OWNERS), Set.of(), requeued::incrementAndGet);
   }
 
-  private static void awaitOrStop(CountDownLatch latch) throws IOException {
+  private static void awaitOrStop(final CountDownLatch latch) throws IOException {
     try {
       latch.await();
     } catch (InterruptedException e) {
@@ -234,7 +234,7 @@ class InheritedReferenceReconcilerTest {
     }
   }
 
-  private double missed(String reason) {
+  private double missed(final String reason) {
     return meters.counter(InheritedReferenceReconciler.MISSED_METRIC, "reason", reason).count();
   }
 }

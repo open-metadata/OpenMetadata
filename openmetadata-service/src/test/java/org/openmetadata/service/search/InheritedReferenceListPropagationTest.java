@@ -21,6 +21,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -46,10 +47,10 @@ class InheritedReferenceListPropagationTest {
    */
   @Test
   void everyLevelThatHoldsASourceForItsChildrenIsReconciled() throws IOException {
-    Map<String, List<String>> children = childAliases();
-    Set<String> levels = new TreeSet<>();
-    for (List<String> aliases : children.values()) {
-      for (String alias : aliases) {
+    final Map<String, List<String>> children = childAliases();
+    final Set<String> levels = new TreeSet<>();
+    for (final List<String> aliases : children.values()) {
+      for (final String alias : aliases) {
         if (hasInheritingChildren(children.get(alias))) {
           levels.add(alias);
         }
@@ -57,8 +58,8 @@ class InheritedReferenceListPropagationTest {
     }
     levels.removeAll(NOT_A_SOURCE);
 
-    List<String> unreconciled = new ArrayList<>();
-    for (String level : levels) {
+    final List<String> unreconciled = new ArrayList<>();
+    for (final String level : levels) {
       if (!InheritedReferenceListPropagation.hasDescendants(level)) {
         unreconciled.add(level);
       }
@@ -90,7 +91,7 @@ class InheritedReferenceListPropagationTest {
             Entity.SPREADSHEET, Entity.WORKSHEET, Entity.FIELD_OWNERS));
   }
 
-  private static boolean hasInheritingChildren(List<String> aliases) {
+  private static boolean hasInheritingChildren(final List<String> aliases) {
     return aliases != null && aliases.stream().anyMatch(alias -> !TIME_SERIES.contains(alias));
   }
 
@@ -98,12 +99,12 @@ class InheritedReferenceListPropagationTest {
     try (InputStream in =
         InheritedReferenceListPropagationTest.class.getResourceAsStream(
             "/elasticsearch/indexMapping.json")) {
-      JsonNode mapping = new ObjectMapper().readTree(in);
-      Map<String, List<String>> children = new java.util.HashMap<>();
-      Iterator<Map.Entry<String, JsonNode>> entries = mapping.fields();
+      final JsonNode mapping = new ObjectMapper().readTree(in);
+      final Map<String, List<String>> children = new HashMap<>();
+      final Iterator<Map.Entry<String, JsonNode>> entries = mapping.fields();
       while (entries.hasNext()) {
-        Map.Entry<String, JsonNode> entry = entries.next();
-        List<String> aliases = new ArrayList<>();
+        final Map.Entry<String, JsonNode> entry = entries.next();
+        final List<String> aliases = new ArrayList<>();
         entry.getValue().path("childAliases").forEach(alias -> aliases.add(alias.asText()));
         children.put(entry.getValue().path("alias").asText(entry.getKey()), aliases);
       }

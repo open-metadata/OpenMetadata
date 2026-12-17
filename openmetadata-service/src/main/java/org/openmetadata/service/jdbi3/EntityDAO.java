@@ -33,6 +33,7 @@ import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.BindMap;
+import org.jdbi.v3.sqlobject.customizer.BindMethods;
 import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.BatchChunkSize;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
@@ -348,17 +349,21 @@ public interface EntityDAO<T extends EntityInterface<?>> {
 
   /** As above, with soft-deleted entities as well when {@code includeDeleted}. */
   default List<EntityIdFqnPair> listDescendantsAfter(
-      String scopeFqn, String afterHash, int limit, boolean includeDeleted) {
+      final String scopeFqn,
+      final String afterHash,
+      final int limit,
+      final boolean includeDeleted) {
     List<EntityIdFqnPair> page = List.of();
     if (getNameHashColumn().equals("fqnHash")) {
       page =
           listIdFqnByPrefixHashAfter(
               getTableName(),
               getNameHashColumn(),
-              FullyQualifiedName.buildHash(scopeFqn) + ".%",
-              afterHash == null ? "" : afterHash,
-              limit,
-              includeDeleted);
+              new HashPage(
+                  FullyQualifiedName.buildHash(scopeFqn) + ".%",
+                  afterHash == null ? "" : afterHash,
+                  limit,
+                  includeDeleted));
     }
     return page;
   }
@@ -384,10 +389,10 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   List<EntityIdFqnPair> listIdFqnByPrefixHashAfter(
       @Define("table") String table,
       @Define("nameHashColumn") String nameHashColumn,
-      @Bind("prefix") String prefix,
-      @Bind("afterHash") String afterHash,
-      @Bind("limit") int limit,
-      @Bind("includeDeleted") boolean includeDeleted);
+      @BindMethods HashPage page);
+
+  /** The options of one page of {@link #listIdFqnByPrefixHashAfter}, bound by name. */
+  record HashPage(String prefix, String afterHash, int limit, boolean includeDeleted) {}
 
   final class EntityIdFqnPair {
     public final UUID id;
@@ -399,7 +404,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       this(id, fqn, null);
     }
 
-    public EntityIdFqnPair(UUID id, String fqn, String nameHash) {
+    public EntityIdFqnPair(final UUID id, final String fqn, final String nameHash) {
       this.id = id;
       this.fqn = fqn;
       this.nameHash = nameHash;
@@ -408,7 +413,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
 
   class EntityIdFqnHashMapper implements RowMapper<EntityIdFqnPair> {
     @Override
-    public EntityIdFqnPair map(ResultSet rs, StatementContext ctx) throws SQLException {
+    public EntityIdFqnPair map(final ResultSet rs, final StatementContext ctx) throws SQLException {
       return new EntityIdFqnPair(
           UUID.fromString(rs.getString("id")), rs.getString("fqn"), rs.getString("nameHash"));
     }

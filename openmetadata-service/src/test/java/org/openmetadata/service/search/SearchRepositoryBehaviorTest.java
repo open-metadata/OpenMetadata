@@ -66,6 +66,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.AfterEach;
@@ -3000,20 +3001,20 @@ class SearchRepositoryBehaviorTest {
 
   @Test
   void inheritedReferenceUpdatesCarryOnlyOnePageOfDescendants() throws Exception {
-    EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
-    EntityDAO<?> dao = tables.getDao();
-    String databaseFqn = "svc.db";
-    int pageSize = 128;
-    List<Table> descendants =
-        java.util.stream.IntStream.range(0, pageSize * 2 + 1)
+    final EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    final EntityDAO<?> dao = tables.getDao();
+    final String databaseFqn = "svc.db";
+    final int pageSize = 128;
+    final List<Table> descendants =
+        IntStream.range(0, pageSize * 2 + 1)
             .mapToObj(
                 index ->
                     new Table()
                         .withId(UUID.randomUUID())
                         .withFullyQualifiedName(databaseFqn + ".schema.table" + index))
             .toList();
-    List<EntityDAO.EntityIdFqnPair> rows =
-        java.util.stream.IntStream.range(0, descendants.size())
+    final List<EntityDAO.EntityIdFqnPair> rows =
+        IntStream.range(0, descendants.size())
             .mapToObj(
                 index ->
                     new EntityDAO.EntityIdFqnPair(
@@ -3028,7 +3029,7 @@ class SearchRepositoryBehaviorTest {
             rows.subList(2 * pageSize, rows.size()));
     doAnswer(
             invocation -> {
-              List<UUID> ids = invocation.getArgument(1);
+              final List<UUID> ids = invocation.getArgument(1);
               return descendants.stream().filter(table -> ids.contains(table.getId())).toList();
             })
         .when(tables)
@@ -3041,8 +3042,8 @@ class SearchRepositoryBehaviorTest {
         Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS),
         Set.of());
 
-    ArgumentCaptor<List<String>> ids = ArgumentCaptor.forClass(List.class);
-    ArgumentCaptor<Pair<String, Map<String, Object>>> requests =
+    final ArgumentCaptor<List<String>> ids = ArgumentCaptor.forClass(List.class);
+    final ArgumentCaptor<Pair<String, Map<String, Object>>> requests =
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient, times(3))
         .updateChildren(
@@ -3057,21 +3058,22 @@ class SearchRepositoryBehaviorTest {
     verify(dao)
         .listDescendantsAfter(databaseFqn, rows.get(2 * pageSize - 1).nameHash, pageSize, true);
     for (int page = 0; page < requests.getAllValues().size(); page++) {
-      Map<?, ?> children = (Map<?, ?>) requests.getAllValues().get(page).getRight().get("children");
+      final Map<?, ?> children =
+          (Map<?, ?>) requests.getAllValues().get(page).getRight().get("children");
       assertEquals(Set.copyOf(ids.getAllValues().get(page)), children.keySet());
     }
   }
 
   @Test
   void aParentOwnerChangeReturnsBeforeItsDescendantsAreReconciled() throws Exception {
-    UUID databaseId = UUID.randomUUID();
-    EntityInterface<?> database = mockEntity(Entity.DATABASE, databaseId, "db");
-    Table table = new Table().withId(UUID.randomUUID()).withFullyQualifiedName("svc.db.s.t");
-    EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
-    CountDownLatch release = new CountDownLatch(1);
-    AtomicReference<Thread> reconciledOn = new AtomicReference<>();
-    String databaseFqn = database.getFullyQualifiedName();
-    EntityDAO.EntityIdFqnPair row =
+    final UUID databaseId = UUID.randomUUID();
+    final EntityInterface<?> database = mockEntity(Entity.DATABASE, databaseId, "db");
+    final Table table = new Table().withId(UUID.randomUUID()).withFullyQualifiedName("svc.db.s.t");
+    final EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    final CountDownLatch release = new CountDownLatch(1);
+    final AtomicReference<Thread> reconciledOn = new AtomicReference<>();
+    final String databaseFqn = database.getFullyQualifiedName();
+    final EntityDAO.EntityIdFqnPair row =
         new EntityDAO.EntityIdFqnPair(table.getId(), table.getFullyQualifiedName(), "hash.t");
     // The update looks for one descendant before it queues; the pages run on the queue's thread.
     when(tables.getDao().listDescendantsAfter(databaseFqn, null, 1, true)).thenReturn(List.of(row));
@@ -3092,7 +3094,7 @@ class SearchRepositoryBehaviorTest {
             })
         .thenReturn(List.of());
     doReturn(List.of(table)).when(tables).get(isNull(), anyList(), isNull(), eq(Include.ALL));
-    ChangeDescription ownerAdded =
+    final ChangeDescription ownerAdded =
         changeDescription(
             List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue("[]")),
             List.of(),
@@ -3117,15 +3119,16 @@ class SearchRepositoryBehaviorTest {
     when(searchClient.getSearchType())
         .thenReturn(ElasticSearchConfiguration.SearchType.ELASTICSEARCH);
     runReconcilesInline();
-    EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
-    ChangeDescription domainAdded =
+    final EntityInterface<?> service =
+        mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
+    final ChangeDescription domainAdded =
         changeDescription(
             List.of(new FieldChange().withName(Entity.FIELD_DOMAINS).withNewValue("[]")),
             List.of(),
             List.of());
     when(service.getChangeDescription()).thenReturn(domainAdded);
-    Table table = new Table().withId(UUID.randomUUID()).withFullyQualifiedName("svc.db.s.t");
-    EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    final Table table = new Table().withId(UUID.randomUUID()).withFullyQualifiedName("svc.db.s.t");
+    final EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
     when(tables
             .getDao()
             .listDescendantsAfter(
@@ -3159,20 +3162,20 @@ class SearchRepositoryBehaviorTest {
   @Test
   void aGlossaryTermOwnerChangeRefreshesTheChunksOfItsNestedTerms() throws Exception {
     runReconcilesInline();
-    List<UUID> refreshed = new ArrayList<>();
+    final List<UUID> refreshed = new ArrayList<>();
     setPrivateField(
         repository,
         "childChunkAccess",
         InlineChildChunkAccessRefresh.recording(
             (type, ids) -> ids.stream().map(id -> new GlossaryTerm().withId(id)).toList(),
             entities -> entities.forEach(entity -> refreshed.add(entity.getId()))));
-    UUID parentId = UUID.randomUUID();
-    EntityInterface<?> parent = mockEntity(Entity.GLOSSARY_TERM, parentId, "parent");
-    GlossaryTerm nested =
+    final UUID parentId = UUID.randomUUID();
+    final EntityInterface<?> parent = mockEntity(Entity.GLOSSARY_TERM, parentId, "parent");
+    final GlossaryTerm nested =
         new GlossaryTerm()
             .withId(UUID.randomUUID())
             .withFullyQualifiedName(parent.getFullyQualifiedName() + ".child");
-    EntityRepository<?> terms = Entity.getEntityRepository(Entity.GLOSSARY_TERM);
+    final EntityRepository<?> terms = Entity.getEntityRepository(Entity.GLOSSARY_TERM);
     when(terms
             .getDao()
             .listDescendantsAfter(
@@ -3182,7 +3185,7 @@ class SearchRepositoryBehaviorTest {
                 new EntityDAO.EntityIdFqnPair(
                     nested.getId(), nested.getFullyQualifiedName(), "hash.child")));
     doReturn(List.of(nested)).when(terms).get(isNull(), anyList(), isNull(), eq(Include.ALL));
-    ChangeDescription ownerAdded =
+    final ChangeDescription ownerAdded =
         changeDescription(
             List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue("[]")),
             List.of(),
@@ -3197,46 +3200,47 @@ class SearchRepositoryBehaviorTest {
   @Test
   void aCollectionDomainChangeDuringAServiceReconcileIsNotUndoneByThePageItHolds()
       throws Exception {
-    SearchRepository repo =
+    final SearchRepository repo =
         newRepository(
             Map.of(
                 Entity.API_SERVICE, API_SERVICE_MAPPING,
                 Entity.API_COLLECTION, API_COLLECTION_MAPPING,
                 Entity.API_ENDPOINT, API_ENDPOINT_MAPPING),
             "cluster");
-    ThreadPoolExecutor queue =
+    final ThreadPoolExecutor queue =
         new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10));
     setPrivateField(
         repo,
         "inheritedReferences",
         new InheritedReferenceReconciler(repo::reconcileInheritedReferences, queue, Duration.ZERO));
-    EntityInterface<?> service = mockEntity(Entity.API_SERVICE, UUID.randomUUID(), "service");
-    EntityInterface<?> collection = mockEntity(Entity.API_COLLECTION, UUID.randomUUID(), "orders");
-    EntityReference serviceDomain =
+    final EntityInterface<?> service = mockEntity(Entity.API_SERVICE, UUID.randomUUID(), "service");
+    final EntityInterface<?> collection =
+        mockEntity(Entity.API_COLLECTION, UUID.randomUUID(), "orders");
+    final EntityReference serviceDomain =
         new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN).withName("api");
-    EntityReference collectionDomain =
+    final EntityReference collectionDomain =
         new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN).withName("orders");
     when(collection.getDomains()).thenReturn(List.of(collectionDomain));
-    APIEndpoint endpoint =
+    final APIEndpoint endpoint =
         new APIEndpoint()
             .withId(UUID.randomUUID())
             .withFullyQualifiedName(collection.getFullyQualifiedName() + ".get");
-    EntityRepository<?> endpoints = Entity.getEntityRepository(Entity.API_ENDPOINT);
-    EntityDAO.EntityIdFqnPair row =
+    final EntityRepository<?> endpoints = Entity.getEntityRepository(Entity.API_ENDPOINT);
+    final EntityDAO.EntityIdFqnPair row =
         new EntityDAO.EntityIdFqnPair(endpoint.getId(), endpoint.getFullyQualifiedName(), "h.get");
     when(endpoints
             .getDao()
             .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
         .thenReturn(List.of(row));
-    CountDownLatch pageRead = new CountDownLatch(1);
-    CountDownLatch collectionChanged = new CountDownLatch(1);
-    AtomicInteger reads = new AtomicInteger();
+    final CountDownLatch pageRead = new CountDownLatch(1);
+    final CountDownLatch collectionChanged = new CountDownLatch(1);
+    final AtomicInteger reads = new AtomicInteger();
     // The service's page reads the domain the endpoint inherits from the service, then waits for
     // the collection's change; the page of the next read sees the collection's domain.
     doAnswer(
             invocation -> {
               if (reads.getAndIncrement() == 0) {
-                APIEndpoint stale =
+                final APIEndpoint stale =
                     JsonUtils.deepCopy(endpoint, APIEndpoint.class)
                         .withDomains(List.of(serviceDomain.withInherited(true)));
                 pageRead.countDown();
@@ -3249,7 +3253,7 @@ class SearchRepositoryBehaviorTest {
             })
         .when(endpoints)
         .get(isNull(), anyList(), isNull(), eq(Include.ALL));
-    ChangeDescription domainAdded =
+    final ChangeDescription domainAdded =
         changeDescription(
             List.of(new FieldChange().withName(Entity.FIELD_DOMAINS).withNewValue("[]")),
             List.of(),
@@ -3277,22 +3281,23 @@ class SearchRepositoryBehaviorTest {
   // The domain ids a document ends with, applying the child writes in the order they were made:
   // an update-by-query on the parent's id sets the parent's domains, a page writes its own read.
   @SuppressWarnings("unchecked")
-  private List<String> searchDomainsOf(UUID childId) {
+  private List<String> searchDomainsOf(final UUID childId) {
     List<String> domains = List.of();
-    for (var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
-      String method = invocation.getMethod().getName();
-      Object[] args = invocation.getArguments();
+    for (final var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
+      final String method = invocation.getMethod().getName();
+      final Object[] args = invocation.getArguments();
       if (method.equals("updateChildrenInBackground")) {
-        Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[2]).getRight();
+        final Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[2]).getRight();
         if (params.get("updatedDomains") instanceof List<?> updated) {
           domains =
               updated.stream().map(ref -> ((EntityReference) ref).getId().toString()).toList();
         }
       } else if (method.equals("updateChildren") && args.length == 4 && "_id".equals(args[1])) {
-        Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[3]).getRight();
-        JsonNode child = JsonUtils.valueToTree(params.get("children")).path(childId.toString());
+        final Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[3]).getRight();
+        final JsonNode child =
+            JsonUtils.valueToTree(params.get("children")).path(childId.toString());
         if (child.has("fields")) {
-          List<String> written = new ArrayList<>();
+          final List<String> written = new ArrayList<>();
           child
               .path("fields")
               .path(Entity.FIELD_DOMAINS)
@@ -3314,7 +3319,7 @@ class SearchRepositoryBehaviorTest {
 
   // The changes handed to the reconcile queue, each taking one of its slots; none of them run.
   private List<Runnable> queuedReconciles() throws Exception {
-    List<Runnable> queued = new ArrayList<>();
+    final List<Runnable> queued = new ArrayList<>();
     setPrivateField(
         repository,
         "inheritedReferences",
@@ -3323,7 +3328,7 @@ class SearchRepositoryBehaviorTest {
     return queued;
   }
 
-  private static List<EntityReference> tablesNamed(List<UUID> ids) {
+  private static List<EntityReference> tablesNamed(final List<UUID> ids) {
     return ids.stream()
         .map(
             id ->
@@ -3336,21 +3341,21 @@ class SearchRepositoryBehaviorTest {
 
   /**
    * A domain or data product move of many tables takes one queue slot per terms-query chunk of
-   * 1,024, not one per table, and the change in that slot reconciles every moved table.
+   * 1,024, not one per table, and the change in that slot reconciles every moved table: the test
+   * case under each table, in either chunk, ends with the new domain.
    */
   @Test
-  @SuppressWarnings("unchecked")
   void aMoveOfManyTablesTakesOneQueueSlotPerChunk() throws Exception {
     setPrivateField(repository, "childChunkAccess", mock(ChildChunkAccessRefresh.class));
-    List<Runnable> queued = queuedReconciles();
-    List<UUID> ids =
-        java.util.stream.IntStream.range(0, 1500).mapToObj(i -> UUID.randomUUID()).toList();
+    final List<Runnable> queued = queuedReconciles();
+    final List<UUID> ids = IntStream.range(0, 1500).mapToObj(i -> UUID.randomUUID()).toList();
     when(Entity.getEntityRepository(Entity.TABLE)
             .getDao()
             .findReferencesByIds(anyList(), eq(Include.ALL)))
         .thenAnswer(invocation -> tablesNamed(invocation.getArgument(0)));
-    EntityReference sales =
+    final EntityReference sales =
         new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN).withName("Sales");
+    final List<UUID> testCaseIds = oneTestCaseUnder(tablesNamed(ids), sales);
 
     repository.propagateInheritedDomainsToChildren(
         ids.stream().map(id -> new EntityReference().withId(id).withType(Entity.TABLE)).toList(),
@@ -3358,23 +3363,80 @@ class SearchRepositoryBehaviorTest {
 
     assertEquals(2, queued.size(), "one slot per chunk of 1,024 moved tables");
     queued.forEach(Runnable::run);
-    EntityDAO<?> testCases = Entity.getEntityRepository(Entity.TEST_CASE).getDao();
-    for (EntityReference table : tablesNamed(ids)) {
-      verify(testCases)
-          .listDescendantsAfter(
-              table.getFullyQualifiedName(),
-              null,
-              InheritedReferenceListPropagation.PAGE_SIZE,
-              true);
+    final Map<String, List<String>> written = domainsWrittenToTestCases();
+    assertEquals(testCaseIds.size(), written.size(), "a test case under each table is written");
+    for (final UUID testCaseId : testCaseIds) {
+      assertEquals(
+          List.of(sales.getId().toString()),
+          written.get(testCaseId.toString()),
+          "the test case under a table of either chunk ends with the new domain");
     }
+  }
+
+  // One test case under each table, which the catalog reads back with the given domain.
+  @SuppressWarnings("unchecked")
+  private List<UUID> oneTestCaseUnder(
+      final List<EntityReference> tables, final EntityReference domain) throws Exception {
+    final EntityRepository<?> testCases = Entity.getEntityRepository(Entity.TEST_CASE);
+    final Map<UUID, TestCase> catalog = new HashMap<>();
+    for (final EntityReference table : tables) {
+      final TestCase testCase =
+          new TestCase()
+              .withId(UUID.randomUUID())
+              .withFullyQualifiedName(table.getFullyQualifiedName() + ".case")
+              .withDomains(List.of(domain));
+      catalog.put(testCase.getId(), testCase);
+      when(testCases
+              .getDao()
+              .listDescendantsAfter(
+                  eq(table.getFullyQualifiedName()), nullable(String.class), anyInt(), eq(true)))
+          .thenReturn(
+              List.of(
+                  new EntityDAO.EntityIdFqnPair(
+                      testCase.getId(), testCase.getFullyQualifiedName(), "h.case")));
+    }
+    doAnswer(
+            invocation ->
+                ((List<UUID>) invocation.getArgument(1)).stream().map(catalog::get).toList())
+        .when(testCases)
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    return List.copyOf(catalog.keySet());
+  }
+
+  // The domain ids last written to each test case document by the reconcile's pages.
+  @SuppressWarnings("unchecked")
+  private Map<String, List<String>> domainsWrittenToTestCases() {
+    final Map<String, List<String>> domains = new HashMap<>();
+    for (final var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
+      final Object[] args = invocation.getArguments();
+      if (invocation.getMethod().getName().equals("updateChildren")
+          && args.length == 4
+          && List.of("cluster_test_case_search_index").equals(args[0])) {
+        final Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[3]).getRight();
+        final JsonNode children = JsonUtils.valueToTree(params.get("children"));
+        children
+            .fieldNames()
+            .forEachRemaining(
+                childId -> {
+                  final List<String> written = new ArrayList<>();
+                  children
+                      .path(childId)
+                      .path("fields")
+                      .path(Entity.FIELD_DOMAINS)
+                      .forEach(ref -> written.add(ref.path("id").asText()));
+                  domains.put(childId, written);
+                });
+      }
+    }
+    return domains;
   }
 
   /** Most tables have no test suite or test case: their owner change has nothing to reconcile. */
   @Test
   void aTableOwnerChangeWithNoTestSuiteOrTestCaseTakesNoQueueSlot() throws Exception {
-    List<Runnable> queued = queuedReconciles();
-    UUID id = UUID.randomUUID();
-    EntityInterface<?> table = mockEntity(Entity.TABLE, id, "orders");
+    final List<Runnable> queued = queuedReconciles();
+    final UUID id = UUID.randomUUID();
+    final EntityInterface<?> table = mockEntity(Entity.TABLE, id, "orders");
 
     repository.propagateInheritedFieldsToChildren(
         Entity.TABLE, id.toString(), ownersAdded(), TABLE_MAPPING, table);
@@ -3384,10 +3446,10 @@ class SearchRepositoryBehaviorTest {
 
   @Test
   void aTableOwnerChangeWithATestCaseIsQueued() throws Exception {
-    List<Runnable> queued = queuedReconciles();
-    UUID id = UUID.randomUUID();
-    EntityInterface<?> table = mockEntity(Entity.TABLE, id, "orders");
-    String fqn = table.getFullyQualifiedName();
+    final List<Runnable> queued = queuedReconciles();
+    final UUID id = UUID.randomUUID();
+    final EntityInterface<?> table = mockEntity(Entity.TABLE, id, "orders");
+    final String fqn = table.getFullyQualifiedName();
     when(Entity.getEntityRepository(Entity.TEST_CASE)
             .getDao()
             .listDescendantsAfter(eq(fqn), nullable(String.class), anyInt(), eq(true)))
@@ -3405,11 +3467,11 @@ class SearchRepositoryBehaviorTest {
   void aBulkUpdateOfManyTablesTakesOneQueueSlot() throws Exception {
     when(searchClient.getSearchType())
         .thenReturn(ElasticSearchConfiguration.SearchType.ELASTICSEARCH);
-    List<Runnable> queued = queuedReconciles();
-    ChangeDescription ownerAdded = ownersAdded();
-    List<EntityInterface<?>> tables = new ArrayList<>();
+    final List<Runnable> queued = queuedReconciles();
+    final ChangeDescription ownerAdded = ownersAdded();
+    final List<EntityInterface<?>> tables = new ArrayList<>();
     for (int i = 0; i < 50; i++) {
-      EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "t" + i);
+      final EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "t" + i);
       when(table.getChangeDescription()).thenReturn(ownerAdded);
       tables.add(table);
     }
@@ -3435,8 +3497,9 @@ class SearchRepositoryBehaviorTest {
   void aBulkUpdateWhosePropagationFailsIsQueuedForRetry() throws Exception {
     when(searchClient.getSearchType())
         .thenReturn(ElasticSearchConfiguration.SearchType.ELASTICSEARCH);
-    EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
-    ChangeDescription displayNameChange =
+    final EntityInterface<?> service =
+        mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
+    final ChangeDescription displayNameChange =
         changeDescription(
             List.of(),
             List.of(
@@ -3446,7 +3509,7 @@ class SearchRepositoryBehaviorTest {
                     .withNewValue("New Service")),
             List.of());
     when(service.getChangeDescription()).thenReturn(displayNameChange);
-    IOException engineDown = new IOException("engine down");
+    final IOException engineDown = new IOException("engine down");
     when(searchClient.updateChildrenInBackground(any(List.class), any(Pair.class), any(Pair.class)))
         .thenThrow(engineDown);
 

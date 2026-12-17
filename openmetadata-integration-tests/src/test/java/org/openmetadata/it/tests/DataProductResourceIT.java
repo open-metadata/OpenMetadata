@@ -2695,7 +2695,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         createSchemaUnderDatabase(ns, "dp_ml_schema", database);
     Table inheritedTable = createChildTable(ns, "dp_ml_t1", schema, null);
     Table explicitTable = createChildTable(ns, "dp_ml_t2", schema, marketing);
-    DatabaseSchema nearerSchema =
+    final DatabaseSchema nearerSchema =
         SdkClients.adminClient()
             .databaseSchemas()
             .create(
@@ -2703,7 +2703,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
                     .withName(ns.shortPrefix("dp_ml_nearer_schema"))
                     .withDatabase(database.getFullyQualifiedName())
                     .withDomains(List.of(marketing.getFullyQualifiedName())));
-    Table throughNearerSchema = createChildTable(ns, "dp_ml_t3", nearerSchema, null);
+    final Table throughNearerSchema = createChildTable(ns, "dp_ml_t3", nearerSchema, null);
 
     CreateDataProduct create =
         new CreateDataProduct()

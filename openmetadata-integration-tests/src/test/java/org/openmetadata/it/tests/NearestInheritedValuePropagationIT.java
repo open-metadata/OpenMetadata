@@ -107,19 +107,19 @@ public class NearestInheritedValuePropagationIT {
   private static final Duration UNCHANGED_FOR = Duration.ofSeconds(3);
 
   @Test
-  void dashboardServiceDomainsPropagateWithoutOwners(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
-    String serviceId = service.getId().toString();
-    Dashboard dashboard =
+  void dashboardServiceDomainsPropagateWithoutOwners(final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
+    final String serviceId = service.getId().toString();
+    final Dashboard dashboard =
         client
             .dashboards()
             .create(
                 new CreateDashboard()
                     .withName(ns.shortPrefix("dashboard"))
                     .withService(service.getFullyQualifiedName()));
-    Domain domain = createDomain(client, ns, "dashboard_domain");
-    DashboardService current = client.dashboardServices().get(serviceId, "owners,domains");
+    final Domain domain = createDomain(client, ns, "dashboard_domain");
+    final DashboardService current = client.dashboardServices().get(serviceId, "owners,domains");
     client
         .dashboardServices()
         .update(
@@ -128,7 +128,8 @@ public class NearestInheritedValuePropagationIT {
                 .withOwners(List.of(SharedEntities.get().USER1_REF))
                 .withDomains(List.of(domain.getEntityReference())));
 
-    Dashboard response = client.dashboards().get(dashboard.getId().toString(), "owners,domains");
+    final Dashboard response =
+        client.dashboards().get(dashboard.getId().toString(), "owners,domains");
     assertEquals(List.of(), refIds(response.getOwners()));
     assertEquals(ids(domain), refIds(response.getDomains()));
     awaitEntry(Entity.DASHBOARD, dashboard.getId(), DOMAINS, ids(domain));
@@ -136,19 +137,19 @@ public class NearestInheritedValuePropagationIT {
   }
 
   @Test
-  void apiEndpointsFollowTheDomainOfTheirCollection(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    ApiService service = APIServiceTestFactory.createRest(ns);
-    Domain nearer = createDomain(client, ns, "collection_domain");
-    Domain serviceDomain = createDomain(client, ns, "api_domain");
-    APICollection open = createCollection(client, ns, service, "open_collection", List.of());
-    APICollection assigned =
+  void apiEndpointsFollowTheDomainOfTheirCollection(final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final ApiService service = APIServiceTestFactory.createRest(ns);
+    final Domain nearer = createDomain(client, ns, "collection_domain");
+    final Domain serviceDomain = createDomain(client, ns, "api_domain");
+    final APICollection open = createCollection(client, ns, service, "open_collection", List.of());
+    final APICollection assigned =
         createCollection(
             client, ns, service, "assigned_collection", List.of(nearer.getFullyQualifiedName()));
-    APIEndpoint openEndpoint = createEndpoint(client, ns, open);
-    APIEndpoint assignedEndpoint = createEndpoint(client, ns, assigned);
-    String serviceId = service.getId().toString();
-    ApiService current = client.apiServices().get(serviceId, "owners,domains");
+    final APIEndpoint openEndpoint = createEndpoint(client, ns, open);
+    final APIEndpoint assignedEndpoint = createEndpoint(client, ns, assigned);
+    final String serviceId = service.getId().toString();
+    final ApiService current = client.apiServices().get(serviceId, "owners,domains");
     client
         .apiServices()
         .update(
@@ -157,9 +158,9 @@ public class NearestInheritedValuePropagationIT {
                 .withOwners(List.of(SharedEntities.get().USER1_REF))
                 .withDomains(List.of(serviceDomain.getEntityReference())));
 
-    APIEndpoint openResponse =
+    final APIEndpoint openResponse =
         client.apiEndpoints().get(openEndpoint.getId().toString(), "owners,domains");
-    APIEndpoint assignedResponse =
+    final APIEndpoint assignedResponse =
         client.apiEndpoints().get(assignedEndpoint.getId().toString(), "owners,domains");
     assertEquals(List.of(), refIds(openResponse.getOwners()));
     assertEquals(ids(serviceDomain), refIds(openResponse.getDomains()));
@@ -171,19 +172,20 @@ public class NearestInheritedValuePropagationIT {
   }
 
   @Test
-  void aCollectionDomainSetRightAfterAServiceDomainIsTheOneEndpointsKeepInSearch(TestNamespace ns)
-      throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    ApiService service = APIServiceTestFactory.createRest(ns);
-    Domain serviceDomain = createDomain(client, ns, "api_race_domain");
-    Domain collectionDomain = createDomain(client, ns, "collection_race_domain");
-    APICollection collection = createCollection(client, ns, service, "race_collection", List.of());
-    List<APIEndpoint> endpoints =
+  void aCollectionDomainSetRightAfterAServiceDomainIsTheOneEndpointsKeepInSearch(
+      final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final ApiService service = APIServiceTestFactory.createRest(ns);
+    final Domain serviceDomain = createDomain(client, ns, "api_race_domain");
+    final Domain collectionDomain = createDomain(client, ns, "collection_race_domain");
+    final APICollection collection =
+        createCollection(client, ns, service, "race_collection", List.of());
+    final List<APIEndpoint> endpoints =
         IntStream.range(0, 6)
             .mapToObj(index -> createEndpoint(client, ns, collection, "endpoint" + index))
             .toList();
 
-    String serviceId = service.getId().toString();
+    final String serviceId = service.getId().toString();
     client
         .apiServices()
         .update(
@@ -192,7 +194,7 @@ public class NearestInheritedValuePropagationIT {
                 .apiServices()
                 .get(serviceId, DOMAINS)
                 .withDomains(List.of(serviceDomain.getEntityReference())));
-    String collectionId = collection.getId().toString();
+    final String collectionId = collection.getId().toString();
     client
         .apiCollections()
         .update(
@@ -202,13 +204,13 @@ public class NearestInheritedValuePropagationIT {
                 .get(collectionId, DOMAINS)
                 .withDomains(List.of(collectionDomain.getEntityReference())));
 
-    for (APIEndpoint endpoint : endpoints) {
+    for (final APIEndpoint endpoint : endpoints) {
       assertEquals(
           ids(collectionDomain),
           refIds(client.apiEndpoints().get(endpoint.getId().toString(), DOMAINS).getDomains()));
       awaitEntry(Entity.API_ENDPOINT, endpoint.getId(), DOMAINS, ids(collectionDomain));
     }
-    for (APIEndpoint endpoint : endpoints) {
+    for (final APIEndpoint endpoint : endpoints) {
       assertEntryStays(Entity.API_ENDPOINT, endpoint.getId(), DOMAINS, ids(collectionDomain));
     }
 
@@ -217,31 +219,32 @@ public class NearestInheritedValuePropagationIT {
         .update(
             collectionId,
             client.apiCollections().get(collectionId, DOMAINS).withDomains(List.of()));
-    for (APIEndpoint endpoint : endpoints) {
+    for (final APIEndpoint endpoint : endpoints) {
       awaitEntry(Entity.API_ENDPOINT, endpoint.getId(), DOMAINS, ids(serviceDomain));
     }
   }
 
   @Test
-  void aTableOwnerSetRightAfterADatabaseOwnerIsTheOneItsTestCasesKeepInSearch(TestNamespace ns)
-      throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    EntityReference databaseOwner = SharedEntities.get().USER1_REF;
-    EntityReference tableOwner = SharedEntities.get().USER3_REF;
-    DatabaseService service =
+  void aTableOwnerSetRightAfterADatabaseOwnerIsTheOneItsTestCasesKeepInSearch(
+      final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
+    final EntityReference tableOwner = SharedEntities.get().USER3_REF;
+    final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
-    Database database = createDatabase(client, ns, service, "race_db", List.of());
-    DatabaseSchema schema = createSchema(client, ns, database, "race_schema", null, List.of());
-    Table table = createTable(client, ns, schema, "race_table");
-    TestCase testCase = createTestCase(client, ns, table, "race_case");
+    final Database database = createDatabase(client, ns, service, "race_db", List.of());
+    final DatabaseSchema schema =
+        createSchema(client, ns, database, "race_schema", null, List.of());
+    final Table table = createTable(client, ns, schema, "race_table");
+    final TestCase testCase = createTestCase(client, ns, table, "race_case");
 
-    String databaseId = database.getId().toString();
+    final String databaseId = database.getId().toString();
     client
         .databases()
         .update(
             databaseId,
             client.databases().get(databaseId, OWNERS).withOwners(List.of(databaseOwner)));
-    String tableId = table.getId().toString();
+    final String tableId = table.getId().toString();
     client
         .tables()
         .update(tableId, client.tables().get(tableId, OWNERS).withOwners(List.of(tableOwner)));
@@ -258,20 +261,20 @@ public class NearestInheritedValuePropagationIT {
 
   @Test
   void aSpreadsheetDomainSetRightAfterAServiceDomainIsTheOneItsWorksheetsKeepInSearch(
-      TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    DriveService service =
+      final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final DriveService service =
         ns.trackRoot(Entity.DRIVE_SERVICE, DriveServiceTestFactory.createGoogleDrive(ns, "drive"));
-    Domain serviceDomain = createDomain(client, ns, "drive_race_domain");
-    Domain spreadsheetDomain = createDomain(client, ns, "spreadsheet_race_domain");
-    Spreadsheet spreadsheet =
+    final Domain serviceDomain = createDomain(client, ns, "drive_race_domain");
+    final Domain spreadsheetDomain = createDomain(client, ns, "spreadsheet_race_domain");
+    final Spreadsheet spreadsheet =
         client
             .spreadsheets()
             .create(
                 new CreateSpreadsheet()
                     .withName("race")
                     .withService(service.getFullyQualifiedName()));
-    Worksheet worksheet =
+    final Worksheet worksheet =
         client
             .worksheets()
             .create(
@@ -279,7 +282,7 @@ public class NearestInheritedValuePropagationIT {
                     .withName("worksheet")
                     .withSpreadsheet(spreadsheet.getFullyQualifiedName()));
 
-    String serviceId = service.getId().toString();
+    final String serviceId = service.getId().toString();
     client
         .driveServices()
         .update(
@@ -288,7 +291,7 @@ public class NearestInheritedValuePropagationIT {
                 .driveServices()
                 .get(serviceId, DOMAINS)
                 .withDomains(List.of(serviceDomain.getEntityReference())));
-    String spreadsheetId = spreadsheet.getId().toString();
+    final String spreadsheetId = spreadsheet.getId().toString();
     client
         .spreadsheets()
         .update(
@@ -304,11 +307,11 @@ public class NearestInheritedValuePropagationIT {
   }
 
   private static APICollection createCollection(
-      OpenMetadataClient client,
-      TestNamespace ns,
-      ApiService service,
-      String name,
-      List<String> domains) {
+      final OpenMetadataClient client,
+      final TestNamespace ns,
+      final ApiService service,
+      final String name,
+      final List<String> domains) {
     return client
         .apiCollections()
         .create(
@@ -320,12 +323,15 @@ public class NearestInheritedValuePropagationIT {
   }
 
   private static APIEndpoint createEndpoint(
-      OpenMetadataClient client, TestNamespace ns, APICollection collection) {
+      final OpenMetadataClient client, final TestNamespace ns, final APICollection collection) {
     return createEndpoint(client, ns, collection, "endpoint");
   }
 
   private static APIEndpoint createEndpoint(
-      OpenMetadataClient client, TestNamespace ns, APICollection collection, String name) {
+      final OpenMetadataClient client,
+      final TestNamespace ns,
+      final APICollection collection,
+      final String name) {
     return client
         .apiEndpoints()
         .create(
@@ -337,9 +343,9 @@ public class NearestInheritedValuePropagationIT {
   }
 
   @Test
-  void aGlossaryOwnerReachesNestedTermsThroughTheirParent(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary =
+  void aGlossaryOwnerReachesNestedTermsThroughTheirParent(final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Glossary glossary =
         ns.trackRoot(
             Entity.GLOSSARY,
             client
@@ -348,14 +354,15 @@ public class NearestInheritedValuePropagationIT {
                     new CreateGlossary()
                         .withName(ns.shortPrefix("glossary"))
                         .withDescription("Terms")));
-    EntityReference glossaryOwner = SharedEntities.get().USER1_REF;
-    EntityReference termOwner = SharedEntities.get().USER2_REF;
-    GlossaryTerm assigned = createTerm(client, glossary, "assigned", null, List.of(termOwner));
-    GlossaryTerm open = createTerm(client, glossary, "open", null, List.of());
-    GlossaryTerm protectedTerm =
+    final EntityReference glossaryOwner = SharedEntities.get().USER1_REF;
+    final EntityReference termOwner = SharedEntities.get().USER2_REF;
+    final GlossaryTerm assigned =
+        createTerm(client, glossary, "assigned", null, List.of(termOwner));
+    final GlossaryTerm open = createTerm(client, glossary, "open", null, List.of());
+    final GlossaryTerm protectedTerm =
         createTerm(client, glossary, "assigned_child", assigned, List.of());
-    GlossaryTerm inheritingTerm = createTerm(client, glossary, "open_child", open, List.of());
-    String glossaryId = glossary.getId().toString();
+    final GlossaryTerm inheritingTerm = createTerm(client, glossary, "open_child", open, List.of());
+    final String glossaryId = glossary.getId().toString();
     client
         .glossaries()
         .update(
@@ -367,7 +374,7 @@ public class NearestInheritedValuePropagationIT {
     awaitEntry(Entity.GLOSSARY_TERM, inheritingTerm.getId(), OWNERS, ids(glossaryOwner));
     assertEntryStays(Entity.GLOSSARY_TERM, protectedTerm.getId(), OWNERS, ids(termOwner));
 
-    String termId = assigned.getId().toString();
+    final String termId = assigned.getId().toString();
     client
         .glossaryTerms()
         .update(termId, client.glossaryTerms().get(termId, OWNERS).withOwners(List.of()));
@@ -376,11 +383,11 @@ public class NearestInheritedValuePropagationIT {
   }
 
   @Test
-  void nestedTagsInheritOwnersFromTheirClassification(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    EntityReference tagOwner = SharedEntities.get().USER2_REF;
-    EntityReference classificationOwner = SharedEntities.get().USER1_REF;
-    Classification classification =
+  void nestedTagsInheritOwnersFromTheirClassification(final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final EntityReference tagOwner = SharedEntities.get().USER2_REF;
+    final EntityReference classificationOwner = SharedEntities.get().USER1_REF;
+    final Classification classification =
         ns.trackRoot(
             Entity.CLASSIFICATION,
             client
@@ -389,7 +396,7 @@ public class NearestInheritedValuePropagationIT {
                     new CreateClassification()
                         .withName(ns.shortPrefix("classification"))
                         .withDescription("Classification")));
-    Tag parent =
+    final Tag parent =
         client
             .tags()
             .create(
@@ -398,7 +405,7 @@ public class NearestInheritedValuePropagationIT {
                     .withDescription("Parent")
                     .withClassification(classification.getFullyQualifiedName())
                     .withOwners(List.of(tagOwner)));
-    Tag child =
+    final Tag child =
         client
             .tags()
             .create(
@@ -407,7 +414,7 @@ public class NearestInheritedValuePropagationIT {
                     .withDescription("Child")
                     .withClassification(classification.getFullyQualifiedName())
                     .withParent(parent.getFullyQualifiedName()));
-    String classificationId = classification.getId().toString();
+    final String classificationId = classification.getId().toString();
     client
         .classifications()
         .update(
@@ -425,13 +432,13 @@ public class NearestInheritedValuePropagationIT {
   }
 
   @Test
-  void driveDescendantsKeepTheirNearestDomain(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    DriveService service =
+  void driveDescendantsKeepTheirNearestDomain(final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final DriveService service =
         ns.trackRoot(Entity.DRIVE_SERVICE, DriveServiceTestFactory.createGoogleDrive(ns, "drive"));
-    Domain directoryDomain = createDomain(client, ns, "directory_domain");
-    Domain serviceDomain = createDomain(client, ns, "drive_domain");
-    Directory directory =
+    final Domain directoryDomain = createDomain(client, ns, "directory_domain");
+    final Domain serviceDomain = createDomain(client, ns, "drive_domain");
+    final Directory directory =
         client
             .directories()
             .create(
@@ -439,7 +446,7 @@ public class NearestInheritedValuePropagationIT {
                     .withName("root")
                     .withService(service.getFullyQualifiedName())
                     .withDomains(List.of(directoryDomain.getFullyQualifiedName())));
-    Directory nested =
+    final Directory nested =
         client
             .directories()
             .create(
@@ -447,7 +454,7 @@ public class NearestInheritedValuePropagationIT {
                     .withName("nested")
                     .withService(service.getFullyQualifiedName())
                     .withParent(directory.getFullyQualifiedName()));
-    File file =
+    final File file =
         client
             .files()
             .create(
@@ -455,9 +462,9 @@ public class NearestInheritedValuePropagationIT {
                     .withName("file")
                     .withService(service.getFullyQualifiedName())
                     .withDirectory(nested.getFullyQualifiedName()));
-    Worksheet protectedSheet = createWorksheet(client, service, nested, "protected");
-    Worksheet openSheet = createWorksheet(client, service, null, "open");
-    String serviceId = service.getId().toString();
+    final Worksheet protectedSheet = createWorksheet(client, service, nested, "protected");
+    final Worksheet openSheet = createWorksheet(client, service, null, "open");
+    final String serviceId = service.getId().toString();
     client
         .driveServices()
         .update(
@@ -475,7 +482,7 @@ public class NearestInheritedValuePropagationIT {
     assertEntryStays(Entity.WORKSHEET, protectedSheet.getId(), DOMAINS, ids(directoryDomain));
     assertEntryStays(Entity.FILE, file.getId(), DOMAINS, ids(directoryDomain));
 
-    String directoryId = directory.getId().toString();
+    final String directoryId = directory.getId().toString();
     client
         .directories()
         .update(directoryId, client.directories().get(directoryId, DOMAINS).withDomains(List.of()));
@@ -486,8 +493,11 @@ public class NearestInheritedValuePropagationIT {
   }
 
   private static Worksheet createWorksheet(
-      OpenMetadataClient client, DriveService service, Directory directory, String name) {
-    Spreadsheet spreadsheet =
+      final OpenMetadataClient client,
+      final DriveService service,
+      final Directory directory,
+      final String name) {
+    final Spreadsheet spreadsheet =
         client
             .spreadsheets()
             .create(
@@ -503,20 +513,21 @@ public class NearestInheritedValuePropagationIT {
                 .withSpreadsheet(spreadsheet.getFullyQualifiedName()));
   }
 
-  private static List<String> apiWorksheetDomains(OpenMetadataClient client, Worksheet worksheet) {
+  private static List<String> apiWorksheetDomains(
+      final OpenMetadataClient client, final Worksheet worksheet) {
     return refIds(client.worksheets().get(worksheet.getId().toString(), DOMAINS).getDomains());
   }
 
   @Test
-  void databaseOwnerChangesAcrossManyOwnedTables(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    EntityReference databaseOwner = SharedEntities.get().USER1_REF;
-    EntityReference tableOwner = SharedEntities.get().USER2_REF;
-    DatabaseService service =
+  void databaseOwnerChangesAcrossManyOwnedTables(final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
+    final EntityReference tableOwner = SharedEntities.get().USER2_REF;
+    final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
-    Database database = createDatabase(client, ns, service, "db", List.of());
-    DatabaseSchema schema = createSchema(client, ns, database, "schema", null, List.of());
-    List<CreateTable> ownedTables =
+    final Database database = createDatabase(client, ns, service, "db", List.of());
+    final DatabaseSchema schema = createSchema(client, ns, database, "schema", null, List.of());
+    final List<CreateTable> ownedTables =
         IntStream.range(0, 257)
             .mapToObj(
                 index ->
@@ -527,15 +538,16 @@ public class NearestInheritedValuePropagationIT {
                         .withColumns(List.of(ColumnBuilder.of("id", "BIGINT").build())))
             .toList();
     for (int start = 0; start < ownedTables.size(); start += 100) {
-      List<CreateTable> batch =
+      final List<CreateTable> batch =
           ownedTables.subList(start, Math.min(start + 100, ownedTables.size()));
       assertEquals(batch.size(), client.tables().bulkCreateOrUpdate(batch).getNumberOfRowsPassed());
     }
-    Table assigned = client.tables().getByName(schema.getFullyQualifiedName() + ".assigned_256");
-    Table open = createTable(client, ns, schema, "open");
-    TestCase assignedTest = createTestCase(client, ns, assigned, "assigned_test");
-    TestCase openTest = createTestCase(client, ns, open, "open_test");
-    String databaseId = database.getId().toString();
+    final Table assigned =
+        client.tables().getByName(schema.getFullyQualifiedName() + ".assigned_256");
+    final Table open = createTable(client, ns, schema, "open");
+    final TestCase assignedTest = createTestCase(client, ns, assigned, "assigned_test");
+    final TestCase openTest = createTestCase(client, ns, open, "open_test");
+    final String databaseId = database.getId().toString();
     client
         .databases()
         .update(
@@ -547,7 +559,7 @@ public class NearestInheritedValuePropagationIT {
     awaitEntry(Entity.TEST_CASE, openTest.getId(), OWNERS, ids(databaseOwner));
     assertEntryStays(Entity.TEST_CASE, assignedTest.getId(), OWNERS, ids(tableOwner));
     // The tables span three pages; every page, and the column documents of each, took the change.
-    Map<String, List<String>> tableOwners =
+    final Map<String, List<String>> tableOwners =
         entryOwnersMatching(Entity.TABLE, "databaseSchema.id", schema.getId());
     assertEquals(258, tableOwners.size());
     tableOwners.forEach(
@@ -561,15 +573,15 @@ public class NearestInheritedValuePropagationIT {
   }
 
   @Test
-  void aDatabaseOwnerReachesStoredProceduresTestSuitesAndDeletedTables(TestNamespace ns)
+  void aDatabaseOwnerReachesStoredProceduresTestSuitesAndDeletedTables(final TestNamespace ns)
       throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    EntityReference databaseOwner = SharedEntities.get().USER1_REF;
-    DatabaseService service =
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
+    final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
-    Database database = createDatabase(client, ns, service, "sp_db", List.of());
-    DatabaseSchema schema = createSchema(client, ns, database, "sp_schema", null, List.of());
-    StoredProcedure procedure =
+    final Database database = createDatabase(client, ns, service, "sp_db", List.of());
+    final DatabaseSchema schema = createSchema(client, ns, database, "sp_schema", null, List.of());
+    final StoredProcedure procedure =
         client
             .storedProcedures()
             .create(
@@ -580,14 +592,14 @@ public class NearestInheritedValuePropagationIT {
                         new StoredProcedureCode()
                             .withCode("SELECT 1")
                             .withLanguage(StoredProcedureLanguage.SQL)));
-    Table tested = createTable(client, ns, schema, "tested");
+    final Table tested = createTable(client, ns, schema, "tested");
     createTestCase(client, ns, tested, "row_count");
-    UUID basicSuite =
+    final UUID basicSuite =
         client.tables().get(tested.getId().toString(), "testSuite").getTestSuite().getId();
-    Table deleted = createTable(client, ns, schema, "deleted");
+    final Table deleted = createTable(client, ns, schema, "deleted");
     client.tables().delete(deleted.getId().toString());
 
-    Database current = client.databases().get(database.getId().toString(), OWNERS);
+    final Database current = client.databases().get(database.getId().toString(), OWNERS);
     client
         .databases()
         .update(database.getId().toString(), current.withOwners(List.of(databaseOwner)));
@@ -607,11 +619,11 @@ public class NearestInheritedValuePropagationIT {
   }
 
   @Test
-  void aDashboardOwnerAndDomainStayOffItsCharts(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    EntityReference dashboardOwner = SharedEntities.get().USER1_REF;
-    DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
-    Chart chart =
+  void aDashboardOwnerAndDomainStayOffItsCharts(final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final EntityReference dashboardOwner = SharedEntities.get().USER1_REF;
+    final DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
+    final Chart chart =
         client
             .charts()
             .create(
@@ -619,7 +631,7 @@ public class NearestInheritedValuePropagationIT {
                     .withName(ns.shortPrefix("chart"))
                     .withService(service.getFullyQualifiedName())
                     .withChartType(ChartType.Bar));
-    Dashboard dashboard =
+    final Dashboard dashboard =
         client
             .dashboards()
             .create(
@@ -627,8 +639,9 @@ public class NearestInheritedValuePropagationIT {
                     .withName(ns.shortPrefix("dashboard"))
                     .withService(service.getFullyQualifiedName())
                     .withCharts(List.of(chart.getFullyQualifiedName())));
-    Domain domain = createDomain(client, ns, "dashboard_only_domain");
-    Dashboard current = client.dashboards().get(dashboard.getId().toString(), "owners,domains");
+    final Domain domain = createDomain(client, ns, "dashboard_only_domain");
+    final Dashboard current =
+        client.dashboards().get(dashboard.getId().toString(), "owners,domains");
     client
         .dashboards()
         .update(
@@ -637,7 +650,7 @@ public class NearestInheritedValuePropagationIT {
                 .withOwners(List.of(dashboardOwner))
                 .withDomains(List.of(domain.getEntityReference())));
 
-    Chart response = client.charts().get(chart.getId().toString(), "owners,domains");
+    final Chart response = client.charts().get(chart.getId().toString(), "owners,domains");
     assertEquals(List.of(), refIds(response.getOwners()));
     assertEquals(List.of(), refIds(response.getDomains()));
     awaitEntry(Entity.DASHBOARD, dashboard.getId(), OWNERS, ids(dashboardOwner));
@@ -647,11 +660,11 @@ public class NearestInheritedValuePropagationIT {
   }
 
   private static GlossaryTerm createTerm(
-      OpenMetadataClient client,
-      Glossary glossary,
-      String name,
-      GlossaryTerm parent,
-      List<EntityReference> owners) {
+      final OpenMetadataClient client,
+      final Glossary glossary,
+      final String name,
+      final GlossaryTerm parent,
+      final List<EntityReference> owners) {
     return client
         .glossaryTerms()
         .create(
@@ -663,26 +676,28 @@ public class NearestInheritedValuePropagationIT {
                 .withOwners(owners));
   }
 
-  private static List<String> apiTermOwners(OpenMetadataClient client, GlossaryTerm term) {
+  private static List<String> apiTermOwners(
+      final OpenMetadataClient client, final GlossaryTerm term) {
     return refIds(client.glossaryTerms().get(term.getId().toString(), OWNERS).getOwners());
   }
 
   @Test
-  void aDatabaseOwnerReachesOnlyTheEntriesThatInheritItThroughTheDatabase(TestNamespace ns)
+  void aDatabaseOwnerReachesOnlyTheEntriesThatInheritItThroughTheDatabase(final TestNamespace ns)
       throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    EntityReference databaseOwner = SharedEntities.get().USER1_REF;
-    EntityReference schemaOwner = SharedEntities.get().USER2_REF;
-    DatabaseService service =
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
+    final EntityReference schemaOwner = SharedEntities.get().USER2_REF;
+    final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
-    Database database = createDatabase(client, ns, service, "db", List.of());
-    DatabaseSchema ownedSchema =
+    final Database database = createDatabase(client, ns, service, "db", List.of());
+    final DatabaseSchema ownedSchema =
         createSchema(client, ns, database, "owned_schema", List.of(schemaOwner), List.of());
-    DatabaseSchema openSchema = createSchema(client, ns, database, "open_schema", null, List.of());
-    Table underOwnedSchema = createTable(client, ns, ownedSchema, "under_owned");
-    Table underOpenSchema = createTable(client, ns, openSchema, "under_open");
+    final DatabaseSchema openSchema =
+        createSchema(client, ns, database, "open_schema", null, List.of());
+    final Table underOwnedSchema = createTable(client, ns, ownedSchema, "under_owned");
+    final Table underOpenSchema = createTable(client, ns, openSchema, "under_open");
 
-    Database withOwner = client.databases().get(database.getId().toString(), OWNERS);
+    final Database withOwner = client.databases().get(database.getId().toString(), OWNERS);
     client
         .databases()
         .update(database.getId().toString(), withOwner.withOwners(List.of(databaseOwner)));
@@ -696,13 +711,14 @@ public class NearestInheritedValuePropagationIT {
   }
 
   @Test
-  void removingTheDatabaseOwnerPreservesTheNearerSchemaOwner(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    EntityReference databaseOwner = SharedEntities.get().USER1_REF;
-    EntityReference schemaOwner = SharedEntities.get().USER2_REF;
-    DatabaseService service =
+  void removingTheDatabaseOwnerPreservesTheNearerSchemaOwner(final TestNamespace ns)
+      throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
+    final EntityReference schemaOwner = SharedEntities.get().USER2_REF;
+    final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
-    Database database =
+    final Database database =
         client
             .databases()
             .create(
@@ -710,15 +726,16 @@ public class NearestInheritedValuePropagationIT {
                     .withName(ns.shortPrefix("db"))
                     .withService(service.getFullyQualifiedName())
                     .withOwners(List.of(databaseOwner)));
-    DatabaseSchema ownedSchema =
+    final DatabaseSchema ownedSchema =
         createSchema(client, ns, database, "owned_schema", List.of(schemaOwner), List.of());
-    DatabaseSchema openSchema = createSchema(client, ns, database, "open_schema", null, List.of());
-    Table underOwnedSchema = createTable(client, ns, ownedSchema, "under_owned");
-    Table underOpenSchema = createTable(client, ns, openSchema, "under_open");
+    final DatabaseSchema openSchema =
+        createSchema(client, ns, database, "open_schema", null, List.of());
+    final Table underOwnedSchema = createTable(client, ns, ownedSchema, "under_owned");
+    final Table underOpenSchema = createTable(client, ns, openSchema, "under_open");
     awaitEntry(Entity.TABLE, underOwnedSchema.getId(), OWNERS, ids(schemaOwner));
     awaitEntry(Entity.TABLE, underOpenSchema.getId(), OWNERS, ids(databaseOwner));
 
-    Database owned = client.databases().get(database.getId().toString(), OWNERS);
+    final Database owned = client.databases().get(database.getId().toString(), OWNERS);
     client.databases().update(database.getId().toString(), owned.withOwners(List.of()));
 
     assertEquals(ids(schemaOwner), apiTableOwners(client, underOwnedSchema));
@@ -728,11 +745,11 @@ public class NearestInheritedValuePropagationIT {
   }
 
   @Test
-  void aDeletedSchemaOwnerDoesNotInterruptDatabaseOwnerInheritance(TestNamespace ns)
+  void aDeletedSchemaOwnerDoesNotInterruptDatabaseOwnerInheritance(final TestNamespace ns)
       throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    String ownerName = ns.shortPrefix("owner");
-    User schemaOwner =
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final String ownerName = ns.shortPrefix("owner");
+    final User schemaOwner =
         ns.trackRoot(
             Entity.USER,
             client
@@ -741,20 +758,20 @@ public class NearestInheritedValuePropagationIT {
                     new CreateUser()
                         .withName(ownerName)
                         .withEmail(ownerName + "@test.openmetadata.org")));
-    DatabaseService service =
+    final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
-    Database database = createDatabase(client, ns, service, "db", List.of());
-    DatabaseSchema schema =
+    final Database database = createDatabase(client, ns, service, "db", List.of());
+    final DatabaseSchema schema =
         createSchema(
             client, ns, database, "schema", List.of(schemaOwner.getEntityReference()), List.of());
-    Table table = createTable(client, ns, schema, "table");
+    final Table table = createTable(client, ns, schema, "table");
     awaitEntry(Entity.TABLE, table.getId(), OWNERS, List.of(schemaOwner.getId().toString()));
 
     client.users().delete(schemaOwner.getId());
     assertEquals(List.of(), apiTableOwners(client, table));
 
-    EntityReference databaseOwner = SharedEntities.get().USER1_REF;
-    Database current = client.databases().get(database.getId().toString(), OWNERS);
+    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
+    final Database current = client.databases().get(database.getId().toString(), OWNERS);
     client
         .databases()
         .update(database.getId().toString(), current.withOwners(List.of(databaseOwner)));
@@ -764,22 +781,23 @@ public class NearestInheritedValuePropagationIT {
   }
 
   @Test
-  void aDatabaseOwnerLeavesTestCasesWithTheOwnerOfTheirTable(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    EntityReference databaseOwner = SharedEntities.get().USER1_REF;
-    EntityReference tableOwner = SharedEntities.get().USER3_REF;
-    DatabaseService service =
+  void aDatabaseOwnerLeavesTestCasesWithTheOwnerOfTheirTable(final TestNamespace ns)
+      throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
+    final EntityReference tableOwner = SharedEntities.get().USER3_REF;
+    final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
-    Database database = createDatabase(client, ns, service, "tc_db", List.of());
-    DatabaseSchema schema = createSchema(client, ns, database, "tc_schema", null, List.of());
-    Table ownedTable = createTable(client, ns, schema, "owned_table");
-    Table owned = client.tables().get(ownedTable.getId().toString(), OWNERS);
+    final Database database = createDatabase(client, ns, service, "tc_db", List.of());
+    final DatabaseSchema schema = createSchema(client, ns, database, "tc_schema", null, List.of());
+    final Table ownedTable = createTable(client, ns, schema, "owned_table");
+    final Table owned = client.tables().get(ownedTable.getId().toString(), OWNERS);
     client.tables().update(ownedTable.getId().toString(), owned.withOwners(List.of(tableOwner)));
-    Table openTable = createTable(client, ns, schema, "open_table");
-    TestCase onOwnedTable = createTestCase(client, ns, ownedTable, "on_owned");
-    TestCase onOpenTable = createTestCase(client, ns, openTable, "on_open");
+    final Table openTable = createTable(client, ns, schema, "open_table");
+    final TestCase onOwnedTable = createTestCase(client, ns, ownedTable, "on_owned");
+    final TestCase onOpenTable = createTestCase(client, ns, openTable, "on_open");
 
-    Database withOwner = client.databases().get(database.getId().toString(), OWNERS);
+    final Database withOwner = client.databases().get(database.getId().toString(), OWNERS);
     client
         .databases()
         .update(database.getId().toString(), withOwner.withOwners(List.of(databaseOwner)));
@@ -791,15 +809,15 @@ public class NearestInheritedValuePropagationIT {
   }
 
   @Test
-  void aDatabaseDomainReachesOnlyTheEntriesThatInheritItThroughTheDatabase(TestNamespace ns)
+  void aDatabaseDomainReachesOnlyTheEntriesThatInheritItThroughTheDatabase(final TestNamespace ns)
       throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Domain databaseDomain = createDomain(client, ns, "db_domain");
-    Domain schemaDomain = createDomain(client, ns, "schema_domain");
-    DatabaseService service =
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Domain databaseDomain = createDomain(client, ns, "db_domain");
+    final Domain schemaDomain = createDomain(client, ns, "schema_domain");
+    final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
-    Database database = createDatabase(client, ns, service, "dom_db", List.of());
-    DatabaseSchema ownedSchema =
+    final Database database = createDatabase(client, ns, service, "dom_db", List.of());
+    final DatabaseSchema ownedSchema =
         createSchema(
             client,
             ns,
@@ -807,12 +825,12 @@ public class NearestInheritedValuePropagationIT {
             "dom_owned_schema",
             null,
             List.of(schemaDomain.getFullyQualifiedName()));
-    DatabaseSchema openSchema =
+    final DatabaseSchema openSchema =
         createSchema(client, ns, database, "dom_open_schema", null, List.of());
-    Table underOwnedSchema = createTable(client, ns, ownedSchema, "dom_under_owned");
-    Table underOpenSchema = createTable(client, ns, openSchema, "dom_under_open");
+    final Table underOwnedSchema = createTable(client, ns, ownedSchema, "dom_under_owned");
+    final Table underOpenSchema = createTable(client, ns, openSchema, "dom_under_open");
 
-    Database withDomain = client.databases().get(database.getId().toString(), DOMAINS);
+    final Database withDomain = client.databases().get(database.getId().toString(), DOMAINS);
     client
         .databases()
         .update(
@@ -825,7 +843,7 @@ public class NearestInheritedValuePropagationIT {
     assertEntryStays(Entity.TABLE, underOwnedSchema.getId(), DOMAINS, ids(schemaDomain));
     assertEntryStays(Entity.DATABASE_SCHEMA, ownedSchema.getId(), DOMAINS, ids(schemaDomain));
 
-    Database inDomain = client.databases().get(database.getId().toString(), DOMAINS);
+    final Database inDomain = client.databases().get(database.getId().toString(), DOMAINS);
     client.databases().update(database.getId().toString(), inDomain.withDomains(List.of()));
 
     assertEquals(ids(schemaDomain), apiTableDomains(client, underOwnedSchema));
@@ -840,22 +858,22 @@ public class NearestInheritedValuePropagationIT {
    * a database or schema with a domain of its own.
    */
   @Test
-  void aServiceChangeReachesOnlyTheEntriesThatInheritItThroughTheService(TestNamespace ns)
+  void aServiceChangeReachesOnlyTheEntriesThatInheritItThroughTheService(final TestNamespace ns)
       throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    EntityReference serviceOwner = SharedEntities.get().USER1_REF;
-    Domain serviceDomain = createDomain(client, ns, "svc_domain");
-    Domain databaseDomain = createDomain(client, ns, "svc_db_domain");
-    Domain schemaDomain = createDomain(client, ns, "svc_schema_domain");
-    DatabaseService service =
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final EntityReference serviceOwner = SharedEntities.get().USER1_REF;
+    final Domain serviceDomain = createDomain(client, ns, "svc_domain");
+    final Domain databaseDomain = createDomain(client, ns, "svc_db_domain");
+    final Domain schemaDomain = createDomain(client, ns, "svc_schema_domain");
+    final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
-    Database openDatabase = createDatabase(client, ns, service, "svc_open_db", List.of());
-    Database domainDatabase =
+    final Database openDatabase = createDatabase(client, ns, service, "svc_open_db", List.of());
+    final Database domainDatabase =
         createDatabase(
             client, ns, service, "svc_domain_db", List.of(databaseDomain.getFullyQualifiedName()));
-    DatabaseSchema openSchema =
+    final DatabaseSchema openSchema =
         createSchema(client, ns, openDatabase, "svc_open_schema", null, List.of());
-    DatabaseSchema domainSchema =
+    final DatabaseSchema domainSchema =
         createSchema(
             client,
             ns,
@@ -863,13 +881,13 @@ public class NearestInheritedValuePropagationIT {
             "svc_domain_schema",
             null,
             List.of(schemaDomain.getFullyQualifiedName()));
-    DatabaseSchema underDomainDatabase =
+    final DatabaseSchema underDomainDatabase =
         createSchema(client, ns, domainDatabase, "svc_under_db_schema", null, List.of());
-    Table open = createTable(client, ns, openSchema, "svc_open");
-    Table underDomainSchema = createTable(client, ns, domainSchema, "svc_under_schema");
-    Table underDomainDb = createTable(client, ns, underDomainDatabase, "svc_under_db");
+    final Table open = createTable(client, ns, openSchema, "svc_open");
+    final Table underDomainSchema = createTable(client, ns, domainSchema, "svc_under_schema");
+    final Table underDomainDb = createTable(client, ns, underDomainDatabase, "svc_under_db");
 
-    DatabaseService current =
+    final DatabaseService current =
         client.databaseServices().get(service.getId().toString(), "owners,domains");
     client
         .databaseServices()
@@ -893,11 +911,11 @@ public class NearestInheritedValuePropagationIT {
   }
 
   private static Database createDatabase(
-      OpenMetadataClient client,
-      TestNamespace ns,
-      DatabaseService service,
-      String name,
-      List<String> domains) {
+      final OpenMetadataClient client,
+      final TestNamespace ns,
+      final DatabaseService service,
+      final String name,
+      final List<String> domains) {
     return client
         .databases()
         .create(
@@ -908,12 +926,12 @@ public class NearestInheritedValuePropagationIT {
   }
 
   private static DatabaseSchema createSchema(
-      OpenMetadataClient client,
-      TestNamespace ns,
-      Database database,
-      String name,
-      List<EntityReference> owners,
-      List<String> domains) {
+      final OpenMetadataClient client,
+      final TestNamespace ns,
+      final Database database,
+      final String name,
+      final List<EntityReference> owners,
+      final List<String> domains) {
     return client
         .databaseSchemas()
         .create(
@@ -925,7 +943,10 @@ public class NearestInheritedValuePropagationIT {
   }
 
   private static Table createTable(
-      OpenMetadataClient client, TestNamespace ns, DatabaseSchema schema, String name) {
+      final OpenMetadataClient client,
+      final TestNamespace ns,
+      final DatabaseSchema schema,
+      final String name) {
     return client
         .tables()
         .create(
@@ -936,8 +957,11 @@ public class NearestInheritedValuePropagationIT {
   }
 
   private static TestCase createTestCase(
-      OpenMetadataClient client, TestNamespace ns, Table table, String name) {
-    CreateTestCase request = new CreateTestCase();
+      final OpenMetadataClient client,
+      final TestNamespace ns,
+      final Table table,
+      final String name) {
+    final CreateTestCase request = new CreateTestCase();
     request.setName(ns.shortPrefix(name));
     request.setEntityLink("<#E::table::" + table.getFullyQualifiedName() + ">");
     request.setTestDefinition("tableRowCountToEqual");
@@ -946,7 +970,8 @@ public class NearestInheritedValuePropagationIT {
     return client.testCases().create(request);
   }
 
-  private static Domain createDomain(OpenMetadataClient client, TestNamespace ns, String name) {
+  private static Domain createDomain(
+      final OpenMetadataClient client, final TestNamespace ns, final String name) {
     return ns.trackRoot(
         Entity.DOMAIN,
         client
@@ -958,31 +983,33 @@ public class NearestInheritedValuePropagationIT {
                     .withDescription("Nearest inherited value propagation")));
   }
 
-  private static List<String> apiTableOwners(OpenMetadataClient client, Table table) {
+  private static List<String> apiTableOwners(final OpenMetadataClient client, final Table table) {
     return refIds(client.tables().get(table.getId().toString(), OWNERS).getOwners());
   }
 
-  private static List<String> apiTableDomains(OpenMetadataClient client, Table table) {
+  private static List<String> apiTableDomains(final OpenMetadataClient client, final Table table) {
     return refIds(client.tables().get(table.getId().toString(), DOMAINS).getDomains());
   }
 
-  private static List<String> apiTestCaseOwners(OpenMetadataClient client, TestCase testCase) {
+  private static List<String> apiTestCaseOwners(
+      final OpenMetadataClient client, final TestCase testCase) {
     return refIds(client.testCases().get(testCase.getId().toString(), OWNERS).getOwners());
   }
 
-  private static List<String> refIds(List<EntityReference> refs) {
+  private static List<String> refIds(final List<EntityReference> refs) {
     return refs == null ? List.of() : refs.stream().map(ref -> ref.getId().toString()).toList();
   }
 
-  private static List<String> ids(EntityReference ref) {
+  private static List<String> ids(final EntityReference ref) {
     return List.of(ref.getId().toString());
   }
 
-  private static List<String> ids(Domain domain) {
+  private static List<String> ids(final Domain domain) {
     return List.of(domain.getId().toString());
   }
 
-  private static void awaitEntry(String entityType, UUID id, String field, List<String> expected) {
+  private static void awaitEntry(
+      final String entityType, final UUID id, final String field, final List<String> expected) {
     Awaitility.await("%s %s of %s in search".formatted(entityType, field, id))
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofMillis(500))
@@ -992,7 +1019,7 @@ public class NearestInheritedValuePropagationIT {
 
   // The change has reached this entry's siblings by now; it must not reach this one.
   private static void assertEntryStays(
-      String entityType, UUID id, String field, List<String> expected) {
+      final String entityType, final UUID id, final String field, final List<String> expected) {
     Awaitility.await("%s %s of %s stays in search".formatted(entityType, field, id))
         .during(UNCHANGED_FOR)
         .atMost(UNCHANGED_FOR.plusSeconds(5))
@@ -1000,19 +1027,20 @@ public class NearestInheritedValuePropagationIT {
         .untilAsserted(() -> assertEquals(expected, entryIds(entityType, id, field)));
   }
 
-  private static List<String> entryIds(String entityType, UUID id, String field) throws Exception {
-    SearchRepository repository = Entity.getSearchRepository();
-    String index =
+  private static List<String> entryIds(final String entityType, final UUID id, final String field)
+      throws Exception {
+    final SearchRepository repository = Entity.getSearchRepository();
+    final String index =
         repository.getIndexMapping(entityType).getIndexName(repository.getClusterAlias());
-    JsonNode doc = MAPPER.readTree(search("GET", "/%s/_doc/%s".formatted(index, id)));
+    final JsonNode doc = MAPPER.readTree(search("GET", "/%s/_doc/%s".formatted(index, id)));
     return StreamSupport.stream(doc.path("_source").path(field).spliterator(), false)
         .map(ref -> ref.path("id").asText())
         .toList();
   }
 
   private static Map<String, List<String>> entryOwnersMatching(
-      String entityType, String field, UUID value) throws Exception {
-    JsonNode hits =
+      final String entityType, final String field, final UUID value) throws Exception {
+    final JsonNode hits =
         MAPPER
             .readTree(
                 search(
@@ -1025,8 +1053,8 @@ public class NearestInheritedValuePropagationIT {
                         .formatted(field, value)))
             .path("hits")
             .path("hits");
-    Map<String, List<String>> owners = new LinkedHashMap<>();
-    for (JsonNode hit : hits) {
+    final Map<String, List<String>> owners = new LinkedHashMap<>();
+    for (final JsonNode hit : hits) {
       owners.put(
           hit.path("_id").asText(),
           StreamSupport.stream(hit.path("_source").path(OWNERS).spliterator(), false)
@@ -1036,31 +1064,32 @@ public class NearestInheritedValuePropagationIT {
     return owners;
   }
 
-  private static void awaitColumnOwners(UUID tableId, List<String> expected) {
+  private static void awaitColumnOwners(final UUID tableId, final List<String> expected) {
     Awaitility.await("column owners of table %s in search".formatted(tableId))
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofMillis(500))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
-              Map<String, List<String>> columns =
+              final Map<String, List<String>> columns =
                   entryOwnersMatching(Entity.TABLE_COLUMN, "table.id", tableId);
               assertEquals(1, columns.size());
               columns.values().forEach(owners -> assertEquals(expected, owners));
             });
   }
 
-  private static String indexOf(String entityType) {
-    SearchRepository repository = Entity.getSearchRepository();
+  private static String indexOf(final String entityType) {
+    final SearchRepository repository = Entity.getSearchRepository();
     return repository.getIndexMapping(entityType).getIndexName(repository.getClusterAlias());
   }
 
-  private static String search(String method, String path) throws Exception {
+  private static String search(final String method, final String path) throws Exception {
     return search(method, path, null);
   }
 
-  private static String search(String method, String path, String body) throws Exception {
-    Request request = new Request(method, path);
+  private static String search(final String method, final String path, final String body)
+      throws Exception {
+    final Request request = new Request(method, path);
     if (body != null) {
       request.setJsonEntity(body);
     }

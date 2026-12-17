@@ -28,6 +28,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 
@@ -82,11 +83,11 @@ final class InheritedReferenceReconciler {
       Runnable requeue) {
 
     Reconcile(
-        String parentType,
-        String parentFqn,
-        Set<String> fields,
-        Set<String> skipped,
-        Runnable requeue) {
+        final String parentType,
+        final String parentFqn,
+        final Set<String> fields,
+        final Set<String> skipped,
+        final Runnable requeue) {
       this(parentType, Stream.ofNullable(parentFqn).toList(), fields, skipped, requeue);
     }
 
@@ -111,14 +112,14 @@ final class InheritedReferenceReconciler {
 
   private record Batched(InheritedReferenceReconciler reconciler, Reconcile reconcile) {}
 
-  InheritedReferenceReconciler(Work work, Executor executor, Duration stopWait) {
+  InheritedReferenceReconciler(final Work work, final Executor executor, final Duration stopWait) {
     this.work = work;
     this.executor = executor;
     this.stopWait = stopWait;
   }
 
-  static InheritedReferenceReconciler forServer(Work work) {
-    ThreadPoolExecutor executor =
+  static InheritedReferenceReconciler forServer(final Work work) {
+    final ThreadPoolExecutor executor =
         new ThreadPoolExecutor(
             1,
             1,
@@ -133,7 +134,7 @@ final class InheritedReferenceReconciler {
    * Queues the reconcile; one the queue has no room for goes to the search retry queue. Inside a
    * {@link #batch} on this thread it joins the batch instead.
    */
-  void schedule(Reconcile reconcile) {
+  void schedule(final Reconcile reconcile) {
     schedule(reconcile, () -> true);
   }
 
@@ -142,8 +143,8 @@ final class InheritedReferenceReconciler {
    * a change with nothing to write takes no slot. Inside a batch the change is not checked: the
    * merged change's own first listing is that check, and it runs on the reconcile thread.
    */
-  void schedule(Reconcile reconcile, BooleanSupplier hasDescendants) {
-    List<Batched> batch = BATCH.get();
+  void schedule(final Reconcile reconcile, final BooleanSupplier hasDescendants) {
+    final List<Batched> batch = BATCH.get();
     if (batch != null) {
       batch.add(new Batched(this, reconcile));
     } else if (hasDescendants.getAsBoolean()) {
@@ -157,31 +158,43 @@ final class InheritedReferenceReconciler {
    * bulk write of many parents then takes a few slots, not one per parent. A batch inside a batch
    * joins the outer one.
    */
-  static void batch(Runnable body) {
+  static void batch(final Runnable body) {
     if (BATCH.get() != null) {
       body.run();
     } else {
-      List<Batched> batch = new ArrayList<>();
-      BATCH.set(batch);
-      try {
-        body.run();
-      } finally {
-        BATCH.remove();
-        Map<InheritedReferenceReconciler, List<Reconcile>> byReconciler = new LinkedHashMap<>();
-        for (Batched batched : batch) {
-          byReconciler
-              .computeIfAbsent(batched.reconciler(), reconciler -> new ArrayList<>())
-              .add(batched.reconcile());
-        }
-        byReconciler.forEach(
-            (reconciler, reconciles) -> merged(reconciles).forEach(reconciler::queue));
-      }
+      collectAndQueue(body);
     }
   }
 
-  private static List<Reconcile> merged(List<Reconcile> reconciles) {
-    Map<List<Object>, List<Reconcile>> groups = new LinkedHashMap<>();
-    for (Reconcile reconcile : reconciles) {
+  private static void collectAndQueue(final Runnable body) {
+    final List<Batched> collected = new ArrayList<>();
+    BATCH.set(collected);
+    try {
+      body.run();
+    } finally {
+      BATCH.remove();
+      queueMerged(collected);
+    }
+  }
+
+  private static void queueMerged(final List<Batched> collected) {
+    byReconciler(collected)
+        .forEach((reconciler, reconciles) -> merged(reconciles).forEach(reconciler::queue));
+  }
+
+  private static Map<InheritedReferenceReconciler, List<Reconcile>> byReconciler(
+      final List<Batched> collected) {
+    return collected.stream()
+        .collect(
+            Collectors.groupingBy(
+                Batched::reconciler,
+                LinkedHashMap::new,
+                Collectors.mapping(Batched::reconcile, Collectors.toList())));
+  }
+
+  private static List<Reconcile> merged(final List<Reconcile> reconciles) {
+    final Map<List<Object>, List<Reconcile>> groups = new LinkedHashMap<>();
+    for (final Reconcile reconcile : reconciles) {
       groups
           .computeIfAbsent(
               List.of(reconcile.parentType(), reconcile.fields(), reconcile.skipped()),
@@ -191,8 +204,8 @@ final class InheritedReferenceReconciler {
     return groups.values().stream().map(InheritedReferenceReconciler::merge).toList();
   }
 
-  private static Reconcile merge(List<Reconcile> group) {
-    Reconcile first = group.getFirst();
+  private static Reconcile merge(final List<Reconcile> group) {
+    final Reconcile first = group.getFirst();
     return group.size() == 1
         ? first
         : new Reconcile(
@@ -206,7 +219,7 @@ final class InheritedReferenceReconciler {
             () -> group.forEach(InheritedReferenceReconciler::requeueOne));
   }
 
-  private void queue(Reconcile reconcile) {
+  private void queue(final Reconcile reconcile) {
     try {
       executor.execute(new Scheduled(reconcile));
     } catch (RejectedExecutionException full) {
@@ -246,7 +259,7 @@ final class InheritedReferenceReconciler {
   private final class Scheduled implements Runnable {
     private final Reconcile reconcile;
 
-    Scheduled(Reconcile reconcile) {
+    Scheduled(final Reconcile reconcile) {
       this.reconcile = reconcile;
     }
 
@@ -260,11 +273,11 @@ final class InheritedReferenceReconciler {
     }
   }
 
-  private void runOrRequeue(Reconcile reconcile) {
+  private void runOrRequeue(final Reconcile reconcile) {
     try {
       work.run(reconcile);
     } catch (IOException | RuntimeException e) {
-      boolean stopped = Thread.currentThread().isInterrupted();
+      final boolean stopped = Thread.currentThread().isInterrupted();
       LOG.warn(
           "The reconcile of the descendants of {} did not finish; it goes to the search retry "
               + "queue: {}",
@@ -276,10 +289,10 @@ final class InheritedReferenceReconciler {
   }
 
   // The retry queue writes to the database, which an interrupted thread may be refused.
-  private static void requeue(Reconcile reconcile, String reason) {
+  private static void requeue(final Reconcile reconcile, final String reason) {
     Metrics.counter(MISSED_METRIC, "reason", reason)
         .increment(Math.max(1, reconcile.parentFqns().size()));
-    boolean interrupted = Thread.interrupted();
+    final boolean interrupted = Thread.interrupted();
     try {
       requeueOne(reconcile);
     } finally {
@@ -289,7 +302,7 @@ final class InheritedReferenceReconciler {
     }
   }
 
-  private static void requeueOne(Reconcile reconcile) {
+  private static void requeueOne(final Reconcile reconcile) {
     try {
       reconcile.requeue().run();
     } catch (RuntimeException e) {
