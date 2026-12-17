@@ -407,6 +407,8 @@ def cli_e2e(session):
             "dbt_redshift": "4",
             # dbt Cloud runs at most five jobs at once on the account.
             "dbt_cloud": "4",
+            "datalake_s3": "4",
+            "athena": "4",
             "quicksight": "4",
         }.get(connector)
         if workers:

@@ -75,6 +75,9 @@ import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.schema.type.RelationProvenance;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.CacheBundle;
+import org.openmetadata.service.cache.CachedReadBundle;
+import org.openmetadata.service.cache.CachedRelationshipDao;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.ontology.OntologyCheckReconcileQueue;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
@@ -262,6 +265,7 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
       final OntologyShapeFixture fixture, final OntologyStatementVersion version) {
     settleReconcile();
     checks(admin(), fixture.type("Order"), version);
+    forgetCachedOwners(fixture.type("Order"));
     final List<Issued> issued = Collections.synchronizedList(new ArrayList<>());
     try (var ignored =
         SqlQueryCounter.forRequests(
@@ -273,6 +277,22 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
                         RequestLatencyContext.getContext(), plain(statement.getRenderedSql()))))) {
       final OntologyShapeChecks answer = checks(admin(), fixture.type("Order"), version);
       return new Reads(answer, ofTheRequestThatReadTheBindings(List.copyOf(issued)));
+    }
+  }
+
+  /**
+   * With the Redis cache on, the first ask leaves the class's owners in Redis, in its read bundle
+   * and in its owners entry, and the next draft read takes them from there instead of the database.
+   * Dropping both makes the counted request read them from the database, as it does without Redis.
+   */
+  private static void forgetCachedOwners(final OntologyConcept type) {
+    final CachedReadBundle bundles = CacheBundle.getCachedReadBundle();
+    final CachedRelationshipDao relations = CacheBundle.getCachedRelationshipDao();
+    if (bundles != null) {
+      bundles.invalidate(Entity.ONTOLOGY_CONCEPT, type.getId());
+    }
+    if (relations != null) {
+      relations.invalidateOwners(Entity.ONTOLOGY_CONCEPT, type.getId());
     }
   }
 

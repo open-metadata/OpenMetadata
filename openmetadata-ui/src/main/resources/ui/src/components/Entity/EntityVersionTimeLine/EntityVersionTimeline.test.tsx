@@ -269,6 +269,6 @@ describe('EntityVersionTimeLine', () => {
       />
     );
 
-    expect(screen.getByRole('dialog')).toHaveClass('versions-list-container');
+    expect(screen.getByRole('dialog')).toHaveClass('tw:fixed', 'tw:inset-y-0');
   });
 });
