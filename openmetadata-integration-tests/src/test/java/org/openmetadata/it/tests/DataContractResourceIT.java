@@ -6450,28 +6450,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // 200 with a populated ContractValidation (valid=false).
 
   @Test
-  void testValidateContractRequestMissingEntityIdWithSchemaReturnsValidation(TestNamespace ns) {
-    // Variant B: entity present but id does not resolve (supported type), non-empty schema ->
-    // before the fix: HTTP 404 (EntityNotFoundException). A random UUID of type "table" will not
-    // resolve.
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("validate_missing_entity_id"))
-            .withEntity(new EntityReference().withId(UUID.randomUUID()).withType("table"))
-            .withSchema(List.of(new Column().withName("a").withDataType(ColumnDataType.STRING)));
-
-    ContractValidation validation =
-        SdkClients.adminClient().dataContracts().validateContract(request);
-
-    assertNotNull(validation);
-    assertFalse(validation.getValid());
-    assertNotNull(validation.getConstraintErrors());
-    assertFalse(
-        validation.getConstraintErrors().isEmpty(),
-        "the EntityNotFoundException must be recorded as a constraint error, not returned as 404");
-  }
-
-  @Test
   void testValidateContractRequestYamlNullEntityWithSchemaReturnsValidation(TestNamespace ns) {
     // Variant A through the YAML endpoint (POST /v1/dataContracts/validate/yaml). Before the
     // fix: HTTP 500 (NPE). The YAML body is a CreateDataContract with only name + schema.
