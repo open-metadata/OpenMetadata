@@ -64,8 +64,8 @@ import {
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import DeleteEntityPopover from '../../../../../common/DeleteWidget/DeleteEntityPopover';
 import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
-import Searchbar from '../../../../../common/SearchBarComponent/SearchBar.component';
 import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/RichTextEditorPreviewerV1';
+import Searchbar from '../../../../../common/SearchBarComponent/SearchBar.component';
 import type { AccessControlView } from './AccessControl.types';
 
 const MAX_CURSOR_CACHE_PAGES = 100;
