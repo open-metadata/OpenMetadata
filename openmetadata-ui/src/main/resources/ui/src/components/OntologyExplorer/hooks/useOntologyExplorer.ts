@@ -241,9 +241,20 @@ async function fetchAllGlossariesPaginated(signal?: AbortSignal): Promise<{
   return { glossaries: collected, complete: true };
 }
 
+interface NeighbourHydrationOptions {
+  /** Ids already drawn, which need no fetch. */
+  knownIds?: ReadonlySet<string>;
+  /**
+   * Set when the graph pages through one glossary: its own terms arrive on
+   * later pages, so only related terms from other glossaries are fetched.
+   */
+  scopedGlossaryFqn?: string;
+}
+
 function collectMissingNeighbourIds(
   terms: GlossaryTerm[],
-  loadedIds: Set<string>
+  loadedIds: Set<string>,
+  scopedGlossaryFqn?: string
 ): string[] {
   const missingIds = new Set<string>();
   const addIfMissing = (id?: string) => {
@@ -251,10 +262,18 @@ function collectMissingNeighbourIds(
       missingIds.add(id);
     }
   };
+  const isOutsideScope = (fqn?: string) =>
+    !scopedGlossaryFqn || !fqn?.startsWith(`${scopedGlossaryFqn}.`);
   for (const term of terms) {
-    term.relatedTerms?.forEach((relation) => addIfMissing(relation.term?.id));
-    term.children?.forEach((child) => addIfMissing(child.id));
-    addIfMissing(term.parent?.id);
+    term.relatedTerms?.forEach((relation) => {
+      if (isOutsideScope(relation.term?.fullyQualifiedName)) {
+        addIfMissing(relation.term?.id);
+      }
+    });
+    if (!scopedGlossaryFqn) {
+      term.children?.forEach((child) => addIfMissing(child.id));
+      addIfMissing(term.parent?.id);
+    }
   }
 
   return Array.from(missingIds);
@@ -277,18 +296,23 @@ function ontologyAssetNode(asset: EntityReference): OntologyNode {
 }
 
 // Adds the direct neighbours (related terms, children, parent) of the loaded
-// terms, up to one page, so their edges can be drawn. Neighbours are fetched
-// without their own relations: following those transitively pulled the whole
-// catalogue into the graph on dense ontologies.
+// terms, up to one page per call, so their edges can be drawn. Neighbours are
+// fetched without their own relations: following those transitively pulled
+// the whole catalogue into the graph on dense ontologies.
 async function hydrateNeighbourTerms(
   terms: GlossaryTerm[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  { knownIds, scopedGlossaryFqn }: NeighbourHydrationOptions = {}
 ): Promise<void> {
-  const loadedIds = new Set(terms.map((term) => term.id ?? ''));
-  const missingIds = collectMissingNeighbourIds(terms, loadedIds).slice(
-    0,
-    Math.max(0, ONTOLOGY_TERMS_PAGE_SIZE - terms.length)
-  );
+  const loadedIds = new Set([
+    ...(knownIds ?? []),
+    ...terms.map((term) => term.id ?? ''),
+  ]);
+  const missingIds = collectMissingNeighbourIds(
+    terms,
+    loadedIds,
+    scopedGlossaryFqn
+  ).slice(0, ONTOLOGY_TERMS_PAGE_SIZE);
   if (missingIds.length > 0) {
     try {
       const neighbours = await queryClient.fetchQuery(
@@ -502,9 +526,10 @@ export function useOntologyExplorer({
       (graphData?.nodes ?? []).filter(
         (node) =>
           isTermNode(node) &&
+          (!glossaryId || node.glossaryId === glossaryId) &&
           (explorationMode !== 'data' || node.isDataModeSeed)
       ).length,
-    [explorationMode, graphData]
+    [explorationMode, glossaryId, graphData]
   );
 
   const totalTermCount = useMemo(() => {
@@ -792,9 +817,24 @@ export function useOntologyExplorer({
           partialGlossaryRef.current !== null
       );
 
+      // A glossary's graph never pages in other glossaries, so their related
+      // terms are fetched here or those edges would never be drawn.
+      if (!isDataMode && scope === 'glossary') {
+        const scopedGlossary = [
+          ...(glossaryList ?? []),
+          ...glossariesRef.current,
+        ].find((glossary) => glossary.id === glossaryId);
+        await hydrateNeighbourTerms(accumulated, signal, {
+          knownIds: glossaryList
+            ? undefined
+            : new Set(graphDataRef.current?.nodes.map((node) => node.id)),
+          scopedGlossaryFqn: scopedGlossary?.fullyQualifiedName,
+        });
+      }
+
       return accumulated;
     },
-    [fetchTermsForGlossary]
+    [fetchTermsForGlossary, glossaryId, scope]
   );
 
   const buildGraphFromAllTermsCb = useCallback(
@@ -1760,7 +1800,10 @@ export function useOntologyExplorer({
     hasMoreDataTerms,
     ontologySummary,
     isolatedTermDetails,
-    hasMoreTerms,
+    // The glossary-filter view loads whole glossaries, so it has no next page.
+    hasMoreTerms:
+      hasMoreTerms &&
+      withoutOntologyAutocompleteAll(filters.glossaryIds).length === 0,
     loadedTermCount,
     totalTermCount,
     setFilters,
@@ -1777,6 +1820,8 @@ export function useOntologyExplorer({
     handleViewModeChange,
     handleRefresh,
     handleLoadMore,
+    /** @deprecated Collate's Studio canvas loads the next page on scroll; use handleLoadMore. */
+    handleScrollNearEdge: handleLoadMore,
     handleSettingsChange,
     handleFiltersChange,
     handleGraphNodeClick,
