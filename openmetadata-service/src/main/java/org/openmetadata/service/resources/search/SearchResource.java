@@ -92,6 +92,7 @@ import org.openmetadata.service.search.SearchResultCsvExporter;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
@@ -367,7 +368,8 @@ public class SearchResource {
       throws IOException {
     final var filtered =
         SearchHitLineageFilter.filter(
-            filterTestCaseResponses(response, securityContext, request),
+            ContextMemorySearchEvidence.redact(
+                filterTestCaseResponses(response, securityContext, request), subject),
             authorizer,
             securityContext,
             subject,
@@ -410,9 +412,8 @@ public class SearchResource {
       return executeSearch(request, subjectContext, operation, decision);
     }
 
-    // Buffer the upstream response body once so the cache stores exactly what we return. The
-    // single-flight wrapper holds the stripe lock around the supplier; we keep the supplier
-    // tight to minimize lock-hold time.
+    // Filter embedded references after reading the engine cache so each response checks current
+    // access.
     //
     // The supplier captures the Response object into `capturedResponse[0]` so a non-cacheable
     // outcome (non-200 or non-String body) can be returned directly without a SECOND call to

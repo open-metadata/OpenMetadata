@@ -16,6 +16,7 @@ import static org.openmetadata.service.resources.context.ContextMemoryEvidenceAc
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
@@ -25,6 +26,7 @@ import java.util.Set;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.context.ContextMemoryEvidenceAccess;
+import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
 import org.openmetadata.service.security.CatalogPrincipal;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -45,7 +47,8 @@ public final class ContextMemorySearchEvidence {
         && mayCarryReferences(body)) {
       final JsonNode root =
           body instanceof String json ? JsonUtils.readTree(json) : JsonUtils.valueToTree(body);
-      if (redact(groupsInResponse(root), subject)) {
+      final boolean removed = removeNestedEvidenceDetails(root);
+      if (redact(groupsInResponse(root), subject) || removed) {
         result =
             Response.fromResponse(response)
                 .entity(body instanceof String ? root.toString() : root)
@@ -79,13 +82,38 @@ public final class ContextMemorySearchEvidence {
     final List<ArrayNode> groups = new ArrayList<>();
     for (final JsonNode hit : root.findParents(SOURCE)) {
       final JsonNode source = hit.path(SOURCE);
+      final String index =
+          SearchClusterFitnessAnalyzer.stripRebuildSuffix(hit.path("_index").asText());
       if (source.get(RELATED_ENTITIES) instanceof ArrayNode references
           && (Entity.CONTEXT_MEMORY.equals(source.path(ENTITY_TYPE).asText())
-              || ContextMemorySearchVisibility.isMemoryListingIndex(hit.path("_index").asText()))) {
+              || ContextMemorySearchVisibility.isMemoryListingIndex(index))) {
         groups.add(references);
       }
     }
     return groups;
+  }
+
+  private static boolean removeNestedEvidenceDetails(JsonNode root) {
+    boolean changed = false;
+    for (final JsonNode candidate : root.findParents("_nested")) {
+      if (candidate instanceof ObjectNode hit
+          && RELATED_ENTITIES.equals(hit.path("_nested").path("field").asText())
+          && isMemoryNestedHit(hit)) {
+        // Nested hit fields and highlights can carry details separately from _source.
+        hit.remove(List.of("fields", "highlight"));
+        if (hit.path(SOURCE) instanceof ObjectNode reference) {
+          reference.retain("id", "type");
+        }
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  private static boolean isMemoryNestedHit(JsonNode hit) {
+    final String index =
+        SearchClusterFitnessAnalyzer.stripRebuildSuffix(hit.path("_index").asText());
+    return index.isEmpty() || ContextMemorySearchVisibility.isMemoryListingIndex(index);
   }
 
   private static boolean mayCarryReferences(Object body) {

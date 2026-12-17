@@ -120,7 +120,9 @@ never stored one), the id stays too.
 A caller's memory search results, including vector results and top hits, apply item 7 to
 `relatedEntities` before returning them. Keyword and vector search decide a page's distinct
 Queries in one ViewBasic batch. References outside the decision limit and projections lacking the
-identity needed for the decision keep only their available id and type. The check runs on the
-response, so it applies to documents already indexed. It applies to user-scoped reads even when
-search access control is disabled, as the evidence can carry information from another asset.
+identity needed for the decision keep only their available id and type. Nested evidence hits also
+return only their available id and type, with their auxiliary field and highlight payloads removed.
+The check runs after cache lookup and applies to documents already indexed. It applies to
+user-scoped reads even when search access control is disabled, as the evidence can carry
+information from another asset.
 

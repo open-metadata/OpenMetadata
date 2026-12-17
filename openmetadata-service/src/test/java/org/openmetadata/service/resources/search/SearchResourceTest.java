@@ -26,7 +26,10 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.PreviewSearchRequest;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.settings.SettingsType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.CacheBundle;
+import org.openmetadata.service.cache.CachedSearchLayer;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.SearchGateway;
 import org.openmetadata.service.search.SearchRepository;
@@ -102,6 +105,45 @@ class SearchResourceTest {
 
       assertEquals(rejectedField + " must be greater than or equal to 0", error.getMessage());
       verifyNoInteractions(searchRepository);
+    }
+  }
+
+  @Test
+  void aCachedSearchPageStillAppliesTheMemoryEvidenceProjection() throws Exception {
+    final SearchRepository repository = mock(SearchRepository.class);
+    final CachedSearchLayer cache = mock(CachedSearchLayer.class);
+    final SecurityContext securityContext = mock(SecurityContext.class);
+    final SubjectContext caller =
+        new SubjectContext(new User().withName("reader").withEmail("reader@example.test"), null);
+    final String page =
+        """
+        {"hits":{"hits":[{"_source":{"entityType":"contextMemory",
+          "relatedEntities":[{"type":"query","name":"projected reference"}]}}]}}
+        """;
+    when(cache.enabled()).thenReturn(true);
+    when(cache.loadOrCompute(any(), eq("reader"), eq(CachedSearchLayer.Operation.QUERY), any()))
+        .thenReturn(page);
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
+        MockedStatic<CacheBundle> caches = mockStatic(CacheBundle.class);
+        MockedStatic<DefaultAuthorizer> auth = mockStatic(DefaultAuthorizer.class);
+        MockedStatic<SettingsCache> settings = mockStatic(SettingsCache.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(repository);
+      caches.when(CacheBundle::getCachedSearchLayer).thenReturn(cache);
+      auth.when(() -> DefaultAuthorizer.getSubjectContext(securityContext)).thenReturn(caller);
+      PolicyEnforcementStubs.enforceSearch(settings, true);
+
+      final Response response =
+          new SearchResource(mock(Authorizer.class))
+              .searchPost(
+                  securityContext,
+                  new SearchRequest().withIndex(Entity.CONTEXT_MEMORY).withFrom(0).withSize(1));
+
+      assertEquals(200, response.getStatus());
+      assertEquals(
+          JsonUtils.readTree("{\"type\":\"query\"}"),
+          JsonUtils.readTree(response.getEntity().toString())
+              .at("/hits/hits/0/_source/relatedEntities/0"));
     }
   }
 

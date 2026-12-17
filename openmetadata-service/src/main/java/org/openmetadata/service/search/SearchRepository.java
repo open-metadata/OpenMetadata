@@ -5441,7 +5441,8 @@ public class SearchRepository {
   }
 
   public Response search(SearchRequest request, SubjectContext subjectContext) throws IOException {
-    return getSearchGateway().search(request, AccessScope.forUser(subjectContext));
+    return ContextMemorySearchEvidence.redact(
+        getSearchGateway().search(request, AccessScope.forUser(subjectContext)), subjectContext);
   }
 
   /** Runs a keyword search using the enforcement decision already captured by the server caller. */
@@ -5450,8 +5451,10 @@ public class SearchRepository {
       SubjectContext subjectContext,
       SearchAccessDecision searchAccessDecision)
       throws IOException {
-    return getSearchGateway()
-        .search(request, AccessScope.forUser(subjectContext), searchAccessDecision);
+    return ContextMemorySearchEvidence.redact(
+        getSearchGateway()
+            .search(request, AccessScope.forUser(subjectContext), searchAccessDecision),
+        subjectContext);
   }
 
   /**
@@ -5637,8 +5640,7 @@ public class SearchRepository {
     if (targetsDisabledColumnIndex(request.getIndex())) {
       return emptySearchResponse();
     }
-    return ContextMemorySearchEvidence.redact(
-        searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext)), subjectContext);
+    return searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext));
   }
 
   public Response searchWithDirectQuery(SearchRequest request, SubjectContext subjectContext)

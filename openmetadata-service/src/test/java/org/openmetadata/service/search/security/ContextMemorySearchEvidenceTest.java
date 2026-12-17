@@ -15,20 +15,35 @@ package org.openmetadata.service.search.security;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.Response;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.QueryRepository;
+import org.openmetadata.service.security.AuthorizationException;
+import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class ContextMemorySearchEvidenceTest {
   private static final SubjectContext READER =
-      new SubjectContext(new User().withName("reader"), null);
+      new SubjectContext(new User().withName("reader").withEmail("reader@example.test"), null);
 
   @Test
   void projectedMemoryReferencesAreHandledInBothOrdinaryAndTopHits() {
@@ -37,13 +52,13 @@ class ContextMemorySearchEvidenceTest {
                 """
                 {
                   "hits": {"hits": [
-                    {"_index": "catalog_context_memory_search_index",
+                    {"_index": "catalog_context_memory_search_index_rebuild_1797500000000",
                      "_source": {"relatedEntities": [{"name": "a projected reference"}]}},
                     {"_source": {"entityType": "page",
                      "relatedEntities": [{"name": "a page reference"}]}}
                   ]},
                   "aggregations": {"recent": {"hits": {"hits": [
-                    {"_source": {"entityType": "contextMemory",
+                    {"_index": "catalog_context_memory_search_index_rebuild_1797500000000", "_source": {
                      "relatedEntities": [{"name": "another projected reference"}]}}
                   ]}}}
                 }
@@ -61,6 +76,28 @@ class ContextMemorySearchEvidenceTest {
   }
 
   @Test
+  void nestedEvidenceHitsKeepOnlyIdentityFields() {
+    final Response page =
+        Response.ok(
+                """
+                {"hits":{"hits":[{"inner_hits":{"evidence":{"hits":{"hits":[
+                  {"_index":"catalog_context_memory_search_index",
+                   "_nested":{"field":"relatedEntities"},
+                   "_source":{"type":"query","name":"reference details"},
+                   "fields":{"name":["reference details"]}}
+                ]}}}}]}}
+                """)
+            .build();
+
+    final var result =
+        JsonUtils.readTree(ContextMemorySearchEvidence.redact(page, READER).getEntity().toString());
+    final var hit = result.at("/hits/hits/0/inner_hits/evidence/hits/hits/0");
+
+    assertEquals(JsonUtils.readTree("{\"type\":\"query\"}"), hit.path("_source"));
+    assertFalse(hit.has("fields"));
+  }
+
+  @Test
   void vectorHitsUseTheSameProjection() {
     final Map<String, Object> memory = new LinkedHashMap<>();
     memory.put("entityType", Entity.CONTEXT_MEMORY);
@@ -69,5 +106,49 @@ class ContextMemorySearchEvidenceTest {
     ContextMemorySearchEvidence.redactVectorHits(List.of(memory), READER, false);
 
     assertEquals(List.of(Map.of("type", Entity.QUERY)), memory.get("relatedEntities"));
+  }
+
+  @Test
+  void aVectorPageKeepsDetailsOnlyForEvidenceThePolicyAllows() {
+    final Query shared = new Query().withId(UUID.randomUUID()).withName("shared query");
+    final Query restricted = new Query().withId(UUID.randomUUID()).withName("restricted query");
+    final QueryRepository queries = mock(QueryRepository.class);
+    final Authorizer authorizer = mock(Authorizer.class);
+    final List<UUID> ids = List.of(shared.getId(), restricted.getId());
+    when(queries.get(isNull(), eq(ids), any(), eq(Include.ALL)))
+        .thenReturn(List.of(shared, restricted));
+    doAnswer(
+            call -> {
+              final ResourceContextInterface resource = call.getArgument(2);
+              if (restricted.getId().equals(resource.getEntity().getId())) {
+                throw new AuthorizationException("Query is restricted");
+              }
+              return null;
+            })
+        .when(authorizer)
+        .authorize(any(), any(), any());
+    final Map<String, Object> memory = new LinkedHashMap<>();
+    memory.put("entityType", Entity.CONTEXT_MEMORY);
+    final Map<String, String> sharedReference =
+        Map.of("id", shared.getId().toString(), "type", Entity.QUERY, "name", shared.getName());
+    memory.put(
+        "relatedEntities",
+        List.of(
+            sharedReference,
+            Map.of(
+                "id", restricted.getId().toString(),
+                "type", Entity.QUERY,
+                "name", restricted.getName())));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.QUERY)).thenReturn(queries);
+      entity.when(Entity::getAuthorizer).thenReturn(authorizer);
+
+      ContextMemorySearchEvidence.redactVectorHits(List.of(memory), READER, false);
+    }
+
+    assertEquals(
+        List.of(sharedReference, Map.of("id", restricted.getId().toString(), "type", Entity.QUERY)),
+        memory.get("relatedEntities"));
   }
 }
