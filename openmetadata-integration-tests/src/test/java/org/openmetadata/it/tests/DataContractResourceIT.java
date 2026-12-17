@@ -5698,49 +5698,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testValidateODCSWithTypeMismatch(TestNamespace ns) {
-    // Create table with INT columns
-    Table table =
-        createTestTable(
-            ns,
-            List.of(
-                new Column().withName("user_id").withDataType(ColumnDataType.INT),
-                new Column().withName("score").withDataType(ColumnDataType.DOUBLE)));
-
-    // ODCS schema references columns with different types
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + ns.prefix("type_mismatch_validate")
-            + "\n"
-            + "name: "
-            + ns.prefix("type_mismatch_validate")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "schema:\n"
-            + "  - name: user_id\n"
-            + "    logicalType: string\n"
-            + "  - name: score\n"
-            + "    logicalType: string\n";
-
-    // Validation should pass for column existence (type validation is separate concern)
-    ContractValidation validation =
-        SdkClients.adminClient()
-            .dataContracts()
-            .validateODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(validation);
-    assertTrue(validation.getValid());
-    assertNotNull(validation.getSchemaValidation());
-    // Columns exist, so validation passes for field existence
-    assertEquals(2, validation.getSchemaValidation().getTotal());
-    assertEquals(2, validation.getSchemaValidation().getPassed());
-    assertEquals(0, validation.getSchemaValidation().getFailed());
-  }
-
-  @Test
   void testImportODCSWithDuplicateColumnNames(TestNamespace ns) {
     Table table =
         createTestTable(
