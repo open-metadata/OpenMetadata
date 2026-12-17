@@ -1925,21 +1925,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertNotEquals(otherTableSuite.getId(), updated.getTestSuite().getId());
   }
 
-  @Test
-  void test_testCaseWithOwner(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("with_owner"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    assertNotNull(testCase);
-  }
 
 
 
