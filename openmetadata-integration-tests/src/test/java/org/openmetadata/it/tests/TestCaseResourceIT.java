@@ -2245,6 +2245,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("test cases added to logical suite and search index updated")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestCase fetched1 =
@@ -2276,6 +2277,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
       Awaitility.await("edited test cases added to logical suite are indexed")
           .atMost(SEARCH_CONVERGENCE_TIMEOUT)
           .pollInterval(Duration.ofSeconds(2))
+          .pollDelay(Duration.ZERO)
           .ignoreExceptions()
           .untilAsserted(
               () -> {
@@ -2333,6 +2335,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
       Awaitility.await("test case removed from the logical suite is reindexed")
           .atMost(SEARCH_CONVERGENCE_TIMEOUT)
           .pollInterval(Duration.ofSeconds(2))
+          .pollDelay(Duration.ZERO)
           .ignoreExceptions()
           .untilAsserted(
               () -> {
@@ -2450,6 +2453,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
       Awaitility.await("test cases indexed before filtered bulk add")
           .atMost(SEARCH_CONVERGENCE_TIMEOUT)
           .pollInterval(Duration.ofSeconds(2))
+          .pollDelay(Duration.ZERO)
           .ignoreExceptions()
           .untilAsserted(
               () -> {
@@ -2487,6 +2491,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("only the filtered subset is added to the logical suite")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestSuite updated = client.testSuites().get(logicalSuite.getId().toString(), "tests");
@@ -2555,6 +2560,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
       Awaitility.await("every concurrent logical suite membership is indexed")
           .atMost(SEARCH_CONVERGENCE_TIMEOUT)
           .pollInterval(Duration.ofSeconds(2))
+          .pollDelay(Duration.ZERO)
           .ignoreExceptions()
           .untilAsserted(
               () -> {
@@ -2619,6 +2625,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
       Awaitility.await("every concurrent logical suite test is indexed")
           .atMost(SEARCH_CONVERGENCE_TIMEOUT)
           .pollInterval(Duration.ofSeconds(2))
+          .pollDelay(Duration.ZERO)
           .ignoreExceptions()
           .untilAsserted(
               () -> {
@@ -2726,6 +2733,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("all test cases added to logical suite")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestSuite suiteWithTests =
@@ -2797,6 +2805,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("test cases added with exclusion applied")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestSuite suiteWithTests =
@@ -2910,6 +2919,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("deprecated endpoint adds test case")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestSuite suiteWithTests =
@@ -2949,6 +2959,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
       Awaitility.await("logical suite membership indexed before PUT")
           .atMost(SEARCH_CONVERGENCE_TIMEOUT)
           .pollInterval(Duration.ofSeconds(2))
+          .pollDelay(Duration.ZERO)
           .ignoreExceptions()
           .untilAsserted(
               () ->
@@ -2979,6 +2990,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
       Awaitility.await("PUT preserves logical suite membership in search")
           .atMost(SEARCH_CONVERGENCE_TIMEOUT)
           .pollInterval(Duration.ofSeconds(2))
+          .pollDelay(Duration.ZERO)
           .ignoreExceptions()
           .untilAsserted(
               () -> {
@@ -3422,6 +3434,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("resolution-status children reaped after hard delete")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofMillis(500))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               assertEquals(
@@ -4412,7 +4425,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
     Awaitility.await("Wait for test cases to be listed")
         .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
+        .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofSeconds(2))
         .ignoreExceptions()
         .untilAsserted(
@@ -4452,6 +4465,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("both test cases are searchable before checking the definition filter")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .untilAsserted(
             () ->
@@ -4470,6 +4484,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("search/list filters test cases by test definition")
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -4507,6 +4522,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("search matches a display name containing reserved characters")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () ->
                 assertTrue(
@@ -4539,6 +4555,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("search matches a substring starting mid-token")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () ->
                 assertTrue(
@@ -4579,6 +4596,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("/v1/search/query honours a field-scoped Lucene query")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () ->
                 assertTrue(
@@ -4635,6 +4653,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("the picker's suite-scoped query lists the suite's test cases")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               List<String> scoped = searchTestCasesForSuite(null, entityLink);
@@ -4862,9 +4881,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         () -> searchLatestTestCaseResult(testCaseFQN, TEST_CASE_RESULT_FIELDS),
         "testCaseResults/search/latest must accept fields=" + TEST_CASE_RESULT_FIELDS);
 
-    Awaitility.await()
+    Awaitility.await("latest result of " + testCaseFQN + " indexed with its references")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               String response = searchLatestTestCaseResult(testCaseFQN, TEST_CASE_RESULT_FIELDS);
@@ -6306,6 +6326,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("search/list shows the open incident")
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .untilAsserted(() -> assertNotNull(searchListIncidentId(client, table, testCase, options)));
 
@@ -6330,6 +6351,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("search/list incidentId cleared after resolve")
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .untilAsserted(() -> assertNull(searchListIncidentId(client, table, testCase, options)));
   }
@@ -6372,9 +6394,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     failedResult.setResult("Test failed - trigger incident");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), failedResult);
 
-    Awaitility.await()
+    Awaitility.await("open incident on " + testCase.getName() + " set on the test case")
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestCase fetched =
@@ -6395,6 +6418,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("test case present in ES-backed search/list with incidentId")
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -6443,6 +6467,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("incidentStatus populated on single get")
         .atMost(90, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestCase fetched =
@@ -6465,6 +6490,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("incidentStatus inlined in ES-backed search/list")
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -6516,6 +6542,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("the table's latest incidents list the failure as New")
         .atMost(90, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () ->
                 assertEquals(
@@ -6557,9 +6584,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     client.testCaseResults().create(testCase.getFullyQualifiedName(), failedResult);
 
     final java.util.UUID firstIncidentId =
-        Awaitility.await()
+        Awaitility.await("first incident opened on " + testCase.getName())
             .atMost(90, TimeUnit.SECONDS)
             .pollInterval(Duration.ofSeconds(2))
+            .pollDelay(Duration.ZERO)
             .until(
                 () -> {
                   TestCase fetched =
@@ -6576,9 +6604,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                 org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes.Ack);
     client.testCaseResolutionStatuses().create(ackStatus);
 
-    Awaitility.await()
+    Awaitility.await("incident of " + testCase.getName() + " acknowledged")
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               org.openmetadata.schema.tests.type.TestCaseResolutionStatus latestStatus =
@@ -6599,9 +6628,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                     .withTestCaseFailureComment("Resolved by integration test"));
     client.testCaseResolutionStatuses().create(resolvedStatus);
 
-    Awaitility.await()
+    Awaitility.await("incident of " + testCase.getName() + " resolved")
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               org.openmetadata.schema.tests.type.TestCaseResolutionStatus latestStatus =
@@ -6619,9 +6649,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .withResult("Failure after resolve");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), failedAgain);
 
-    Awaitility.await()
+    Awaitility.await("new incident opened on " + testCase.getName() + " after resolve")
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestCase fetched =
@@ -6644,9 +6675,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
               assertEquals(fetched.getIncidentId(), latestStatus.getStateId());
             });
 
-    Awaitility.await()
+    Awaitility.await("reopened incident of " + testCase.getName() + " listed for its table")
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               RequestOptions options =
@@ -6710,9 +6742,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                 .withResult("Initial failure"));
 
     final UUID stateId =
-        Awaitility.await()
+        Awaitility.await("incident opened on " + testCase.getName())
             .atMost(90, TimeUnit.SECONDS)
             .pollInterval(Duration.ofSeconds(2))
+            .pollDelay(Duration.ZERO)
             .until(
                 () ->
                     client
@@ -6755,6 +6788,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("Resolved clears the ongoing incident pointer")
         .atMost(90, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestCase fetched = client.testCases().get(testCase.getId().toString(), "incidentId");
@@ -6789,6 +6823,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         Awaitility.await("a failure after resolution opens a new incident")
             .atMost(90, TimeUnit.SECONDS)
             .pollInterval(Duration.ofSeconds(2))
+            .pollDelay(Duration.ZERO)
             .until(
                 () ->
                     client
@@ -7063,6 +7098,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("Wait for test case result deletion to be reflected")
         .atMost(15, TimeUnit.SECONDS)
         .pollInterval(500, TimeUnit.MILLISECONDS)
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestCase fetchedCase =
@@ -7310,6 +7346,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("Wait for test case result to be reflected")
         .atMost(15, TimeUnit.SECONDS)
         .pollInterval(500, TimeUnit.MILLISECONDS)
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestCase fetchedCase =
@@ -7361,9 +7398,11 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     CreateTestCaseResult create = abortedResultWithErrorDetails();
     client.testCaseResults().create(testCase.getFullyQualifiedName(), create);
 
-    Awaitility.await()
+    Awaitility.await(
+            "latest result of " + testCase.getName() + " indexed with duration and error details")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               String response =
@@ -7393,9 +7432,11 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     create.setEvaluationScope(scope);
     client.testCaseResults().create(testCase.getFullyQualifiedName(), create);
 
-    Awaitility.await()
+    Awaitility.await(
+            "latest result of " + testCase.getName() + " indexed with its evaluation scope")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               String response =
@@ -7469,9 +7510,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals(110.0, dimension.getConfiguredMaxBound());
     assertEquals(115.5, dimension.getMaxBound());
 
-    Awaitility.await()
+    Awaitility.await("latest result of " + testCase.getName() + " indexed with its threshold")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               String latest =
@@ -7561,6 +7603,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("Wait for first result to be reflected")
         .atMost(15, TimeUnit.SECONDS)
         .pollInterval(500, TimeUnit.MILLISECONDS)
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestCase fc1 = client.testCases().get(testCase.getId().toString(), "testCaseResult");
@@ -7577,6 +7620,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("Wait for second result to be reflected")
         .atMost(15, TimeUnit.SECONDS)
         .pollInterval(500, TimeUnit.MILLISECONDS)
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestCase fc2 = client.testCases().get(testCase.getId().toString(), "testCaseResult");
@@ -7594,6 +7638,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("Wait for third result to be reflected")
         .atMost(15, TimeUnit.SECONDS)
         .pollInterval(500, TimeUnit.MILLISECONDS)
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestCase fc3 = client.testCases().get(testCase.getId().toString(), "testCaseResult");
@@ -7605,6 +7650,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("Wait for delete to be reflected")
         .atMost(15, TimeUnit.SECONDS)
         .pollInterval(500, TimeUnit.MILLISECONDS)
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               TestCase fc4 = client.testCases().get(testCase.getId().toString(), "testCaseResult");
@@ -8646,7 +8692,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await(
             "Test case search index should contain inherited tag from table after table tag update")
         .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
+        .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(
@@ -8692,7 +8738,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await(
             "Test case search index should contain inherited owner from table after owner update")
         .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
+        .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(
@@ -8745,7 +8791,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await(
             "Test case search index should contain inherited domain from table after domain update")
         .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
+        .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(
@@ -8806,7 +8852,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     String dpFqn = dataProduct.getFullyQualifiedName();
     Awaitility.await("Test case search index should contain inherited dataProduct from table")
         .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
+        .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(
@@ -9001,9 +9047,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .testDefinition("columnValuesToBeNotNull")
         .create();
 
-    Awaitility.await()
+    Awaitility.await("column test cases of " + table.getName() + " listed by column name")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               String response =
@@ -9052,9 +9099,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .parameter("maxValue", "1000")
         .create();
 
-    Awaitility.await()
+    Awaitility.await("no test cases of " + table.getName() + " listed for an unknown column")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               String response =
@@ -9105,9 +9153,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .parameter("maxValue", "1000")
         .create();
 
-    Awaitility.await()
+    Awaitility.await("only column test cases of " + table.getName() + " listed by column name")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               String response =
@@ -9164,6 +9213,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("search/list returns test cases matching any of the requested statuses")
         .atMost(120, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -9242,6 +9292,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("search/list scoped to an owner lists the failing test on their table")
         .atMost(120, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -9282,6 +9333,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("both tests are indexed")
         .atMost(120, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -9369,6 +9421,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("each search/list filter lists only the test case that matches it")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .untilAsserted(
             () ->
@@ -9410,6 +9463,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("a soft-deleted test case moves to the include=deleted list")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -9448,6 +9502,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Awaitility.await("an upper-cased mid-name fragment matches inside the suite only")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -9491,6 +9546,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     return Awaitility.await("test case listed with include=" + include)
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .ignoreExceptions()
         .until(() -> listedRow(client, entityLink, include, testCase), Objects::nonNull);
   }
