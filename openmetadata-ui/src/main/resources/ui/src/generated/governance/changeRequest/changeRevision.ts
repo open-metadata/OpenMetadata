@@ -24,11 +24,15 @@ export interface ChangeRevision {
     /**
      * SHA-256 of the canonical ops.
      */
-    digest:         string;
-    id:             string;
-    ops:            MutationOp[];
-    revisionNumber: number;
-    status:         ChangeRevisionStatus;
+    digest: string;
+    id:     string;
+    /**
+     * Bot that staged the revision's operations on behalf of the creator, when recorded.
+     */
+    impersonatedBy?: string;
+    ops:             MutationOp[];
+    revisionNumber:  number;
+    status:          ChangeRevisionStatus;
 }
 
 /**

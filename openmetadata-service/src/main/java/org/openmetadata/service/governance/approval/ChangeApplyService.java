@@ -44,6 +44,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.util.FreshReadScope;
 
 /**
@@ -448,21 +449,21 @@ public final class ChangeApplyService {
       ChangeSelection selection) {
     final List<MutationOp> fieldOps = fieldOps(repository, split.applicable());
     final List<MutationOp> relationOps = relationOps(repository, split.applicable());
+    final ChangeActor actor =
+        ChangeActor.recorded(request.getRequestedBy(), revision.getImpersonatedBy());
     boolean wroteFieldVersion = false;
     if (!fieldOps.isEmpty()) {
       JsonPatch patch =
           JsonUtils.getJsonPatch(
               currentTree.toString(), MutationPlanner.applyTo(currentTree, fieldOps).toString());
       final ApprovedApplication approval =
-          new ApprovedApplication(
-              request.getId(), revision.getId(), request.getEntityId(), request.getRequestedBy());
+          new ApprovedApplication(request.getId(), revision.getId(), request.getEntityId(), actor);
       wroteFieldVersion =
           repository.applyApprovedChange(approval, patch).entity().getVersion()
               > currentTree.path("version").asDouble();
     }
     if (!relationOps.isEmpty()) {
-      repository.applyStagedRelations(
-          request.getEntityId(), relationOps, request.getRequestedBy(), wroteFieldVersion);
+      repository.applyStagedRelations(request.getEntityId(), relationOps, actor, wroteFieldVersion);
     }
     final EntityInterface published =
         readCurrent(repository, request.getEntityId(), split.applicable());

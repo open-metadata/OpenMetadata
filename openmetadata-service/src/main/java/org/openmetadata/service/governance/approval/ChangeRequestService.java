@@ -84,8 +84,8 @@ public final class ChangeRequestService {
   /**
    * The stored status values the asset-page indicator treats as "open" (Pending or Approved). The
    * open set is owned by the service so the indicator cannot drift from it; an intercepted request
-   * is unique per asset and requester, so the set is bounded by the number of people holding an
-   * edit, never by the asset's history.
+   * is unique per asset, requester and impersonating bot, so the set is bounded by the writers
+   * holding an edit.
    */
   static List<String> openStatusValues() {
     return OPEN_STATUS_VALUES;
@@ -813,8 +813,7 @@ public final class ChangeRequestService {
 
   private static ChangeRequest submitLocked(EntityRepository<?> repository, StagedChange staged) {
     lockEntityAtBase(repository, staged);
-    String key = ChangeRequestKeys.activeInterceptKey(staged.entityId(), staged.requestedBy());
-    ChangeRequest active = dao().changeRequestDAO().findByActiveInterceptKeyForUpdate(key);
+    final ChangeRequest active = findPendingForWriter(staged);
     requireSameReview(active, staged);
     UUID supersededTask = active == null ? null : active.getTaskId();
     ChangeRequest request = active == null ? create(staged) : supersede(repository, active, staged);
@@ -838,7 +837,24 @@ public final class ChangeRequestService {
     return request;
   }
 
-  // The open request carries every change its requester holds on the asset; a later edit reviewed
+  private static ChangeRequest findPendingForWriter(StagedChange staged) {
+    final ChangeRequestDAO requests = dao().changeRequestDAO();
+    final String key =
+        ChangeRequestKeys.activeInterceptKey(
+            staged.entityId(), staged.requestedBy(), staged.impersonatedBy());
+    ChangeRequest pending = requests.findByActiveInterceptKeyForUpdate(key);
+    if (pending == null) {
+      final ChangeRequest legacy =
+          requests.findByActiveInterceptKeyForUpdate(
+              ChangeRequestKeys.legacyActiveInterceptKey(staged.entityId(), staged.requestedBy()));
+      if (legacy != null && Objects.equals(legacy.getImpersonatedBy(), staged.impersonatedBy())) {
+        pending = legacy;
+      }
+    }
+    return pending;
+  }
+
+  // The open request carries every change its writer holds on the asset; a later edit reviewed
   // by another workflow would move those changes to that workflow's review.
   private static void requireSameReview(ChangeRequest active, StagedChange staged) {
     if (active != null
@@ -866,7 +882,8 @@ public final class ChangeRequestService {
 
   private static ChangeRequest create(StagedChange staged) {
     UUID requestId = UUID.randomUUID();
-    ChangeRevision revision = newRevision(requestId, 1, staged, staged.ops());
+    ChangeRevision revision =
+        newRevision(requestId, 1, staged, staged.ops(), staged.impersonatedBy());
     ChangeRequest request = newRequest(requestId, staged, revision);
     dao().changeRequestDAO().insert(request);
     dao().changeRevisionDAO().insert(revision);
@@ -902,7 +919,12 @@ public final class ChangeRequestService {
     List<MutationOp> ops =
         againstPublished(
             repository, staged.entityId(), MutationPlanner.merge(carried, staged.ops()));
-    ChangeRevision next = newRevision(active.getId(), number, staged, ops);
+    // A legacy revision may have carried edits from several writers.
+    final String bot =
+        carried.isEmpty() || Objects.equals(prior.getImpersonatedBy(), staged.impersonatedBy())
+            ? staged.impersonatedBy()
+            : null;
+    ChangeRevision next = newRevision(active.getId(), number, staged, ops, bot);
     dao().changeRevisionDAO().insert(next);
     active
         .withActiveRevisionId(next.getId())
@@ -939,7 +961,11 @@ public final class ChangeRequestService {
   }
 
   private static ChangeRevision newRevision(
-      UUID requestId, int number, StagedChange staged, List<MutationOp> ops) {
+      UUID requestId,
+      int number,
+      StagedChange staged,
+      List<MutationOp> ops,
+      String impersonatedBy) {
     return new ChangeRevision()
         .withId(UUID.randomUUID())
         .withChangeRequestId(requestId)
@@ -949,6 +975,7 @@ public final class ChangeRequestService {
         .withDigest(MutationPlanner.digest(ops))
         .withStatus(ChangeRevisionStatus.ACTIVE)
         .withCreatedBy(staged.requestedBy())
+        .withImpersonatedBy(impersonatedBy)
         .withCreatedAt(System.currentTimeMillis());
   }
 
