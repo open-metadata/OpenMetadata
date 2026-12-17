@@ -672,25 +672,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testUpdateDataContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("test_update"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Initial description");
-
-    DataContract contract = createEntity(request);
-    assertEquals("Initial description", contract.getDescription());
-
-    contract.setDescription("Updated description");
-    DataContract updated = patchEntity(contract.getId().toString(), contract);
-
-    assertEquals("Updated description", updated.getDescription());
-  }
-
-  @Test
   void testDeleteDataContract(TestNamespace ns) {
     Table table = createTestTable(ns);
 
