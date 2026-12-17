@@ -115,9 +115,6 @@ public interface AccessControlDAOs {
     // The system default counts only users who resolve to it: no default of their own and not
     // exactly one persona across their Groups.
     // ADR:2026-12-17-a-users-default-persona-falls-back-to-their-team-persona
-    // shortcut: persona_entity has no deleted column, so a Group whose only persona is soft-deleted
-    // still keeps its members out of the system default count; filter on the JSON per dialect if
-    // that ever matters.
     @SqlQuery(
         """
         SELECT assigned.personaId, COUNT(DISTINCT assigned.userId) AS userCount

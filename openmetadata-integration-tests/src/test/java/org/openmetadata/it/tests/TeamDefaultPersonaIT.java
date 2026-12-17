@@ -809,11 +809,38 @@ public class TeamDefaultPersonaIT {
     EntityReference single = defaultPersonaOf(user);
     List<User> listed = listTeamMembers(liveTeam, "defaultPersona");
 
-    assertTrue(single == null || !persona.getId().equals(single.getId()));
     assertEquals(1, listed.size(), "The live group should list exactly its one member");
-    EntityReference fromList = listed.get(0).getDefaultPersona();
+    // Both reads fall through to the organization default, which other classes change
+    // concurrently, so assert only that neither gives the deleted team's persona.
+    for (EntityReference resolved : List.of(single, listed.get(0).getDefaultPersona())) {
+      assertNotEquals(persona.getId(), resolved == null ? null : resolved.getId());
+      assertNotEquals(Boolean.TRUE, resolved == null ? null : resolved.getInherited());
+    }
+  }
+
+  @Test
+  void test_teamChangeResponseCarriesTheNewTeamDefault(TestNamespace ns) {
+    Persona oldPersona = createPersona(ns, "moveOldPersona");
+    Persona newPersona = createPersona(ns, "moveNewPersona");
+    Team oldTeam = createGroupTeam(ns, "moveOldTeam", oldPersona.getId());
+    Team newTeam = createGroupTeam(ns, "moveNewTeam", newPersona.getId());
+    User user = createTestUser(ns, "moveUser", List.of(oldTeam.getId()));
+
+    User response =
+        JsonUtils.readValue(
+            patchAndReturn(
+                SdkClients.adminClient(),
+                "/v1/users/" + user.getId(),
+                "[{\"op\":\"replace\",\"path\":\"/teams\",\"value\":[{\"id\":\""
+                    + newTeam.getId()
+                    + "\",\"type\":\"team\"}]}]"),
+            User.class);
+
+    assertEquals(newPersona.getId(), response.getDefaultPersona().getId());
+    assertEquals(Boolean.TRUE, response.getDefaultPersona().getInherited());
     assertEquals(
-        single == null ? null : single.getId(), fromList == null ? null : fromList.getId());
+        List.of(newPersona.getId()),
+        response.getInheritedPersonas().stream().map(EntityReference::getId).toList());
   }
 
   @Test

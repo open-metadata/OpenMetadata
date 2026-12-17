@@ -2227,6 +2227,7 @@ public class UserRepository extends EntityRepository<User> {
       compareAndUpdate("teams", () -> updateTeams(original, updated));
       compareAndUpdate("personas", () -> updatePersonas(original, updated));
       compareAndUpdate("defaultPersona", () -> updateDefaultPersona(original, updated));
+      refreshResolvedPersonas();
       compareAndUpdate("defaultDomain", () -> updateDefaultDomain(original, updated));
       compareAndUpdate(
           "profile",
@@ -2489,6 +2490,21 @@ public class UserRepository extends EntityRepository<User> {
         }
         assignDefaultPersona(updated, updatedDefaultPersona);
         recordChange("defaultPersona", originalDefaultPersona, updatedDefaultPersona, true);
+      }
+    }
+
+    /**
+     * The write response is returned without a re-read, so resolve the persona fields it carries
+     * the way the next read will: after a team change, or with the {@code inherited} mark that
+     * {@code prepare()} drops. Neither field is stored in the entity JSON.
+     */
+    private void refreshResolvedPersonas() {
+      boolean carriesPersonas =
+          updated.getDefaultPersona() != null || updated.getInheritedPersonas() != null;
+      if (carriesPersonas) {
+        List<EntityReference> inheritedPersonas = getInheritedPersonas(updated);
+        updated.setInheritedPersonas(inheritedPersonas);
+        updated.setDefaultPersona(getDefaultPersona(updated, inheritedPersonas));
       }
     }
 
