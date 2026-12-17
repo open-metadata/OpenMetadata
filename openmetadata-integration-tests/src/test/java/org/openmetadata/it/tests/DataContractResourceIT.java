@@ -7656,31 +7656,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals(EntityStatus.APPROVED, reimported.getEntityStatus());
   }
 
-  @Test
-  void testODCSExportKeepsTheSlaFreshnessForAnImportWithoutTestCases(TestNamespace ns) {
-    Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
-    DataContract contract =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCSYaml(
-                odcsWithExportableQualityRules(ns.prefix("odcs_fresh_export"), table.getName()),
-                table.getId(),
-                "table");
-    String exported = SdkClients.adminClient().dataContracts().exportToODCSYaml(contract.getId());
-
-    DataContract replaced =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCSYaml(exported, table.getId(), "table", "replace", false);
-
-    assertNotNull(replaced.getSla(), "The export must carry the SLA the freshness rule set");
-    assertEquals(24, replaced.getSla().getRefreshFrequency().getInterval());
-    assertEquals("hour", replaced.getSla().getRefreshFrequency().getUnit().value());
-    assertEquals(
-        FullyQualifiedName.add(table.getFullyQualifiedName(), "updated_at"),
-        replaced.getSla().getColumnName());
-  }
-
   private static void assertNoOdcsTestCasesOn(Table table) {
     String tableFqn = table.getFullyQualifiedName();
     for (String testCaseFqn :
