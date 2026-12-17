@@ -54,7 +54,7 @@ class RbacPreferencesResourceTest {
     entityMock = mockStatic(Entity.class);
     systemRepository = mock(SystemRepository.class);
     systemDAO = mock(SystemDAO.class);
-    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
     when(collectionDAO.systemDAO()).thenReturn(systemDAO);
     entityMock.when(Entity::getSystemRepository).thenReturn(systemRepository);
     entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
@@ -70,7 +70,7 @@ class RbacPreferencesResourceTest {
   void putReturnsTheStoredPreferencesWithTheirWarnings() {
     when(systemRepository.updateSetting(any())).thenReturn(List.of(WARNING));
 
-    RbacPreferencesUpdate stored =
+    final RbacPreferencesUpdate stored =
         resource.update(mock(SecurityContext.class), graphEnforcement(true));
 
     assertTrue(Boolean.TRUE.equals(stored.getPolicyEnforcement().getKnowledgeGraph().getEnabled()));
@@ -79,13 +79,13 @@ class RbacPreferencesResourceTest {
 
   @Test
   void patchReturnsThePatchedPreferencesWithTheirWarnings() {
-    String original = JsonUtils.pojoToJson(PolicyEnforcement.defaults());
+    final String original = JsonUtils.pojoToJson(PolicyEnforcement.defaults());
     when(systemDAO.getConfigJsonWithKey(SettingsType.RBAC_PREFERENCES.value()))
         .thenReturn(original);
     when(systemRepository.replaceSettingIfCurrent(any(), eq(original)))
         .thenReturn(List.of(WARNING));
 
-    RbacPreferencesUpdate stored =
+    final RbacPreferencesUpdate stored =
         resource.patch(
             mock(SecurityContext.class),
             Json.createPatchBuilder()
@@ -100,15 +100,15 @@ class RbacPreferencesResourceTest {
   void anAnswerWithoutWarningsLeavesTheFieldOut() {
     when(systemRepository.updateSetting(any())).thenReturn(List.of());
 
-    RbacPreferencesUpdate stored =
+    final RbacPreferencesUpdate stored =
         resource.update(mock(SecurityContext.class), graphEnforcement(false));
 
     assertNull(stored.getWarnings());
     assertFalse(JsonUtils.pojoToJson(stored).contains("warnings"), JsonUtils.pojoToJson(stored));
   }
 
-  private static RbacPreferences graphEnforcement(boolean enabled) {
-    RbacPreferences preferences = PolicyEnforcement.defaults();
+  private static RbacPreferences graphEnforcement(final boolean enabled) {
+    final RbacPreferences preferences = PolicyEnforcement.defaults();
     preferences.getPolicyEnforcement().getKnowledgeGraph().setEnabled(enabled);
     return preferences;
   }

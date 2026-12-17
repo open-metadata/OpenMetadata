@@ -130,6 +130,7 @@ import org.openmetadata.service.logstorage.LogStorageInterface;
 import org.openmetadata.service.migration.MigrationValidationClient;
 import org.openmetadata.service.monitoring.ServicesStatusJobHandler;
 import org.openmetadata.service.rdf.KnowledgeGraphAccess;
+import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.IndexMappingVersionTracker;
 import org.openmetadata.service.search.IndexMappingVersionTracker.MappingDriftState;
@@ -933,6 +934,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
       final SettingsType type, final JsonNode stored, final String updatedJson) {
     return type == SettingsType.RBAC_PREFERENCES
         ? KnowledgeGraphAccess.enablementWarnings(
+            RdfRepository.getInstanceOrNull(),
             JsonUtils.convertValue(stored, RbacPreferences.class),
             JsonUtils.readValue(updatedJson, RbacPreferences.class))
         : List.of();

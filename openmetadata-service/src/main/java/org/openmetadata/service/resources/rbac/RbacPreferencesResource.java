@@ -12,6 +12,8 @@
  */
 package org.openmetadata.service.resources.rbac;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -159,7 +161,7 @@ public class RbacPreferencesResource {
       final RbacPreferences stored, final List<String> warnings) {
     return new RbacPreferencesUpdate()
         .withPolicyEnforcement(stored.getPolicyEnforcement())
-        .withWarnings(warnings == null || warnings.isEmpty() ? null : warnings);
+        .withWarnings(nullOrEmpty(warnings) ? null : warnings);
   }
 
   private static String storedJson() {

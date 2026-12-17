@@ -43,12 +43,14 @@ public final class KnowledgeGraphAccess {
    * empty when the serving store applies the policy filter. The switch is never refused: with
    * enforcement off, graph reads are not filtered for anyone, so the setting is stored and
    * non-admin graph reads fail closed with 503 until the store can filter them. The store is probed
-   * only when enforcement goes from off to on.
+   * only when enforcement goes from off to on. {@code repository} is the serving repository, or
+   * {@code null} when RDF is not initialized.
    */
   public static List<String> enablementWarnings(
-      final RbacPreferences current, final RbacPreferences updated) {
+      final RdfRepository repository,
+      final RbacPreferences current,
+      final RbacPreferences updated) {
     final PolicyEnforcement.Surface graph = PolicyEnforcement.Surface.KNOWLEDGE_GRAPH;
-    final RdfRepository repository = RdfRepository.getInstanceOrNull();
     String warning = null;
     if (graph.enabledIn(updated)
         && !graph.enabledIn(current)
