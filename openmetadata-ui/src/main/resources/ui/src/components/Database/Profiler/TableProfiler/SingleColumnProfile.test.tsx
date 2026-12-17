@@ -801,6 +801,47 @@ describe('SingleColumnProfile', () => {
         screen.queryByText(/my_db.my_schema.first_column_source/)
       ).not.toBeInTheDocument();
     });
+
+    it('keeps loading and shows no toast when the previous column request fails after a column change', async () => {
+      let rejectFirstColumn: (reason: unknown) => void = jest.fn();
+      let resolveSecondColumn: (value: unknown) => void = jest.fn();
+      mockGetColumnProfilerList
+        .mockImplementationOnce(
+          () =>
+            new Promise(
+              (_, reject) =>
+                (rejectFirstColumn = reject as (reason: unknown) => void)
+            )
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise(
+              (resolve) =>
+                (resolveSecondColumn = resolve as (value: unknown) => void)
+            )
+        );
+
+      const { rerender } = render(<SingleColumnProfile {...defaultProps} />);
+      rerender(
+        <SingleColumnProfile
+          {...defaultProps}
+          activeColumnFqn="db.schema.test_table.new_column"
+        />
+      );
+
+      await act(async () => {
+        rejectFirstColumn(new AxiosError('Previous column failed'));
+      });
+
+      expect(mockShowErrorToast).not.toHaveBeenCalled();
+      expect(screen.getAllByTestId('loading')).toHaveLength(5);
+
+      await act(async () => {
+        resolveSecondColumn({ data: [], paging: { total: 0 } });
+      });
+
+      expect(screen.queryByTestId('loading')).not.toBeInTheDocument();
+    });
   });
 
   describe('Error Handling', () => {

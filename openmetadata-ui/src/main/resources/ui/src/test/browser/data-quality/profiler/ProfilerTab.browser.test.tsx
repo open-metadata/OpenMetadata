@@ -30,6 +30,7 @@ import { queryClient } from '../../../../queryClient';
 import {
   entityConfig,
   mountEntityPage,
+  openPicker,
 } from '../../entity-matrix/entityMatrix';
 import {
   makeTestCase,
@@ -326,21 +327,28 @@ describe(
         }
       );
       const source = byTestId('latest-profile-execution-source');
-
-      await expect.poll(() => profileReads).toContain(first.fullyQualifiedName);
-
-      await userEvent.click(byTestId('column-picker-menu-button'));
-      await userEvent.click(
-        byTestId(`column-picker-menu-item-${second.fullyQualifiedName}`)
+      const secondItem = byTestId(
+        `column-picker-menu-item-${second.fullyQualifiedName}`
       );
 
-      await expectColumnCards(second);
+      // Released in finally so a failed assertion does not leave the request
+      // held and stall networkIdle() in the tests after this one.
+      try {
+        await expect
+          .poll(() => profileReads)
+          .toContain(first.fullyQualifiedName);
 
-      await expect
-        .element(source, { timeout: scaled(30_000) })
-        .toHaveTextContent(`${second.name}_source`);
+        await openPicker(byTestId('column-picker-menu-button'), secondItem);
+        await userEvent.click(secondItem);
 
-      releaseFirst();
+        await expectColumnCards(second);
+
+        await expect
+          .element(source, { timeout: scaled(30_000) })
+          .toHaveTextContent(`${second.name}_source`);
+      } finally {
+        releaseFirst();
+      }
 
       await expect.poll(() => served).toContain(first.fullyQualifiedName);
 
@@ -414,24 +422,29 @@ describe(
         ADMIN
       );
 
-      await expect
-        .poll(() => reads.map((params) => params.get('startTs')), {
-          timeout: scaled(30_000),
-        })
-        .toContain(String(previousStart));
-
-      await userEvent.click(byTestId('date-picker-menu'));
-      await userEvent.click(
-        page.getByRole('menuitem', { name: 'Last 7 days' })
-      );
-
       const executionSource = byTestId('latest-profile-execution-source');
+      const lastSevenDays = page.getByRole('menuitem', {
+        name: 'Last 7 days',
+      });
 
-      await expect
-        .element(executionSource, { timeout: scaled(30_000) })
-        .toHaveTextContent('current_range_source');
+      // Released in finally so a failed assertion does not leave the request
+      // held and stall networkIdle() in the tests after this one.
+      try {
+        await expect
+          .poll(() => reads.map((params) => params.get('startTs')), {
+            timeout: scaled(30_000),
+          })
+          .toContain(String(previousStart));
 
-      releasePrevious();
+        await openPicker(byTestId('date-picker-menu'), lastSevenDays);
+        await userEvent.click(lastSevenDays);
+
+        await expect
+          .element(executionSource, { timeout: scaled(30_000) })
+          .toHaveTextContent('current_range_source');
+      } finally {
+        releasePrevious();
+      }
 
       await expect.poll(() => served).toContain('previous');
 
