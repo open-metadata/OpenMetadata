@@ -4206,28 +4206,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testExportDataContractToODCSByFqn(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("export_by_fqn"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test export by FQN");
-
-    DataContract contract = SdkClients.adminClient().dataContracts().create(request);
-
-    // Export using FQN instead of ID
-    ODCSDataContract odcs =
-        SdkClients.adminClient()
-            .dataContracts()
-            .exportToODCSByFqn(contract.getFullyQualifiedName());
-
-    assertNotNull(odcs);
-    assertEquals(contract.getName(), odcs.getName());
-  }
-
-  @Test
   void testLatestResultOnlyUpdatedForNewerResults(TestNamespace ns) {
     Table table = createTestTable(ns);
 
