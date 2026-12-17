@@ -68,8 +68,9 @@ class ContextMemoryEvidenceAccessTest {
 
   @Test
   void searchEvidenceUsesOneDecisionForEachDistinctQueryAndKeepsReferenceOrder() {
-    final ArrayNode first = JsonUtils.valueToTree(List.of(hiddenQuery, table, visibleQuery));
-    final ArrayNode second = JsonUtils.valueToTree(List.of(hiddenQuery));
+    final ArrayNode first =
+        (ArrayNode) JsonUtils.valueToTree(List.of(hiddenQuery, table, visibleQuery));
+    final ArrayNode second = (ArrayNode) JsonUtils.valueToTree(List.of(hiddenQuery));
     final ObjectNode partial = second.addObject().put("name", "projected reference");
     final JsonNode allowed = JsonUtils.valueToTree(visibleQuery);
 

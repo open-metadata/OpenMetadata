@@ -62,7 +62,7 @@ public final class ContextMemorySearchEvidence {
       for (final Map<String, Object> hit : hits) {
         if ((fileMemories || Entity.CONTEXT_MEMORY.equals(hit.get(ENTITY_TYPE)))
             && hit.get(RELATED_ENTITIES) instanceof List<?> references) {
-          groups.add(new VectorReferences(hit, JsonUtils.valueToTree(references)));
+          groups.add(new VectorReferences(hit, (ArrayNode) JsonUtils.valueToTree(references)));
         }
       }
       if (redact(groups.stream().map(VectorReferences::references).toList(), subject)) {
@@ -75,7 +75,7 @@ public final class ContextMemorySearchEvidence {
     }
   }
 
-  static List<ArrayNode> groupsInResponse(JsonNode root) {
+  private static List<ArrayNode> groupsInResponse(JsonNode root) {
     final List<ArrayNode> groups = new ArrayList<>();
     for (final JsonNode hit : root.findParents(SOURCE)) {
       final JsonNode source = hit.path(SOURCE);
