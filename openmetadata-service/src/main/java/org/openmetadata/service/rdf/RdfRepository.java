@@ -549,11 +549,7 @@ public class RdfRepository {
     if (INSTANCE != null) {
       LOG.warn("RdfRepository already initialized; replacing instance with the new configuration");
     }
-    final RdfRepository repository = new RdfRepository(config);
-    INSTANCE = repository;
-    if (repository.isEnabled()) {
-      Thread.ofVirtual().name("rdf-policy-filter-check").start(repository::checkPolicyFilter);
-    }
+    INSTANCE = new RdfRepository(config);
   }
 
   public static RdfRepository getInstance() {
@@ -576,31 +572,6 @@ public class RdfRepository {
 
   public boolean isEnabled() {
     return config.getEnabled() != null && config.getEnabled() && storageService != null;
-  }
-
-  public boolean supportsPolicyAst() {
-    boolean supported = false;
-    try {
-      supported = isEnabled() && storageService.supportsPolicyAst();
-    } catch (RuntimeException exception) {
-      LOG.debug("Failed to determine the RDF policy filter capability", exception);
-    }
-    return supported;
-  }
-
-  /**
-   * Probes the serving store once, off the startup path. The store logs a missing policy filter
-   * itself; a store that cannot be reached is reported here rather than left silent.
-   */
-  void checkPolicyFilter() {
-    try {
-      storageService.supportsPolicyAst();
-    } catch (RuntimeException exception) {
-      LOG.warn(
-          "Could not check whether the RDF store applies the Knowledge Graph policy filter;"
-              + " GET /v1/rdf/status reports it once the store answers",
-          exception);
-    }
   }
 
   public boolean refreshPolicyAstSupport() {

@@ -30,10 +30,6 @@
     "projectionState": {
       "$ref": "#/definitions/projectionState"
     },
-    "policyAstSupported": {
-      "description": "Whether the connected RDF store advertises support for the Knowledge Graph policy filter.",
-      "type": "boolean"
-    },
     "aiEnabled": {
       "description": "Whether optional AI-assisted Ontology routes may be rendered.",
       "type": "boolean"

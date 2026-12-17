@@ -16,6 +16,7 @@ import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.configuration.RbacPreferences;
+import org.openmetadata.schema.system.StepValidation;
 import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
@@ -27,6 +28,14 @@ import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
  */
 @Slf4j
 public final class KnowledgeGraphAccess {
+  static final String POLICY_FILTER_DESCRIPTION =
+      "Knowledge Graph reads by users who are not administrators need the RDF store to apply the"
+          + " policy filter";
+  static final String POLICY_FILTER_PASSED_MESSAGE =
+      "The RDF store advertises the Knowledge Graph policy filter.";
+  static final String POLICY_FILTER_UNCONFIRMED_MESSAGE =
+      "Could not confirm the Knowledge Graph policy filter because the RDF store did not answer."
+          + " Check that the RDF store is running and reachable, then refresh.";
   static final String MISSING_FILTER_WARNING =
       "Knowledge Graph enforcement is saved and on, but %s Until then, knowledge graph reads by"
           + " users who are not administrators answer 503.";
@@ -34,9 +43,56 @@ public final class KnowledgeGraphAccess {
       "Knowledge Graph enforcement is saved and on, but the RDF policy filter could not be"
           + " verified because the RDF store did not answer. If the filter is missing, knowledge"
           + " graph reads by users who are not administrators answer 503 until it is installed;"
-          + " GET /v1/rdf/status reports policyAstSupported.";
+          + " the OpenMetadata Health page reports the Knowledge Graph policy filter.";
+
+  /** What probing the serving store for the policy filter found. */
+  public enum PolicyFilterState {
+    /** The store advertises the filter. */
+    AVAILABLE,
+    /** The store answered and does not advertise the filter. */
+    MISSING,
+    /** The store did not answer, so nothing is known. */
+    UNCONFIRMED
+  }
 
   private KnowledgeGraphAccess() {}
+
+  /**
+   * Probes the serving store again, through the same re-probe lock as every read, so a store
+   * upgraded since the last probe is seen. Shared by the enforcement toggle and the Health page.
+   * {@code repository} must be an enabled serving repository.
+   */
+  public static PolicyFilterState checkPolicyFilter(final RdfRepository repository) {
+    PolicyFilterState state;
+    try {
+      state =
+          repository.refreshPolicyAstSupport()
+              ? PolicyFilterState.AVAILABLE
+              : PolicyFilterState.MISSING;
+    } catch (RuntimeException exception) {
+      LOG.warn("Could not confirm whether the RDF store applies the policy filter", exception);
+      state = PolicyFilterState.UNCONFIRMED;
+    }
+    return state;
+  }
+
+  /**
+   * The Health page entry for the policy filter: passed when the serving store advertises it,
+   * failed with what to install when it does not, and failed with "could not confirm" when the
+   * store did not answer.
+   */
+  public static StepValidation policyFilterValidation(final RdfRepository repository) {
+    final StepValidation validation =
+        new StepValidation().withDescription(POLICY_FILTER_DESCRIPTION);
+    switch (checkPolicyFilter(repository)) {
+      case AVAILABLE -> validation.withPassed(true).withMessage(POLICY_FILTER_PASSED_MESSAGE);
+      case MISSING -> validation.withPassed(false).withMessage(missingFilter(repository));
+      case UNCONFIRMED -> validation
+          .withPassed(false)
+          .withMessage(POLICY_FILTER_UNCONFIRMED_MESSAGE);
+    }
+    return validation;
+  }
 
   /**
    * What the administrator who switches Knowledge Graph enforcement on needs to know, also logged;
@@ -63,14 +119,13 @@ public final class KnowledgeGraphAccess {
 
   private static String policyFilterWarning(final RdfRepository repository) {
     String warning = null;
-    try {
-      if (!repository.refreshPolicyAstSupport()) {
+    switch (checkPolicyFilter(repository)) {
+      case MISSING -> {
         warning = String.format(MISSING_FILTER_WARNING, missingFilter(repository));
         LOG.warn(warning);
       }
-    } catch (RuntimeException exception) {
-      warning = UNVERIFIED_FILTER_WARNING;
-      LOG.warn(warning, exception);
+      case UNCONFIRMED -> warning = UNVERIFIED_FILTER_WARNING;
+      case AVAILABLE -> {}
     }
     return warning;
   }

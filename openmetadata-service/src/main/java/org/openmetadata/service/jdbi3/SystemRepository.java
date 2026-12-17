@@ -190,6 +190,8 @@ public class SystemRepository implements DeploymentSettingPreparer {
   private static final String DOMAIN_LINEAGE_VALIDATION_KEY = "Domain Lineage";
   private static final String DOMAIN_LINEAGE_DESCRIPTION =
       "Domain lineage edges count the lineage between the assets of each pair of domains";
+  static final String KNOWLEDGE_GRAPH_POLICY_FILTER_VALIDATION_KEY =
+      "Knowledge Graph Policy Filter";
   private static final String LLM_PROVIDER_DESCRIPTION =
       "LLM Provider is used to power Context Center memory extraction and Ontology AI";
   private static final Set<String> SYSTEM_BOT_TYPES = Set.of(Entity.BOT, Entity.USER);
@@ -1243,6 +1245,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
     validation.setAdditionalProperty(
         SYSTEM_BOTS_VALIDATION_KEY, getSystemBotsValidation(applicationConfig, jwtFilter));
     validation.setAdditionalProperty(DOMAIN_LINEAGE_VALIDATION_KEY, getDomainLineageValidation());
+    addKnowledgeGraphPolicyFilterValidation(validation, RdfRepository.getInstanceOrNull());
 
     addExtraValidations(applicationConfig, validation);
 
@@ -1267,6 +1270,19 @@ public class SystemRepository implements DeploymentSettingPreparer {
           .withMessage("Could not read the domain lineage rebuild state: " + e.getMessage());
     }
     return validation;
+  }
+
+  /**
+   * Shown only when RDF is enabled, so deployments without the Knowledge Graph get no card. Probes
+   * the serving store again, so Refresh on the Health page shows the current state.
+   */
+  static void addKnowledgeGraphPolicyFilterValidation(
+      ValidationResponse validation, RdfRepository repository) {
+    if (repository != null && repository.isEnabled()) {
+      validation.setAdditionalProperty(
+          KNOWLEDGE_GRAPH_POLICY_FILTER_VALIDATION_KEY,
+          KnowledgeGraphAccess.policyFilterValidation(repository));
+    }
   }
 
   /** Shown only when LLM is enabled, so deployments without LLM features get no failing card. */

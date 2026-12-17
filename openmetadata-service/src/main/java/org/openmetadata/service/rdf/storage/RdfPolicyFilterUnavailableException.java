@@ -14,8 +14,8 @@ package org.openmetadata.service.rdf.storage;
 
 /**
  * A scoped RDF query requires a filter that this store cannot apply. The caller reads {@link
- * #CALLER_MESSAGE}; what the deployment lacks goes to the log, the RDF status and the
- * administrator who switches Knowledge Graph enforcement on.
+ * #CALLER_MESSAGE}; what the deployment lacks goes to the log, the system status (Health page) and
+ * the administrator who switches Knowledge Graph enforcement on.
  */
 public final class RdfPolicyFilterUnavailableException extends RdfStorageUnsupportedException {
   public static final String CALLER_MESSAGE =

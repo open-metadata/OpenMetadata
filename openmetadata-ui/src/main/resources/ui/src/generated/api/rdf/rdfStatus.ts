@@ -21,15 +21,11 @@ export interface RDFStatus {
     /**
      * Configured base URI used for canonical RDF entity identifiers.
      */
-    baseUri:   string;
-    enabled:   boolean;
-    inference: RDFInferenceStatus;
-    /**
-     * Whether the connected RDF store advertises support for the Knowledge Graph policy filter.
-     */
-    policyAstSupported?: boolean;
-    projectionState:     ProjectionState;
-    storageType:         string;
+    baseUri:         string;
+    enabled:         boolean;
+    inference:       RDFInferenceStatus;
+    projectionState: ProjectionState;
+    storageType:     string;
 }
 
 /**

@@ -344,23 +344,6 @@ class RdfResourcePolicyPushdownTest {
     }
   }
 
-  @Test
-  void rdfStatusShowsWhenThePolicyFilterIsUnavailable() throws Exception {
-    RdfConfiguration config =
-        new RdfConfiguration()
-            .withEnabled(true)
-            .withStorageType(RdfConfiguration.StorageType.FUSEKI);
-    RdfRepository repository = repositoryBackedBy(config, mock(RdfStorageInterface.class));
-    RdfResource resource = new RdfResource(mock(Authorizer.class), () -> repository, null);
-    CatalogSecurityContext caller =
-        new CatalogSecurityContext(
-            new CatalogPrincipal("alice", "alice@example.com"), "https", "jwt", Set.of());
-
-    JsonNode status = MAPPER.valueToTree(resource.getRdfStatus(caller).getEntity());
-
-    assertEquals(MAPPER.getNodeFactory().booleanNode(false), status.get("policyAstSupported"));
-  }
-
   private static final String NOOP_QUERY = "SELECT ?value WHERE { VALUES ?value { 1 } }";
   private static final String SELECT_JSON = "application/sparql-results+json";
   private static final String NOOP_SQL = "SELECT name, description FROM tables";
@@ -455,7 +438,6 @@ class RdfResourcePolicyPushdownTest {
     RdfRepository repository = mock(RdfRepository.class);
     when(repository.isEnabled()).thenReturn(true);
     when(repository.getConfig()).thenReturn(config);
-    when(repository.supportsPolicyAst()).thenAnswer(invocation -> storage.supportsPolicyAst());
     when(repository.executeAssertedSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
         .thenAnswer(
             inv ->

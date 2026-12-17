@@ -19,7 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -316,77 +315,6 @@ class JenaFusekiDatasetAdminTest {
       logger.detachAppender(appender);
       appender.stop();
       release.close();
-    }
-  }
-
-  @Test
-  void startupReportsMissingPolicyFilterOnceAndAdminReadsStillWork() {
-    final Logger logger = (Logger) LoggerFactory.getLogger(JenaFusekiStorage.class);
-    final ListAppender<ILoggingEvent> appender = new ListAppender<>();
-    appender.start();
-    logger.addAppender(appender);
-    try (JenaFusekiStorage storage = storage()) {
-      storage.ensureStorageReady();
-      storage.executeSparqlQuery("SELECT * WHERE { ?s ?p ?o }", "json");
-      storage.executeSparqlQuery("SELECT * WHERE { ?s ?p ?o }", "json");
-      assertEquals(
-          1,
-          appender.list.stream()
-              .map(ILoggingEvent::getFormattedMessage)
-              .filter(message -> message.contains(FusekiWriteCapabilities.POLICY_AST))
-              .filter(message -> message.contains(":" + server.getAddress().getPort() + "/"))
-              .count());
-    } finally {
-      logger.detachAppender(appender);
-      appender.stop();
-    }
-  }
-
-  @Test
-  void theFirstCapabilityProbeReportsAMissingPolicyFilterOnce() {
-    final Logger logger = (Logger) LoggerFactory.getLogger(JenaFusekiStorage.class);
-    final ListAppender<ILoggingEvent> appender = new ListAppender<>();
-    appender.start();
-    logger.addAppender(appender);
-    try (JenaFusekiStorage storage = storage()) {
-      assertFalse(storage.supportsPolicyAst());
-      assertFalse(storage.supportsPolicyAst());
-      assertEquals(
-          1,
-          appender.list.stream()
-              .filter(event -> event.getLevel() == Level.WARN)
-              .map(ILoggingEvent::getFormattedMessage)
-              .filter(message -> message.contains(FusekiWriteCapabilities.POLICY_AST))
-              .count());
-    } finally {
-      logger.detachAppender(appender);
-      appender.stop();
-    }
-  }
-
-  @Test
-  void aFusekiWithoutTheExtensionReportsTheMissingPolicyFilterOnceNotOnEveryProbe() {
-    optionsHeaders = Map.of(FusekiWriteCapabilities.REQUEST_ID, "1");
-    final Logger logger = (Logger) LoggerFactory.getLogger(JenaFusekiStorage.class);
-    final ListAppender<ILoggingEvent> appender = new ListAppender<>();
-    appender.start();
-    logger.addAppender(appender);
-    try (JenaFusekiStorage storage = storage()) {
-      assertFalse(storage.supportsPolicyAst());
-      assertFalse(storage.supportsPolicyAst());
-      assertFalse(storage.refreshPolicyAstSupport());
-      final List<String> warnings =
-          appender.list.stream()
-              .filter(event -> event.getLevel() == Level.WARN)
-              .map(ILoggingEvent::getFormattedMessage)
-              .filter(
-                  message -> message.contains(RdfPolicyFilterUnavailableException.FUSEKI_MESSAGE))
-              .toList();
-      assertEquals(1, warnings.size(), warnings.toString());
-      assertTrue(warnings.get(0).contains(":" + server.getAddress().getPort() + "/"));
-    } finally {
-      logger.detachAppender(appender);
-      appender.stop();
     }
   }
 

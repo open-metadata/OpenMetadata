@@ -40,7 +40,6 @@ import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -328,9 +327,6 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   private final ReentrantLock reprobeLock = new ReentrantLock();
 
-  /** Whether the serving dataset's missing OpenMetadata extension has been logged. */
-  private final AtomicBoolean extensionMissingReported = new AtomicBoolean();
-
   private volatile LongSupplier nanoClock = System::nanoTime;
 
   /** When a refused leaf last re-probed; read and written holding {@code reprobeLock}. */
@@ -346,35 +342,6 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     return new ProbedCapabilities(capabilities, nanoClock.getAsLong());
   }
 
-  /**
-   * Logged when the capabilities are first loaded and on every readiness check, not on the
-   * periodic re-probe, so a missing filter is reported without repeating on every refresh.
-   */
-  private static void warnAboutMissingPolicyFilter(
-      final String datasetEndpoint, final FusekiWriteCapabilities capabilities) {
-    if (!capabilities.policyAstSupported()) {
-      logMissingPolicyFilter(datasetEndpoint);
-    }
-  }
-
-  private static void logMissingPolicyFilter(final String datasetEndpoint) {
-    LOG.warn(
-        "RDF dataset {}: {} Knowledge graph reads by users who are not administrators fail"
-            + " while Knowledge Graph enforcement is on.",
-        maskUserInfo(datasetEndpoint),
-        RdfPolicyFilterUnavailableException.FUSEKI_MESSAGE);
-  }
-
-  /**
-   * A dataset without the OpenMetadata extension never yields capabilities, so it is probed again
-   * on every call; the missing filter is logged the first time and not on each of those probes.
-   */
-  private void warnOnceAboutMissingExtension() {
-    if (extensionMissingReported.compareAndSet(false, true)) {
-      logMissingPolicyFilter(endpoint);
-    }
-  }
-
   /** Whether the serving dataset advertises the policy filter, as of the last probe. */
   @Override
   public boolean supportsPolicyAst() {
@@ -382,7 +349,6 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     try {
       supported = writeCapabilities().policyAstSupported();
     } catch (RdfStorageUnsupportedException withoutTheExtension) {
-      warnOnceAboutMissingExtension();
       supported = false;
     }
     return supported;
@@ -404,7 +370,6 @@ public class JenaFusekiStorage implements RdfStorageInterface {
         supported = refreshed.capabilities().policyAstSupported();
       } catch (RdfStorageUnsupportedException withoutTheExtension) {
         writeCapabilities.compareAndSet(current, null);
-        warnOnceAboutMissingExtension();
         supported = false;
       }
       return supported;
@@ -472,7 +437,6 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   private FusekiWriteCapabilities verifyDataset(final String datasetEndpoint) {
     final FusekiWriteCapabilities capabilities = probeDataset(datasetEndpoint);
     warnAboutMissingGuarantees(datasetEndpoint, capabilities);
-    warnAboutMissingPolicyFilter(datasetEndpoint, capabilities);
     return capabilities;
   }
 
@@ -808,7 +772,6 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     this.endpoint = newEndpoint;
     this.connection = newConnection;
     this.writeCapabilities.set(null);
-    this.extensionMissingReported.set(false);
     LOG.info("RDF storage now serving dataset '{}'", datasetName);
   }
 

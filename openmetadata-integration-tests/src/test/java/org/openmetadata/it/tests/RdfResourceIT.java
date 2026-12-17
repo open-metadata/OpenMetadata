@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.openmetadata.it.tests.RdfQualityEvidenceFixtures.table;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -53,8 +54,6 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.Tables;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
-import org.openmetadata.sdk.network.HttpMethod;
-import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 
 /**
@@ -75,6 +74,7 @@ public class RdfResourceIT {
   private static final String TABLE_RDF_TYPE = "dcat:Dataset";
   private static final String BASE_URI = "https://open-metadata.org/";
   private static final String OM_NS = BASE_URI + "ontology/";
+  private static final String POLICY_FILTER_STATUS = "Knowledge Graph Policy Filter";
   private static final String SPARQL_JSON = "application/sparql-results+json";
   private static final String TRIPLE_TERM_CONSTRUCT =
       """
@@ -402,9 +402,9 @@ public class RdfResourceIT {
   }
 
   @Test
-  void rdfStatusReportsTheConnectedStoresPolicyFilterCapability() throws Exception {
+  void systemStatusReportsThePolicyFilterOfThePinnedFusekiImage() throws Exception {
     HttpRequest request =
-        HttpRequest.newBuilder(URI.create(SdkClients.getServerUrl() + "/v1/rdf/status"))
+        HttpRequest.newBuilder(URI.create(SdkClients.getServerUrl() + "/v1/system/status"))
             .header("Authorization", "Bearer " + SdkClients.getAdminToken())
             .GET()
             .build();
@@ -413,25 +413,9 @@ public class RdfResourceIT {
 
     assertEquals(200, response.statusCode(), response.body());
     // The pinned openmetadata/fuseki image advertises the policy filter.
-    assertTrue(
-        JsonUtils.getObjectMapper()
-            .readTree(response.body())
-            .path("policyAstSupported")
-            .asBoolean(false),
-        response.body());
-  }
-
-  /** The status is for any signed-in caller; it says whether the filter is there, not why. */
-  @Test
-  void rdfStatusShowsThePolicyFilterCapabilityToAnOrdinaryUser() throws Exception {
-    String body =
-        SdkClients.user1Client()
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET, "/v1/rdf/status", null, RequestOptions.builder().build());
-
-    assertTrue(
-        JsonUtils.getObjectMapper().readTree(body).path("policyAstSupported").isBoolean(), body);
+    JsonNode entry =
+        JsonUtils.getObjectMapper().readTree(response.body()).path(POLICY_FILTER_STATUS);
+    assertTrue(entry.path("passed").asBoolean(false), response.body());
   }
 
   @Test

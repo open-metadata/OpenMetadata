@@ -333,7 +333,6 @@ public class RdfResource {
         .withStorageType(storageType)
         .withInference(inferenceStatus)
         .withProjectionState(projectionState)
-        .withPolicyAstSupported(enabled && repository.supportsPolicyAst())
         .withAiEnabled(aiEnabled);
   }
 
