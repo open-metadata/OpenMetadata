@@ -131,8 +131,11 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
         entity_id = cast("ProfilerSourceAndEntity", record).entity.id.root
         before = {name: (len(step.status.failures), len(step.status.warnings)) for name, step in recovery.steps.items()}
         result = super()._process_record(record)
-        if result is not None and all(
-            len(recovery.steps[name].status.failures) == errors for name, (errors, _) in before.items()
+        classifier = recovery.steps.get("classifier")
+        if (
+            result is not None
+            and all(len(recovery.steps[name].status.failures) == errors for name, (errors, _) in before.items())
+            and (not isinstance(classifier, AutoClassificationProcessor) or classifier.model_load_failure is None)
         ):
             warnings = {
                 name: len(recovery.steps[name].status.warnings) - count

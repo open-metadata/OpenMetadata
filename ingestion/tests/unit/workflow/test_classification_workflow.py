@@ -642,3 +642,50 @@ def test_recovery_deduplicates_batch_before_counting_inventory_and_restored_tabl
     assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 2, 2)]
     assert replacement.source.progress_tracking.registry.restored_counts() == {"Table": 1}
     assert len(replacement.steps[0].received) == 1
+
+
+@pytest.mark.parametrize("failure_at", [0, 2])
+def test_model_load_failure_leaves_unclassified_tables_for_same_run_retry(failure_at):
+    tables = [sample_record().entity for _ in range(3)]
+    catalog = CheckpointCatalog()
+    run_id = uuid4()
+    first = checkpoint_workflow(catalog, tables, run_id, classification=True)
+    failure = ClassificationModelLoadError("en_core_web_md", "en", "en", "local_load")
+
+    class FailingClassificationProcessor(HealthyClassificationProcessor):
+        calls = 0
+
+        def create_column_tag_labels(self, column, sample_data):
+            self.calls += 1
+            if self.calls == failure_at:
+                raise failure
+            return []
+
+    processor = (
+        UnavailableClassificationProcessor(first.config, first.metadata, failure)
+        if failure_at == 0
+        else FailingClassificationProcessor(first.config, first.metadata)
+    )
+    first.steps = (first.steps[0], processor, first.steps[-1])
+    first._recovery.steps["classifier"] = processor
+    first.execute_internal()
+
+    completed = max(failure_at - 1, 0)
+    assert set(catalog.rows) == {table.id.root for table in tables[:completed]}
+    assert first.source.progress_tracking.registry.global_counters() == [("Table", completed, len(tables))]
+    assert first.steps[-1].status.counts()["records"] == len(tables)
+    assert len(processor.status.failures) == 1
+    assert not first._step_meets_success_threshold(processor)
+
+    replacement = checkpoint_workflow(catalog, tables, run_id, classification=True)
+    healthy = HealthyClassificationProcessor(replacement.config, replacement.metadata)
+    replacement.steps = (replacement.steps[0], healthy, replacement.steps[-1])
+    replacement._recovery.steps["classifier"] = healthy
+    replacement.execute_internal()
+
+    assert set(catalog.rows) == {table.id.root for table in tables}
+    assert len(replacement.steps[0].received) == len(tables) - completed
+    assert replacement.source.progress_tracking.registry.global_counters() == [("Table", len(tables), len(tables))]
+    assert healthy.status.counts()["records"] == len(tables)
+    assert not healthy.status.failures
+    assert replacement._step_meets_success_threshold(healthy)
