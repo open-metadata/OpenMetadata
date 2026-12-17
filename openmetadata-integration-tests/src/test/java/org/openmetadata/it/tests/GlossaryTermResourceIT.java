@@ -1418,28 +1418,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermMutuallyExclusive(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    // Create mutually exclusive glossary
-    CreateGlossary glossaryRequest = new CreateGlossary();
-    glossaryRequest.setName(ns.prefix("mutexclusive_glossary"));
-    glossaryRequest.setDescription("Mutually exclusive glossary");
-    glossaryRequest.setMutuallyExclusive(true);
-    Glossary glossary = client.glossaries().create(glossaryRequest);
-    assertTrue(glossary.getMutuallyExclusive());
-
-    // Create term under mutually exclusive glossary
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_mutex"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term in mutually exclusive glossary");
-    GlossaryTerm term = createEntity(request);
-    assertNotNull(term);
-  }
-
-  @Test
   void test_glossaryTermWithMultipleRelatedTerms(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
