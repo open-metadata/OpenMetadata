@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-14 (initial)
 - **Deciders:** chirag-madlani
-- **Guard:** `GlobalSearchModal.browser.test.tsx` (sections land independently, an open type tab keeps its rows, the data-asset types are asked once, per-type searches hit their own index), `useGlobalSearchResults.test.ts`
+- **Guard:** `useGlobalSearchResults.test.ts`
 - **Related:** #40575, #40577, ADR:2026-11-24-global-search-sources-and-query-action-extension-points
 
 ## Context

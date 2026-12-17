@@ -405,6 +405,7 @@ const ExplorePageV1: FC<unknown> = () => {
         ? searchIndex
         : (SearchIndex.DATA_ASSET as unknown as ExploreSearchIndex),
       showRankingDetails,
+      isNLPRequestEnabled,
     });
   }, [
     parsedSearch.quickFilter,
@@ -419,6 +420,7 @@ const ExplorePageV1: FC<unknown> = () => {
     searchIndex,
     tab,
     showRankingDetails,
+    isNLPRequestEnabled,
   ]);
 
   // Latest-key ref drives the stale-response guard below. The cache-hit path fires a

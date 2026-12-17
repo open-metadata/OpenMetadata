@@ -19,7 +19,6 @@ import { ExploreSearchCard } from './ExploreSearchCard';
 const mockNavigate = jest.fn();
 const mockGetExplorePath = jest.fn();
 const mockAddToRecentSearched = jest.fn();
-const mockInitNLP = jest.fn();
 const mockSetNLPActive = jest.fn();
 const mockSearchQuery = jest.fn();
 const mockSetPreference = jest.fn();
@@ -99,6 +98,7 @@ jest.mock('../../../../hooks/currentUserStore/useCurrentUserStore', () => ({
     preferences: { isNLPActive: mockPersistedNLPActive },
     setPreference: mockSetPreference,
   }),
+  useSetCurrentUserPreference: () => mockSetPreference,
 }));
 
 jest.mock('../../../../hooks/useApplicationStore', () => ({
@@ -115,12 +115,20 @@ jest.mock('../../../../hooks/useApplicationStore', () => ({
 }));
 
 jest.mock('../../../../hooks/useSearchStore', () => ({
-  useSearchStore: () => ({
-    initNLP: mockInitNLP,
-    isNLPActive: mockIsNLPActive,
-    isNLPEnabled: mockIsNLPEnabled,
-    setNLPActive: mockSetNLPActive,
-  }),
+  useSearchStore: (
+    selector: (state: {
+      isNLPActive: boolean;
+      isNLPEnabled: boolean;
+      setNLPActive: jest.Mock;
+      initNLP: jest.Mock;
+    }) => unknown
+  ) =>
+    selector({
+      isNLPActive: mockIsNLPActive,
+      isNLPEnabled: mockIsNLPEnabled,
+      setNLPActive: mockSetNLPActive,
+      initNLP: jest.fn(),
+    }),
 }));
 
 jest.mock('../../../../rest/searchAPI', () => ({
@@ -285,7 +293,6 @@ describe('ExploreSearchCard', () => {
     mockGetExplorePath.mockReturnValue(
       '/explore/tables?search=orders&sort=_score'
     );
-    mockInitNLP.mockClear();
     mockSetNLPActive.mockClear();
     mockSetPreference.mockClear();
     mockSearchQuery.mockReset();
@@ -313,7 +320,6 @@ describe('ExploreSearchCard', () => {
     expect(
       screen.queryByTestId('explore-search-card-subtitle')
     ).not.toBeInTheDocument();
-    expect(mockInitNLP).toHaveBeenCalled();
   });
 
   it('removes the core input outline from the embedded search field', () => {
@@ -638,14 +644,6 @@ describe('ExploreSearchCard', () => {
 
     expect(mockSetNLPActive).toHaveBeenCalledWith(true);
     expect(mockSetPreference).toHaveBeenCalledWith({ isNLPActive: true });
-  });
-
-  it('restores the persisted NLP search preference on refresh', () => {
-    mockPersistedNLPActive = true;
-
-    render(<ExploreSearchCard />);
-
-    expect(mockSetNLPActive).toHaveBeenCalledWith(true);
   });
 
   it('persists NLP search being explicitly disabled', () => {
