@@ -54,7 +54,11 @@ const ActivityFeedActionsContext = createContext(
   {} as ActivityFeedDrawerActions
 );
 
-const nextVersion = (version: number) => version + 1;
+// One count across every provider: replies are cached per version with
+// staleTime Infinity, and a provider mounted later (each list-mode
+// ConversationDrawer brings its own) must not reuse an earlier one's key.
+let lastThreadVersion = 0;
+const nextVersion = () => ++lastThreadVersion;
 
 const ActivityFeedProvider = ({ children, user }: Props) => {
   const [selectedActivity, setSelectedActivity] = useState<ActivityEvent>();

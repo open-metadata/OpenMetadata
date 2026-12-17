@@ -11,7 +11,14 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { Profiler } from 'react';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
@@ -652,6 +659,32 @@ describe('ActivityFeedProvider', () => {
     );
 
     expect(listActivityReplies).toHaveBeenCalledTimes(2);
+  });
+
+  // Each list-mode ConversationDrawer mounts its own provider; a later one
+  // must not reuse the replies an earlier one cached.
+  it('reads the replies again when a newly mounted provider opens the same activity', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const renderProvider = (key: string) => (
+      <QueryClientProvider client={queryClient}>
+        <ActivityFeedProvider key={key}>
+          <DummyActivityDrawerComponent
+            activity={activity}
+            thread={{ id: 'thread-1' } as Conversation}
+          />
+        </ActivityFeedProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(renderProvider('first'));
+    fireEvent.click(screen.getByTestId('open-activity-drawer'));
+    await waitFor(() => expect(listActivityReplies).toHaveBeenCalledTimes(1));
+
+    rerender(renderProvider('second'));
+    fireEvent.click(screen.getByTestId('open-activity-drawer'));
+
+    await waitFor(() => expect(listActivityReplies).toHaveBeenCalledTimes(2));
   });
 
   // The drawer shows an activity ahead of a thread.
