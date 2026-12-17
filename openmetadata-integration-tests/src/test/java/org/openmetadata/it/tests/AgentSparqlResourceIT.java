@@ -31,6 +31,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
+import org.openmetadata.it.util.RbacPreferencesFixture;
+import org.openmetadata.it.util.RbacPreferencesFixture.Surface;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.schema.api.CreateBot;
@@ -486,9 +488,15 @@ public class AgentSparqlResourceIT {
     success(grantedToken, selectFixture());
   }
 
-  /** A graph built before the authorization projection was versioned stays closed to callers. */
+  /**
+   * A graph built before the authorization projection was versioned lacks the triples the Policy
+   * AST filters on, so it stays closed to callers while knowledge-graph enforcement is on.
+   */
   @Test
   void preUpgradeProjectionIsNotReady() throws Exception {
+    Runnable restoreEnforcement =
+        RbacPreferencesFixture.enforceUntilRestored(
+            SdkClients.adminClient(), Surface.KNOWLEDGE_GRAPH);
     recordRdfIndexRun(AppRunRecord.Status.SUCCESS, false);
     try {
       assertError(
@@ -497,8 +505,27 @@ public class AgentSparqlResourceIT {
           AgentSparqlErrorCode.PROJECTION_NOT_READY);
     } finally {
       recordRdfIndexRun(AppRunRecord.Status.SUCCESS);
+      restoreEnforcement.run();
     }
     success(grantedToken, selectFixture());
+  }
+
+  /**
+   * With knowledge-graph enforcement off no Policy AST is pushed down, so a pre-upgrade graph serves
+   * callers (ADR:2026-12-04-rbac-preferences-hold-one-enforcement-toggle-per-surface).
+   */
+  @Test
+  void preUpgradeProjectionServesCallersWhileGraphEnforcementIsOff() throws Exception {
+    boolean wasEnforced =
+        RbacPreferencesFixture.enforce(SdkClients.adminClient(), Surface.KNOWLEDGE_GRAPH, false);
+    recordRdfIndexRun(AppRunRecord.Status.SUCCESS, false);
+    try {
+      success(grantedToken, selectFixture());
+    } finally {
+      recordRdfIndexRun(AppRunRecord.Status.SUCCESS);
+      RbacPreferencesFixture.enforce(
+          SdkClients.adminClient(), Surface.KNOWLEDGE_GRAPH, wasEnforced);
+    }
   }
 
   /**
