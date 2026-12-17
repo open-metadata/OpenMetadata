@@ -1,0 +1,69 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+/**
+ * One user's access to the MCP server, for the administrator connections view: a live MCP
+ * OAuth sign-in, or the tool calls a user made through one client in the window. Never
+ * includes tokens.
+ */
+export interface MCPConnection {
+    /**
+     * For Bot rows, the bot that owns the user, resolved from the bot user. Absent when no bot
+     * owns it.
+     */
+    botName?: string;
+    /**
+     * Tool calls in the window. Not set for OAuth.
+     */
+    calls?: number;
+    /**
+     * MCP OAuth client ID. Set only when kind is OAuth.
+     */
+    clientId?: string;
+    /**
+     * Registered name of the MCP OAuth client, or for other kinds the client label taken from
+     * the User-Agent header.
+     */
+    clientName?: string;
+    /**
+     * For OAuth, when the user signed in to the client. For other kinds, the first call in the
+     * window.
+     */
+    connectedSince?: number;
+    /**
+     * For Unknown rows, whether the user currently holds a personal access token.
+     */
+    hasPersonalAccessTokens?: boolean;
+    kind:                     ConnectionKind;
+    /**
+     * For OAuth, the grant's last token refresh, or its sign-in when it was never refreshed.
+     */
+    lastRefreshedAt?: number;
+    /**
+     * Last tool call in the window. Not set for OAuth: calls are not attributed to a grant yet.
+     */
+    lastUsed?: number;
+    /**
+     * User the grant belongs to or the calls ran as.
+     */
+    userName: string;
+}
+
+/**
+ * OAuth: a live MCP OAuth grant on one client. Bot: tool calls made as a bot user. Unknown:
+ * tool calls made as a person; the token they used is not recorded yet.
+ */
+export enum ConnectionKind {
+    Bot = "Bot",
+    OAuth = "OAuth",
+    Unknown = "Unknown",
+}

@@ -203,47 +203,10 @@ public class OpenSearchIndexManager implements IndexManagementClient {
   private void createIndexInternal(String indexName, String indexMappingContent)
       throws IOException {
     if (indexMappingContent != null && !indexMappingContent.isEmpty()) {
-      // Transform mapping content for OpenSearch compatibility (e.g., flattened -> flat_object)
-      String transformedContent = OsUtils.enrichIndexMappingForOpenSearch(indexMappingContent);
-
-      // Parse the mapping content
-      JsonNode rootNode = JsonUtils.readTree(transformedContent);
-      JsonNode mappingsNode = rootNode.get("mappings");
-      JsonNode settingsNode = rootNode.get("settings");
-
-      // Build the request with mappings and settings
-      CreateIndexRequest createIndexRequest =
-          CreateIndexRequest.of(
-              builder -> {
-                builder.index(indexName);
-
-                // Add mappings if present
-                if (mappingsNode != null && !mappingsNode.isNull()) {
-                  try {
-                    // Parse the mappings JSON into TypeMapping
-                    TypeMapping parseTypeMapping = parseTypeMapping(mappingsNode);
-                    builder.mappings(parseTypeMapping);
-                  } catch (Exception e) {
-                    LOG.warn("Failed to parse mappings, creating index without mappings", e);
-                  }
-                }
-
-                // Add settings if present
-                if (settingsNode != null && !settingsNode.isNull()) {
-                  try {
-                    IndexSettings settings = parseIndexSettings(settingsNode);
-                    builder.settings(settings);
-                  } catch (Exception e) {
-                    LOG.warn("Failed to parse settings, creating index without settings", e);
-                  }
-                }
-
-                return builder;
-              });
-
-      CreateIndexResponse response = client.indices().create(createIndexRequest);
-
-      LOG.info("{} Created {}", indexName, response.acknowledged());
+      OsUtils.provisionEntityMapping(
+          indexName,
+          indexMappingContent,
+          (content, intended) -> createMappedIndex(indexName, content));
     } else {
       // Create index without mappings
       CreateIndexRequest createIndexRequest =
@@ -252,6 +215,47 @@ public class OpenSearchIndexManager implements IndexManagementClient {
 
       LOG.info("{} Created without mappings {}", indexName, response.acknowledged());
     }
+  }
+
+  private void createMappedIndex(String indexName, String transformedContent) throws IOException {
+    // Parse the mapping content
+    JsonNode rootNode = JsonUtils.readTree(transformedContent);
+    JsonNode mappingsNode = rootNode.get("mappings");
+    JsonNode settingsNode = rootNode.get("settings");
+
+    // Build the request with mappings and settings
+    CreateIndexRequest createIndexRequest =
+        CreateIndexRequest.of(
+            builder -> {
+              builder.index(indexName);
+
+              // Add mappings if present
+              if (mappingsNode != null && !mappingsNode.isNull()) {
+                try {
+                  // Parse the mappings JSON into TypeMapping
+                  TypeMapping parseTypeMapping = parseTypeMapping(mappingsNode);
+                  builder.mappings(parseTypeMapping);
+                } catch (Exception e) {
+                  LOG.warn("Failed to parse mappings, creating index without mappings", e);
+                }
+              }
+
+              // Add settings if present
+              if (settingsNode != null && !settingsNode.isNull()) {
+                try {
+                  IndexSettings settings = parseIndexSettings(settingsNode);
+                  builder.settings(settings);
+                } catch (Exception e) {
+                  LOG.warn("Failed to parse settings, creating index without settings", e);
+                }
+              }
+
+              return builder;
+            });
+
+    CreateIndexResponse response = client.indices().create(createIndexRequest);
+
+    LOG.info("{} Created {}", indexName, response.acknowledged());
   }
 
   @Override

@@ -42,7 +42,10 @@ import { FQN_SEPARATOR_CHAR } from '../../../constants/char.constants';
 import { PAGE_SIZE_LARGE, pagingObject } from '../../../constants/constants';
 import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
 import { observerOptions } from '../../../constants/Mydata.constants';
-import { useAsyncDeleteProvider } from '../../../context/AsyncDeleteProvider/AsyncDeleteProvider';
+import {
+  useAsyncDeleteProvider,
+  useOnAsyncDeleteCompleted,
+} from '../../../context/AsyncDeleteProvider/AsyncDeleteProvider';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { ClientErrors } from '../../../enums/Axios.enum';
 import {
@@ -546,6 +549,27 @@ const GlossaryPage = () => {
     [activeGlossary, setGlossaryTermDetails, refetchActiveGlossaryTerm]
   );
 
+  // Re-reads the open glossary so its term count follows a term delete.
+  const refreshRootGlossaryInList = useCallback(async () => {
+    const rootFqn = glossaryFqn ? Fqn.split(glossaryFqn)[0] : undefined;
+    if (rootFqn) {
+      updateGlossaryInList(
+        await getGlossariesByName(rootFqn, { fields: GLOSSARY_LIST_FIELDS })
+      );
+    }
+  }, [glossaryFqn, updateGlossaryInList]);
+
+  // The term delete above reads the count while the job is still queued.
+  const refreshRootGlossaryAfterAsyncDelete = useCallback(async () => {
+    try {
+      await refreshRootGlossaryInList();
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    }
+  }, [refreshRootGlossaryInList]);
+
+  useOnAsyncDeleteCompleted(refreshRootGlossaryAfterAsyncDelete);
+
   const handleGlossaryTermDelete = useCallback(
     async (id: string) => {
       try {
@@ -566,15 +590,7 @@ const GlossaryPage = () => {
           fqn = fqnArr.join(FQN_SEPARATOR_CHAR);
         }
         navigate(getGlossaryPath(fqn));
-
-        const rootFqn = glossaryFqn ? Fqn.split(glossaryFqn)[0] : undefined;
-        if (rootFqn) {
-          updateGlossaryInList(
-            await getGlossariesByName(rootFqn, {
-              fields: GLOSSARY_LIST_FIELDS,
-            })
-          );
-        }
+        await refreshRootGlossaryInList();
       } catch (err) {
         showErrorToast(
           err as AxiosError,
@@ -584,7 +600,7 @@ const GlossaryPage = () => {
         );
       }
     },
-    [glossaryFqn, activeGlossary, fetchGlossaryList, updateGlossaryInList]
+    [glossaryFqn, activeGlossary, fetchGlossaryList, refreshRootGlossaryInList]
   );
 
   const handleAssetClick = useCallback(

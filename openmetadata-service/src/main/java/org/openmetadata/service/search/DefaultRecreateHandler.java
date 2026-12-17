@@ -390,6 +390,7 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
     final String stagedIndex = context.getStagedIndex();
     boolean promoted = false;
     try {
+      searchRepository.reconcileStagedEmbeddingMapping(stagedIndex);
       // The bulk-build overrides (refresh=-1, replicas=0, async translog) must not survive into
       // live serving, or live writes stay unsearchable until a manual _refresh.
       applyLiveServingSettings(searchClient, stagedIndex, entityType);

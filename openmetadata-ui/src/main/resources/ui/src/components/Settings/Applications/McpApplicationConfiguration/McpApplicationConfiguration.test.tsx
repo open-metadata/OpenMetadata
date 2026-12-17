@@ -45,7 +45,9 @@ jest.mock('react-i18next', () => ({
 
 jest.mock('../../../../rest/mcpConfigAPI', () => ({
   getMcpConfig: jest.fn(),
-  getMcpClients: jest.fn().mockResolvedValue([]),
+  getMcpClients: jest
+    .fn()
+    .mockResolvedValue({ data: [], paging: { total: 0 } }),
   revokeMcpClient: jest.fn(),
   getMcpTools: jest.fn().mockResolvedValue(['search_metadata']),
   updateMcpConfig: jest.fn(),
@@ -275,6 +277,7 @@ describe('McpApplicationConfiguration', () => {
         '/baseUrl',
         '/allowedOrigins',
         '/maxResponseChars',
+        '/toolCallsPerMinute',
         '/readOnly',
         '/disabledTools',
         '/offeredTools',
@@ -342,6 +345,7 @@ describe('McpApplication form schema', () => {
     'baseUrl',
     'allowedOrigins',
     'maxResponseChars',
+    'toolCallsPerMinute',
     'readOnly',
     'disabledTools',
   ];
@@ -354,6 +358,7 @@ describe('McpApplication form schema', () => {
     mcpServerName: 'openmetadata-mcp-server',
     allowedOrigins: ['http://localhost:3000', 'https://app.example.com'],
     maxResponseChars: 100000,
+    toolCallsPerMinute: 120,
     readOnly: true,
     disabledTools: ['create_test_case'],
     connectTimeout: 30000,
@@ -388,6 +393,24 @@ describe('McpApplication form schema', () => {
     expect(
       validator.validateFormData(
         { ...editableSubset, maxResponseChars: 20000 },
+        formSchema
+      ).errors.length
+    ).toBeGreaterThan(0);
+  });
+
+  it('should accept 0, which turns the tool-call limit off', () => {
+    expect(
+      validator.validateFormData(
+        { ...editableSubset, toolCallsPerMinute: 0 },
+        formSchema
+      ).errors
+    ).toEqual([]);
+  });
+
+  it('should reject a negative tool-call limit', () => {
+    expect(
+      validator.validateFormData(
+        { ...editableSubset, toolCallsPerMinute: -1 },
         formSchema
       ).errors.length
     ).toBeGreaterThan(0);

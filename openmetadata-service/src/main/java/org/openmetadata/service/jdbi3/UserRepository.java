@@ -144,6 +144,8 @@ public class UserRepository extends EntityRepository<User> {
   public static final String AUTH_MECHANISM_FIELD = "authenticationMechanism";
   public static final String ALLOW_IMPERSONATION_FIELD = "allowImpersonation";
   private static final String IS_FIRST_TIME_USER_FIELD = "isFirstTimeUser";
+  private static final String FIELD_EXTERNAL_ID = "externalId";
+  private static final String FIELD_SCIM_USER_NAME = "scimUserName";
   // lastLoginTime and lastActivityTime are loaded so a PATCH or a soft delete writes them back
   // instead of clearing them; a PUT keeps them in UserUpdater.
   static final String USER_PATCH_FIELDS =
@@ -2174,6 +2176,7 @@ public class UserRepository extends EntityRepository<User> {
               recordChange(
                   "isEmailVerified", original.getIsEmailVerified(), updated.getIsEmailVerified()));
       compareAndUpdate(ALLOW_IMPERSONATION_FIELD, this::updateAllowImpersonation);
+      updateScimIdentity();
       compareAndUpdate("personaPreferences", () -> updatePersonaPreferences(original, updated));
       compareAndUpdate(
           "authenticationMechanism", () -> updateAuthenticationMechanism(original, updated));
@@ -2191,6 +2194,31 @@ public class UserRepository extends EntityRepository<User> {
           "isAdmin");
       JwtFilter.invalidateResolvedEmailIdentity(original.getEmail());
       JwtFilter.invalidateResolvedEmailIdentity(updated.getEmail());
+    }
+
+    /**
+     * SCIM links a user to the identity provider through externalId and scimUserName, so a change
+     * to either is recorded like any other field. A PUT built from CreateUser may not carry them,
+     * so a PUT without one keeps the stored value instead of unlinking the user; clear it with a
+     * PATCH.
+     */
+    private void updateScimIdentity() {
+      if (operation.isPut()) {
+        if (updated.getExternalId() == null) {
+          updated.setExternalId(original.getExternalId());
+        }
+        if (updated.getScimUserName() == null) {
+          updated.setScimUserName(original.getScimUserName());
+        }
+      }
+      compareAndUpdate(
+          FIELD_EXTERNAL_ID,
+          () -> recordChange(FIELD_EXTERNAL_ID, original.getExternalId(), updated.getExternalId()));
+      compareAndUpdate(
+          FIELD_SCIM_USER_NAME,
+          () ->
+              recordChange(
+                  FIELD_SCIM_USER_NAME, original.getScimUserName(), updated.getScimUserName()));
     }
 
     private void keepServerRecordedTimes() {

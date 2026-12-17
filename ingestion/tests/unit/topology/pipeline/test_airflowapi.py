@@ -683,6 +683,47 @@ class TestBuildDagDetailsTagEdgeCases:
 
 
 class TestPipelineStatusTimestampFallback:
+    def test_sends_when_the_run_started_and_ended(self):
+        source, dag = _make_source_and_dag()
+        exec_dt = datetime(2025, 1, 14, 12, 0)
+        start_dt = datetime(2025, 1, 15, 12, 5)
+        end_dt = datetime(2025, 1, 15, 12, 9)
+        source.connection.get_dag_runs.return_value = [
+            AirflowApiDagRun(
+                dag_run_id="run_1",
+                state="success",
+                execution_date=exec_dt,
+                queued_at=datetime(2025, 1, 15, 12, 4),
+                start_date=start_dt,
+                end_date=end_dt,
+            ),
+        ]
+        source.connection.get_task_instances_for_run.return_value = []
+
+        status = next(AirflowApiSource.yield_pipeline_status(source, dag)).right.pipeline_status
+
+        assert status.timestamp.root == datetime_to_ts(exec_dt)
+        assert status.startTime.root == datetime_to_ts(start_dt)
+        assert status.endTime.root == datetime_to_ts(end_dt)
+
+    def test_a_queued_run_starts_when_it_was_queued(self):
+        source, dag = _make_source_and_dag()
+        queued_dt = datetime(2025, 1, 15, 12, 4)
+        source.connection.get_dag_runs.return_value = [
+            AirflowApiDagRun(
+                dag_run_id="run_1",
+                state="queued",
+                execution_date=datetime(2025, 1, 14, 12, 0),
+                queued_at=queued_dt,
+            ),
+        ]
+        source.connection.get_task_instances_for_run.return_value = []
+
+        status = next(AirflowApiSource.yield_pipeline_status(source, dag)).right.pipeline_status
+
+        assert status.startTime.root == datetime_to_ts(queued_dt)
+        assert status.endTime is None
+
     def test_uses_execution_date_when_available(self):
         source, dag = _make_source_and_dag()
         exec_dt = datetime(2025, 1, 15, 12, 0)
@@ -990,6 +1031,7 @@ class TestClientGetDagRuns:
                     "dag_run_id": "run_1",
                     "state": "success",
                     "logical_date": "2025-01-15T12:00:00+00:00",
+                    "queued_at": "2025-01-15T12:00:30+00:00",
                     "start_date": "2025-01-15T12:01:00+00:00",
                     "end_date": "2025-01-15T12:05:00+00:00",
                 }
@@ -1001,6 +1043,9 @@ class TestClientGetDagRuns:
         assert runs[0].dag_run_id == "run_1"
         assert runs[0].state == "success"
         assert runs[0].execution_date is not None
+        assert runs[0].queued_at.second == 30
+        assert runs[0].start_date.minute == 1
+        assert runs[0].end_date.minute == 5
 
     @patch("metadata.ingestion.source.pipeline.airflow.api.client.TrackedREST")
     def test_returns_empty_on_api_error(self, mock_rest_cls):
