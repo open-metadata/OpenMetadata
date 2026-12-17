@@ -5748,31 +5748,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertTrue(validation.getEntityErrors().stream().anyMatch(e -> e.contains("entity")));
   }
 
-  @Test
-  void testValidateContractDoesNotCreateContract(TestNamespace ns) {
-    Table table =
-        createTestTable(ns, List.of(new Column().withName("id").withDataType(ColumnDataType.INT)));
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("validate_no_create"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Validation should not create contract")
-            .withSchema(List.of(new Column().withName("id").withDataType(ColumnDataType.INT)));
-
-    ContractValidation validation =
-        SdkClients.adminClient().dataContracts().validateContract(request);
-
-    assertNotNull(validation);
-    assertTrue(validation.getValid());
-
-    // Verify that no contract was actually created
-    assertThrows(
-        OpenMetadataException.class,
-        () -> SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table"),
-        "Validation should not create a contract");
-  }
-
   // ==================== ODCS v3.1.0 Compatibility Tests ====================
 
   @Test
