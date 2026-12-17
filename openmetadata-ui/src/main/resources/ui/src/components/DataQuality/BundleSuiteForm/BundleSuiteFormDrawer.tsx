@@ -18,12 +18,15 @@ import { useTranslation } from 'react-i18next';
 import { DEFAULT_SCHEDULE_CRON_DAILY } from '../../../constants/Schedular.constants';
 import { useAirflowStatus } from '../../../context/AirflowStatusProvider/AirflowStatusProvider';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
+import { ClientErrors } from '../../../enums/Axios.enum';
+import { CreateTestSuite } from '../../../generated/api/tests/createTestSuite';
 import { TestSuite } from '../../../generated/tests/testSuite';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import {
   addIngestionPipeline,
   deployIngestionPipelineById,
 } from '../../../rest/ingestionPipelineAPI';
+import { deleteEntity } from '../../../rest/miscAPI';
 import {
   addTestCasesToLogicalTestSuiteBulk,
   createTestSuites,
@@ -59,6 +62,8 @@ const BundleSuiteFormDrawer: FC<BundleSuiteFormDrawerProps> = ({
   const { ingestionPipeline } = permissions;
 
   const [errorMessage, setErrorMessage] = useState<string>('');
+  // A suite created without its test cases that could not be deleted again.
+  const leftoverSuiteRef = useRef<TestSuite>();
 
   // Preselected test cases (e.g. "create bundle suite from selection") must
   // reach the form value, not just the display list, or the selection
@@ -112,6 +117,8 @@ const BundleSuiteFormDrawer: FC<BundleSuiteFormDrawerProps> = ({
   useEffect(() => {
     if (open) {
       form.reset(computeDefaultValues());
+      setErrorMessage('');
+      leftoverSuiteRef.current = undefined;
     }
     // Re-seed only when the drawer opens or the seed CONTENT (seedSignature)
     // changes; `form`/`computeDefaultValues` are intentionally excluded so a
@@ -141,19 +148,60 @@ const BundleSuiteFormDrawer: FC<BundleSuiteFormDrawerProps> = ({
     [isAirflowAvailable, t]
   );
 
+  const createSuite = useCallback(async (payload: CreateTestSuite) => {
+    try {
+      const testSuite = await createTestSuites(payload);
+      leftoverSuiteRef.current = undefined;
+
+      return testSuite;
+    } catch (error) {
+      const leftoverSuite = leftoverSuiteRef.current;
+      const isNameTaken =
+        (error as AxiosError).response?.status === ClientErrors.CONFLICT;
+
+      // The name is taken by the leftover suite, so add the test cases to it.
+      if (isNameTaken && leftoverSuite?.name === payload.name) {
+        return leftoverSuite;
+      }
+
+      throw error;
+    }
+  }, []);
+
+  // Any failed add is rolled back, timeouts included. See
+  // ADR:2026-12-17-a-bundle-suite-is-rolled-back-when-its-test-cases-cannot-be-added
+  const rollbackSuite = useCallback(async (testSuite: TestSuite) => {
+    // Someone may have added test cases to a leftover suite since it was created.
+    if (testSuite === leftoverSuiteRef.current) {
+      return;
+    }
+    try {
+      await deleteEntity('dataQuality/testSuites', testSuite.id ?? '', true);
+    } catch {
+      // Not rethrown: the user needs the error that caused the rollback.
+      leftoverSuiteRef.current = testSuite;
+    }
+  }, []);
+
   const handleFormSubmit = useCallback(
     async (values: BundleSuiteFormData) => {
       setErrorMessage('');
 
       const payload = buildCreateTestSuite(values, currentUser?.id);
-      const testSuite = await createTestSuites(payload);
+      const testSuite = await createSuite(payload);
 
-      await addTestCasesToLogicalTestSuiteBulk(testSuite.id ?? '', {
-        selectAll: values.testCaseSelection?.selectAll,
-        includeIds: values.testCaseSelection?.includeIds,
-        excludeIds: values.testCaseSelection?.excludeIds,
-        filter: values.testCaseSelection?.filter,
-      });
+      try {
+        await addTestCasesToLogicalTestSuiteBulk(testSuite.id ?? '', {
+          selectAll: values.testCaseSelection?.selectAll,
+          includeIds: values.testCaseSelection?.includeIds,
+          excludeIds: values.testCaseSelection?.excludeIds,
+          filter: values.testCaseSelection?.filter,
+        });
+      } catch (error) {
+        await rollbackSuite(testSuite);
+
+        throw error;
+      }
 
       if (values.enableScheduler && ingestionPipeline.Create) {
         await createAndDeployPipeline(values, testSuite);
@@ -169,6 +217,8 @@ const BundleSuiteFormDrawer: FC<BundleSuiteFormDrawerProps> = ({
       currentUser?.id,
       ingestionPipeline.Create,
       createAndDeployPipeline,
+      createSuite,
+      rollbackSuite,
       onSuccess,
       t,
     ]
@@ -182,7 +232,14 @@ const BundleSuiteFormDrawer: FC<BundleSuiteFormDrawerProps> = ({
         const errorMsg =
           (error as AxiosError<{ message: string }>)?.response?.data?.message ||
           t('server.create-entity-error', { entity: t('label.test-suite') });
-        setErrorMessage(errorMsg);
+        setErrorMessage(
+          leftoverSuiteRef.current?.name === values.name
+            ? `${errorMsg} ${t(
+                'message.test-suite-created-without-test-cases',
+                { name: values.name }
+              )}`
+            : errorMsg
+        );
 
         throw error;
       }

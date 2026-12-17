@@ -7270,6 +7270,7 @@
     "test-connection-view-details": "Bekijk de controles en ruwe logs voor deze verbinding.",
     "test-definition-parameters-description": "Definieert configureerbare invoerparameters voor testcases. Elke parameter bevat een naam, datatype (string, int, datum enz.), weergavenaam en optionele validatieregels. Parameters kunnen in SQL-expressies worden gerefereerd via de syntaxis {{paramName}} en stellen gebruikers in staat het testgedrag aan te passen bij het maken van testcases.",
     "test-definition-sql-query-help": "SQL-expressiesjabloon voor aangepaste, op SQL gebaseerde testdefinities. De sjabloon wordt gerenderd met Jinja2, dus elke substitutievariabele moet dubbele accolades gebruiken: {{ table_name }} en {{ column_name }} voor entiteitsverwijzingen tijdens runtime, en {{ paramName }} voor door de gebruiker gedefinieerde parameters. Tijdelijke aanduidingen met enkele accolades worden niet vervangen en leveren ongeldige SQL op. Dit veld is alleen van toepassing op testdefinities waarbij testPlatforms is ingesteld op '{{brandName}}' en wordt gebruikt om aangepaste SQL-query's voor datakwaliteitsvalidatie uit te voeren.",
+    "test-suite-created-without-test-cases": "De testsuite \"{{name}}\" is gemaakt zonder de testcases. Probeer het opnieuw om ze toe te voegen.",
     "test-your-connection-before-creating-service": "Test je connecties voordat je de service maakt",
     "test-your-connection-to-continue": "Test uw verbinding om door te gaan",
     "testing-connection": "Verbinding testen",

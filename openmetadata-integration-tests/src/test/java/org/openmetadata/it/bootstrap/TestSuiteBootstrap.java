@@ -114,12 +114,6 @@ import org.testcontainers.utility.DockerImageName;
  */
 public class TestSuiteBootstrap implements LauncherSessionListener {
 
-  /**
-   * How long the embedded server waits for an identity provider's answer before it gives up. The
-   * SSO ITs that hold a provider's answer derive their waits from it.
-   */
-  public static final Duration SSO_PROVIDER_READ_TIMEOUT = Duration.ofSeconds(5);
-
   private static final Logger LOG = LoggerFactory.getLogger(TestSuiteBootstrap.class);
   private static final AtomicBoolean STARTED = new AtomicBoolean(false);
   private static final String CONFIG_PATH =
@@ -1559,9 +1553,6 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
           new MCPConfiguration().withConnectTimeout(500).withReadTimeout(5000));
     }
     config.getMcpConfiguration().setToolCallsPerMinute(0);
-    // The server's OIDC client takes its read timeout from here. The SSO ITs hold a provider
-    // answer and expect the server to give up after this, well inside their 30 s browser timeout.
-    config.getMcpConfiguration().setReadTimeout((int) SSO_PROVIDER_READ_TIMEOUT.toMillis());
   }
 
   private static String getProjectRoot() {

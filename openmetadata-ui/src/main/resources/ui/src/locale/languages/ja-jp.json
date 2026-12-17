@@ -7270,6 +7270,7 @@
     "test-connection-view-details": "この接続のチェックと生のログを確認してください。",
     "test-definition-parameters-description": "テストケース用の設定可能な入力パラメーターを定義します。各パラメーターには、名前、データ型（文字列、整数、日付など）、表示名、およびオプションの検証ルールが含まれます。パラメーターは {{paramName}} 構文を使用してSQL式で参照でき、テストケース作成時にユーザーがテスト動作をカスタマイズできます。",
     "test-definition-sql-query-help": "カスタムSQLベースのテスト定義用のSQL式テンプレート。テンプレートはJinja2でレンダリングされるため、すべての置換変数は二重波括弧を使用する必要があります。実行時のエンティティ参照には {{ table_name }} と {{ column_name }}、ユーザー定義パラメーターには {{ paramName }} を使用します。単一波括弧のプレースホルダーは置換されず、無効なSQLになります。このフィールドはtestPlatformsが '{{brandName}}' に設定されたテスト定義にのみ適用され、データ品質検証用のカスタムSQLクエリを実行するために使用されます。",
+    "test-suite-created-without-test-cases": "テストスイート「{{name}}」はテストケースなしで作成されました。追加するには、もう一度お試しください。",
     "test-your-connection-before-creating-service": "サービスを作成する前に接続テストを実行してください。",
     "test-your-connection-to-continue": "続行するには接続をテストしてください",
     "testing-connection": "接続をテスト中",

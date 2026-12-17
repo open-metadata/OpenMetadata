@@ -7270,6 +7270,7 @@
     "test-connection-view-details": "Reveja as verificações e registos brutos desta ligação.",
     "test-definition-parameters-description": "Define parâmetros de entrada configuráveis para casos de teste. Cada parâmetro inclui um nome, tipo de dados (string, inteiro, data, etc.), nome a apresentar e regras de validação opcionais. Os parâmetros podem ser referenciados em expressões SQL através da sintaxe {{paramName}} e permitem aos utilizadores personalizar o comportamento do teste ao criar casos de teste.",
     "test-definition-sql-query-help": "Modelo de expressão SQL para definições de teste personalizadas baseadas em SQL. O modelo é processado com Jinja2, pelo que cada variável de substituição deve usar chavetas duplas: {{ table_name }} e {{ column_name }} para referências de entidade em tempo de execução, e {{ paramName }} para parâmetros definidos pelo utilizador. Os marcadores com chavetas simples não são substituídos e produzirão SQL inválido. Este campo só se aplica a definições de teste com testPlatforms definido como '{{brandName}}' e é usado para executar consultas SQL personalizadas de validação da qualidade dos dados.",
+    "test-suite-created-without-test-cases": "O conjunto de testes \"{{name}}\" foi criado sem os seus casos de teste. Tente novamente para os adicionar.",
     "test-your-connection-before-creating-service": "Teste suas conexões antes de criar o serviço",
     "test-your-connection-to-continue": "Teste a sua ligação para continuar",
     "testing-connection": "A testar ligação",
