@@ -6,7 +6,7 @@ Catalog logical business entities from SAP OData metadata. This connector reads 
 
 Grant read access to the approved services' `$metadata` documents. For automatic discovery, also grant access to the SAP Gateway catalog at `/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection`. Use an explicit list if catalog discovery is restricted.
 
-Each SAP client appears as a database. Each service appears as a schema, each entity set as an external table and each property as a column. The connector reads primary keys and explicit OData V2 association constraints. Physical tables, SQL lineage, profiling and sampling are outside its scope.
+Each SAP client appears as a database. Each service appears as a schema, each entity set as an external table and each property as a column. The connector reads primary keys and explicit OData V2 association constraints. These constraints describe relationships between records. They do not show how one entity derives data from another, so the connector does not publish lineage. Physical tables, profiling and sampling are outside its scope.
 
 ## Connection Details
 
