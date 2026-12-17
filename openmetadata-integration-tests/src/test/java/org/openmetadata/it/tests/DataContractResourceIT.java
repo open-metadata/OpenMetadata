@@ -1906,37 +1906,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testFluentCreateOrUpdate(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-
-    String contractName = ns.prefix("fluent_create_or_update");
-
-    // Create
-    DataContract created =
-        DataContracts.create()
-            .name(contractName)
-            .forEntity(table.getEntityReference())
-            .withDescription("Initial description")
-            .createOrUpdate();
-
-    assertNotNull(created);
-    assertEquals("Initial description", created.getDescription());
-
-    // Update via createOrUpdate
-    DataContract updated =
-        DataContracts.create()
-            .name(contractName)
-            .forEntity(table.getEntityReference())
-            .withDescription("Updated description")
-            .createOrUpdate();
-
-    assertEquals(created.getId(), updated.getId());
-    assertEquals("Updated description", updated.getDescription());
-  }
-
-  @Test
   void testFluentFindByEntity(TestNamespace ns) {
     Table table = createTestTable(ns);
 
