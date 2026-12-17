@@ -11,7 +11,7 @@
   `SearchRepositoryBehaviorTest.aDomainOnlyPageKeepsADecidedNodeWhoseLinkToTheRootIsOnAnotherPage`;
   `LineageRepositoryTest.testExportByEntityCountCsvAsync_CutsItsPageFromWhatTheCallerMayView`
 - **Related:** open-metadata/OpenMetadata#40840, open-metadata/OpenMetadata#40841, supersedes
-  ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view,
+  ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view; keeps the ceiling of
   ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request
 
 ## Context
