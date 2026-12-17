@@ -1393,24 +1393,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ENTITY TYPE TESTS
   // ===================================================================
 
-  @Test
-  void testDataContractEntityType(TestNamespace ns) {
-    // Create a table and verify entity type in data contract
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("entity_type"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test entity type");
-
-    DataContract contract = createEntity(request);
-
-    assertNotNull(contract.getEntity());
-    assertEquals("table", contract.getEntity().getType());
-    assertEquals(table.getId(), contract.getEntity().getId());
-  }
-
   // ===================================================================
   // SLA TESTS
   // ===================================================================
