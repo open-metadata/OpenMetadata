@@ -244,8 +244,12 @@ public class SearchRepository {
   // thread (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source).
   private final InheritedReferenceReconciler inheritedReferences =
       InheritedReferenceReconciler.forServer(this::reconcileInheritedReferences);
+  // The lookup of the repository of an entity type that the inherited reference work reads the
+  // catalog through; one provider for the reconcile, the moved assets and the list propagation.
+  private final Function<String, EntityRepository<?>> inheritedReferenceRepositories =
+      Entity::getEntityRepository;
   private final InheritedReferenceListPropagation inheritedReferenceLists =
-      new InheritedReferenceListPropagation(this, Entity::getEntityRepository);
+      new InheritedReferenceListPropagation(this, inheritedReferenceRepositories);
   private final Cache<String, Boolean> mappedFieldCache =
       Caffeine.newBuilder()
           .maximumSize(MAPPED_FIELD_CACHE_MAX_SIZE)
@@ -2936,7 +2940,7 @@ public class SearchRepository {
 
   private void updateEntitiesIndexInternal(
       List<? extends EntityInterface<?>> entities, Map<UUID, Long> suppliedRelationshipRevisions) {
-    if (entities != null && !entities.isEmpty()) {
+    if (!nullOrEmpty(entities)) {
       Map<String, EntityInterface<?>> dedupedEntities = latestStatePerEntity(entities);
       if (!dedupedEntities.isEmpty()) {
         writeEntitiesBulk(dedupedEntities, suppliedRelationshipRevisions);
@@ -3887,7 +3891,9 @@ public class SearchRepository {
               .collect(Collectors.toSet());
       changedFields.retainAll(
           fieldNames(
-              Entity.getEntityRepository(propagated.entityType()).getSearchPropagationDescriptors(),
+              inheritedReferenceRepositories
+                  .apply(propagated.entityType())
+                  .getSearchPropagationDescriptors(),
               descriptor -> descriptor.propagationType() == PropagationType.ENTITY_REFERENCE_LIST));
       final Set<String> fields =
           InheritedReferenceListPropagation.referenceFields(propagated.entityType(), changedFields);
@@ -4363,7 +4369,8 @@ public class SearchRepository {
     if (InheritedReferenceListPropagation.hasDescendants(entityType)
         || InheritedReferenceListPropagation.isReconciled(entityType)) {
       final List<InheritedReferenceReconciler.Parent> parents =
-          Entity.getEntityRepository(entityType)
+          inheritedReferenceRepositories
+              .apply(entityType)
               .getDao()
               .findReferencesByIds(parentIds, Include.ALL)
               .stream()
