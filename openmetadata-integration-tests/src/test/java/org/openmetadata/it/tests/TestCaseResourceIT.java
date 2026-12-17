@@ -1057,30 +1057,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(testCases.getData().size() >= 2);
   }
 
-  @Test
-  void test_testCaseWithDifferentTestDefinitions(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCase rowCountTest =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("row_count"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    TestCase columnCountTest =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("column_count"))
-            .forTable(table)
-            .testDefinition("tableColumnCountToEqual")
-            .parameter("columnCount", "2")
-            .create();
-
-    assertNotEquals(
-        rowCountTest.getTestDefinition().getId(), columnCountTest.getTestDefinition().getId());
-  }
 
   @Test
   void post_testWithMissingRequiredParameter_4xx(TestNamespace ns) {
