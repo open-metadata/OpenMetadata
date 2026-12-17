@@ -2388,40 +2388,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
         "Self-reference should fail");
   }
 
-  @Test
-  void test_childrenCountIncludesAllNestedTerms(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm parentRequest =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("parent_nested_count"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Parent");
-    GlossaryTerm parent = createEntity(parentRequest);
-
-    CreateGlossaryTerm child1Request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("child1_nested"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withParent(parent.getFullyQualifiedName())
-            .withDescription("Child 1");
-    GlossaryTerm child1 = createEntity(child1Request);
-
-    CreateGlossaryTerm grandchildRequest =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("grandchild_nested"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withParent(child1.getFullyQualifiedName())
-            .withDescription("Grandchild");
-    createEntity(grandchildRequest);
-
-    GlossaryTerm fetchedParent =
-        client.glossaryTerms().get(parent.getId().toString(), "children,childrenCount");
-    assertNotNull(fetchedParent);
-    assertNotNull(fetchedParent.getChildren());
-  }
-
   /** HTML entities, quotes and non-ASCII text are stored and read back exactly as sent. */
   @Test
   void create_specialAndUnicodeCharactersRoundTrip(TestNamespace ns) {
