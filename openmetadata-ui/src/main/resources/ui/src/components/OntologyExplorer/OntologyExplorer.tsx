@@ -27,6 +27,7 @@ import {
   Search,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
+import { debounce } from 'lodash';
 import React, {
   Fragment,
   Key,
@@ -54,7 +55,10 @@ import OntologyAuthoringInspector from './OntologyAuthoringInspector';
 import OntologyControlButtons from './OntologyControlButtons';
 import OntologyDataGraph from './OntologyDataGraph';
 import { OntologyEntityPanel } from './OntologyEntityPanel';
-import { withoutOntologyAutocompleteAll } from './OntologyExplorer.constants';
+import {
+  ONTOLOGY_SEARCH_DEBOUNCE_MS,
+  withoutOntologyAutocompleteAll,
+} from './OntologyExplorer.constants';
 import {
   MergedEdge,
   OntologyExplorerProps,
@@ -341,6 +345,9 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
     isHierarchyView,
     exportableGlossaryId,
     hasMoreDataTerms,
+    hasMoreTerms,
+    loadedTermCount,
+    totalTermCount,
     setFilters,
     setSelectedNode,
     handleZoomIn,
@@ -354,7 +361,6 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
     handleModeChange,
     handleRefresh,
     handleLoadMore,
-    handleScrollNearEdge,
     handleSettingsChange,
     handleGraphNodeClick,
     handleGraphNodeDoubleClick,
@@ -395,13 +401,23 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
   const searchInputRef = useRef(searchInput);
   searchInputRef.current = searchInput;
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setFilters((prev) => ({ ...prev, searchQuery: searchInput }));
-    }, 300);
+  const applySearchQuery = useMemo(
+    () =>
+      debounce((searchQuery: string) => {
+        setFilters((prev) => ({ ...prev, searchQuery }));
+      }, ONTOLOGY_SEARCH_DEBOUNCE_MS),
+    [setFilters]
+  );
 
-    return () => clearTimeout(timer);
-  }, [searchInput, setFilters]);
+  useEffect(() => () => applySearchQuery.cancel(), [applySearchQuery]);
+
+  const handleSearchInputChange = useCallback(
+    (value: string) => {
+      setSearchInput(value);
+      applySearchQuery(value);
+    },
+    [applySearchQuery]
+  );
 
   useEffect(() => {
     if (filters.searchQuery !== searchInputRef.current) {
@@ -661,26 +677,45 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                   setSelectedEdge(null);
                   handleGraphPaneClick();
                 }}
-                onScrollNearEdge={handleScrollNearEdge}
               />
             )}
           </ErrorBoundary>
+          {explorationMode !== 'data' && hasMoreTerms && (
+            <Card
+              className="tw:absolute tw:left-1/2 tw:top-3.5 tw:z-6 tw:-translate-x-1/2"
+              data-testid="ontology-loaded-terms-bar"
+              size="sm"
+              variant="elevated">
+              <Card.Content className="tw:flex tw:items-center tw:gap-3">
+                <Typography
+                  as="span"
+                  aria-live="polite"
+                  className="tw:whitespace-nowrap"
+                  color="secondary"
+                  size="text-sm">
+                  {totalTermCount === undefined
+                    ? `${loadedTermCount} ${t('label.term-plural')}`
+                    : t('label.showing-count-of-total-entity', {
+                        count: loadedTermCount,
+                        total: totalTermCount,
+                        entity: t('label.term-plural'),
+                      })}
+                </Typography>
+                <Button
+                  showTextWhileLoading
+                  color="secondary"
+                  data-testid="ontology-load-more-terms"
+                  isDisabled={isLoadingMore}
+                  isLoading={isLoadingMore}
+                  size="sm"
+                  onPress={handleLoadMore}>
+                  {t('label.load-more-lowercase')}
+                </Button>
+              </Card.Content>
+            </Card>
+          )}
           {isLoadingMore && (
-            <>
-              <div className="tw:absolute tw:inset-0 tw:z-1 tw:cursor-wait" />
-              <div className="tw:pointer-events-none tw:absolute tw:bottom-20 tw:left-1/2 tw:z-2 tw:-translate-x-1/2">
-                <div className="tw:flex tw:items-center tw:gap-2 tw:rounded-full tw:border tw:border-utility-gray-blue-100 tw:bg-primary tw:px-4 tw:py-2 tw:shadow-md">
-                  <div
-                    aria-label={t('label.loading')}
-                    className="tw:h-4 tw:w-4 tw:animate-spin tw:rounded-full tw:border-2 tw:border-secondary tw:border-t-(--tw-color-bg-brand-solid)"
-                    role="status"
-                  />
-                  <Typography size="text-sm" weight="medium">
-                    {t('label.loading-more-terms')}
-                  </Typography>
-                </div>
-              </div>
-            </>
+            <div className="tw:absolute tw:inset-0 tw:z-1 tw:cursor-wait" />
           )}
         </div>
       );
@@ -744,7 +779,7 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
   const clearSearchButton = (
     <OntologySearchClearButton
       value={searchInput}
-      onClear={() => setSearchInput('')}
+      onClear={() => handleSearchInputChange('')}
     />
   );
 
@@ -759,7 +794,7 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
       trailingSlot={clearSearchButton}
       value={searchInput}
       wrapperClassName="tw:absolute tw:left-3.5 tw:top-3.5 tw:z-6 tw:w-[216px]"
-      onChange={setSearchInput}
+      onChange={handleSearchInputChange}
     />
   );
 
@@ -825,7 +860,7 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
               placeholder={t('label.search-in-graph')}
               trailingSlot={clearSearchButton}
               value={searchInput}
-              onChange={setSearchInput}
+              onChange={handleSearchInputChange}
             />
           </div>
           <ExportGraphPanel

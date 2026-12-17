@@ -23,17 +23,23 @@ import { Metric } from '../../../generated/entity/data/metric';
 import { RelationshipType } from '../../../generated/entity/data/relationshipType';
 import { EntityReference } from '../../../generated/entity/type';
 import { EntityData } from '../../../pages/TasksPage/TasksPage.interface';
+import { queryClient } from '../../../queryClient';
 import {
-  getGlossariesList,
   getGlossaryTermAssets,
-  getGlossaryTerms,
   getGlossaryTermsAssetCounts,
   getGlossaryTermsByIds,
   getOntologyDataGraph,
   getOntologySummary,
 } from '../../../rest/glossaryAPI';
-import { getMetrics } from '../../../rest/metricsAPI';
 import { listRelationshipTypes } from '../../../rest/ontologyAPI';
+import {
+  invalidateOntologyGraph,
+  ontologyGlossaryPageQuery,
+  ontologyMetricsQuery,
+  ontologyTermPageQuery,
+  ontologyTermsByIdsQuery,
+  ontologyTermSearchQuery,
+} from '../../../rest/queries/ontologyGraphQuery';
 import {
   checkRdfEnabled,
   downloadGlossaryOntology,
@@ -139,11 +145,18 @@ const resolveScopedGlossaryId = (
   return undefined;
 };
 
+interface OntologyModelTarget {
+  glossaryId?: string;
+  termId?: string;
+  searchQuery?: string;
+}
+
 interface OntologyModelLoadResult {
   graphData: OntologyGraphData | null;
   glossaries: Glossary[];
   isGlossaryListComplete: boolean;
   metrics: Metric[];
+  searchMatchIds: string[] | null;
 }
 
 interface DataModeLoadResult {
@@ -153,28 +166,45 @@ interface DataModeLoadResult {
   total: number;
 }
 
+// Cached requests are not cancelled: the one in flight when the explorer
+// unmounts finishes into the query cache for the next visit. The load itself
+// stops here, so leaving the page never starts another request.
+function stopIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException('Ontology graph load aborted', 'AbortError');
+  }
+}
+
 async function fetchAllTermsForGlossary(
-  glossary: Glossary
+  glossary: Glossary,
+  signal?: AbortSignal
 ): Promise<GlossaryTerm[]> {
   const maxRenderedTerms = 1500;
   const terms: GlossaryTerm[] = [];
   let after: string | undefined;
   do {
     try {
-      const response = await getGlossaryTerms({
-        glossary: glossary.id,
-        fields: [
-          TabSpecificField.RELATED_TERMS,
-          TabSpecificField.CHILDREN,
-          TabSpecificField.PARENT,
-          TabSpecificField.OWNERS,
-        ],
-        limit: ONTOLOGY_TERMS_PAGE_SIZE,
-        after,
-      });
+      const response = await queryClient.fetchQuery(
+        ontologyTermPageQuery({
+          glossary: glossary.id,
+          fields: [
+            TabSpecificField.RELATED_TERMS,
+            TabSpecificField.CHILDREN,
+            TabSpecificField.PARENT,
+            TabSpecificField.OWNERS,
+          ],
+          limit: ONTOLOGY_TERMS_PAGE_SIZE,
+          after,
+        })
+      );
+      stopIfAborted(signal);
       terms.push(...response.data);
       after = response.paging?.after;
-    } catch {
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error;
+      }
+
       break;
     }
   } while (after && terms.length < maxRenderedTerms);
@@ -182,7 +212,7 @@ async function fetchAllTermsForGlossary(
   return terms.slice(0, maxRenderedTerms);
 }
 
-async function fetchAllGlossariesPaginated(): Promise<{
+async function fetchAllGlossariesPaginated(signal?: AbortSignal): Promise<{
   glossaries: Glossary[];
   complete: boolean;
 }> {
@@ -192,15 +222,18 @@ async function fetchAllGlossariesPaginated(): Promise<{
   const MAX_SAFE_PAGES = 500;
   do {
     try {
-      const response = await getGlossariesList({
-        fields: 'owners,tags,termCount',
-        limit: 100,
-        after: afterCursor,
-      });
+      const response = await queryClient.fetchQuery(
+        ontologyGlossaryPageQuery(afterCursor)
+      );
+      stopIfAborted(signal);
       collected.push(...response.data);
       afterCursor = response.paging?.after;
       pages += 1;
-    } catch {
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error;
+      }
+
       return { glossaries: collected, complete: false };
     }
   } while (afterCursor && pages < MAX_SAFE_PAGES);
@@ -208,21 +241,23 @@ async function fetchAllGlossariesPaginated(): Promise<{
   return { glossaries: collected, complete: true };
 }
 
-function collectMissingRelatedTermIds(
-  accumulated: GlossaryTerm[],
+function collectMissingNeighbourIds(
+  terms: GlossaryTerm[],
   loadedIds: Set<string>
-): Set<string> {
+): string[] {
   const missingIds = new Set<string>();
-  for (const term of accumulated) {
-    for (const relation of term.relatedTerms ?? []) {
-      const id = relation.term?.id;
-      if (id && !loadedIds.has(id)) {
-        missingIds.add(id);
-      }
+  const addIfMissing = (id?: string) => {
+    if (id && !loadedIds.has(id)) {
+      missingIds.add(id);
     }
+  };
+  for (const term of terms) {
+    term.relatedTerms?.forEach((relation) => addIfMissing(relation.term?.id));
+    term.children?.forEach((child) => addIfMissing(child.id));
+    addIfMissing(term.parent?.id);
   }
 
-  return missingIds;
+  return Array.from(missingIds);
 }
 
 function ontologyAssetNode(asset: EntityReference): OntologyNode {
@@ -241,52 +276,29 @@ function ontologyAssetNode(asset: EntityReference): OntologyNode {
   };
 }
 
-// Hydrates cross-glossary related terms referenced by the input array, in
-// place. Walks term.relatedTerms transitively up to MAX_RESOLUTION_DEPTH
-// levels, batching by Id (BATCH_SIZE matches the backend MAX_BATCH_BY_IDS).
-//
-// Failure semantics: if a single batch fails (network/5xx), its Ids are
-// remembered in a skip set so subsequent depth passes don't retry them,
-// but the rest of the loop still runs — best-effort hydration matches the
-// old per-Id Promise.allSettled behavior on the client.
-async function resolveRelatedTerms(terms: GlossaryTerm[]): Promise<void> {
-  // BATCH_SIZE matches the backend MAX_BATCH_BY_IDS (100), which is sized
-  // to keep the comma-encoded ids list well below Jetty's 8 KB
-  // request-header limit.
-  const BATCH_SIZE = 100;
-  const MAX_RESOLUTION_DEPTH = 5;
+// Adds the direct neighbours (related terms, children, parent) of the loaded
+// terms, up to one page, so their edges can be drawn. Neighbours are fetched
+// without their own relations: following those transitively pulled the whole
+// catalogue into the graph on dense ontologies.
+async function hydrateNeighbourTerms(
+  terms: GlossaryTerm[],
+  signal?: AbortSignal
+): Promise<void> {
   const loadedIds = new Set(terms.map((term) => term.id ?? ''));
-  const skippedIds = new Set<string>();
-
-  for (let depth = 0; depth < MAX_RESOLUTION_DEPTH; depth++) {
-    const allMissing = collectMissingRelatedTermIds(terms, loadedIds);
-    const missingIds = Array.from(allMissing).filter(
-      (id) => !skippedIds.has(id)
-    );
-    if (missingIds.length === 0) {
-      return;
-    }
-
-    for (let i = 0; i < missingIds.length; i += BATCH_SIZE) {
-      const batch = missingIds.slice(i, i + BATCH_SIZE);
-      try {
-        const fetched = await getGlossaryTermsByIds(batch, {
-          fields: [
-            TabSpecificField.RELATED_TERMS,
-            TabSpecificField.CHILDREN,
-            TabSpecificField.PARENT,
-            TabSpecificField.OWNERS,
-          ],
-        });
-        fetched.forEach((term) => {
-          terms.push(term);
-          loadedIds.add(term.id ?? '');
-        });
-      } catch {
-        // This batch is dead for the rest of the run. Remember the Ids so
-        // collectMissingRelatedTermIds doesn't hand them back next depth
-        // pass, but let the other batches in this pass still execute.
-        batch.forEach((id) => skippedIds.add(id));
+  const missingIds = collectMissingNeighbourIds(terms, loadedIds).slice(
+    0,
+    Math.max(0, ONTOLOGY_TERMS_PAGE_SIZE - terms.length)
+  );
+  if (missingIds.length > 0) {
+    try {
+      const neighbours = await queryClient.fetchQuery(
+        ontologyTermsByIdsQuery(missingIds, [TabSpecificField.OWNERS])
+      );
+      stopIfAborted(signal);
+      terms.push(...neighbours);
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error;
       }
     }
   }
@@ -398,6 +410,8 @@ export function useOntologyExplorer({
     Record<string, number>
   >({});
   const [hasMoreTerms, setHasMoreTerms] = useState(false);
+  const [searchMatchIds, setSearchMatchIds] = useState<string[] | null>(null);
+  const loadedSearchQueryRef = useRef('');
   const [glossaryListComplete, setGlossaryListComplete] = useState(false);
   const [dataModeRefreshKey, setDataModeRefreshKey] = useState(0);
   const [dataModeNextOffset, setDataModeNextOffset] = useState(0);
@@ -425,15 +439,16 @@ export function useOntologyExplorer({
   const isInGlobalDataModeRef = useRef(false);
 
   const assetFetchControllers = useRef<Map<string, AbortController>>(new Map());
-  const scrollThrottleRef = useRef<number>(0);
   const pendingGlossariesRef = useRef<Glossary[]>([]);
   const partialGlossaryRef = useRef<{
     glossary: Glossary;
     afterCursor: string;
   } | null>(null);
   const isLoadingMoreRef = useRef(false);
-  const lastLoadCompletedRef = useRef<number>(0);
   const modelLoadGenerationRef = useRef(0);
+  // Owned by the latest model load; aborted when a newer load starts or the
+  // explorer unmounts, so leaving the page stops its term-page and byIds loops.
+  const modelLoadAbortRef = useRef<AbortController | null>(null);
 
   const modelFiltersRef = useRef<GraphFilters>(DEFAULT_FILTERS);
   const dataFiltersRef = useRef<GraphFilters>({ ...DEFAULT_FILTERS });
@@ -479,6 +494,7 @@ export function useOntologyExplorer({
     glossaryId,
     termGlossaryId,
     dataSource,
+    searchMatchIds,
   });
 
   const loadedTermCount = useMemo(
@@ -491,13 +507,15 @@ export function useOntologyExplorer({
     [explorationMode, graphData]
   );
 
-  const totalTermCount = useMemo(
-    () =>
-      glossaryListComplete
-        ? glossaries.reduce((acc, g) => acc + (g.termCount ?? 0), 0)
-        : undefined,
-    [glossaries, glossaryListComplete]
-  );
+  const totalTermCount = useMemo(() => {
+    if (glossaryId) {
+      return glossaries.find((g) => g.id === glossaryId)?.termCount;
+    }
+
+    return glossaryListComplete
+      ? glossaries.reduce((acc, g) => acc + (g.termCount ?? 0), 0)
+      : undefined;
+  }, [glossaries, glossaryId, glossaryListComplete]);
   const hasMoreDataTerms =
     explorationMode === 'data' &&
     dataModeNextOffset <
@@ -681,7 +699,7 @@ export function useOntologyExplorer({
   );
 
   const fetchVisibleMetrics = useCallback(async (): Promise<Metric[]> => {
-    const response = await getMetrics({ fields: 'tags', limit: 300 });
+    const response = await queryClient.fetchQuery(ontologyMetricsQuery);
 
     return response.data;
   }, []);
@@ -690,18 +708,27 @@ export function useOntologyExplorer({
     async (
       glossary: Glossary,
       afterCursor?: string,
-      fields: TabSpecificField[] = MODEL_TERM_FIELDS
+      fields: TabSpecificField[] = MODEL_TERM_FIELDS,
+      signal?: AbortSignal,
+      limit = ONTOLOGY_TERMS_PAGE_SIZE
     ): Promise<{ terms: GlossaryTerm[]; nextCursor?: string }> => {
       try {
-        const response = await getGlossaryTerms({
-          glossary: glossary.id,
-          fields,
-          limit: ONTOLOGY_TERMS_PAGE_SIZE,
-          after: afterCursor,
-        });
+        const response = await queryClient.fetchQuery(
+          ontologyTermPageQuery({
+            glossary: glossary.id,
+            fields,
+            limit,
+            after: afterCursor,
+          })
+        );
+        stopIfAborted(signal);
 
         return { terms: response.data, nextCursor: response.paging?.after };
-      } catch {
+      } catch (error) {
+        if (signal?.aborted) {
+          throw error;
+        }
+
         return { terms: [] };
       }
     },
@@ -715,6 +742,7 @@ export function useOntologyExplorer({
         partialGlossaryRef.current = null;
       }
 
+      const signal = modelLoadAbortRef.current?.signal;
       const isDataMode = explorationModeRef.current === 'data';
       const fieldsToFetch = isDataMode
         ? DATA_MODE_TERM_FIELDS
@@ -726,7 +754,8 @@ export function useOntologyExplorer({
         const { terms, nextCursor } = await fetchTermsForGlossary(
           glossary,
           afterCursor,
-          fieldsToFetch
+          fieldsToFetch,
+          signal
         );
         accumulated.push(...terms);
         partialGlossaryRef.current = toPartialGlossaryState(
@@ -746,7 +775,9 @@ export function useOntologyExplorer({
         const { terms, nextCursor } = await fetchTermsForGlossary(
           glossary,
           undefined,
-          fieldsToFetch
+          fieldsToFetch,
+          signal,
+          ONTOLOGY_TERMS_PAGE_SIZE - accumulated.length
         );
         accumulated.push(...terms);
         if (nextCursor) {
@@ -760,10 +791,6 @@ export function useOntologyExplorer({
         pendingGlossariesRef.current.length > 0 ||
           partialGlossaryRef.current !== null
       );
-
-      if (!isDataMode) {
-        await resolveRelatedTerms(accumulated);
-      }
 
       return accumulated;
     },
@@ -784,14 +811,17 @@ export function useOntologyExplorer({
       const selectedGlossary = glossaries.find((glossary) =>
         glossaryFilterIds.includes(glossary.id)
       );
-      const response = await getOntologyDataGraph({
-        assetPreviewSize: DATA_MODE_ASSET_PREVIEW_SIZE,
-        connectedTermLimit: DATA_MODE_CONNECTED_TERM_LIMIT,
-        edgeLimit: DATA_MODE_EDGE_LIMIT,
-        limit: DATA_MODE_SEED_PAGE_SIZE,
-        offset,
-        parent: selectedGlossary?.fullyQualifiedName,
-      });
+      const response = await getOntologyDataGraph(
+        {
+          assetPreviewSize: DATA_MODE_ASSET_PREVIEW_SIZE,
+          connectedTermLimit: DATA_MODE_CONNECTED_TERM_LIMIT,
+          edgeLimit: DATA_MODE_EDGE_LIMIT,
+          limit: DATA_MODE_SEED_PAGE_SIZE,
+          offset,
+          parent: selectedGlossary?.fullyQualifiedName,
+        },
+        modelLoadAbortRef.current?.signal
+      );
       const termCounts = Object.fromEntries(
         response.clusters.map((cluster) => [
           cluster.term.id,
@@ -817,14 +847,18 @@ export function useOntologyExplorer({
       const glossariesToFetch = glossaryIdParam
         ? glossariesToUse.filter((g) => g.id === glossaryIdParam)
         : glossariesToUse;
+      const signal = modelLoadAbortRef.current?.signal;
 
       const CONCURRENCY = 8;
       const allTerms: GlossaryTerm[] = [];
       for (let i = 0; i < glossariesToFetch.length; i += CONCURRENCY) {
         const batch = glossariesToFetch.slice(i, i + CONCURRENCY);
         const results = await Promise.allSettled(
-          batch.map((g) => fetchAllTermsForGlossary(g))
+          batch.map((g) => fetchAllTermsForGlossary(g, signal))
         );
+        if (signal?.aborted) {
+          throw signal.reason;
+        }
         results.forEach((r) => {
           if (r.status === 'fulfilled') {
             allTerms.push(...r.value);
@@ -833,7 +867,7 @@ export function useOntologyExplorer({
       }
 
       if (glossaryIdParam) {
-        await resolveRelatedTerms(allTerms);
+        await hydrateNeighbourTerms(allTerms, signal);
       }
 
       return buildGraphFromAllTermsCb(allTerms, glossariesToFetch);
@@ -842,33 +876,94 @@ export function useOntologyExplorer({
     [buildGraphFromAllTermsCb]
   );
 
+  const loadTermNeighbourhood = useCallback(
+    async (termId: string): Promise<GlossaryTerm[]> => {
+      const signal = modelLoadAbortRef.current?.signal;
+      // A copy: the neighbours are appended, and the cached array is shared.
+      const terms = [
+        ...(await queryClient.fetchQuery(
+          ontologyTermsByIdsQuery([termId], MODEL_TERM_FIELDS)
+        )),
+      ];
+      stopIfAborted(signal);
+      await hydrateNeighbourTerms(terms, signal);
+      pendingGlossariesRef.current = [];
+      partialGlossaryRef.current = null;
+      setHasMoreTerms(false);
+
+      return terms;
+    },
+    []
+  );
+
+  // Matches come from the server, so the search finds terms that are not on a
+  // loaded page; their direct neighbours are drawn around them.
+  const searchModelTerms = useCallback(
+    async (searchQuery: string, glossaryIdParam?: string) => {
+      const signal = modelLoadAbortRef.current?.signal;
+      const { data } = await queryClient.fetchQuery(
+        ontologyTermSearchQuery({
+          q: searchQuery,
+          glossary: glossaryIdParam,
+          fields: MODEL_TERM_FIELDS.join(','),
+          limit: ONTOLOGY_TERMS_PAGE_SIZE,
+        })
+      );
+      stopIfAborted(signal);
+      const terms = [...data];
+      const matchIds = terms.map((term) => term.id);
+      await hydrateNeighbourTerms(terms, signal);
+      pendingGlossariesRef.current = [];
+      partialGlossaryRef.current = null;
+      setHasMoreTerms(false);
+
+      return { terms, matchIds };
+    },
+    []
+  );
+
   const loadOntologyModel = useCallback(
-    async (glossaryIdParam?: string) => {
+    async (target: OntologyModelTarget) => {
       const [glossaryResult, metrics] = await Promise.all([
-        fetchAllGlossariesPaginated(),
+        fetchAllGlossariesPaginated(modelLoadAbortRef.current?.signal),
         fetchVisibleMetrics().catch(() => [] as Metric[]),
       ]);
-      const model = glossaryIdParam
-        ? await fetchGraphDataFromDatabase(
-            glossaryIdParam,
-            glossaryResult.glossaries
-          )
-        : buildGraphFromAllTermsCb(
-            await loadNextTermPage(glossaryResult.glossaries),
-            glossaryResult.glossaries
-          );
+      const allGlossaries = glossaryResult.glossaries;
+      let terms: GlossaryTerm[];
+      let searchMatchIds: string[] | null = null;
+      if (target.searchQuery) {
+        const result = await searchModelTerms(
+          target.searchQuery,
+          target.glossaryId
+        );
+        terms = result.terms;
+        searchMatchIds = result.matchIds;
+      } else if (target.termId) {
+        terms = await loadTermNeighbourhood(target.termId);
+      } else if (target.glossaryId) {
+        terms = await loadNextTermPage(
+          allGlossaries.filter((g) => g.id === target.glossaryId)
+        );
+      } else {
+        terms = await loadNextTermPage(allGlossaries);
+      }
+      const model = buildGraphFromAllTermsCb(terms, allGlossaries);
 
       return {
-        graphData: mergeMetricsIntoGraph(model, metrics, t),
+        graphData: searchMatchIds
+          ? model
+          : mergeMetricsIntoGraph(model, metrics, t),
         glossaries: glossaryResult.glossaries,
         isGlossaryListComplete: glossaryResult.complete,
         metrics,
+        searchMatchIds,
       } satisfies OntologyModelLoadResult;
     },
     [
-      fetchGraphDataFromDatabase,
       fetchVisibleMetrics,
       loadNextTermPage,
+      loadTermNeighbourhood,
+      searchModelTerms,
       buildGraphFromAllTermsCb,
       t,
     ]
@@ -883,16 +978,19 @@ export function useOntologyExplorer({
     setAssetGraphData(null);
     setTermAssetCounts({});
     setFetchError(false);
+    setSearchMatchIds(result.searchMatchIds);
     setGraphData(result.graphData);
-    lastLoadCompletedRef.current = Date.now();
   }, []);
 
   const fetchAllGlossaryData = useCallback(
-    async (glossaryIdParam?: string) => {
+    async (target: OntologyModelTarget = {}) => {
       const generation = ++modelLoadGenerationRef.current;
+      loadedSearchQueryRef.current = target.searchQuery ?? '';
+      modelLoadAbortRef.current?.abort();
+      modelLoadAbortRef.current = new AbortController();
       setLoading(true);
       try {
-        const result = await loadOntologyModel(glossaryIdParam);
+        const result = await loadOntologyModel(target);
         if (generation === modelLoadGenerationRef.current) {
           commitOntologyModel(result);
         }
@@ -991,11 +1089,31 @@ export function useOntologyExplorer({
     [fetchGraphDataFromDatabase, t]
   );
 
+  const modelSearchQuery = filters.searchQuery.trim();
+  const modelSearchQueryRef = useRef(modelSearchQuery);
+  modelSearchQueryRef.current = modelSearchQuery;
+
+  const scopedModelTarget = useCallback((): OntologyModelTarget | null => {
+    const searchQuery = modelSearchQueryRef.current || undefined;
+    if (scope === 'global') {
+      return { searchQuery };
+    }
+    if (scope === 'glossary' && glossaryId) {
+      return { glossaryId, searchQuery };
+    }
+    if (scope === 'term' && entityId) {
+      return { termId: entityId, glossaryId: termGlossaryId, searchQuery };
+    }
+
+    return null;
+  }, [scope, glossaryId, entityId, termGlossaryId]);
+
   // --- Effects ---
 
   useEffect(() => {
     return () => {
       modelLoadGenerationRef.current += 1;
+      modelLoadAbortRef.current?.abort();
       graphRef.current = null;
       assetFetchControllers.current.forEach((c) => c.abort());
       assetFetchControllers.current.clear();
@@ -1017,16 +1135,31 @@ export function useOntologyExplorer({
   }, []);
 
   useEffect(() => {
-    if (scope === 'global') {
-      fetchAllGlossaryData();
-    } else if (scope === 'glossary' && glossaryId) {
-      fetchAllGlossaryData(glossaryId);
-    } else if (scope === 'term' && entityId) {
-      fetchAllGlossaryData(termGlossaryId);
+    const target = scopedModelTarget();
+    if (target) {
+      fetchAllGlossaryData(target);
     } else {
       setLoading(false);
     }
-  }, [scope, glossaryId, entityId, termGlossaryId, fetchAllGlossaryData]);
+  }, [scopedModelTarget, fetchAllGlossaryData]);
+
+  // The search box is debounced by the explorer; Data mode keeps its own
+  // query, so switching modes does not reload the model graph.
+  useEffect(() => {
+    const target = scopedModelTarget();
+    if (
+      explorationMode === 'model' &&
+      target &&
+      modelSearchQuery !== loadedSearchQueryRef.current
+    ) {
+      fetchAllGlossaryData(target);
+    }
+  }, [
+    explorationMode,
+    fetchAllGlossaryData,
+    modelSearchQuery,
+    scopedModelTarget,
+  ]);
 
   useEffect(() => {
     if (explorationMode !== 'data') {
@@ -1363,6 +1496,7 @@ export function useOntologyExplorer({
   }, []);
 
   const handleRefresh = useCallback(() => {
+    void invalidateOntologyGraph(queryClient);
     if (explorationMode === 'data') {
       setExpandedTermIds(new Set());
       if (scope === 'global') {
@@ -1374,18 +1508,14 @@ export function useOntologyExplorer({
 
       return;
     }
-    if (scope === 'global') {
-      fetchAllGlossaryData();
-    } else if (scope === 'glossary' && glossaryId) {
-      fetchAllGlossaryData(glossaryId);
-    } else if (scope === 'term') {
-      fetchAllGlossaryData(termGlossaryId);
+    const target = scopedModelTarget();
+    if (target) {
+      fetchAllGlossaryData(target);
     }
   }, [
     explorationMode,
     scope,
-    glossaryId,
-    termGlossaryId,
+    scopedModelTarget,
     fetchAllGlossaryData,
     loadAssetsForDataMode,
   ]);
@@ -1442,7 +1572,7 @@ export function useOntologyExplorer({
       activeGlossaryFilter ||
       !hasMoreTerms ||
       isLoadingMoreRef.current ||
-      scope !== 'global'
+      scope === 'term'
     ) {
       return;
     }
@@ -1451,7 +1581,12 @@ export function useOntologyExplorer({
     setIsLoadingMore(true);
     loadNextTermPage()
       .then((terms) => {
-        const newPageData = buildGraphFromAllTermsCb(terms, glossaries);
+        const newPageData = buildGraphFromAllTerms(
+          terms,
+          glossaries,
+          t,
+          new Set(graphDataRef.current?.nodes.map((node) => node.id))
+        );
         setGraphData((prev) =>
           mergeMetricsIntoGraph(
             mergeLoadMorePage(prev, newPageData),
@@ -1462,7 +1597,6 @@ export function useOntologyExplorer({
       })
       .catch(() => {})
       .finally(() => {
-        lastLoadCompletedRef.current = Date.now();
         isLoadingMoreRef.current = false;
         setIsLoadingMore(false);
       });
@@ -1479,20 +1613,6 @@ export function useOntologyExplorer({
   ]);
 
   const handleLoadMore = useCallback(() => {
-    performLoadMore();
-  }, [performLoadMore]);
-
-  const handleScrollNearEdge = useCallback(() => {
-    const now = Date.now();
-    if (now - scrollThrottleRef.current < 150) {
-      return;
-    }
-    scrollThrottleRef.current = now;
-
-    if (now - lastLoadCompletedRef.current < 2000) {
-      return;
-    }
-
     performLoadMore();
   }, [performLoadMore]);
 
@@ -1580,6 +1700,7 @@ export function useOntologyExplorer({
 
   const handleNodeDataUpdate = useCallback(
     (nodeId: string, updatedData: EntityData) => {
+      void invalidateOntologyGraph(queryClient);
       const applyToNode = (node: OntologyNode): OntologyNode => {
         if (node.id !== nodeId) {
           return node;
@@ -1656,7 +1777,6 @@ export function useOntologyExplorer({
     handleViewModeChange,
     handleRefresh,
     handleLoadMore,
-    handleScrollNearEdge,
     handleSettingsChange,
     handleFiltersChange,
     handleGraphNodeClick,

@@ -198,7 +198,6 @@ function createExplorerState(
     handleModeChange: jest.fn(),
     handleNodeDataUpdate: jest.fn(),
     handleRefresh: jest.fn(),
-    handleScrollNearEdge: jest.fn(),
     handleSettingsChange: jest.fn(),
     handleViewModeChange: jest.fn(),
     handleZoomIn: jest.fn(),

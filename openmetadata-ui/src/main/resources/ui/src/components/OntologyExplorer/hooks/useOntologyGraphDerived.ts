@@ -38,7 +38,10 @@ import {
   projectOntologyRelationsToAssets,
   SEMANTIC_PROJECTION_EDGE_KIND,
 } from '../utils/graphBuilders';
-import { computeGraphSearchHighlight } from '../utils/graphSearchHighlight';
+import {
+  computeGraphSearchHighlight,
+  highlightMatchedNodes,
+} from '../utils/graphSearchHighlight';
 import { buildHierarchyGraphs } from '../utils/hierarchyGraphBuilder';
 import { computeGlossaryGroupPositions } from '../utils/layoutCalculations';
 
@@ -57,6 +60,8 @@ export interface UseOntologyGraphDerivedOptions {
   glossaryId?: string;
   termGlossaryId?: string;
   dataSource: 'rdf' | 'database';
+  /** Term ids the server matched for the model-mode search, or null when not searching. */
+  searchMatchIds?: string[] | null;
 }
 
 export function useOntologyGraphDerived({
@@ -74,6 +79,7 @@ export function useOntologyGraphDerived({
   glossaryId,
   termGlossaryId,
   dataSource,
+  searchMatchIds = null,
 }: UseOntologyGraphDerivedOptions) {
   const { t } = useTranslation();
 
@@ -389,6 +395,12 @@ export function useOntologyGraphDerived({
     if (!baseData) {
       return null;
     }
+    // Model mode searches on the server; only Data mode matches loaded text.
+    if (explorationMode === 'model') {
+      return searchMatchIds
+        ? highlightMatchedNodes(baseData.edges, searchMatchIds)
+        : null;
+    }
 
     return computeGraphSearchHighlight(
       baseData.nodes,
@@ -404,6 +416,8 @@ export function useOntologyGraphDerived({
     filters.searchQuery,
     glossaries,
     relationTypes,
+    explorationMode,
+    searchMatchIds,
   ]);
 
   const graphDataToShow = useMemo(() => {

@@ -44,6 +44,23 @@ export function ontologyEdgeKey(edge: EdgeForSearch): string {
   return `${edge.from}::${edge.to}::${edge.relationType}`;
 }
 
+/** Highlights the given matches and the edges that touch them. */
+export function highlightMatchedNodes(
+  edges: EdgeForSearch[],
+  matchedNodeIds: readonly string[]
+): GraphSearchHighlightInput {
+  const matched = new Set(matchedNodeIds);
+
+  return {
+    active: true,
+    highlightedNodeIds: [...matchedNodeIds],
+    highlightedEdgeKeys: edges
+      .filter((edge) => matched.has(edge.from) || matched.has(edge.to))
+      .map(ontologyEdgeKey),
+    highlightedGlossaryIds: [],
+  };
+}
+
 /**
  * Single search box: highlights nodes, glossaries, and relation types whose
  * text matches. Entity matches remain the only bright nodes while their

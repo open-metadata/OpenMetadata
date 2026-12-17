@@ -425,24 +425,31 @@ function addParentEdge(
   });
 }
 
+// `knownNodeIds` are terms already drawn by an earlier page, so this page keeps
+// its edges to them instead of dropping them as dangling.
 export function buildGraphFromAllTerms(
   terms: GlossaryTerm[],
   _glossaryList: Glossary[],
-  t: TFunction
+  t: TFunction,
+  knownNodeIds: ReadonlySet<string> = new Set()
 ): OntologyGraphData {
   const nodesMap = new Map<string, OntologyNode>();
   const edges: OntologyEdge[] = [];
   const edgeSet = new Set<string>();
+  const termsWithRelations = new Set<string>();
 
   terms.forEach((term) => {
     if (!term.id || !isValidUUID(term.id)) {
       return;
     }
 
+    if (termHasRelations(term)) {
+      termsWithRelations.add(term.id);
+    }
     nodesMap.set(term.id, {
       id: term.id,
       label: term.displayName || term.name,
-      type: termHasRelations(term) ? 'glossaryTerm' : 'glossaryTermIsolated',
+      type: 'glossaryTermIsolated',
       fullyQualifiedName: term.fullyQualifiedName,
       description: term.description,
       glossaryId: term.glossary?.id,
@@ -454,10 +461,19 @@ export function buildGraphFromAllTerms(
     addParentEdge(term, edges, edgeSet, t);
   });
 
-  const nodeIds = new Set(nodesMap.keys());
-  const validEdges = edges.filter(
-    (e) => nodeIds.has(e.from) && nodeIds.has(e.to)
-  );
+  const isDrawn = (id: string) => nodesMap.has(id) || knownNodeIds.has(id);
+  const validEdges = edges.filter((e) => isDrawn(e.from) && isDrawn(e.to));
+  validEdges.forEach((e) => {
+    termsWithRelations.add(e.from);
+    termsWithRelations.add(e.to);
+  });
+  // Neighbour terms are fetched without their own relations, so a drawn edge
+  // is what marks them as connected.
+  nodesMap.forEach((node) => {
+    if (termsWithRelations.has(node.id)) {
+      node.type = 'glossaryTerm';
+    }
+  });
 
   return { nodes: Array.from(nodesMap.values()), edges: validEdges };
 }
