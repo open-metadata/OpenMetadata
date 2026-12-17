@@ -29,6 +29,7 @@ verdict cites an artifact that was checked to still exist):
 
 | Doc | Purpose | Read when | Modified | Freshness |
 |---|---|---|---|---|
+| [OpenSearch embedding upgrade](opensearch-embedding-upgrade.md) | Repair and recreation steps for entity mappings | Upgrading Semantic Search on OpenSearch | 2026-12-14 | CURRENT |
 | `docs/impersonation-design.md` | Bot→user impersonation: `updatedBy`=user / `impersonatedBy`=bot, gated by `allowImpersonation` + RBAC `Impersonate` policy scoping | Touching bot impersonation auth — the flag, `BotImpersonationPolicy` seeds, `checkImpersonationAuthorization` (§4.4 is authoritative) | 2026-06-16 | CURRENT ⚠¹ |
 | `docs/settings-config-source-design.md` | Which source wins for settings defined in both yaml/env and `openmetadata_settings`: AUTO/ENV/DB modes, per-field three-way merge, write guard (409), secrets at rest, the cross-server watcher, status/adopt API | Touching a dual-source setting (auth, authorizer, email, base URL, SCIM, MCP, app), `config/source/*`, `SettingsCache` seeding, or the security settings endpoints | 2026-10-06 | CURRENT |
 | `docs/jwt-signing-key-rotation.md` | Operator guide for rotating the JWT signing key: new key pair, restart, `regenerate-bot-tokens`, exit codes, what users, PAT holders and JWKS consumers must do | Rotating the signing key or changing `regenerate-bot-tokens` | 2026-11-06 | CURRENT |

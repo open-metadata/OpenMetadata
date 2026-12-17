@@ -101,6 +101,9 @@ export const defaultHandlers = [
     HttpResponse.json({ links: [] })
   ),
   // Both shells fetch configuration on mount, including isolated AI page tests.
+  // Natural-language search is off, as on a server without it configured; a
+  // test of NLQ turns it on with `worker.use`.
+  http.get('/api/v1/system/search/nlq', () => HttpResponse.json(false)),
   http.get('/api/v1/limits/config', () => HttpResponse.json({ enable: false })),
   http.get('/api/v1/system/settings/lineageSettings', () =>
     HttpResponse.json({
