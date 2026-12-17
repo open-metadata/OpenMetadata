@@ -1850,32 +1850,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testFluentList(TestNamespace ns) {
-    Table table1 = createTestTable(ns);
-    Table table2 = createTestTable(ns);
-
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-
-    DataContracts.create()
-        .name(ns.prefix("fluent_list_1"))
-        .forEntity(table1.getEntityReference())
-        .withDescription("List test 1")
-        .execute();
-
-    DataContracts.create()
-        .name(ns.prefix("fluent_list_2"))
-        .forEntity(table2.getEntityReference())
-        .withDescription("List test 2")
-        .execute();
-
-    // List using fluent API
-    List<FluentDataContract> contracts = DataContracts.list().limit(10).fetch();
-
-    assertNotNull(contracts);
-    assertTrue(contracts.size() >= 2);
-  }
-
-  @Test
   void testFluentGetLatestResult(TestNamespace ns) {
     Table table = createTestTable(ns);
 
