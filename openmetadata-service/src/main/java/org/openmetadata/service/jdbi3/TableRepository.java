@@ -2719,7 +2719,6 @@ public class TableRepository extends EntityRepository<Table> {
               updated.getId(),
               hasRenames ? originalUpdatedColumnFqnMap : Collections.emptyMap(),
               hasDeletes ? deletedColumns : Collections.emptyList(),
-              updated.getSchemaDefinition(),
               updated.getUpdatedBy());
         }
       }

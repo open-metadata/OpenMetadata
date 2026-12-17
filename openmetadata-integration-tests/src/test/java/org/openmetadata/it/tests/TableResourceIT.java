@@ -36,6 +36,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
@@ -123,6 +124,7 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.models.TableColumnList;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -4056,23 +4058,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
     String sourceColFqn = sourceTable.getFullyQualifiedName() + ".col_to_rename";
     String renamedColFqn = sourceTable.getFullyQualifiedName() + ".COL_TO_RENAME";
-    String targetColFqn = targetTable.getFullyQualifiedName() + ".tgt_col";
-
-    client
-        .lineage()
-        .addLineage(
-            new AddLineage()
-                .withEdge(
-                    new EntitiesEdge()
-                        .withFromEntity(sourceTable.getEntityReference())
-                        .withToEntity(targetTable.getEntityReference())
-                        .withLineageDetails(
-                            new LineageDetails()
-                                .withColumnsLineage(
-                                    List.of(
-                                        new ColumnLineage()
-                                            .withFromColumns(List.of(sourceColFqn))
-                                            .withToColumn(targetColFqn))))));
+    addColumnLineage(client, sourceTable, targetTable, List.of(sourceColFqn), null);
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
       Awaitility.await("Wait for column lineage to be indexed in search")
@@ -4099,6 +4085,121 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
                     && !upstreamLineage.contains(sourceColFqn);
               });
     }
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = HttpMethod.class,
+      names = {"PATCH", "PUT"})
+  void test_removingCaseVariantWithoutStoredFqnDoesNotAbortUpdate(
+      HttpMethod method, TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final CreateTable request = caseDistinctColumnRequest(ns);
+    final Table table = client.tables().create(request);
+    // Normal writes populate FQNs, so seed the legacy row directly.
+    table.getColumns().getLast().setFullyQualifiedName(null);
+    Entity.getCollectionDAO().tableDAO().update(table);
+    EntityRepository.invalidateCacheForEntity(
+        Entity.TABLE, table.getId(), table.getFullyQualifiedName());
+
+    final Table legacy = client.tables().get(table.getId().toString());
+    assertNull(legacy.getColumns().getLast().getFullyQualifiedName());
+    final List<Column> remaining = request.getColumns().subList(0, 2);
+    if (method == HttpMethod.PATCH) {
+      client.tables().update(table.getId().toString(), legacy.withColumns(remaining));
+    } else {
+      client.tables().createOrUpdate(request.withColumns(remaining));
+    }
+
+    assertEquals(
+        List.of(LOWERCASE_COORDINATE, MIXED_CASE_COORDINATE),
+        client.tables().get(table.getId().toString()).getColumns().stream()
+            .map(Column::getName)
+            .toList());
+  }
+
+  @Test
+  void test_caseVariantLineageSurvivesConsolidation(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final CreateTable request = caseDistinctColumnRequest(ns);
+    final List<Column> columns = request.getColumns();
+    final Table source = client.tables().create(request.withColumns(List.of(columns.getFirst())));
+    source.setColumns(List.of(columns.getFirst(), columns.getLast()));
+    final Table withCaseVariant = client.tables().update(source.getId().toString(), source);
+    final Table target = client.tables().create(createMinimalRequest(ns));
+    final String variantFqn =
+        FullyQualifiedName.add(source.getFullyQualifiedName(), UPPERCASE_COORDINATE);
+    final JsonNode expectedMapping = JsonUtils.valueToTree(List.of(variantFqn));
+    addColumnLineage(client, withCaseVariant, target, List.of(variantFqn), null);
+    assertEquals(
+        expectedMapping,
+        readStoredLineageEdge(client, source, target).at("/columnsLineage/0/fromColumns"));
+
+    withCaseVariant.getColumns().getLast().setDescription("Case-distinct column description");
+    final Table edited = client.tables().update(source.getId().toString(), withCaseVariant);
+
+    assertEquals(UPPERCASE_COORDINATE, edited.getColumns().getLast().getName());
+    assertEquals(
+        expectedMapping,
+        readStoredLineageEdge(client, source, target).at("/columnsLineage/0/fromColumns"));
+  }
+
+  @Test
+  void test_removingCaseVariantPreservesLineageSql(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final CreateTable request = caseDistinctColumnRequest(ns);
+    final Table source = client.tables().create(request);
+    final Table target = client.tables().create(createMinimalRequest(ns));
+    final String retainedFqn =
+        FullyQualifiedName.add(source.getFullyQualifiedName(), LOWERCASE_COORDINATE);
+    final String removedFqn =
+        FullyQualifiedName.add(source.getFullyQualifiedName(), UPPERCASE_COORDINATE);
+    final String sql = "SELECT xcoordinate + XCOORDINATE FROM case_distinct_columns";
+    addColumnLineage(client, source, target, List.of(retainedFqn, removedFqn), sql);
+    assertEquals(sql, readStoredLineageEdge(client, source, target).path("sqlQuery").asText());
+
+    client.tables().createOrUpdate(request.withColumns(request.getColumns().subList(0, 2)));
+
+    final JsonNode storedEdge = readStoredLineageEdge(client, source, target);
+    assertEquals(
+        JsonUtils.valueToTree(List.of(retainedFqn)),
+        storedEdge.at("/columnsLineage/0/fromColumns"));
+    assertEquals(sql, storedEdge.path("sqlQuery").asText());
+  }
+
+  private void addColumnLineage(
+      OpenMetadataClient client, Table source, Table target, List<String> fromColumns, String sql) {
+    client
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(source.getEntityReference())
+                        .withToEntity(target.getEntityReference())
+                        .withLineageDetails(
+                            new LineageDetails()
+                                .withSqlQuery(sql)
+                                .withColumnsLineage(
+                                    List.of(
+                                        new ColumnLineage()
+                                            .withFromColumns(fromColumns)
+                                            .withToColumn(
+                                                target
+                                                    .getColumns()
+                                                    .getFirst()
+                                                    .getFullyQualifiedName()))))));
+  }
+
+  private JsonNode readStoredLineageEdge(OpenMetadataClient client, Table source, Table target) {
+    final String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/lineage/getLineageEdge/" + source.getId() + "/" + target.getId(),
+                null);
+    return JsonUtils.readTree(response).path("edge");
   }
 
   private String getUpstreamLineageFromIndex(Rest5Client searchClient, UUID tableId)
