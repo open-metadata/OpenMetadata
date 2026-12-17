@@ -99,7 +99,6 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java-unit",
                 "python",
                 "airflow-apis",
-                "airflow-api-lock",
                 "ui",
                 "ui-unit",
                 "json-yaml",
@@ -113,7 +112,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
             "pull_request",
             {"action": "ready_for_review", "pull_request": {"draft": False}},
             ["airflow-apis", "ui-unit", "json-yaml", "ci-rules", "quickstart-compose"],
-            {"airflow-apis", "airflow-api-tests", "static", "ui", "ui-unit"},
+            {"airflow-apis", "static", "ui", "ui-unit"},
         ),
         (
             "merge-queue",
@@ -127,7 +126,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
             "workflow_dispatch",
             {},
             [],
-            {"python", "airflow-apis", "airflow-api-tests", "static"},
+            {"python", "airflow-apis", "static"},
         ),
         (
             "pr",
@@ -151,7 +150,6 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java-it-redis",
                 "python",
                 "airflow-apis",
-                "airflow-api-tests",
                 "static",
                 "ui",
                 "ui-unit",
@@ -164,7 +162,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
             "workflow_dispatch",
             {"inputs": {"workload": "python"}},
             [],
-            {"python", "airflow-apis", "airflow-api-tests", "static"},
+            {"python", "airflow-apis", "static"},
         ),
         (
             "merge-queue",
@@ -240,22 +238,26 @@ def test_airflow_lock_check_uses_the_workflow_event_revision(workflow, job):
         if step.get("uses", "").startswith("actions/checkout@")
     ]
     assert checkout["with"]["ref"] == "${{ github.sha }}"
-    [airflow] = [
-        step
+    assert any(
+        step.get("uses") == "./.github/actions/python-airflow-apis"
         for step in config["jobs"][job]["steps"]
-        if step.get("uses") == "./.github/actions/python-airflow-apis"
-    ]
-    assert airflow["with"]["run-tests"] == "${{ needs.plan.outputs.airflow-api-tests }}"
+    )
 
 
 def test_airflow_action_checks_the_lock_before_test_setup():
     action = yaml.safe_load(
         (ROOT / ".github/actions/python-airflow-apis/action.yml").read_text()
     )
-    lock, *suite = action["runs"]["steps"]
+    lock, *suite, report = action["runs"]["steps"]
     assert lock["uses"] == "./.github/actions/python-airflow-api-lock"
     assert "if" not in lock
-    assert all("inputs.run-tests == 'true'" in step["if"] for step in suite)
+    [setup] = [
+        step
+        for step in suite
+        if step.get("uses") == "./.github/actions/setup-openmetadata-test-environment"
+    ]
+    assert "if" not in setup
+    assert f"steps.{lock['id']}.outcome == 'success'" in report["if"]
 
 
 @pytest.fixture(scope="module")
@@ -277,6 +279,11 @@ def path_filters():
             "ingestion/setup.py",
             {"python", "static", "airflow-apis"},
             {"python", "static", "airflow-apis"},
+        ),
+        (
+            "openmetadata-airflow-apis/uv.lock",
+            {"static", "airflow-apis"},
+            {"static", "airflow-apis"},
         ),
         (
             "ingestion/uv.lock",

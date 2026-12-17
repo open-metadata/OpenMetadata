@@ -69,12 +69,11 @@ jobs:
         with:
           python-version: ${{ needs.plan.outputs.python-highest }}
           prepare-models: 'true'
-      - name: Check Airflow APIs
+      - name: Run Airflow API tests
         id: airflow
         if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.airflow-apis == 'true' }}
         uses: ./.github/actions/python-airflow-apis
         with:
-          run-tests: ${{ needs.plan.outputs.airflow-api-tests }}
           python-version: ${{ needs.plan.outputs.python-lowest }}
       # The suites run as steps here, so the gate gets their outcomes in the
       # shape of `needs`.

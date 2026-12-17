@@ -42,8 +42,8 @@ runs; CI does not preinstall it. Static-check logs are uploaded only for a faile
 with an available log, and upload failures do not alter the check result. Ruff targets Python 3.10
 independently of its host interpreter.
 
-PR and merge-queue Airflow API tests are selected only by changes to the API module or its composite
-action. Shared SDK, schema, backend and tooling changes are covered by the full nightly API run.
+PR and merge-queue Airflow API tests are selected by the `airflow-apis` filter in
+`.github/ci/paths.yml`. The nightly API run covers shared changes outside that filter.
 Backend-only paths select Python workloads in the merge queue. PRs select ingestion workloads
 from Python paths, including model-generation inputs and shared Python build tools.
 
@@ -207,17 +207,13 @@ workflows by the shared concurrency groups.
 
 ## Amendment: Airflow API lock validation (2026-12-16)
 
-PR and merge-queue CI select the `airflow-apis` workload for API-module and composite-action
-changes or when the `airflow-api-lock` path filter matches dependency metadata, the API lock,
-or uv tooling changes. Only the API-module and composite-action paths select the full API
-suite. Manual Python runs select the full suite. PR and merge-queue runners check out the
-workflow's `github.sha`.
+The `airflow-apis` filter includes SDK dependency declarations, the API module and lock,
+and the action and uv tooling used for lock validation. Manual Python runs also select
+the workload. PR and merge-queue runners check out the workflow's `github.sha`.
 
-The existing Airflow API action checks the lock with the pinned uv before starting the
-test environment. SDK-only dependency changes run the check and skip the full suite.
-A failed lock check fails the Airflow API workload and `py-tests-status` without starting
-backend services or generating models for the suite. Static checks and ingestion unit
-tests remain independent of the Airflow API workload.
+The Airflow API action checks the lock with the pinned uv before starting the test
+environment. A stale lock fails the workload and `py-tests-status` before API test setup.
+In the merge queue, the shared backend image build precedes the Airflow API job.
 
 PR CI publishes the result as `airflow-api-lock-<run_id>-<run_attempt>` containing
 `airflow-api-lock.json`. Its fields are `status` (`current`, `stale`, or `error`),

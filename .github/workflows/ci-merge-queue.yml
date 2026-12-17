@@ -40,7 +40,7 @@ jobs:
   backend:
     name: Build backend image
     needs: plan
-    if: ${{ needs.plan.outputs.python == 'true' || needs.plan.outputs.airflow-api-tests == 'true' || needs.plan.outputs.docker-smoke == 'true' }}
+    if: ${{ needs.plan.outputs.python == 'true' || needs.plan.outputs.airflow-apis == 'true' || needs.plan.outputs.docker-smoke == 'true' }}
     uses: ./.github/workflows/reusable-build-backend.yml
     with:
       ref: ${{ needs.plan.outputs.ref }}
@@ -115,7 +115,7 @@ jobs:
 
   airflow-apis:
     needs: [plan, backend]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.airflow-apis == 'true' && (needs.plan.outputs.airflow-api-tests != 'true' || needs.backend.result == 'success') }}
+    if: ${{ needs.plan.outputs.airflow-apis == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -124,10 +124,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
-      - name: Check Airflow APIs
+      - name: Run Airflow API tests
         uses: ./.github/actions/python-airflow-apis
         with:
-          run-tests: ${{ needs.plan.outputs.airflow-api-tests }}
           python-version: ${{ needs.plan.outputs.python-lowest }}
           use-backend-image: 'true'
 

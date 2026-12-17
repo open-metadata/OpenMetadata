@@ -40,12 +40,11 @@ def select(
         or (event == "pull_request" and "python" in matched)
         or (event == "merge_group" and bool({"python", "python-backend"} & matched))
     )
-    airflow_tests = manual_python or (
+    airflow = manual_python or (
         not draft
         and event in {"pull_request", "merge_group"}
         and "airflow-apis" in matched
     )
-    airflow = airflow_tests or (not draft and "airflow-api-lock" in matched)
     # Merge groups skip the integration lanes until each fits its time limit; a manual
     # dispatch and ci-nightly.yml still run them
     # (ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit).
@@ -68,7 +67,6 @@ def select(
         "java-it-redis": java_it,
         "python": python,
         "airflow-apis": airflow,
-        "airflow-api-tests": airflow_tests,
         "ui": ui_unit or (not draft and "ui" in matched),
         "ui-unit": ui_unit,
         "static": python

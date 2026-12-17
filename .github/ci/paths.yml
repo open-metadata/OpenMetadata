@@ -166,7 +166,6 @@ python-backend:
 airflow-apis:
   - openmetadata-airflow-apis/**/!(*.md)
   - .github/actions/python-airflow-apis/**
-airflow-api-lock:
   - ingestion/setup.py
   - ingestion/pyproject.toml
   - openmetadata-airflow-apis/pyproject.toml
