@@ -37,6 +37,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
@@ -50,9 +51,12 @@ import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.RelationProvenance;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.network.HttpMethod;
 
 /**
  * Integration tests for the first-class single-edge relation endpoints introduced in Ontology
@@ -332,6 +336,65 @@ public class GlossaryTermRelationEdgeIT {
                 + java.net.URLEncoder.encode(
                     slice.getPaging().getAfter(), java.nio.charset.StandardCharsets.UTF_8));
     assertFalse(slice.getNodes().getFirst().getId().equals(next.getNodes().getFirst().getId()));
+  }
+
+  @Test
+  void relationPagingCountsOnlyReadableEdges(TestNamespace ns) throws Exception {
+    GlossaryTerm root = createTerm("ReadableRoot");
+    OpenMetadataClient reader =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns, "glossaryTerm", MetadataOperation.VIEW_ALL, "matchAnyTag('PII.Sensitive')");
+    TagLabel sensitive =
+        new TagLabel()
+            .withTagFQN("PII.Sensitive")
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL)
+            .withState(TagLabel.State.CONFIRMED);
+    for (String name : List.of("HiddenA", "HiddenB")) {
+      GlossaryTerm hidden =
+          client
+              .glossaryTerms()
+              .create(
+                  new CreateGlossaryTerm()
+                      .withName(name)
+                      .withDescription(name)
+                      .withGlossary(glossary.getFullyQualifiedName())
+                      .withTags(List.of(sensitive)));
+      postRelation(root.getId(), hidden.getId(), "relatedTo", RelationProvenance.MANUAL);
+    }
+    String path =
+        "/v1/glossaryTerms/"
+            + root.getId()
+            + "/relationsGraph?includeHierarchy=true&nodeLimit=2&edgeLimit=1";
+    assertTrue(graphPage(SdkClients.getServerUrl() + path).getTruncated());
+    GlossaryTermRelationGraph empty = readableGraph(reader, path);
+    assertEquals(1, empty.getNodes().size());
+    assertTrue(empty.getEdges().isEmpty());
+    assertFalse(empty.getTruncated());
+    assertEquals(OntologyGraphTruncationReason.NONE, empty.getTruncationReason());
+    assertNull(empty.getNextEdgeOffset());
+
+    GlossaryTerm a = createTerm("VisibleA");
+    GlossaryTerm b = createTerm("VisibleB");
+    postRelation(root.getId(), a.getId(), "relatedTo", RelationProvenance.MANUAL);
+    postRelation(root.getId(), b.getId(), "relatedTo", RelationProvenance.MANUAL);
+    GlossaryTermRelationGraph first = readableGraph(reader, path);
+    assertEquals(1, first.getNextEdgeOffset());
+    assertTrue(first.getTruncated());
+    GlossaryTermRelationGraph last = readableGraph(reader, path + "&edgeOffset=1");
+    assertEquals(1, first.getEdges().size());
+    assertEquals(1, last.getEdges().size());
+    assertEquals(
+        Set.of(a.getId(), b.getId()),
+        Set.of(first.getNodes().getLast().getId(), last.getNodes().getLast().getId()));
+    assertFalse(last.getTruncated());
+    assertNull(last.getNextEdgeOffset());
+  }
+
+  private GlossaryTermRelationGraph readableGraph(OpenMetadataClient reader, String path) {
+    return reader
+        .getHttpClient()
+        .execute(HttpMethod.GET, path, null, GlossaryTermRelationGraph.class);
   }
 
   @Test

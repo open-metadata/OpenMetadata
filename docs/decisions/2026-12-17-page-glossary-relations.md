@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-17 (initial)
 - **Deciders:** OpenMetadata contributors
-- **Guard:** GlossaryTermRelationEdgeIT, useRelationPages.test.ts, GlossaryRelationsGraph.browser.test.tsx
+- **Guard:** `GlossaryTermRelationEdgeIT.relationPagingCountsOnlyReadableEdges`, useRelationPages.test.ts, GlossaryRelationsGraph.browser.test.tsx
 - **Related:** #32962
 
 ## Context
@@ -19,6 +19,12 @@ with the same term cursor and limits. Then advance to `paging.after` and clear
 the offset. Merge nodes and edges by ID because either endpoint can bring an
 edge into a page. The term endpoint opts into immediate hierarchy and relationship
 paging with `includeHierarchy=true`.
+
+Count only relationships whose two endpoints the caller can view. Both
+`edgeOffset` and `nextEdgeOffset` index that readable sequence. Unreadable
+relationships never affect `truncated`, `truncationReason` or the continuation
+offset. For callers subject to row checks, scan in batches of 100 to bound
+permission checks while looking for one more readable relationship.
 
 Start the UI with 50 terms, a 100-node budget and a 200-edge budget. This leaves
 room for neighbors while keeping the first layout small. For expansion, allow
