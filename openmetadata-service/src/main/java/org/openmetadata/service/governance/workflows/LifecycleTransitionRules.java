@@ -66,13 +66,8 @@ public final class LifecycleTransitionRules {
         && (transition.getTrigger() != LifecycleTransitionTrigger.ON_REQUEST || from.size() != 1)) {
       problems.add("%s is a path step, made on request from one stage".formatted(name));
     }
-    if (transition.getTrigger() == LifecycleTransitionTrigger.ON_REQUEST
-        && !namesApprovers(transition.getApproval())) {
-      problems.add("%s is made on request and names no approvers".formatted(name));
-    }
-    if (transition.getTrigger() == LifecycleTransitionTrigger.AUTOMATIC
-        && nullOrEmpty(transition.getConditions())) {
-      problems.add("%s is automatic and has no conditions".formatted(name));
+    if (!namesApprovers(transition.getApproval())) {
+      problems.add("%s names no approvers".formatted(name));
     }
     if (!nullOrEmpty(transition.getConditions()) && !isRuleObject(transition.getConditions())) {
       problems.add("%s has conditions that are not a JSON Logic rule".formatted(name));

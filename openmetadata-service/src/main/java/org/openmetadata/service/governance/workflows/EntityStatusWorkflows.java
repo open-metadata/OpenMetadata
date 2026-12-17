@@ -143,9 +143,8 @@ public final class EntityStatusWorkflows implements StageOwnership {
   }
 
   /**
-   * Whether one of the playbook's transitions, automatic or on request, moves from one to the
-   * other. A step of the onboarding path made on request counts: its move leaves the stage that
-   * held the asset for the request.
+   * Whether one of the playbook's transitions moves from one to the other. A step of the onboarding
+   * path made on request counts: its move leaves the stage that held the asset for the request.
    */
   static boolean makesTransition(WorkflowDefinition playbook, String from, String to) {
     return transitionsOf(playbook).stream()

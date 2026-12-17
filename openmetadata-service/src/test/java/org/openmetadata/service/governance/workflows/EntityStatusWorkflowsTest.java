@@ -308,8 +308,7 @@ class EntityStatusWorkflowsTest {
         EntityStatusWorkflows.onRequestTransition(playbook, "In Review", "Rejected").isPresent());
     assertTrue(
         EntityStatusWorkflows.onRequestTransition(playbook, "Approved", "Rejected").isEmpty());
-    assertTrue(
-        EntityStatusWorkflows.onRequestTransition(playbook, "Approved", "Archived").isEmpty());
+    assertTrue(EntityStatusWorkflows.onRequestTransition(playbook, "Draft", "Archived").isEmpty());
   }
 
   @Test
@@ -347,8 +346,8 @@ class EntityStatusWorkflowsTest {
             workflow(metricApprovalWorkflow()), "Draft", ANY_CONDITIONS));
   }
 
-  // Any stage to Deprecated and In Review to Rejected on request, Rejected back to Draft on
-  // request, and any stage to Archived automatically.
+  // Any stage to Deprecated, In Review to Rejected, Rejected back to Draft and Approved to
+  // Archived, each on request.
   private static WorkflowDefinition branchingPlaybook() throws IOException {
     WorkflowDefinition playbook = playbook("MetricLifecycle");
     playbook
@@ -359,10 +358,7 @@ class EntityStatusWorkflowsTest {
                 onRequest(EntityStatus.DEPRECATED),
                 onRequest(EntityStatus.REJECTED, EntityStatus.IN_REVIEW),
                 onRequest(EntityStatus.DRAFT, EntityStatus.REJECTED),
-                new LifecycleTransition()
-                    .withTo(EntityStatus.ARCHIVED)
-                    .withTrigger(LifecycleTransitionTrigger.AUTOMATIC)
-                    .withConditions("{\"==\":[1,1]}")));
+                onRequest(EntityStatus.ARCHIVED, EntityStatus.APPROVED)));
     return playbook;
   }
 

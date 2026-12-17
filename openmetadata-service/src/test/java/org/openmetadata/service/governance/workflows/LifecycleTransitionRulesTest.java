@@ -37,7 +37,7 @@ class LifecycleTransitionRulesTest {
             onRequest(EntityStatus.DEPRECATED),
             onRequest(EntityStatus.REJECTED, EntityStatus.IN_REVIEW).withConditions(RETIRED),
             onRequest(EntityStatus.DRAFT, EntityStatus.REJECTED),
-            automatic(EntityStatus.ARCHIVED, EntityStatus.APPROVED).withApproval(OWNERS),
+            onRequest(EntityStatus.ARCHIVED, EntityStatus.APPROVED),
             onRequest(EntityStatus.APPROVED, EntityStatus.IN_REVIEW).withOnPath(true));
 
     assertEquals(List.of(), LifecycleTransitionRules.problems(transitions));
@@ -55,19 +55,19 @@ class LifecycleTransitionRulesTest {
   }
 
   @Test
-  void anOnRequestTransitionNamesApproversAndAnAutomaticOneHasConditions() {
+  void aTransitionNamesApproversAndItsConditionsAreAJsonLogicRule() {
     assertProblem(
         List.of(onRequest(EntityStatus.DEPRECATED).withApproval(null)), "names no approvers");
     assertProblem(
-        List.of(automatic(EntityStatus.ARCHIVED).withConditions(null)), "has no conditions");
-    assertProblem(
-        List.of(automatic(EntityStatus.ARCHIVED).withConditions("[1]")), "not a JSON Logic rule");
+        List.of(onRequest(EntityStatus.ARCHIVED).withConditions("[1]")), "not a JSON Logic rule");
   }
 
   @Test
   void aPathStepIsMadeOnRequestFromOneStage() {
     assertProblem(
-        List.of(automatic(EntityStatus.APPROVED, EntityStatus.IN_REVIEW).withOnPath(true)),
+        List.of(
+            onRequest(EntityStatus.APPROVED, EntityStatus.DRAFT, EntityStatus.IN_REVIEW)
+                .withOnPath(true)),
         "is a path step");
     assertProblem(List.of(onRequest(EntityStatus.APPROVED).withOnPath(true)), "is a path step");
   }
@@ -82,7 +82,7 @@ class LifecycleTransitionRulesTest {
     assertProblem(
         List.of(
             onRequest(EntityStatus.REJECTED, EntityStatus.DRAFT, EntityStatus.IN_REVIEW),
-            automatic(EntityStatus.REJECTED, EntityStatus.IN_REVIEW)),
+            onRequest(EntityStatus.REJECTED, EntityStatus.IN_REVIEW)),
         "both move assets from the same stage to Rejected");
     assertEquals(
         List.of(),
@@ -105,13 +105,5 @@ class LifecycleTransitionRulesTest {
         .withTo(to)
         .withTrigger(LifecycleTransitionTrigger.ON_REQUEST)
         .withApproval(OWNERS);
-  }
-
-  private static LifecycleTransition automatic(EntityStatus to, EntityStatus... from) {
-    return new LifecycleTransition()
-        .withFrom(Set.of(from))
-        .withTo(to)
-        .withTrigger(LifecycleTransitionTrigger.AUTOMATIC)
-        .withConditions(RETIRED);
   }
 }

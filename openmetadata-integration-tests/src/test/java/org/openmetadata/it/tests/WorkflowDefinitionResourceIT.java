@@ -18873,6 +18873,49 @@ public class WorkflowDefinitionResourceIT {
     assertTrue(openStatusRequests(admin, domain).isEmpty());
   }
 
+  @Test
+  @Order(242)
+  void test_aLifecycleTransitionIsSavedOnlyWhenItIsMadeOnRequest(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String workflowName = "ALifecycle_" + ns.shortPrefix("automaticMove");
+    // Sent as raw JSON: the typed request cannot carry a trigger the schema does not define.
+    String transition =
+        """
+        [{"to": "Archived", "trigger": "%s",
+          "conditions": "{\\"==\\":[1,1]}",
+          "approval": {"assignees": ["owners"]}}]""";
+    String filter = onlyEntityNamed(ns.shortPrefix("automaticMove"));
+    String body =
+        DEPRECATE_ON_REQUEST_PLAYBOOK.formatted(
+            workflowName, filter, Entity.DOMAIN, transition.formatted("automatic"));
+    // The same request made on request is well formed, so the trigger alone is refused.
+    assertDoesNotThrow(
+        () ->
+            MAPPER.readValue(
+                DEPRECATE_ON_REQUEST_PLAYBOOK.formatted(
+                    workflowName, filter, Entity.DOMAIN, transition.formatted("onRequest")),
+                CreateWorkflowDefinition.class));
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                admin
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.POST,
+                        "/v1/governance/workflowDefinitions",
+                        body,
+                        RequestOptions.builder().build()));
+
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    OpenMetadataException missing =
+        assertThrows(
+            OpenMetadataException.class, () -> admin.workflowDefinitions().getByName(workflowName));
+    assertEquals(404, missing.getStatusCode(), missing.getMessage());
+  }
+
   private static boolean putStatusRequest(OpenMetadataClient client, String body) {
     boolean created;
     try {

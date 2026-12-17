@@ -20,7 +20,7 @@ export interface LifecycleConfiguration {
     gates:      LifecycleGate[];
     /**
      * Moves besides the onboarding path, from the stages each one lists or from any stage, to
-     * any stage: made once the asset meets their conditions, or when a user requests them.
+     * any stage, made when a user requests them and their approvers approve.
      */
     transitions?: LifecycleTransition[];
     version:      number;
@@ -165,15 +165,13 @@ export interface EntityReference {
  */
 export interface LifecycleTransition {
     /**
-     * Who approves the move. An on-request transition always names approvers, and its request
-     * is a status update task assigned to them; an automatic one may name approvers, who are
-     * asked once the conditions are met.
+     * Who approves the move. A transition always names approvers, and its request is a status
+     * update task assigned to them.
      */
     approval?: Approval;
     /**
-     * JSON Logic condition the asset must meet: an automatic transition waits for it, and a
-     * request for an on-request one is refused until it holds. Required for an automatic
-     * transition.
+     * JSON Logic condition the asset must meet: a request for the move is refused until it
+     * holds.
      */
     conditions?: string;
     /**
@@ -192,17 +190,15 @@ export interface LifecycleTransition {
      */
     to: EntityStatus;
     /**
-     * automatic moves the asset once the conditions are met, after its approvers approve when
-     * it names any; onRequest waits until a user requests the move, which its conditions must
-     * allow and its approvers approve.
+     * onRequest waits until a user requests the move, which its conditions must allow and its
+     * approvers approve. Moves made once conditions are met are steps of the onboarding path.
      */
     trigger: Trigger;
 }
 
 /**
- * Who approves the move. An on-request transition always names approvers, and its request
- * is a status update task assigned to them; an automatic one may name approvers, who are
- * asked once the conditions are met.
+ * Who approves the move. A transition always names approvers, and its request is a status
+ * update task assigned to them.
  */
 export interface Approval {
     /**
@@ -221,11 +217,9 @@ export enum Assignee {
 }
 
 /**
- * automatic moves the asset once the conditions are met, after its approvers approve when
- * it names any; onRequest waits until a user requests the move, which its conditions must
- * allow and its approvers approve.
+ * onRequest waits until a user requests the move, which its conditions must allow and its
+ * approvers approve. Moves made once conditions are met are steps of the onboarding path.
  */
 export enum Trigger {
-    Automatic = "automatic",
     OnRequest = "onRequest",
 }
