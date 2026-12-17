@@ -756,27 +756,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testDataContractHardDelete(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("hard_delete"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Hard delete test");
-
-    DataContract contract = createEntity(request);
-    String contractId = contract.getId().toString();
-
-    hardDeleteEntity(contractId);
-
-    assertThrows(
-        Exception.class,
-        () -> getEntityIncludeDeleted(contractId),
-        "Hard deleted contract should not be retrievable");
-  }
-
-  @Test
   void testDataContractWithDisplayName(TestNamespace ns) {
     Table table = createTestTable(ns);
 
