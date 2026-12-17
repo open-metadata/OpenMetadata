@@ -13,7 +13,6 @@
 package org.openmetadata.service.rdf;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -23,6 +22,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.configuration.RbacPreferences;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
 
 /** The warning check takes the serving repository it is given; it looks nothing up itself. */
@@ -37,8 +37,12 @@ class KnowledgeGraphAccessTest {
         KnowledgeGraphAccess.enablementWarnings(
             repository, graphEnforcement(false), graphEnforcement(true));
 
-    assertEquals(1, warnings.size(), warnings.toString());
-    assertTrue(warnings.get(0).contains("503"), warnings.get(0));
+    assertEquals(
+        List.of(
+            String.format(
+                KnowledgeGraphAccess.MISSING_FILTER_WARNING,
+                RdfPolicyFilterUnavailableException.FUSEKI_MESSAGE)),
+        warnings);
   }
 
   @Test
