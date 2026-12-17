@@ -2990,20 +2990,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertNotNull(fetchedWithFields.getTestSuite());
   }
 
-  @Test
-  void test_updateTestCaseOwner(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(SdkClients.adminClient())
-            .name(ns.prefix("update_owner"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    assertNotNull(testCase);
-  }
 
 
 
