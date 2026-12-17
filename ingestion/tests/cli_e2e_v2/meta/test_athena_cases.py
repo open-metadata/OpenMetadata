@@ -141,6 +141,24 @@ def test_cleanup_refuses_unowned_databases_and_prefixes():
         _delete_prefix(_Refuse(), S3Location("bucket", "cli-e2e-v2/"), _DATABASE)
 
 
+def test_cleanup_fails_when_s3_keeps_an_object():
+    prefix = f"cli-e2e-v2/{_DATABASE}/"
+
+    class _PartialS3:
+        def get_paginator(self, _):
+            class _Paginator:
+                def paginate(self, **_):
+                    yield {"Contents": [{"Key": prefix + "a.parquet"}, {"Key": prefix + "b.parquet"}]}
+
+            return _Paginator()
+
+        def delete_objects(self, **_):
+            return {"Errors": [{"Key": prefix + "b.parquet", "Code": "AccessDenied"}]}
+
+    with pytest.raises(RuntimeError, match=r"b\.parquet"):
+        _delete_prefix(_PartialS3(), S3Location("bucket", prefix), _DATABASE)
+
+
 def test_s3_locations_are_parsed_and_owned_under_the_staging_bucket():
     assert default_data_root("s3://athena-results/output/") == S3Location("athena-results", "cli-e2e-v2/")
     assert S3Location.parse("s3://bucket/a/b").prefix == "a/b/"

@@ -28,6 +28,7 @@ class _S3:
 
     def __init__(self, keys=(), fail_on=None):
         self.objects, self.fail_on = dict.fromkeys(keys, b""), fail_on
+        self.undeletable: set[str] = set()
 
     # Keyword arguments arrive with boto3's capitalised names.
     def put_object(self, **kwargs):
@@ -49,8 +50,13 @@ class _S3:
         return _Paginator()
 
     def delete_objects(self, **kwargs):
+        errors = []
         for item in kwargs["Delete"]["Objects"]:
-            self.objects.pop(item["Key"])
+            if item["Key"] in self.undeletable:
+                errors.append({"Key": item["Key"], "Code": "AccessDenied"})
+            else:
+                self.objects.pop(item["Key"])
+        return {"Errors": errors} if errors else {}
 
 
 @pytest.fixture
@@ -96,6 +102,15 @@ def test_invocation_refuses_a_source_of_another_bucket(bucket_env, monkeypatch):
         datalake_invocation(
             service_name="e2e_service", source=_source(), options=MetadataPipeline(), filters={}, server=_SERVER
         )
+
+
+def test_cleanup_fails_when_s3_keeps_an_object():
+    prefix = "cli-e2e-v2/" + "a" * 32 + "/"
+    s3 = _S3(keys=[prefix + "kept.csv", prefix + "gone.csv"])
+    s3.undeletable = {prefix + "kept.csv"}
+    with pytest.raises(RuntimeError, match=r"kept\.csv"):
+        source_module._delete_prefix(DatalakeBucket("e2e-bucket", "us-east-2", s3), prefix)
+    assert set(s3.objects) == {prefix + "kept.csv"}
 
 
 @pytest.mark.parametrize("prefix", ["", "cli-e2e-v2/", "other/" + "a" * 32 + "/", "cli-e2e-v2/" + "a" * 32])

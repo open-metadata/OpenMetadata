@@ -69,14 +69,28 @@ def sample_row_count(expected: int):
 def native_samples_match(table):
     rows = sample_rows(table)
     assert len(rows) == 1, f"expected one native sample row, got {len(rows)}"
-    row = rows[0]
-    assert row["c_boolean"] is True, row["c_boolean"]
-    assert row["c_tinyint"] == 127, row["c_tinyint"]
-    assert row["c_smallint"] == 32767, row["c_smallint"]
-    assert row["c_int"] == 1234567890, row["c_int"]
-    assert row["c_bigint"] == 9223372036854775807, row["c_bigint"]
-    assert row["c_varchar"] == "abcdefghij", row["c_varchar"]
-    assert row["c_string"] == "native athena string", row["c_string"]
+    # The values OM persists for `NATIVE_ROW`: decimals as floats, temporals as ISO strings, binary as
+    # text, and the scalars inside a map or struct as strings.
+    expected = {
+        "c_boolean": True,
+        "c_tinyint": 127,
+        "c_smallint": 32767,
+        "c_int": 1234567890,
+        "c_bigint": 9223372036854775807,
+        "c_float": 1.5,
+        "c_double": 1234.5678,
+        "c_decimal": 1234.56,
+        "c_char": "abcdefghij",
+        "c_varchar": "abcdefghij",
+        "c_string": "native athena string",
+        "c_date": "2022-08-08",
+        "c_timestamp": "2022-08-08T12:34:56",
+        "c_binary": "athena",
+        "c_array": ["a", "b"],
+        "c_map": {"k": "1"},
+        "c_struct": {"a": "1", "b": "x"},
+    }
+    assert rows[0] == expected, rows[0]
 
 
 def order_statuses(table) -> dict[int, str]:

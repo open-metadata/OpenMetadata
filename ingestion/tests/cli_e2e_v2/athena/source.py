@@ -29,6 +29,7 @@ from urllib.parse import quote_plus
 import boto3
 from sqlalchemy import create_engine, text
 
+from ..features.s3 import delete_keys
 from ..server import Env
 from .baseline import (
     DATABASE_DESCRIPTION,
@@ -196,9 +197,7 @@ def _delete_prefix(s3: Any, location: S3Location, database: str) -> None:
         raise ValueError(f"Refusing to delete a prefix the suite does not own: {location.uri}")
     paginator = s3.get_paginator("list_objects_v2")
     for page in paginator.paginate(Bucket=location.bucket, Prefix=location.prefix):
-        keys = [{"Key": item["Key"]} for item in page.get("Contents", [])]
-        if keys:
-            s3.delete_objects(Bucket=location.bucket, Delete={"Objects": keys, "Quiet": True})
+        delete_keys(s3, location.bucket, [item["Key"] for item in page.get("Contents", [])])
 
 
 def _delete_database(glue: Any, database: str) -> None:

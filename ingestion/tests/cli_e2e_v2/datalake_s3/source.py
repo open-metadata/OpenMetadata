@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 import boto3
 
+from ..features.s3 import delete_keys
 from ..server import Env
 from .baseline import build_files
 
@@ -68,9 +69,7 @@ def _require_owned(prefix: str) -> str:
 def _delete_prefix(bucket: DatalakeBucket, prefix: str) -> None:
     _require_owned(prefix)
     for page in bucket.s3.get_paginator("list_objects_v2").paginate(Bucket=bucket.name, Prefix=prefix):
-        keys = [{"Key": item["Key"]} for item in page.get("Contents", [])]
-        if keys:
-            bucket.s3.delete_objects(Bucket=bucket.name, Delete={"Objects": keys, "Quiet": True})
+        delete_keys(bucket.s3, bucket.name, [item["Key"] for item in page.get("Contents", [])])
 
 
 @dataclass
