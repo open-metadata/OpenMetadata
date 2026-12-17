@@ -237,7 +237,8 @@ public class SearchLineagePermissionFilter {
                 candidates,
                 pageNodes == null ? Set.of() : pageNodes)
             : Set.of();
-    return LineageVisibility.forGraph(keep);
+    return LineageVisibility.forGraph(
+        keep, keep.isEmpty() ? Set.of() : idsOf(keep, nodeReferences(walk.getNodes())));
   }
 
   /** The nodes of a graph walk the caller's domains let them see: all of them for most callers. */
@@ -253,7 +254,10 @@ public class SearchLineagePermissionFilter {
     SearchLineageResult lineage = graph.result();
     Set<String> keep = graph.visibility().graphNodes();
     if (keep != null && !isEmpty(lineage)) {
-      retainOnly(securityContext, lineage, keep);
+      retainOnly(
+          securityContext,
+          lineage,
+          decidedOn(securityContext, lineage, keep, graph.visibility().decidedIds()));
     }
     return lineage;
   }
@@ -284,7 +288,9 @@ public class SearchLineagePermissionFilter {
       LineageVisibility visibility) {
     if (needsFiltering(subjectContext) && !isEmpty(page)) {
       retainOnly(
-          securityContext, page, keptOnPage(securityContext, subjectContext, request, visibility));
+          securityContext,
+          page,
+          keptOnPage(securityContext, subjectContext, page, request, visibility));
     }
     return page;
   }
@@ -296,13 +302,15 @@ public class SearchLineagePermissionFilter {
   private Set<String> keptOnPage(
       SecurityContext securityContext,
       SubjectContext subjectContext,
+      SearchLineageResult page,
       EntityCountLineageRequest request,
       LineageVisibility visibility) {
     Set<String> walked = visibility.reachableIn(request.getDirection());
-    Set<String> keep =
+    Walk decided =
         walked != null
-            ? new HashSet<>(walked)
-            : reachableOnWalk(securityContext, subjectContext, wholeGraphRequest(request)).keep();
+            ? new Walk(walked, visibility.decidedIds(), false)
+            : reachableOnWalk(securityContext, subjectContext, wholeGraphRequest(request));
+    Set<String> keep = decidedOn(securityContext, page, decided.keep(), decided.ids());
     // The caller was authorized to view the root before the page was read.
     keep.add(request.getFqn());
     return keep;
@@ -392,8 +400,11 @@ public class SearchLineagePermissionFilter {
         : visibility;
   }
 
-  /** The nodes {@code walk} reaches through nodes the caller can view, and whether it met others. */
-  private record Walk(Set<String> keep, boolean hidesNodes) {}
+  /**
+   * The nodes {@code walk} reaches through nodes the caller can view, the ids of the assets decided
+   * under them, and whether it met others.
+   */
+  private record Walk(Set<String> keep, Set<UUID> ids, boolean hidesNodes) {}
 
   private LineageVisibility withWalk(
       SecurityContext securityContext,
@@ -404,7 +415,7 @@ public class SearchLineagePermissionFilter {
     Set<String> reachable = new HashSet<>(walked.keep());
     // The caller was authorized to view the root before the lineage was read.
     reachable.add(walk.getFqn());
-    return visibility.with(walk.getDirection(), reachable, walked.hidesNodes());
+    return visibility.with(walk.getDirection(), reachable, walked.hidesNodes(), walked.ids());
   }
 
   /**
@@ -420,13 +431,14 @@ public class SearchLineagePermissionFilter {
     SearchLineageRequest walk = asVisibilityWalk(request);
     SearchLineageResult lineage = searchLineage(walk, subjectContext);
     boolean narrowedByDomains = LineageDomainFilter.shouldApply(subjectContext);
-    Walk walked = new Walk(new HashSet<>(), narrowedByDomains);
+    Walk walked = new Walk(new HashSet<>(), Set.of(), narrowedByDomains);
     if (!isEmpty(lineage)) {
       Set<String> walkedNodes = Set.copyOf(lineage.getNodes().keySet());
       Set<String> keep = reachableThroughViewable(securityContext, lineage, walk.getFqn());
       walked =
           new Walk(
               keep,
+              idsOf(keep, nodeReferences(lineage.getNodes())),
               narrowedByDomains
                   || reachedHopLimit(walk, walkedNodes)
                   || !keep.containsAll(walkedNodes));
@@ -617,6 +629,33 @@ public class SearchLineagePermissionFilter {
     return isRooted(lineage, rootFqn)
         ? LineageDomainFilter.reachableFromRoot(lineage, visible, rootFqn)
         : visible;
+  }
+
+  /**
+   * The keys of {@code lineage} to keep of those {@code decided} holds: a key whose node is an asset
+   * decided under it ({@code decidedIds}), or else an asset the caller can view. Assets of different
+   * types can share an FQN, so a page searched apart from its walk can hold another asset under a
+   * decided key.
+   */
+  private Set<String> decidedOn(
+      SecurityContext securityContext,
+      SearchLineageResult lineage,
+      Set<String> decided,
+      Set<UUID> decidedIds) {
+    Map<String, EntityReference> nodeRefs = nodeReferences(lineage.getNodes());
+    nodeRefs.keySet().retainAll(decided);
+    List<EntityReference> undecided =
+        nodeRefs.values().stream().filter(ref -> !decidedIds.contains(ref.getId())).toList();
+    Set<UUID> viewable = new HashSet<>(decidedIds);
+    viewable.addAll(viewableIds(securityContext, undecided));
+    Set<String> keep = new HashSet<>();
+    nodeRefs.forEach(
+        (key, ref) -> {
+          if (viewable.contains(ref.getId())) {
+            keep.add(key);
+          }
+        });
+    return keep;
   }
 
   private void retainOnly(

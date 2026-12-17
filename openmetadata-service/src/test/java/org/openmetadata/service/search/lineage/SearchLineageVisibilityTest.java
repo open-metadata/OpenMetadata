@@ -67,6 +67,9 @@ class SearchLineageVisibilityTest {
   private static final String HIDDEN = "svc.db.schema.hidden";
   private static final String BEHIND_HIDDEN = "svc.db.schema.behind_hidden";
 
+  /** Names the id of the asset of another type that shares {@link #VISIBLE}'s FQN. */
+  private static final String SAME_FQN_OTHER_TYPE = "dashboard:" + VISIBLE;
+
   private static final SecurityContext SECURITY = mock(SecurityContext.class);
   private static final SubjectContext ADMIN =
       new SubjectContext(
@@ -510,6 +513,64 @@ class SearchLineageVisibilityTest {
           walk.getIncludeSourceFields().containsAll(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS));
       assertTrue(walk.getIncludeSourceFields().contains("domains.fullyQualifiedName"));
     }
+  }
+
+  /**
+   * Two assets of different types can share an FQN, and lineage nodes are keyed by FQN, so a graph
+   * page searched apart from its walk can hold the other asset under a key the walk decided.
+   */
+  @Test
+  void aGraphPageDropsAnAssetThatSharesADecidedFqnButIsHiddenFromTheCaller() {
+    SearchLineagePermissionFilter filter = filterHiding(HIDDEN, SAME_FQN_OTHER_TYPE);
+    LineageVisibility visibility =
+        filter.visibilityOfGraph(
+            SECURITY, CALLER, lineage(LineageDirection.UPSTREAM), ROOT, Set.of(ROOT, VISIBLE));
+    SearchLineageResult page = pageWithOtherAssetUnder(VISIBLE);
+
+    filter.filterGraph(SECURITY, new LineageVisibility.Graph(page, visibility));
+
+    assertEquals(Set.of(ROOT), page.getNodes().keySet());
+  }
+
+  @Test
+  void aGraphPageKeepsAnAssetThatSharesADecidedFqnWhenTheCallerMayViewIt() {
+    SearchLineagePermissionFilter filter = filterHiding(HIDDEN);
+    LineageVisibility visibility =
+        filter.visibilityOfGraph(
+            SECURITY, CALLER, lineage(LineageDirection.UPSTREAM), ROOT, Set.of(ROOT, VISIBLE));
+    SearchLineageResult page = pageWithOtherAssetUnder(VISIBLE);
+
+    filter.filterGraph(SECURITY, new LineageVisibility.Graph(page, visibility));
+
+    assertEquals(Set.of(ROOT, VISIBLE), page.getNodes().keySet());
+  }
+
+  @Test
+  void anEntityCountPageDropsAnAssetThatSharesADecidedFqnButIsHiddenFromTheCaller() {
+    SearchLineagePermissionFilter filter = filterHiding(HIDDEN, SAME_FQN_OTHER_TYPE);
+    EntityCountLineageRequest request = page(LineageDirection.UPSTREAM, 1);
+    LineageVisibility visibility = filter.visibilityOf(SECURITY, CALLER, request);
+    SearchLineageResult page = pageWithOtherAssetUnder(VISIBLE);
+
+    filter.filterPage(SECURITY, CALLER, page, request, visibility);
+
+    assertEquals(Set.of(ROOT), page.getNodes().keySet());
+  }
+
+  /** The root, and under {@code key} an asset of another type that shares that FQN. */
+  private static SearchLineageResult pageWithOtherAssetUnder(String key) {
+    Map<String, Object> other = document(key);
+    other.put("id", idOf(SAME_FQN_OTHER_TYPE).toString());
+    other.put("entityType", Entity.DASHBOARD);
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(ROOT, new NodeInformation().withEntity(document(ROOT)));
+    nodes.put(key, new NodeInformation().withEntity(other));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    edges.put("1", edge(key, ROOT, true));
+    return new SearchLineageResult()
+        .withNodes(nodes)
+        .withUpstreamEdges(edges)
+        .withDownstreamEdges(new HashMap<>());
   }
 
   /** {@code count} direct consumers of the root, in FQN order. */

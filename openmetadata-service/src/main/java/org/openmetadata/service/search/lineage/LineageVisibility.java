@@ -16,8 +16,10 @@ package org.openmetadata.service.search.lineage;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 
@@ -31,7 +33,7 @@ import org.openmetadata.schema.api.lineage.SearchLineageResult;
 public final class LineageVisibility {
   /** For a caller who sees every node: pages and counts are taken as they are. */
   public static final LineageVisibility EVERYTHING =
-      new LineageVisibility(new EnumMap<>(LineageDirection.class), Set.of(), null);
+      new LineageVisibility(new EnumMap<>(LineageDirection.class), Set.of(), null, Set.of());
 
   /** A depth-based graph page and the visibility used to count its neighbours. */
   public record Graph(SearchLineageResult result, LineageVisibility visibility) {}
@@ -39,14 +41,17 @@ public final class LineageVisibility {
   private final Map<LineageDirection, Set<String>> reachable;
   private final Set<LineageDirection> partial;
   private final Set<String> graphNodes;
+  private final Set<UUID> decidedIds;
 
   private LineageVisibility(
       Map<LineageDirection, Set<String>> reachable,
       Collection<LineageDirection> partial,
-      Set<String> graphNodes) {
+      Set<String> graphNodes,
+      Set<UUID> decidedIds) {
     this.reachable = reachable;
     this.partial = partial.isEmpty() ? Set.of() : EnumSet.copyOf(partial);
     this.graphNodes = graphNodes;
+    this.decidedIds = decidedIds;
   }
 
   /**
@@ -55,6 +60,18 @@ public final class LineageVisibility {
    */
   public LineageVisibility with(
       LineageDirection direction, Set<String> reachableNodes, boolean hidesNodes) {
+    return with(direction, reachableNodes, hidesNodes, Set.of());
+  }
+
+  /**
+   * {@link #with(LineageDirection, Set, boolean)}, where {@code ids} are the ids of the assets the
+   * walk decided under those nodes' keys.
+   */
+  LineageVisibility with(
+      LineageDirection direction,
+      Set<String> reachableNodes,
+      boolean hidesNodes,
+      Collection<UUID> ids) {
     Map<LineageDirection, Set<String>> nodes = new EnumMap<>(LineageDirection.class);
     nodes.putAll(reachable);
     nodes.put(direction, Set.copyOf(reachableNodes));
@@ -63,11 +80,22 @@ public final class LineageVisibility {
     if (hidesNodes) {
       hiding.add(direction);
     }
-    return new LineageVisibility(nodes, hiding, graphNodes);
+    Set<UUID> decided = new HashSet<>(decidedIds);
+    decided.addAll(ids);
+    return new LineageVisibility(nodes, hiding, graphNodes, Set.copyOf(decided));
   }
 
-  static LineageVisibility forGraph(Set<String> reachableNodes) {
-    return new LineageVisibility(Map.of(), Set.of(), Set.copyOf(reachableNodes));
+  static LineageVisibility forGraph(Set<String> reachableNodes, Collection<UUID> ids) {
+    return new LineageVisibility(Map.of(), Set.of(), Set.copyOf(reachableNodes), Set.copyOf(ids));
+  }
+
+  /**
+   * The ids of the assets decided under the reachable keys. Lineage nodes are keyed by FQN, which
+   * assets of different types can share, so a page searched apart from its walk can hold another
+   * asset under a decided key; only one with a decided id was decided.
+   */
+  Set<UUID> decidedIds() {
+    return decidedIds;
   }
 
   /** The reachable nodes of a depth-based graph, or null when no graph visibility was needed. */
