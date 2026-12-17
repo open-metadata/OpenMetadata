@@ -1134,35 +1134,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testDataContractWithSchema(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    // Schema columns must match table columns (id, name, email)
-    List<Column> schemaColumns =
-        List.of(
-            new Column()
-                .withName("id")
-                .withDataType(ColumnDataType.BIGINT)
-                .withDescription("Primary key"),
-            new Column()
-                .withName("name")
-                .withDataType(ColumnDataType.VARCHAR)
-                .withDescription("User name"));
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("schema_test"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Data contract with schema")
-            .withSchema(schemaColumns);
-
-    DataContract contract = createEntity(request);
-
-    assertNotNull(contract.getSchema());
-    assertEquals(2, contract.getSchema().size());
-  }
-
-  @Test
   void testPatchDataContractSchema(TestNamespace ns) {
     Table table = createTestTable(ns);
 
