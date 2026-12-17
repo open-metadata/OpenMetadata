@@ -3276,17 +3276,25 @@ class SearchRepositoryBehaviorTest {
             List.of(),
             List.of());
 
-    repo.propagateInheritedFieldsToChildren(
-        Entity.API_SERVICE, service.getId().toString(), domainAdded, API_SERVICE_MAPPING, service);
-    assertTrue(pageRead.await(10, TimeUnit.SECONDS));
-    repo.propagateInheritedFieldsToChildren(
-        Entity.API_COLLECTION,
-        collection.getId().toString(),
-        domainAdded,
-        API_COLLECTION_MAPPING,
-        collection);
-    collectionChanged.countDown();
-    queue.shutdown();
+    // The worker is released and stopped even when a step fails, so it cannot outlive the test.
+    try {
+      repo.propagateInheritedFieldsToChildren(
+          Entity.API_SERVICE,
+          service.getId().toString(),
+          domainAdded,
+          API_SERVICE_MAPPING,
+          service);
+      assertTrue(pageRead.await(10, TimeUnit.SECONDS));
+      repo.propagateInheritedFieldsToChildren(
+          Entity.API_COLLECTION,
+          collection.getId().toString(),
+          domainAdded,
+          API_COLLECTION_MAPPING,
+          collection);
+    } finally {
+      collectionChanged.countDown();
+      queue.shutdown();
+    }
     assertTrue(queue.awaitTermination(10, TimeUnit.SECONDS));
 
     assertEquals(
