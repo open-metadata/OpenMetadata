@@ -30,6 +30,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -65,6 +66,7 @@ import org.openmetadata.service.jdbi3.FileRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.EntityListSortParams;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -175,7 +177,8 @@ public class FileResource extends EntityResource<File, FileRepository> {
               schema = @Schema(implementation = Include.class))
           @QueryParam("include")
           @DefaultValue("non-deleted")
-          Include include) {
+          Include include,
+      @BeanParam EntityListSortParams sort) {
     ListFilter filter =
         new ListFilter(include)
             .addQueryParam("service", serviceParam)
@@ -183,7 +186,7 @@ public class FileResource extends EntityResource<File, FileRepository> {
             .addQueryParam("fileType", fileTypeParam)
             .addQueryParam("root", String.valueOf(root));
     return super.listInternal(
-        uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+        uriInfo, securityContext, fieldsParam, sort.applyTo(filter), limitParam, before, after);
   }
 
   @GET

@@ -41,7 +41,7 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../../utils/EntitySortUtils';
+import { columnSorter } from '../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { getChartDetailsPath } from '../../../utils/RouterUtils';
@@ -309,7 +309,7 @@ export const DashboardChartTable = ({
         key: TABLE_COLUMNS_KEYS.CHART_NAME,
         width: 220,
         fixed: 'left',
-        sorter: getColumnSorter<ChartType, 'name'>('name'),
+        sorter: columnSorter,
         render: (_, record) => {
           const chartName = getEntityName(record);
 

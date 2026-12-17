@@ -131,3 +131,8 @@ SET @task_entity_test_case_class_idx_ddl = (
 PREPARE task_entity_test_case_class_idx_stmt FROM @task_entity_test_case_class_idx_ddl;
 EXECUTE task_entity_test_case_class_idx_stmt;
 DEALLOCATE PREPARE task_entity_test_case_class_idx_stmt;
+
+-- The display-name sort key of the entity lists (displayNameSort column and index on MySQL, an
+-- expression index on PostgreSQL) is added by the v220 Java data migration
+-- (migration/utils/v220/DisplayNameSortKeys), per
+-- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
