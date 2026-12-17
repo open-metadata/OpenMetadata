@@ -1518,7 +1518,7 @@ const InlineCustomPropertiesEditor = ({
     openBulkEditPickerPath(
       getSettingPath(
         GlobalSettingsMenuCategory.CUSTOM_PROPERTIES,
-        getSettingOptionByEntityType(entityType)
+        getSettingOptionByEntityType(getCustomPropertyEntityType(entityType))
       )
     );
 
