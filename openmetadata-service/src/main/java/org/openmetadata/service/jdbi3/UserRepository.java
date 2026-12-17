@@ -50,6 +50,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -525,6 +526,34 @@ public class UserRepository extends EntityRepository<User> {
     }
   }
 
+  /**
+   * The update response is returned without a re-read, so resolve the persona fields it carries
+   * the way the next read will: after a team change, or with the {@code inherited} mark that
+   * prepare() drops. This runs once the update, session consolidation included, is done, so the
+   * updater never sees these values. Neither field is stored in the entity JSON.
+   */
+  @Override
+  protected void postUpdate(User original, User updated) {
+    resolveResponsePersonas(updated);
+    super.postUpdate(original, updated);
+  }
+
+  /** An update that sends back the team default changes nothing, but its response needs the mark. */
+  @Override
+  protected void postUnchangedUpdate(User updated) {
+    resolveResponsePersonas(updated);
+  }
+
+  private void resolveResponsePersonas(User updated) {
+    boolean carriesPersonas =
+        updated.getDefaultPersona() != null || updated.getInheritedPersonas() != null;
+    if (carriesPersonas) {
+      List<EntityReference> inheritedPersonas = getInheritedPersonas(updated);
+      updated.setInheritedPersonas(inheritedPersonas);
+      updated.setDefaultPersona(getDefaultPersona(updated, inheritedPersonas));
+    }
+  }
+
   @Override
   public EntityRepository<User>.EntityUpdater getUpdater(
       User original, User updated, Operation operation, ChangeSource changeSource) {
@@ -545,14 +574,18 @@ public class UserRepository extends EntityRepository<User> {
     user.setFollows(fields.contains("follows") ? getFollows(user) : user.getFollows());
     user.setRoles(fields.contains(ROLES_FIELD) ? getRoles(user) : user.getRoles());
     user.setPersonas(fields.contains("personas") ? getPersonas(user) : user.getPersonas());
+    List<EntityReference> inheritedPersonas =
+        fields.contains("personas") ? getInheritedPersonas(user) : null;
     user.setDefaultPersona(
-        fields.contains("defaultPersona") ? getDefaultPersona(user) : user.getDefaultPersona());
+        fields.contains("defaultPersona")
+            ? getDefaultPersona(user, inheritedPersonas)
+            : user.getDefaultPersona());
     user.setDefaultDomain(
         fields.contains("defaultDomain") ? getDefaultDomain(user) : user.getDefaultDomain());
     user.withInheritedRoles(
         fields.contains(ROLES_FIELD) ? getInheritedRoles(user) : user.getInheritedRoles());
     user.setInheritedPersonas(
-        fields.contains("personas") ? getInheritedPersonas(user) : user.getInheritedPersonas());
+        fields.contains("personas") ? inheritedPersonas : user.getInheritedPersonas());
     user.setDomains(fields.contains("domains") ? getDomains(user.getId()) : user.getDomains());
   }
 
@@ -858,12 +891,43 @@ public class UserRepository extends EntityRepository<User> {
     return getFromEntityRef(user.getId(), USER, Relationship.DEFAULTS_TO, Entity.DOMAIN, false);
   }
 
+  /**
+   * The user's own default persona, else the fallback their teams and the organization give them.
+   * ADR:2026-12-17-a-users-default-persona-falls-back-to-their-team-persona
+   */
   public EntityReference getDefaultPersona(User user) {
+    return getDefaultPersona(user, null);
+  }
+
+  /** {@code inheritedPersonas}: the user's team personas when already loaded, else null. */
+  private EntityReference getDefaultPersona(User user, List<EntityReference> inheritedPersonas) {
     EntityReference userDefaultPersona =
         getFromEntityRef(user.getId(), USER, Relationship.DEFAULTS_TO, Entity.PERSONA, false);
-    if (userDefaultPersona != null) {
-      return userDefaultPersona;
-    }
+    return userDefaultPersona != null
+        ? userDefaultPersona
+        : fallbackDefaultPersona(
+            inheritedPersonas != null ? inheritedPersonas : getInheritedPersonas(user),
+            this::systemDefaultPersonaReference);
+  }
+
+  /**
+   * One distinct persona across the user's teams is their default, marked inherited. None, or
+   * several that disagree, leave the organization default.
+   */
+  private static EntityReference fallbackDefaultPersona(
+      List<EntityReference> inheritedPersonas, Supplier<EntityReference> systemDefaultPersona) {
+    return inheritedPersonas.size() == 1
+        ? inheritedReference(inheritedPersonas.get(0))
+        : systemDefaultPersona.get();
+  }
+
+  private static EntityReference inheritedReference(EntityReference reference) {
+    EntityReference copy = JsonUtils.deepCopy(reference, EntityReference.class);
+    copy.setInherited(true);
+    return copy;
+  }
+
+  private EntityReference systemDefaultPersonaReference() {
     PersonaRepository personaRepository =
         (PersonaRepository) Entity.getEntityRepository(Entity.PERSONA);
     Persona systemDefault = personaRepository.getSystemDefaultPersona();
@@ -1429,10 +1493,33 @@ public class UserRepository extends EntityRepository<User> {
   }
 
   private void fetchAndSetDefaultPersona(List<User> users, Fields fields) {
-    if (!fields.contains("defaultPersona") || users == null || users.isEmpty()) {
-      return;
+    if (fields.contains("defaultPersona") && !nullOrEmpty(users)) {
+      boolean setsInherited = fields.contains("personas");
+      Map<UUID, EntityReference> ownDefaults = batchOwnDefaultPersonas(users);
+      List<User> needingTeamPersonas =
+          setsInherited
+              ? users
+              : users.stream().filter(user -> !ownDefaults.containsKey(user.getId())).toList();
+      Map<UUID, List<EntityReference>> inheritedByUser =
+          batchInheritedPersonas(needingTeamPersonas);
+      EntityReference systemDefault =
+          ownDefaults.size() < users.size() ? systemDefaultPersonaReference() : null;
+      for (User user : users) {
+        List<EntityReference> inherited =
+            inheritedByUser.getOrDefault(user.getId(), Collections.emptyList());
+        if (setsInherited) {
+          user.setInheritedPersonas(inherited);
+        }
+        user.setDefaultPersona(
+            ownDefaults.containsKey(user.getId())
+                ? ownDefaults.get(user.getId())
+                : fallbackDefaultPersona(inherited, () -> systemDefault));
+      }
     }
+  }
 
+  /** Each user's own stored default persona, keyed by user id. */
+  private Map<UUID, EntityReference> batchOwnDefaultPersonas(List<User> users) {
     List<String> userIds = users.stream().map(User::getId).map(UUID::toString).distinct().toList();
 
     List<CollectionDAO.EntityRelationshipObject> defaultPersonaRecords =
@@ -1452,19 +1539,23 @@ public class UserRepository extends EntityRepository<User> {
         userToDefaultPersona.put(userId, personaRef);
       }
     }
-
-    for (User user : users) {
-      EntityReference defaultPersonaRef = userToDefaultPersona.get(user.getId());
-      user.setDefaultPersona(defaultPersonaRef);
-    }
+    return userToDefaultPersona;
   }
 
   private void fetchAndSetInheritedPersonas(List<User> users, Fields fields) {
-    if (!fields.contains("personas") || users == null || users.isEmpty()) {
-      return;
+    // With defaultPersona asked too, fetchAndSetDefaultPersona sets them from its own lookup.
+    if (fields.contains("personas") && !fields.contains("defaultPersona") && !nullOrEmpty(users)) {
+      Map<UUID, List<EntityReference>> inheritedByUser = batchInheritedPersonas(users);
+      users.forEach(
+          user ->
+              user.setInheritedPersonas(
+                  inheritedByUser.getOrDefault(user.getId(), Collections.emptyList())));
     }
+  }
 
-    // Step 1: Collect all team IDs across all users.
+  /** Each user's distinct, non-deleted team personas, keyed by user id; bots get none. */
+  private Map<UUID, List<EntityReference>> batchInheritedPersonas(List<User> users) {
+    // Collect all team IDs across all users.
     // Use pre-loaded teams when available, batch-fetch only for users that need it.
     Map<UUID, List<UUID>> userToTeamIds = new HashMap<>();
     Set<String> allTeamIds = new HashSet<>();
@@ -1488,20 +1579,42 @@ public class UserRepository extends EntityRepository<User> {
               .relationshipDAO()
               .findFromBatch(usersNeedingTeamFetch, Relationship.HAS.ordinal(), Entity.TEAM, USER);
 
+      // A soft-deleted team keeps its membership rows, so drop it as getTeams does.
+      Map<UUID, EntityReference> teamsById =
+          batchResolveRefs(
+              Entity.TEAM, teamRecords.stream().map(r -> UUID.fromString(r.getFromId())).toList());
       for (CollectionDAO.EntityRelationshipObject record : teamRecords) {
         UUID userId = UUID.fromString(record.getToId());
         UUID teamId = UUID.fromString(record.getFromId());
-        userToTeamIds.computeIfAbsent(userId, k -> new ArrayList<>()).add(teamId);
-        allTeamIds.add(teamId.toString());
+        if (!Boolean.TRUE.equals(teamsById.get(teamId).getDeleted())) {
+          userToTeamIds.computeIfAbsent(userId, k -> new ArrayList<>()).add(teamId);
+          allTeamIds.add(teamId.toString());
+        }
       }
     }
 
-    if (allTeamIds.isEmpty()) {
-      users.forEach(u -> u.setInheritedPersonas(Collections.emptyList()));
-      return;
-    }
+    Map<UUID, EntityReference> teamToPersona =
+        allTeamIds.isEmpty() ? Collections.emptyMap() : batchTeamPersonas(allTeamIds);
 
-    // Step 2: Single batch query for all Team→Persona HAS relationships
+    // Distribute inherited personas to each user (bots were never mapped to teams)
+    Map<UUID, List<EntityReference>> inheritedByUser = new HashMap<>();
+    userToTeamIds.forEach(
+        (userId, teamIds) -> {
+          Set<UUID> seen = new HashSet<>();
+          List<EntityReference> inherited = new ArrayList<>();
+          for (UUID teamId : teamIds) {
+            EntityReference persona = teamToPersona.get(teamId);
+            if (persona != null && seen.add(persona.getId())) {
+              inherited.add(persona);
+            }
+          }
+          inheritedByUser.put(userId, inherited);
+        });
+    return inheritedByUser;
+  }
+
+  /** One batch query for every Team→Persona HAS relationship, non-deleted personas only. */
+  private Map<UUID, EntityReference> batchTeamPersonas(Set<String> allTeamIds) {
     List<CollectionDAO.EntityRelationshipObject> personaRecords =
         daoCollection
             .relationshipDAO()
@@ -1520,24 +1633,7 @@ public class UserRepository extends EntityRepository<User> {
         teamToPersona.put(teamId, personaRef);
       }
     }
-
-    // Step 3: Distribute inherited personas to each user
-    for (User user : users) {
-      if (Boolean.TRUE.equals(user.getIsBot())) {
-        user.setInheritedPersonas(Collections.emptyList());
-        continue;
-      }
-      List<UUID> teamIds = userToTeamIds.getOrDefault(user.getId(), Collections.emptyList());
-      Set<UUID> seen = new HashSet<>();
-      List<EntityReference> inherited = new ArrayList<>();
-      for (UUID teamId : teamIds) {
-        EntityReference persona = teamToPersona.get(teamId);
-        if (persona != null && seen.add(persona.getId())) {
-          inherited.add(persona);
-        }
-      }
-      user.setInheritedPersonas(inherited);
-    }
+    return teamToPersona;
   }
 
   private void fetchAndSetDomains(List<User> users, Fields fields) {
@@ -2102,8 +2198,20 @@ public class UserRepository extends EntityRepository<User> {
 
   /** Handles entity updated from PUT and POST operation. */
   public class UserUpdater extends EntityUpdater {
+    /**
+     * The team default this request read, kept because a session-consolidated update later swaps
+     * {@code original} for an older version. The loaded original carries the server's inherited
+     * mark; a request body never reaches here with it.
+     */
+    private final UUID requestTeamDefaultId;
+
     public UserUpdater(User original, User updated, Operation operation) {
       super(original, updated, operation);
+      EntityReference readDefault = original.getDefaultPersona();
+      requestTeamDefaultId =
+          readDefault != null && Boolean.TRUE.equals(readDefault.getInherited())
+              ? readDefault.getId()
+              : null;
     }
 
     /**
@@ -2402,21 +2510,15 @@ public class UserRepository extends EntityRepository<User> {
           getFromEntityRef(original.getId(), USER, Relationship.DEFAULTS_TO, Entity.PERSONA, false);
 
       EntityReference updatedDefaultPersona = updated.getDefaultPersona();
-      PersonaRepository personaRepository =
-          (PersonaRepository) Entity.getEntityRepository(Entity.PERSONA);
-      Persona systemDefaultPersona = personaRepository.getSystemDefaultPersona();
 
-      // Only process defaultPersona changes if it's not just the system providing a default value
-      // If the updated default persona is the system default and the original had no explicit
-      // default,
-      // then this is not an actual change - it's just the system providing a default value
-      boolean isSystemDefaultBeingApplied =
+      // A user without their own default reads back the fallback (team or organization persona).
+      // Sending that value back unchanged is not a choice, so it must not be stored as one.
+      boolean isFallbackBeingApplied =
           updatedDefaultPersona != null
-              && systemDefaultPersona != null
-              && updatedDefaultPersona.getId().equals(systemDefaultPersona.getId())
-              && originalDefaultPersona == null;
+              && originalDefaultPersona == null
+              && isFallbackDefaultPersona(updatedDefaultPersona);
 
-      if (!isSystemDefaultBeingApplied) {
+      if (!isFallbackBeingApplied) {
         if (originalDefaultPersona != null) {
           // Delete the relationship: persona --DEFAULTS_TO--> user
           deleteTo(original.getId(), USER, Relationship.DEFAULTS_TO, Entity.PERSONA);
@@ -2424,6 +2526,26 @@ public class UserRepository extends EntityRepository<User> {
         assignDefaultPersona(updated, updatedDefaultPersona);
         recordChange("defaultPersona", originalDefaultPersona, updatedDefaultPersona, true);
       }
+    }
+
+    /**
+     * A request body loses the {@code inherited} mark in prepare(), so its value is compared by id
+     * with the team default the request read and with the fallback of both sides' teams: a
+     * session-consolidated update compares an older version, whose teams are not the ones the
+     * value was resolved from. The older version itself, replayed when consolidation reverts to
+     * it, never goes through prepare() and keeps the mark of the team default it was read with,
+     * even when that team's persona has changed since.
+     */
+    private boolean isFallbackDefaultPersona(EntityReference persona) {
+      return Boolean.TRUE.equals(persona.getInherited())
+          || persona.getId().equals(requestTeamDefaultId)
+          || Stream.of(original, updated)
+              .map(
+                  user ->
+                      fallbackDefaultPersona(
+                          getInheritedPersonas(user),
+                          UserRepository.this::systemDefaultPersonaReference))
+              .anyMatch(fallback -> fallback != null && fallback.getId().equals(persona.getId()));
     }
 
     private void updatePersonaPreferences(User original, User updated) {
