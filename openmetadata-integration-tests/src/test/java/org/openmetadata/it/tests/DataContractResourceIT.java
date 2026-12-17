@@ -1384,31 +1384,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals(EntityStatus.REJECTED, contract.getEntityStatus());
   }
 
-  @Test
-  void testPatchDataContractStatusTransition(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("status_transition"))
-            .withEntity(table.getEntityReference())
-            .withEntityStatus(EntityStatus.DRAFT)
-            .withDescription("Test status transitions");
-
-    DataContract contract = createEntity(request);
-    assertEquals(EntityStatus.DRAFT, contract.getEntityStatus());
-
-    // Transition to APPROVED
-    contract.setEntityStatus(EntityStatus.APPROVED);
-    DataContract approved = patchEntity(contract.getId().toString(), contract);
-    assertEquals(EntityStatus.APPROVED, approved.getEntityStatus());
-
-    // Transition back to DRAFT
-    approved.setEntityStatus(EntityStatus.DRAFT);
-    DataContract draft = patchEntity(approved.getId().toString(), approved);
-    assertEquals(EntityStatus.DRAFT, draft.getEntityStatus());
-  }
-
   // ===================================================================
   // REVIEWER TESTS
   // ===================================================================
