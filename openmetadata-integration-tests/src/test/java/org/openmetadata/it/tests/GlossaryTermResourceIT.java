@@ -4292,8 +4292,9 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     // Letters that never occur in the generated names (hex + "hier_page/deep_g/l/m"), so no n-gram
     // of the word can fuzzily match a parent's name and parents never compete with the matches
     String word = randomWordFrom("jknoqstuvwxyz", 16);
-    int matchCount = 30;
-    int pageSize = 25;
+    // One match more than the page holds is enough to push every parent off the page
+    int matchCount = 6;
+    int pageSize = 5;
     Glossary glossary =
         client
             .glossaries()
