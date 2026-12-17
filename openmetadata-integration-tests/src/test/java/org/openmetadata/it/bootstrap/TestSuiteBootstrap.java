@@ -1543,14 +1543,9 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
   // Parallel IT classes share one server and mostly one admin user, so the per-user tool-call
   // limit would refuse their calls (ADR:2026-12-15-mcp-limits-tool-calls-per-user). Unit tests
   // cover the limit itself.
-  // The OIDC sign-in client also takes its HTTP timeouts from this block
-  // (AuthenticationCodeFlowHandler). Before the block existed it ran on pac4j's defaults, 500 ms to
-  // connect and 5 s to read; the schema defaults of 30 s would let a stalled provider outlast the
-  // SSO tests' 30 s request timeout, so keep pac4j's values.
   private static void configureMcp(OpenMetadataApplicationConfig config) {
     if (config.getMcpConfiguration() == null) {
-      config.setMcpConfiguration(
-          new MCPConfiguration().withConnectTimeout(500).withReadTimeout(5000));
+      config.setMcpConfiguration(new MCPConfiguration());
     }
     config.getMcpConfiguration().setToolCallsPerMinute(0);
   }
