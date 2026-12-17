@@ -18,12 +18,12 @@ jest.mock('./loadConnectionSchema', () => ({
 }));
 
 import { SERVICE_TYPE_WITH_DISPLAY_NAME } from '../constants/ServiceType.constant';
-import { getFormattedDataAssetServiceType } from './DataAssetServiceUtils';
-import { FormattedDatabaseServiceType } from './EntityUtils.interface';
-import { getServiceIcon } from './ServiceIconUtils';
 import { DatabaseServiceType } from '../generated/entity/services/databaseService';
+import { getFormattedDataAssetServiceType } from './DataAssetServiceUtils';
 import { getDatabaseConfig } from './DatabaseServicePureUtils';
+import { FormattedDatabaseServiceType } from './EntityUtils.interface';
 import { loadConnectionSchema } from './loadConnectionSchema';
+import { getServiceIcon } from './ServiceIconUtils';
 
 describe('DatabaseServicePureUtils', () => {
   it('shows the SAP application service with its own OData form', async () => {
