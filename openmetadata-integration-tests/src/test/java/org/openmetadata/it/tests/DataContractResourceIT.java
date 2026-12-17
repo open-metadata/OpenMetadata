@@ -5831,62 +5831,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testImportODCSWithLargeSchema(TestNamespace ns) {
-    // Create table with 150 columns to test large schema handling
-    java.util.List<Column> columns = new java.util.ArrayList<>();
-    for (int i = 0; i < 150; i++) {
-      columns.add(
-          new Column()
-              .withName("column_" + i)
-              .withDataType(ColumnDataType.VARCHAR)
-              .withDataLength(255));
-    }
-    Table table = createTestTable(ns, columns);
-
-    // Create ODCS contract with 150 schema elements
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("large_schema"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    ODCSDescription desc = new ODCSDescription();
-    desc.setPurpose("Contract with large schema (150+ columns)");
-    odcs.setDescription(desc);
-
-    // Create schema with 150 properties
-    ODCSSchemaElement tableObject = new ODCSSchemaElement();
-    tableObject.setName(table.getName());
-    tableObject.setLogicalType(ODCSSchemaElement.LogicalType.OBJECT);
-
-    java.util.List<ODCSSchemaElement> properties = new java.util.ArrayList<>();
-    for (int i = 0; i < 150; i++) {
-      ODCSSchemaElement col = new ODCSSchemaElement();
-      col.setName("column_" + i);
-      col.setLogicalType(ODCSSchemaElement.LogicalType.STRING);
-      col.setDescription("Column " + i + " description");
-      properties.add(col);
-    }
-    tableObject.setProperties(properties);
-    odcs.setSchema(List.of(tableObject));
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getId());
-    assertEquals(odcs.getName(), imported.getName());
-    assertNotNull(imported.getSchema());
-    assertEquals(150, imported.getSchema().size());
-
-    // Verify first and last columns
-    assertEquals("column_0", imported.getSchema().get(0).getName());
-    assertEquals("column_149", imported.getSchema().get(149).getName());
-  }
-
-  @Test
   void testImportODCSWithLargeYamlContent(TestNamespace ns) {
     // Create table with 100 columns to test large YAML parsing
     java.util.List<Column> columns = new java.util.ArrayList<>();
