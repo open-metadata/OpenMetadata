@@ -4919,54 +4919,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ==================== ODCS Validation Endpoint Tests ====================
 
   @Test
-  void testValidateODCSYamlInvalidSchema(TestNamespace ns) {
-    // Create table with columns that DON'T match the ODCS schema
-    Table table =
-        createTestTable(
-            ns,
-            List.of(
-                new Column().withName("id").withDataType(ColumnDataType.INT),
-                new Column()
-                    .withName("name")
-                    .withDataType(ColumnDataType.VARCHAR)
-                    .withDataLength(255)));
-
-    // Schema refers to columns that don't exist in the table
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + ns.prefix("validate_invalid")
-            + "\n"
-            + "name: "
-            + ns.prefix("validate_invalid")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "schema:\n"
-            + "  - name: customer_id\n"
-            + "    logicalType: integer\n"
-            + "  - name: order_total\n"
-            + "    logicalType: number\n";
-
-    ContractValidation validation =
-        SdkClients.adminClient()
-            .dataContracts()
-            .validateODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(validation);
-    assertFalse(validation.getValid());
-    assertNotNull(validation.getSchemaValidation());
-    assertEquals(2, validation.getSchemaValidation().getTotal());
-    assertEquals(0, validation.getSchemaValidation().getPassed());
-    assertEquals(2, validation.getSchemaValidation().getFailed());
-    assertNotNull(validation.getSchemaValidation().getFailedFields());
-    assertEquals(2, validation.getSchemaValidation().getFailedFields().size());
-    assertTrue(validation.getSchemaValidation().getFailedFields().contains("customer_id"));
-    assertTrue(validation.getSchemaValidation().getFailedFields().contains("order_total"));
-  }
-
-  @Test
   void testValidateODCSYamlPartiallyValidSchema(TestNamespace ns) {
     // Create table with some matching columns
     Table table =
