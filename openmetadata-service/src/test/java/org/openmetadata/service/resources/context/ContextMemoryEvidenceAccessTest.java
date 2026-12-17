@@ -18,7 +18,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.context.ContextMemory;
@@ -60,6 +64,35 @@ class ContextMemoryEvidenceAccessTest {
     assertNull(redacted.getDescription());
     assertEquals(table, related.get(1), "only Query evidence is gated");
     assertEquals(visibleQuery, related.getLast());
+  }
+
+  @Test
+  void searchEvidenceUsesOneDecisionForEachDistinctQueryAndKeepsReferenceOrder() {
+    final ArrayNode first = JsonUtils.valueToTree(List.of(hiddenQuery, table, visibleQuery));
+    final ArrayNode second = JsonUtils.valueToTree(List.of(hiddenQuery));
+    final ObjectNode partial = second.addObject().put("name", "projected reference");
+    final JsonNode allowed = JsonUtils.valueToTree(visibleQuery);
+
+    assertTrue(
+        ContextMemoryEvidenceAccess.redactSearchReferences(
+            List.of(first, second),
+            references -> {
+              assertEquals(
+                  List.of(hiddenQuery.getId(), visibleQuery.getId()),
+                  references.stream().map(EntityReference::getId).toList());
+              return Set.of(visibleQuery.getId());
+            }));
+
+    final ObjectNode minimal =
+        JsonUtils.getObjectMapper()
+            .createObjectNode()
+            .put("id", hiddenQuery.getId().toString())
+            .put("type", Entity.QUERY);
+    assertEquals(minimal, first.get(0));
+    assertEquals(JsonUtils.valueToTree(table), first.get(1));
+    assertEquals(allowed, first.get(2));
+    assertEquals(minimal, second.get(0));
+    assertTrue(partial.isEmpty());
   }
 
   /**

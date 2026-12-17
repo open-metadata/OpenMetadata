@@ -27,6 +27,7 @@ import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.tests.DataQualityReport;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.dataInsight.DataInsightChartQuery;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
 /**
@@ -90,13 +91,13 @@ public final class SearchGateway {
   }
 
   public Response search(SearchRequest request, AccessScope scope) throws IOException {
-    return execute(new ReadOperation.Search(request), scope);
+    return executeForHits(new ReadOperation.Search(request), scope);
   }
 
   public Response search(
       SearchRequest request, AccessScope scope, SearchAccessDecision searchAccessDecision)
       throws IOException {
-    return execute(new ReadOperation.Search(request, searchAccessDecision), scope);
+    return executeForHits(new ReadOperation.Search(request, searchAccessDecision), scope);
   }
 
   public SearchResultListMapper searchForExport(SearchRequest request, AccessScope scope)
@@ -106,16 +107,16 @@ public final class SearchGateway {
 
   public Response previewSearch(
       SearchRequest request, SearchSettings searchSettings, AccessScope scope) throws IOException {
-    return execute(new ReadOperation.PreviewSearch(request, searchSettings), scope);
+    return executeForHits(new ReadOperation.PreviewSearch(request, searchSettings), scope);
   }
 
   public Response searchBySourceUrl(String sourceUrl, AccessScope scope) throws IOException {
-    return execute(new ReadOperation.SourceUrlLookup(sourceUrl), scope);
+    return executeForHits(new ReadOperation.SourceUrlLookup(sourceUrl), scope);
   }
 
   public Response searchByField(ReadOperation.FieldLookup lookup, AccessScope scope)
       throws IOException {
-    return execute(lookup, scope);
+    return executeForHits(lookup, scope);
   }
 
   public Response searchByField(
@@ -139,7 +140,7 @@ public final class SearchGateway {
 
   public Response searchByTerms(ReadOperation.TermsLookup lookup, AccessScope scope)
       throws IOException {
-    return execute(lookup, scope);
+    return executeForHits(lookup, scope);
   }
 
   public SearchResultListMapper listWithOffset(ReadOperation.OffsetPage page, AccessScope scope)
@@ -153,7 +154,12 @@ public final class SearchGateway {
   }
 
   public Response aggregate(AggregationRequest request, AccessScope scope) throws IOException {
-    return execute(new ReadOperation.Aggregate(request), scope);
+    return executeForHits(new ReadOperation.Aggregate(request), scope);
+  }
+
+  private Response executeForHits(ReadOperation<Response> operation, AccessScope scope)
+      throws IOException {
+    return ContextMemorySearchEvidence.redact(execute(operation, scope), scope.subjectOrNull());
   }
 
   public JsonObject aggregate(

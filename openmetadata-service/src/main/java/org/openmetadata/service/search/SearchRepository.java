@@ -193,6 +193,7 @@ import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.opensearch.OpenSearchEmbeddingMappings;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
@@ -5636,12 +5637,15 @@ public class SearchRepository {
     if (targetsDisabledColumnIndex(request.getIndex())) {
       return emptySearchResponse();
     }
-    return searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext));
+    return ContextMemorySearchEvidence.redact(
+        searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext)), subjectContext);
   }
 
   public Response searchWithDirectQuery(SearchRequest request, SubjectContext subjectContext)
       throws IOException {
-    return searchClient.searchWithDirectQuery(request, AccessScope.forUser(subjectContext));
+    return ContextMemorySearchEvidence.redact(
+        searchClient.searchWithDirectQuery(request, AccessScope.forUser(subjectContext)),
+        subjectContext);
   }
 
   public Response getDocument(String indexName, UUID entityId) throws IOException {

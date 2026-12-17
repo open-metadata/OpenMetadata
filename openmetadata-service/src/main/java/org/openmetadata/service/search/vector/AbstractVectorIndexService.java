@@ -43,6 +43,7 @@ import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.search.vector.ChunkSetStore.ChunkHeader;
 import org.openmetadata.service.search.vector.ChunkSetStore.DocVersion;
 import org.openmetadata.service.search.vector.ChunkSetStore.MemoryKind;
@@ -2191,6 +2192,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         }
 
         boolean hasMore = byParent.size() > (from + parentCount);
+        ContextMemorySearchEvidence.redactVectorHits(
+            results, parameters.subjectContext(), fileMemories);
         long tookMillis = System.currentTimeMillis() - start;
         // A filled page can leave unchecked candidates behind, so the exact total is unknown.
         Long currentTotal = totalHits >= 0 && !rejectedMemoryCandidates ? totalHits : null;

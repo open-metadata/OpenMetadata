@@ -115,3 +115,12 @@ an admin; every other caller gets `{id, type}`, in every memory response and ver
 the id. When the history cannot be read, or no version names the Query (a late link under item 5
 never stored one), the id stays too.
 
+## Amendment — 2026-12-17: search results use the same evidence visibility
+
+A caller's memory search results, including vector results and top hits, apply item 7 to
+`relatedEntities` before returning them. Keyword and vector search decide a page's distinct
+Queries in one ViewBasic batch. References outside the decision limit and projections lacking the
+identity needed for the decision keep only their available id and type. The check runs on the
+response, so it applies to documents already indexed. It applies to user-scoped reads even when
+search access control is disabled, as the evidence can carry information from another asset.
+

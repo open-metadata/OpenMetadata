@@ -22,7 +22,10 @@ import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +40,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.aicontext.AIContextFinderAccess;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 
 /**
  * A memory's Query evidence reads in full only to a caller who may view that Query
@@ -52,7 +56,7 @@ public final class ContextMemoryEvidenceAccess {
   /** Distinct Queries one response decides on; a page holds few memories, each citing a few. */
   private static final int MAX_QUERY_DECISIONS = 500;
 
-  private static final String RELATED_ENTITIES = "relatedEntities";
+  public static final String RELATED_ENTITIES = "relatedEntities";
   private static final String NAME = "name";
   private static final List<String> CHANGE_DESCRIPTIONS =
       List.of("changeDescription", "incrementalChangeDescription");
@@ -70,6 +74,59 @@ public final class ContextMemoryEvidenceAccess {
   public static void redactUnviewableQueries(
       List<ContextMemory> memories, Authorizer authorizer, SecurityContext securityContext) {
     redactUnviewableQueries(memories, callerAccess(authorizer, securityContext));
+  }
+
+  /** Search pages decide their distinct evidence references in one authorization batch. */
+  public static boolean redactSearchReferences(
+      List<ArrayNode> groups, Authorizer authorizer, SecurityContext securityContext) {
+    return redactSearchReferences(
+        groups,
+        references ->
+            new ViewPermissionFilter(authorizer).viewableIds(securityContext, references));
+  }
+
+  static boolean redactSearchReferences(
+      List<ArrayNode> groups, Function<List<EntityReference>, Set<UUID>> visible) {
+    final List<EntityReference> references =
+        groups.stream()
+            .flatMap(ArrayNode::valueStream)
+            .filter(reference -> Entity.QUERY.equals(reference.path("type").asText()))
+            .map(ContextMemoryEvidenceAccess::searchReferenceId)
+            .filter(Objects::nonNull)
+            .distinct()
+            .limit(MAX_QUERY_DECISIONS)
+            .map(id -> new EntityReference().withId(id).withType(Entity.QUERY))
+            .toList();
+    final Set<UUID> viewable = references.isEmpty() ? Set.of() : visible.apply(references);
+    boolean changed = false;
+    for (final ArrayNode group : groups) {
+      for (final JsonNode ref : group) {
+        if (ref instanceof ObjectNode reference && hidesSearchReference(reference, viewable)) {
+          reference.retain("id", "type");
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  private static boolean hidesSearchReference(ObjectNode reference, Set<UUID> viewable) {
+    final String type = reference.path("type").asText("");
+    final UUID id = searchReferenceId(reference);
+    // A source projection can omit the type or id needed for an authorization decision.
+    return type.isEmpty() || (Entity.QUERY.equals(type) && (id == null || !viewable.contains(id)));
+  }
+
+  private static UUID searchReferenceId(JsonNode reference) {
+    UUID id = null;
+    if (reference.path("id").isTextual()) {
+      try {
+        id = UUID.fromString(reference.path("id").asText());
+      } catch (IllegalArgumentException ignored) {
+        // A malformed indexed reference is treated as unviewable.
+      }
+    }
+    return id;
   }
 
   /** A redacted copy, so the memory passed in, which others may hold, stays whole. */
