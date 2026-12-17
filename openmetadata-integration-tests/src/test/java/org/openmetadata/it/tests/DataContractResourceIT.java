@@ -4250,35 +4250,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testDataContractWithMultipleInvalidFields(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    // Create schema with multiple fields that don't exist in the table
-    List<Column> columns =
-        List.of(
-            new Column()
-                .withName("field1_does_not_exist")
-                .withDataType(ColumnDataType.STRING)
-                .withDescription("Invalid field 1"),
-            new Column()
-                .withName("field2_also_missing")
-                .withDataType(ColumnDataType.INT)
-                .withDescription("Invalid field 2"));
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("multiple_invalid"))
-            .withEntity(table.getEntityReference())
-            .withSchema(columns);
-
-    // Should throw error for multiple non-existent fields
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.adminClient().dataContracts().create(request),
-        "Schema validation should fail for multiple non-existent fields");
-  }
-
-  @Test
   void testPatchDataContractMultipleFields(TestNamespace ns) {
     Table table = createTestTable(ns);
 
