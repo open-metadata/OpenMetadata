@@ -14,14 +14,16 @@
 import { ROUTES } from '../../../../constants/constants';
 
 /**
- * Classic-only page trees. Settings live in the settings modal in AI mode, so
- * these must not render inside the shell — not from the classic route table
- * and not from a plugin's catch-all fallback, which both sit at `/*` and so
- * lose to these more specific splats. Links reach the modal through
+ * Classic-only page trees. Settings and user details live in the settings modal
+ * in AI mode, so these must not render inside the shell — not from the classic
+ * route table and not from a plugin's catch-all fallback, which both sit at
+ * `/*` and so lose to these more specific splats. Links reach the modal through
  * `getSettingsLink`. ADR:2026-10-21-settings-pages-are-classic-only
  */
 export const CLASSIC_ONLY_ROUTE_PATHS = [
   `${ROUTES.SETTINGS}/*`,
   `${ROUTES.MARKETPLACE}/*`,
   '/bots/*',
+  '/users/*',
+  '/create-user/*',
 ];
