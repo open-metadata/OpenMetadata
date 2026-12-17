@@ -879,9 +879,11 @@ const summaryCard = (title: string) => {
   const chart = page
     .getByRole('img', { name: new RegExp(`^${title}\\.`) })
     .element();
-  const card = chart.closest('.pie-chart-summary-panel');
-  const content = card?.firstElementChild;
-  const label = [...(card?.querySelectorAll('*') ?? [])].find(
+  // The AI card pads itself; the classic card pads its Card.Content child.
+  const content =
+    chart.closest('[data-testid="dq-summary-card"]') ??
+    chart.closest('.pie-chart-summary-panel')?.firstElementChild;
+  const label = [...(content?.querySelectorAll('*') ?? [])].find(
     (element) =>
       element.children.length === 0 && /%$/.test(element.textContent ?? '')
   );
@@ -937,6 +939,42 @@ describe('Data Quality test cases summary cards', () => {
         })
         .toBeVisible();
 
+      await expect.poll(donutOverflows).toEqual([0, 0, 0]);
+      expect(labelsFit()).toEqual([true, true, true]);
+    },
+    scaled(90_000)
+  );
+});
+
+// How far the AI card row runs past the panel that holds it.
+const aiRowOverflow = () => {
+  const row = page.getByTestId('dq-summary-card').elements()[0]?.parentElement;
+
+  return row ? row.scrollWidth - row.clientWidth : Infinity;
+};
+
+describe('Data Quality test cases summary cards (AI mode)', () => {
+  afterEach(() =>
+    page.viewport(DEFAULT_VIEWPORT.width, DEFAULT_VIEWPORT.height)
+  );
+
+  test.each([1280, 1024])(
+    'stay inside the panel, with donuts inside the card, at %ipx',
+    async (viewport) => {
+      await page.viewport(viewport, 800);
+      serveDataQualityReport(dashboardReport);
+      queryClient.clear();
+      servePersona(ADMIN);
+      serveTestCases(testCases);
+      await renderAiApp('/observability/data-quality/test-cases');
+
+      await expect
+        .element(page.getByRole('img', { name: /^Total Tests\./ }), {
+          timeout: scaled(60_000),
+        })
+        .toBeVisible();
+
+      await expect.poll(aiRowOverflow).toBe(0);
       await expect.poll(donutOverflows).toEqual([0, 0, 0]);
       expect(labelsFit()).toEqual([true, true, true]);
     },
