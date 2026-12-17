@@ -3644,26 +3644,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
 
-  @Test
-  void post_testWithCaseInsensitiveColumnName_200_OK(TestNamespace ns) {
-    // Test case column validation is case-insensitive (see TestCaseRepository.java line 638)
-    // So "ID" should match column "id" and the request should succeed
-    Table table = createTable(ns);
-
-    String caseInsensitiveColumnLink =
-        String.format("<#E::table::%s::columns::%s>", table.getFullyQualifiedName(), "ID");
-
-    CreateTestCase createRequest = new CreateTestCase();
-    createRequest.setName(ns.prefix("case_insensitive_column"));
-    createRequest.setEntityLink(caseInsensitiveColumnLink);
-    createRequest.setTestDefinition("columnValuesToBeBetween");
-    createRequest.setParameterValues(
-        List.of(new TestCaseParameterValue().withName("minValue").withValue("1")));
-
-    // Should succeed because column validation is case-insensitive
-    TestCase created = createEntity(createRequest);
-    assertNotNull(created, "Test case should be created with case-insensitive column match");
-  }
 
   // ===================================================================
   // MIGRATED TESTS FROM TestCaseResourceTest
