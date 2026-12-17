@@ -3167,7 +3167,12 @@ class SearchRepositoryBehaviorTest {
       retryQueue.verify(
           () ->
               SearchIndexRetryQueue.enqueueWithPropagation(
-                  service, domainAdded, InheritedReferenceReconciler.REQUEUE_REASON));
+                  argThat(
+                      (EntityReference parent) ->
+                          service.getId().equals(parent.getId())
+                              && Entity.DATABASE_SERVICE.equals(parent.getType())),
+                  eq(domainAdded),
+                  eq(InheritedReferenceReconciler.REQUEUE_REASON)));
     }
   }
 

@@ -15,6 +15,7 @@ package org.openmetadata.service.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.micrometer.core.instrument.Metrics;
@@ -39,6 +40,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.InheritedReferenceReconciler.Reconcile;
 
 class InheritedReferenceReconcilerTest {
+  private static final String FAILING_PARENT = "svc.db.s.b";
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
   private final AtomicInteger requeued = new AtomicInteger();
 
@@ -162,9 +164,11 @@ class InheritedReferenceReconcilerTest {
 
   @Test
   void aBatchQueuesOneChangePerParentTypeAndFieldsThatCoversEveryParent() {
-    final List<Reconcile> ran = new CopyOnWriteArrayList<>();
+    final List<Runnable> queued = new CopyOnWriteArrayList<>();
+    final List<String> ran = new CopyOnWriteArrayList<>();
     final InheritedReferenceReconciler reconciler =
-        new InheritedReferenceReconciler(ran::add, Runnable::run, Duration.ZERO);
+        new InheritedReferenceReconciler(
+            reconcile -> ran.addAll(reconcile.parentFqns()), queued::add, Duration.ZERO);
 
     InheritedReferenceReconciler.batch(
         () -> {
@@ -173,17 +177,17 @@ class InheritedReferenceReconcilerTest {
           reconciler.schedule(
               new Reconcile(
                   Entity.DATABASE,
-                  List.of("svc.db.s.c"),
+                  "svc.db.s.c",
                   Set.of(Entity.FIELD_DOMAINS),
                   Set.of(),
                   requeued::incrementAndGet));
           reconciler.schedule(change("svc.db.s.d"));
-          assertEquals(List.of(), ran, "nothing is queued before the batch ends");
+          assertEquals(List.of(), queued, "nothing is queued before the batch ends");
         });
+    queued.forEach(Runnable::run);
 
-    assertEquals(
-        List.of(List.of("svc.db.s.a", "svc.db.s.b", "svc.db.s.d"), List.of("svc.db.s.c")),
-        ran.stream().map(Reconcile::parentFqns).toList());
+    assertEquals(2, queued.size(), "one slot per parent type and fields");
+    assertEquals(List.of("svc.db.s.a", "svc.db.s.b", "svc.db.s.d", "svc.db.s.c"), ran);
   }
 
   @Test
@@ -205,6 +209,51 @@ class InheritedReferenceReconcilerTest {
 
     assertEquals(3, requeued.get());
     assertEquals(3.0, missed(InheritedReferenceReconciler.FAILED));
+  }
+
+  /**
+   * A merged change runs its parents one after the other. When one fails, the parents it already
+   * finished are not replayed: only that parent and the ones after it go to the retry queue.
+   */
+  @Test
+  void aMergedChangeThatFailsRequeuesOnlyTheParentsItHasNotFinished() {
+    final List<String> requeuedParents = new CopyOnWriteArrayList<>();
+    final InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              if (reconcile.parentFqns().contains(FAILING_PARENT)) {
+                throw new IOException("version conflicts left after retries");
+              }
+            },
+            Runnable::run,
+            Duration.ZERO);
+
+    InheritedReferenceReconciler.batch(
+        () ->
+            List.of("svc.db.s.a", FAILING_PARENT, "svc.db.s.c")
+                .forEach(
+                    fqn ->
+                        reconciler.schedule(
+                            new Reconcile(
+                                Entity.DATABASE,
+                                fqn,
+                                Set.of(Entity.FIELD_OWNERS),
+                                Set.of(),
+                                () -> requeuedParents.add(fqn)))));
+
+    assertEquals(List.of(FAILING_PARENT, "svc.db.s.c"), requeuedParents);
+    assertEquals(2.0, missed(InheritedReferenceReconciler.FAILED));
+  }
+
+  /**
+   * A batch queues its collected changes after its body, even when the body threw; a change
+   * missing its fields is refused where it is built, so it cannot fail that step and drop the rest.
+   */
+  @Test
+  void aChangeWithoutItsFieldsIsRefusedWhereItIsBuilt() {
+    assertThrows(
+        NullPointerException.class,
+        () -> new Reconcile(Entity.DATABASE, "svc.db", null, Set.of(), requeued::incrementAndGet));
   }
 
   @Test

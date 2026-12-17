@@ -3889,14 +3889,26 @@ public class SearchRepository {
                 fqn,
                 fields,
                 propagated.childAliasesWritten(),
-                () ->
-                    SearchIndexRetryQueue.enqueueWithPropagation(
-                        propagated.entity(), change, InheritedReferenceReconciler.REQUEUE_REASON)),
+                requeueOf(propagated)),
             () ->
                 InheritedReferenceListPropagation.hasDescendantsToWrite(
                     this, propagated.entityType(), fqn, propagated.childAliasesWritten()));
       }
     }
+  }
+
+  // What the retry of a queued change needs: the parent's reference and the change, not the parent
+  // entity, which the queue would otherwise keep until the change runs.
+  private static Runnable requeueOf(final PropagatedChange propagated) {
+    final EntityReference parent =
+        new EntityReference()
+            .withId(propagated.entity().getId())
+            .withType(propagated.entityType())
+            .withFullyQualifiedName(propagated.entity().getFullyQualifiedName());
+    final ChangeDescription change = propagated.change();
+    return () ->
+        SearchIndexRetryQueue.enqueueWithPropagation(
+            parent, change, InheritedReferenceReconciler.REQUEUE_REASON);
   }
 
   void reconcileInheritedReferences(final InheritedReferenceReconciler.Reconcile reconcile)
@@ -3912,7 +3924,7 @@ public class SearchRepository {
     return Entity.GLOSSARY_TERM.equals(reconcile.parentType())
         ? page ->
             childChunkAccess.schedule(
-                new ChildChunkAccessRefresh.Refresh(page, List.of(), reconcile.requeue()))
+                new ChildChunkAccessRefresh.Refresh(page, List.of(), reconcile::requeue))
         : page -> {};
   }
 
@@ -4316,6 +4328,14 @@ public class SearchRepository {
         entityType);
   }
 
+  private static InheritedReferenceReconciler.Parent movedParent(final EntityReference parent) {
+    return new InheritedReferenceReconciler.Parent(
+        parent.getFullyQualifiedName(),
+        () ->
+            SearchIndexRetryQueue.enqueueWithPropagation(
+                parent, domainChangeForReplay(), InheritedReferenceReconciler.REQUEUE_REASON));
+  }
+
   private static ChangeDescription domainChangeForReplay() {
     return new ChangeDescription()
         .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
@@ -4325,32 +4345,18 @@ public class SearchRepository {
   // many tables takes one slot of the queue, not one per table.
   private void reconcileMovedAssetDescendants(final String entityType, final List<UUID> parentIds) {
     if (InheritedReferenceListPropagation.hasDescendants(entityType)) {
-      final List<EntityReference> parents =
+      final List<InheritedReferenceReconciler.Parent> parents =
           Entity.getEntityRepository(entityType)
               .getDao()
               .findReferencesByIds(parentIds, Include.ALL)
               .stream()
-              .map(parent -> parent.withType(entityType))
+              .filter(parent -> parent.getFullyQualifiedName() != null)
+              .map(parent -> movedParent(parent.withType(entityType)))
               .toList();
-      final List<String> fqns =
-          parents.stream()
-              .map(EntityReference::getFullyQualifiedName)
-              .filter(Objects::nonNull)
-              .toList();
-      if (!fqns.isEmpty()) {
+      if (!parents.isEmpty()) {
         inheritedReferences.schedule(
             new InheritedReferenceReconciler.Reconcile(
-                entityType,
-                fqns,
-                Set.of(FIELD_DOMAINS),
-                Set.of(),
-                () ->
-                    parents.forEach(
-                        parent ->
-                            SearchIndexRetryQueue.enqueueWithPropagation(
-                                parent,
-                                domainChangeForReplay(),
-                                InheritedReferenceReconciler.REQUEUE_REASON))));
+                entityType, parents, Set.of(FIELD_DOMAINS), Set.of()));
       }
     }
   }

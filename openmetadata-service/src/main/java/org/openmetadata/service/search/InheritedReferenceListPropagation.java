@@ -132,8 +132,10 @@ final class InheritedReferenceListPropagation {
   /**
    * Whether the reconcile of {@code fqn} has a descendant to write: one listing of a single row per
    * child type it reconciles, the query its first page runs. A parent with none, such as a table
-   * without test suites or test cases, need not take a slot of the queue. A descendant added later
-   * reads the parent's committed value when it is indexed.
+   * without test suites or test cases, need not take a slot of the queue. A descendant whose create
+   * reads the parent after its commit is indexed with the committed value; one created concurrently,
+   * that read the parent before the commit and is not listed yet, keeps the value it read until the
+   * next change of either or a reindex.
    */
   static boolean hasDescendantsToWrite(
       final SearchRepository search,

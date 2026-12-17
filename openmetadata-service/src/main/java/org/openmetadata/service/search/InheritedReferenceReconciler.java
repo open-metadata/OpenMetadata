@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
@@ -54,10 +55,12 @@ import lombok.extern.slf4j.Slf4j;
  * Neither changes the order above: a change is still queued after its parents' commit, and reads
  * their descendants when it runs.
  *
- * <p>A change that cannot be queued, whose reconcile fails at any page, or that a server stop ends
- * goes to the search retry queue through its {@code requeue}, and is counted in {@value
- * #MISSED_METRIC} once per parent. The retry worker replays each parent's propagation, which
- * queues the reconcile again from the first page; pages that already hold the values are no-ops.
+ * <p>A change runs its parents one after the other. A change that cannot be queued goes to the
+ * search retry queue through each parent's {@code requeue}; one whose reconcile fails at any page,
+ * or that a server stop ends, goes there for the parent in progress and those after it, not for
+ * the parents it finished. Each parent sent there is counted in {@value #MISSED_METRIC}. The retry
+ * worker replays each parent's propagation, which queues the reconcile again from the first page;
+ * pages that already hold the values are no-ops.
  */
 @Slf4j
 final class InheritedReferenceReconciler {
@@ -71,30 +74,62 @@ final class InheritedReferenceReconciler {
   static final String STOPPED = "stopped";
 
   /**
+   * One parent of a change, by name, and how to put its change on the search retry queue. The
+   * {@code requeue} holds what the retry needs, such as the parent's reference and change, rather
+   * than the parent entity, since a queued change keeps it until it runs.
+   */
+  record Parent(String fqn, Runnable requeue) {
+    Parent {
+      Objects.requireNonNull(fqn, "fqn");
+      Objects.requireNonNull(requeue, "requeue");
+    }
+  }
+
+  /**
    * A change of one or more parents of one type: the {@code fields} of the descendants of each of
-   * {@code parentFqns}, leaving the {@code skipped} child aliases alone. {@code requeue} puts the
-   * change of every one of those parents on the search retry queue.
+   * {@code parents}, leaving the {@code skipped} child aliases alone. Its components are checked
+   * where it is built, so merging the changes of a batch cannot fail on them.
    */
   record Reconcile(
-      String parentType,
-      List<String> parentFqns,
-      Set<String> fields,
-      Set<String> skipped,
-      Runnable requeue) {
+      String parentType, List<Parent> parents, Set<String> fields, Set<String> skipped) {
+    Reconcile {
+      Objects.requireNonNull(parentType, "parentType");
+      parents = List.copyOf(parents);
+      fields = Set.copyOf(fields);
+      skipped = Set.copyOf(skipped);
+    }
 
+    /** The change of one parent, or of none when it has no name. */
     Reconcile(
         final String parentType,
         final String parentFqn,
         final Set<String> fields,
         final Set<String> skipped,
         final Runnable requeue) {
-      this(parentType, Stream.ofNullable(parentFqn).toList(), fields, skipped, requeue);
+      this(
+          parentType,
+          Stream.ofNullable(parentFqn).map(fqn -> new Parent(fqn, requeue)).toList(),
+          fields,
+          skipped);
+    }
+
+    List<String> parentFqns() {
+      return parents.stream().map(Parent::fqn).toList();
+    }
+
+    /** Puts the change of each of its parents on the search retry queue. */
+    void requeue() {
+      parents.forEach(InheritedReferenceReconciler::requeueOne);
+    }
+
+    private Reconcile withParents(final List<Parent> others) {
+      return new Reconcile(parentType, others, fields, skipped);
     }
 
     String describe() {
-      return parentFqns.size() == 1
-          ? parentFqns.getFirst()
-          : parentFqns.size() + " " + parentType + " parents";
+      return parents.size() == 1
+          ? parents.getFirst().fqn()
+          : parents.size() + " " + parentType + " parents";
     }
   }
 
@@ -204,19 +239,22 @@ final class InheritedReferenceReconciler {
     return groups.values().stream().map(InheritedReferenceReconciler::merge).toList();
   }
 
+  // A parent named twice is reconciled and requeued once, with the change that named it first.
   private static Reconcile merge(final List<Reconcile> group) {
     final Reconcile first = group.getFirst();
     return group.size() == 1
         ? first
-        : new Reconcile(
-            first.parentType(),
-            group.stream()
-                .flatMap(reconcile -> reconcile.parentFqns().stream())
-                .distinct()
-                .toList(),
-            first.fields(),
-            first.skipped(),
-            () -> group.forEach(InheritedReferenceReconciler::requeueOne));
+        : first.withParents(
+            List.copyOf(
+                group.stream()
+                    .flatMap(reconcile -> reconcile.parents().stream())
+                    .collect(
+                        Collectors.toMap(
+                            Parent::fqn,
+                            parent -> parent,
+                            (kept, ignored) -> kept,
+                            LinkedHashMap::new))
+                    .values()));
   }
 
   private void queue(final Reconcile reconcile) {
@@ -273,28 +311,35 @@ final class InheritedReferenceReconciler {
     }
   }
 
+  // One parent at a time, so that a failure or a stop sends to the retry queue only the parent in
+  // progress and those after it.
   private void runOrRequeue(final Reconcile reconcile) {
+    final List<Parent> parents = reconcile.parents();
+    int finished = 0;
     try {
-      work.run(reconcile);
+      for (final Parent parent : parents) {
+        work.run(reconcile.withParents(List.of(parent)));
+        finished++;
+      }
     } catch (IOException | RuntimeException e) {
+      final Reconcile unfinished = reconcile.withParents(parents.subList(finished, parents.size()));
       final boolean stopped = Thread.currentThread().isInterrupted();
       LOG.warn(
           "The reconcile of the descendants of {} did not finish; it goes to the search retry "
               + "queue: {}",
-          reconcile.describe(),
+          unfinished.describe(),
           e.getMessage(),
           e);
-      requeue(reconcile, stopped ? STOPPED : FAILED);
+      requeue(unfinished, stopped ? STOPPED : FAILED);
     }
   }
 
   // The retry queue writes to the database, which an interrupted thread may be refused.
   private static void requeue(final Reconcile reconcile, final String reason) {
-    Metrics.counter(MISSED_METRIC, "reason", reason)
-        .increment(Math.max(1, reconcile.parentFqns().size()));
+    Metrics.counter(MISSED_METRIC, "reason", reason).increment(reconcile.parents().size());
     final boolean interrupted = Thread.interrupted();
     try {
-      requeueOne(reconcile);
+      reconcile.requeue();
     } finally {
       if (interrupted) {
         Thread.currentThread().interrupt();
@@ -302,13 +347,13 @@ final class InheritedReferenceReconciler {
     }
   }
 
-  private static void requeueOne(final Reconcile reconcile) {
+  private static void requeueOne(final Parent parent) {
     try {
-      reconcile.requeue().run();
+      parent.requeue().run();
     } catch (RuntimeException e) {
       LOG.warn(
           "Could not queue a retry of the reconcile of the descendants of {}: {}",
-          reconcile.describe(),
+          parent.fqn(),
           e.getMessage());
     }
   }

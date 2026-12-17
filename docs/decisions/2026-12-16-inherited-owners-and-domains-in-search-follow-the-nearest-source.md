@@ -1,7 +1,7 @@
 # Inherited owners and domains in search follow the nearest ancestor that holds one
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none); v4 2026-12-17 (a table's owner or domain change writes its column documents with a write that retries version conflicts; a failed change of many parents requeues only those not done; a descendant created concurrently with the skip check)
 - **Deciders:** Felipe Maciel Cardoso
 - **Guard:** `NearestInheritedValuePropagationIT`, `InheritedReferenceReconcilerTest`, `InheritedReferenceListPropagationTest`, `SearchRepositoryBehaviorTest`
 - **Related:** #40779, ADR:2026-11-03-a-failed-background-propagation-is-replayed, ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity
@@ -59,15 +59,21 @@ domains then disagreed with what the API returns.
   written at once, a page that read the children before the change could write the previous value
   back, because the change leaves the children's own `updatedAt` alone. A change that cannot be
   queued, fails at any page or is stopped by a server stop goes to the search retry queue with its
-  parent and change, and is counted in `search.propagation.reconcile.missed`. The retry worker
-  replays the parent's propagation, which queues the reconcile again from the first page.
+  parent and change, and is counted in `search.propagation.reconcile.missed` once per parent. A
+  change of many parents runs them one after the other, and on a failure or a stop only the parent
+  in progress and those after it go there. The retry worker replays each parent's propagation,
+  which queues the reconcile again from the first page. A queued change holds each parent's
+  reference and change, not the parent entity.
 - **Queue slots.** One slot holds one change, which can cover many parents of one type. A domain
   or data product move queues one change per chunk of up to 1,024 moved assets, and a bulk write
   queues one change per parent type and set of fields for all its entities. A single change first
   lists one descendant per child type it would reconcile, and takes no slot when there is none, as
   for a table without test suites or test cases. The order above still holds: every change is
-  queued after its parents' commit and reads their descendants when it runs. A descendant created
-  after that listing reads the parent's committed value when it is indexed.
+  queued after its parents' commit and reads their descendants when it runs. A descendant whose
+  create reads the parent after the parent's commit is indexed with the committed value. One
+  created concurrently, whose create read the parent before that commit and committed after the
+  listing found nothing, keeps the value it read, as with any cascade; the next change of either,
+  or a reindex, corrects it.
 - **Nested glossary term chunks.** A glossary term's owner or domain change also refreshes the
   vector chunks of its nested terms, from the pages the reconcile writes: the chunk refresh of
   ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity lists only the
@@ -92,7 +98,10 @@ that retries the documents a concurrent write changed, rather than a background 
 them: a page that read the table before the change and writes the columns in between makes the
 table's write retry, and a page that writes after it finds the newer `updatedAt` and leaves the
 documents alone. It costs one refreshed update-by-query over one table's columns on the request
-thread. Writers that are not on the queue keep a window on one server too: a descendant's own
+thread. A bulk write's table changes reach their columns through the plain background
+update-by-query instead, whose version conflicts are replayed from the search retry queue
+(ADR:2026-11-03-a-failed-background-propagation-is-replayed) rather than avoided. Writers that
+are not on the queue keep a window on one server too: a descendant's own
 index write (its create, a full rebuild on its own update, or a retry-worker reindex) that read an
 ancestor before the ancestor's change and lands after that change's reconcile keeps the older
 inherited value, and its newer `updatedAt` makes later pages leave it, until the next change of
