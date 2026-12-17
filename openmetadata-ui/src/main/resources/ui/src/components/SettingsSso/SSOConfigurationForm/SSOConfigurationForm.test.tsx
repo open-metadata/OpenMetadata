@@ -2739,19 +2739,37 @@ describe('SSOConfigurationForm', () => {
         ]);
       });
 
-      it('should not store the authorizer fallbacks the stored configuration lacks', async () => {
-        const {
-          enforcePrincipalDomain: _enforce,
-          enableSecureSocketConnection: _secureSocket,
-          ...authorizerWithoutFlags
-        } = authorizerConfiguration;
+      it('should not store the optional authorizer fallback the stored configuration lacks', async () => {
+        const { enforcePrincipalDomain: _enforce, ...authorizerWithoutFlag } =
+          authorizerConfiguration;
         await renderSaved({
           ...googleConfidentialConfig,
-          authorizerConfiguration: authorizerWithoutFlags,
+          authorizerConfiguration: authorizerWithoutFlag,
         } as SecurityConfiguration);
         await save();
 
         expect(mockPatchSecurityConfiguration).not.toHaveBeenCalled();
+      });
+
+      it('should repair a required authorizer field the stored configuration lacks', async () => {
+        // The server rejects any write that leaves a required field out.
+        const {
+          enableSecureSocketConnection: _secureSocket,
+          ...authorizerWithoutRequired
+        } = authorizerConfiguration;
+        await renderSaved({
+          ...googleConfidentialConfig,
+          authorizerConfiguration: authorizerWithoutRequired,
+        } as SecurityConfiguration);
+        await save();
+
+        expect(mockPatchSecurityConfiguration.mock.calls[0][0]).toEqual([
+          {
+            op: 'add',
+            path: '/authorizerConfiguration/enableSecureSocketConnection',
+            value: false,
+          },
+        ]);
       });
 
       it('should save a field the admin set back to its default', async () => {

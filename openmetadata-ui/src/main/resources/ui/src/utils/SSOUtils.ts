@@ -36,6 +36,7 @@ import {
   isUndefined,
   mapValues,
   omitBy,
+  pick,
 } from 'lodash';
 import {
   AuthenticationConfiguration,
@@ -528,6 +529,14 @@ export const AUTHORIZER_FALLBACKS: Partial<AuthorizerConfiguration> = {
   className: DEFAULT_AUTHORIZER_CLASS_NAME,
   containerRequestFilter: DEFAULT_CONTAINER_REQUEST_FILTER,
 };
+
+/**
+ * The authorizer fallbacks a save treats as displayed defaults. The others are required by the
+ * schema: a stored configuration without one is invalid, and the server rejects any write that
+ * leaves it out, so filling it is a repair a save has to send.
+ */
+export const DISPLAYED_AUTHORIZER_FALLBACKS: Partial<AuthorizerConfiguration> =
+  pick(AUTHORIZER_FALLBACKS, 'enforcePrincipalDomain');
 
 /**
  * Cleans authorizer configuration

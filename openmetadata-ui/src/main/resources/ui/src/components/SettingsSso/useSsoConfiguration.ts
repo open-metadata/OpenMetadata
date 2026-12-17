@@ -59,10 +59,10 @@ import {
 } from '../../utils/platform/settingsSource.utils';
 import {
   applySamlConfiguration,
-  AUTHORIZER_FALLBACKS,
   cleanupProviderSpecificFields,
   clearFieldError,
   createFreshFormData,
+  DISPLAYED_AUTHORIZER_FALLBACKS,
   dropDisplayedDefaults,
   findChangedFields,
   getEditedFieldPaths,
@@ -903,7 +903,7 @@ export const useSsoConfiguration = ({
         savedData,
         [...sentEdits.values()],
         merge(
-          { authorizerConfiguration: { ...AUTHORIZER_FALLBACKS } },
+          { authorizerConfiguration: { ...DISPLAYED_AUTHORIZER_FALLBACKS } },
           normalizeFormData(savedData)
         )
       );
