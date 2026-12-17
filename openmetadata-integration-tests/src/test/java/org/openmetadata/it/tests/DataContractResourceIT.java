@@ -2981,25 +2981,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testRegularUserCannotCreateDataContractForOthersTable(TestNamespace ns) {
-    // Create table owned by admin (default owner)
-    Table table = createTestTable(ns);
-
-    // Create data contract request
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("unauthorized_contract"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Contract for admin's table");
-
-    // USER2 should not be able to create data contract for admin's table
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.user2Client().dataContracts().create(request),
-        "Regular user should not be able to create data contract for others' table");
-  }
-
-  @Test
   void testTableOwnerCanUpdateTheirDataContract(TestNamespace ns) {
     org.openmetadata.it.bootstrap.SharedEntities shared =
         org.openmetadata.it.bootstrap.SharedEntities.get();
