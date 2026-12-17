@@ -247,6 +247,82 @@ class SearchMetadataToolTest {
   }
 
   @Test
+  void relationshipCatalogSearchPreservesConstraintsAndContinuesTheCallersPage() throws Exception {
+    final Map<String, Object> constraints =
+        Map.of(
+            "rdfPredicate", "https://example.org/customerOf",
+            "inverse",
+                Map.of("type", Entity.RELATIONSHIP_TYPE, "fullyQualifiedName", "hasCustomer"),
+            "domain", List.of(Map.of("iri", "https://example.org/Customer")),
+            "range", List.of(Map.of("iri", "https://example.org/Company")),
+            "cardinality", Map.of("sourceMax", 1),
+            "entityStatus", "Approved",
+            "crossGlossaryAllowed", false,
+            "replacedBy",
+                Map.of("type", Entity.RELATIONSHIP_TYPE, "fullyQualifiedName", "newCustomerOf"));
+    when(searchRepository.getIndexMapping(Entity.RELATIONSHIP_TYPE))
+        .thenReturn(mock(IndexMapping.class));
+    when(searchRepository.getIndexOrAliasName(Entity.RELATIONSHIP_TYPE))
+        .thenReturn("relationship_type_search_index");
+    when(searchRepository.search(any(), any(SubjectContext.class), any()))
+        .thenAnswer(
+            invocation -> {
+              final SearchRequest request = invocation.getArgument(0);
+              final SubjectContext subject = invocation.getArgument(1);
+              assertEquals("relationship_type_search_index", request.getIndex());
+              assertEquals("*", request.getQuery());
+              assertEquals(1, request.getSize());
+              assertFalse(request.getDeleted());
+              assertEquals(mockUser.getId(), subject.user().getId());
+              assertFalse(subject.isAdmin());
+              final Map<String, Object> definition = new HashMap<>(constraints);
+              definition.put(
+                  "fullyQualifiedName", request.getFrom() == 0 ? "customerOf" : "newCustomerOf");
+              definition.put("entityType", Entity.RELATIONSHIP_TYPE);
+              return Response.ok(
+                      JsonUtils.pojoToJson(
+                          Map.of(
+                              "hits",
+                              Map.of(
+                                  "total",
+                                  Map.of("value", 2),
+                                  "hits",
+                                  List.of(Map.of("_source", definition))))))
+                  .build();
+            });
+    try (MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
+      subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
+      final Map<String, Object> params =
+          new HashMap<>(
+              Map.of(
+                  "entityType",
+                  Entity.RELATIONSHIP_TYPE,
+                  "query",
+                  "*",
+                  "size",
+                  1,
+                  "fields",
+                  String.join(",", constraints.keySet())));
+      final JsonNode first =
+          JsonUtils.valueToTree(searchMetadataTool.execute(authorizer, securityContext, params));
+      assertEquals(2, first.path("totalFound").asInt());
+      assertEquals("customerOf", first.at("/results/0/fullyQualifiedName").asText());
+      constraints.forEach(
+          (field, value) ->
+              assertEquals(JsonUtils.valueToTree(value), first.at("/results/0").path(field)));
+      assertTrue(first.path("hasMore").asBoolean());
+      assertEquals(1, PageCursor.decode(first.path("nextCursor").asText()).orElseThrow().offset());
+
+      params.put("cursor", first.path("nextCursor").asText());
+      final JsonNode second =
+          JsonUtils.valueToTree(searchMetadataTool.execute(authorizer, securityContext, params));
+      assertEquals("newCustomerOf", second.at("/results/0/fullyQualifiedName").asText());
+      assertFalse(second.path("hasMore").asBoolean());
+      assertFalse(second.has("nextCursor"));
+    }
+  }
+
+  @Test
   void testUnregisteredEntityTypeFallsBackToDefaultScope() {
     when(searchRepository.getIndexMapping("bogusType")).thenReturn(null);
 
