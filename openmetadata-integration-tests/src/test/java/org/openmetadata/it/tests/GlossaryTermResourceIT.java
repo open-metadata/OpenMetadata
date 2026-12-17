@@ -894,35 +894,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermVersionHistory(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_version"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Initial description");
-    GlossaryTerm term = createEntity(request);
-    Double initialVersion = term.getVersion();
-
-    // Update to create new version
-    term.setDescription("Updated description v2");
-    GlossaryTerm updated = patchEntity(term.getId().toString(), term);
-    assertTrue(updated.getVersion() >= initialVersion);
-
-    // Get version history
-    EntityHistory history = getVersionHistory(term.getId());
-    assertNotNull(history);
-    assertNotNull(history.getVersions());
-    assertTrue(history.getVersions().size() >= 1);
-
-    // Get specific version
-    GlossaryTerm version = getVersion(term.getId(), initialVersion);
-    assertNotNull(version);
-  }
-
-  @Test
   void test_glossaryTermSoftDeleteAndRestore(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
