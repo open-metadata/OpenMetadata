@@ -14,7 +14,9 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import org.awaitility.Awaitility;
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.ImpersonatingClients;
 import org.openmetadata.it.util.SdkClients;
@@ -30,6 +33,7 @@ import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.CreateBot;
+import org.openmetadata.schema.api.data.CreatePipeline;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
@@ -40,10 +44,12 @@ import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.services.PipelineService;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
@@ -413,6 +419,159 @@ public class LineageCountVisibilityIT {
     assertEquals(page.size(), info.totalUpstream(), where);
     // The entity-count totals count the root too.
     assertEquals(page.size() + 1, pageInfo.totalUpstream(), where);
+  }
+
+  /**
+   * root → near → far, hidden. A page whose node depth lies past its max depth reads to its node
+   * depth, so its totals must leave out the hidden asset there too.
+   */
+  @Test
+  void counts_pageDeeperThanItsMaxDepth_coverOnlyViewableAssets(TestNamespace ns) {
+    Chain chain = chain(ns, "deeper");
+    String path = downstreamEntityCount(chain.root(), 2, 1);
+
+    Counts all = counts(SdkClients.adminClient(), path);
+    Counts seen = counts(chain.restricted(), path);
+
+    String where = path + ": admin " + all + ", restricted " + seen;
+    assertEquals(2, all.downstreamByDepth().getOrDefault(2, 0), where);
+    assertEquals(all.totalDownstream() - 1, seen.totalDownstream(), where);
+  }
+
+  /**
+   * root → near → viewable far and hidden far. A page of depth 2 holds the far assets; their links
+   * to near, on the page of depth 1, stay for a caller who may view near, as they do for an admin.
+   */
+  @Test
+  void entityCountPage_keepsLinksToViewableAssetsOnOtherPages(TestNamespace ns) {
+    Chain chain = chain(ns, "links");
+    String path = downstreamEntityCount(chain.root(), 2, 2);
+
+    Set<String> all = downstreamEdges(SdkClients.adminClient(), path);
+    Set<String> viewer = downstreamEdges(ordinaryUser(ns), path);
+    Set<String> restricted = downstreamEdges(chain.restricted(), path);
+
+    Set<String> withoutHidden = new TreeSet<>(all);
+    withoutHidden.removeIf(edge -> edge.contains("links_hidden_far"));
+    assertTrue(
+        all.stream()
+            .map(edge -> edge.split(" -> "))
+            .anyMatch(ends -> ends[0].contains("links_near") && ends[1].contains("links_far")),
+        "admin: " + all);
+    assertEquals(all, viewer);
+    assertEquals(withoutHidden, restricted, "admin: " + all);
+  }
+
+  /**
+   * Upstream counts of a pipeline also search, at every depth, for lineage that runs through that
+   * depth's assets as an edge's pipeline. The root pipeline feeds output from input; another
+   * pipeline, parent, feeds output too, and elsewhere carries lineage from a hidden table. That
+   * lineage is never walked from the root, so a restricted caller's totals must not count it.
+   */
+  @Test
+  void counts_pipelineRootUpstream_leaveOutLineageNoWalkRead(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    OpenMetadataClient restricted =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("pipecount"),
+            Entity.TABLE,
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    Pipeline root = pipeline(service, ns.prefix("pipecount_root"));
+    Pipeline parent = pipeline(service, ns.prefix("pipecount_parent"));
+    Table input = table(ns, schema, "pipecount_input", UnaryOperator.identity());
+    Table output = table(ns, schema, "pipecount_output", UnaryOperator.identity());
+    Table elsewhereIn =
+        table(
+            ns,
+            schema,
+            "pipecount_elsewhere_in",
+            create -> create.withTags(List.of(piiSensitive())));
+    Table elsewhereOut = table(ns, schema, "pipecount_elsewhere_out", UnaryOperator.identity());
+    edgeVia(input.getEntityReference(), output.getEntityReference(), root);
+    edgeVia(parent.getEntityReference(), output.getEntityReference(), null);
+    edgeVia(elsewhereIn.getEntityReference(), elsewhereOut.getEntityReference(), parent);
+    SearchDocs.awaitDoc(TABLE_INDEX, output.getId(), doc -> upstreamCount(doc) == 2);
+    SearchDocs.awaitDoc(TABLE_INDEX, elsewhereOut.getId(), doc -> upstreamCount(doc) == 1);
+    String path =
+        "/v1/lineage/getPaginationInfo?fqn="
+            + encodeURIComponent(root.getFullyQualifiedName())
+            + "&type=pipeline&upstreamDepth=2&downstreamDepth=0";
+
+    Counts all = counts(SdkClients.adminClient(), path);
+    Counts seen = counts(restricted, path);
+
+    // input and parent, which the walk from the root reads and the caller may view.
+    assertEquals(2, seen.totalUpstream(), path + ": admin " + all + ", restricted " + seen);
+  }
+
+  /** root → near → far and hiddenFar; hiddenFar is hidden from {@code restricted}. */
+  private record Chain(Table root, OpenMetadataClient restricted) {}
+
+  private static Chain chain(TestNamespace ns, String name) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    OpenMetadataClient restricted =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix(name),
+            Entity.TABLE,
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    Table root = table(ns, schema, name + "_root", UnaryOperator.identity());
+    Table near = table(ns, schema, name + "_near", UnaryOperator.identity());
+    Table far = table(ns, schema, name + "_far", UnaryOperator.identity());
+    Table hiddenFar =
+        table(ns, schema, name + "_hidden_far", create -> create.withTags(List.of(piiSensitive())));
+    plainEdge(root, near);
+    plainEdge(near, far);
+    plainEdge(near, hiddenFar);
+    SearchDocs.awaitDoc(TABLE_INDEX, near.getId(), doc -> upstreamCount(doc) == 1);
+    SearchDocs.awaitDoc(TABLE_INDEX, far.getId(), doc -> upstreamCount(doc) == 1);
+    SearchDocs.awaitDoc(TABLE_INDEX, hiddenFar.getId(), doc -> upstreamCount(doc) == 1);
+    return new Chain(root, restricted);
+  }
+
+  /** The downstream entity-count page of {@code root} at {@code nodeDepth}, read to {@code maxDepth}. */
+  private static String downstreamEntityCount(Table root, int nodeDepth, int maxDepth) {
+    return "/v1/lineage/getLineageByEntityCount?fqn="
+        + encodeURIComponent(root.getFullyQualifiedName())
+        + "&entityType=table&direction=Downstream&nodeDepth="
+        + nodeDepth
+        + "&maxDepth="
+        + maxDepth
+        + "&from=0&size=50&include_pagination_info=true";
+  }
+
+  /** The downstream edges of the page at {@code path}, as from → to FQNs. */
+  private static Set<String> downstreamEdges(OpenMetadataClient caller, String path) {
+    Set<String> edges = new TreeSet<>();
+    JsonUtils.readTree(get(caller, path))
+        .path("downstreamEdges")
+        .forEach(
+            edge ->
+                edges.add(
+                    edge.path("fromEntity").path("fullyQualifiedName").asText()
+                        + " -> "
+                        + edge.path("toEntity").path("fullyQualifiedName").asText()));
+    return edges;
+  }
+
+  private static Pipeline pipeline(PipelineService service, String name) {
+    return SdkClients.adminClient()
+        .pipelines()
+        .create(new CreatePipeline().withName(name).withService(service.getFullyQualifiedName()));
+  }
+
+  /** An edge from {@code from} to {@code to}, through {@code pipeline} when one is given. */
+  private static void edgeVia(EntityReference from, EntityReference to, Pipeline pipeline) {
+    EntitiesEdge edge = new EntitiesEdge().withFromEntity(from).withToEntity(to);
+    if (pipeline != null) {
+      edge.withLineageDetails(
+          new LineageDetails()
+              .withPipeline(
+                  new EntityReference().withId(pipeline.getId()).withType(Entity.PIPELINE)));
+    }
+    SdkClients.adminClient().lineage().addLineage(new AddLineage().withEdge(edge));
   }
 
   /** The {@code i}th consumer of the wide root: the last {@link #WIDE_HIDDEN} are hidden. */
