@@ -7879,31 +7879,14 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .untilAsserted(
             () ->
                 assertEquals(
-                    List.of(testCase.getName()), searchListTestCaseNamesByColumn(table, "id")));
+                    List.of(testCase.getName()),
+                    searchListTestCaseNames(
+                        client, tableEntityLink(table), filter("columnName", "id"))));
     assertTrue(
-        searchListTestCaseNamesByColumn(table, "nonexistent_column").isEmpty(),
+        searchListTestCaseNames(
+                client, tableEntityLink(table), filter("columnName", "nonexistent_column"))
+            .isEmpty(),
         "Should return no results for a non-matching column");
-  }
-
-  private static List<String> searchListTestCaseNamesByColumn(Table table, String columnName) {
-    String response =
-        SdkClients.adminClient()
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                "/v1/dataQuality/testCases/search/list",
-                null,
-                RequestOptions.builder()
-                    .queryParam("columnName", columnName)
-                    .queryParam(
-                        "entityLink",
-                        String.format("<#E::table::%s>", table.getFullyQualifiedName()))
-                    .queryParam("includeAllTests", "true")
-                    .queryParam("limit", "100")
-                    .build());
-    ResultList<TestCase> results =
-        JsonUtils.readValue(response, new TypeReference<ResultList<TestCase>>() {});
-    return results.getData().stream().map(TestCase::getName).toList();
   }
 
   @Test
