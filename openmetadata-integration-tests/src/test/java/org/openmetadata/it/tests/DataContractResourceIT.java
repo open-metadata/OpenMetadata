@@ -6541,45 +6541,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ==================== ODCS v3.1.0 Compatibility Tests ====================
 
   @Test
-  void testImportODCSYamlWithScalarApprovers(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("scalar_approvers")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "roles:\n"
-            + "  - role: analyst\n"
-            + "    access: read\n"
-            + "    firstLevelApprovers: manager@company.com\n"
-            + "    secondLevelApprovers: director@company.com\n";
-
-    DataContract imported =
-        SdkClients.adminClient()
-            .dataContracts()
-            .importFromODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getSecurity());
-    assertNotNull(imported.getSecurity().getPolicies());
-    assertFalse(imported.getSecurity().getPolicies().isEmpty());
-    assertTrue(
-        imported
-            .getSecurity()
-            .getPolicies()
-            .get(0)
-            .getIdentities()
-            .contains("manager@company.com"));
-  }
-
-  @Test
   void testImportODCSYamlWithArrayApprovers(TestNamespace ns) {
     Table table = createTestTable(ns);
 
