@@ -47,7 +47,7 @@ const FIELDS: [string, DataType, boolean][] = [
 const COLUMNS: Column[] = FIELDS.map(([name, dataType, tagged], i) => ({
   name,
   dataType,
-  dataTypeDisplay: dataType.toLowerCase(),
+  dataTypeDisplay: i % 2 ? dataType.toLowerCase() : undefined,
   fullyQualifiedName: `${FQN}.${name}`,
   ordinalPosition: i + 1,
   tags: tagged ? [PII_TAG] : [],

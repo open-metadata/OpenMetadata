@@ -53,7 +53,10 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../../utils/EntitySortUtils';
+import {
+  dataTypeSorter,
+  getColumnSorter,
+} from '../../../utils/EntitySortUtils';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { columnFilterIcon } from '../../../utils/TableColumn.util';
 import {
@@ -241,7 +244,7 @@ const ContainerDataModel: FC<ContainerDataModelProps> = ({
       {
         title: t('label.type'),
         dataIndex: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
-        sorter: getColumnSorter<Column, 'dataTypeDisplay'>('dataTypeDisplay'),
+        sorter: dataTypeSorter,
         key: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
         ellipsis: true,
         width: 220,

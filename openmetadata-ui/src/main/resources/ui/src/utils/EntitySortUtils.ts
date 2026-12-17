@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { isEmpty } from 'lodash';
 import { getEntityName } from './EntityNameUtils';
 
 export const columnSorter = (
@@ -34,3 +35,17 @@ export const getColumnSorter = <T, K extends keyof T>(field: K) => {
     return 0;
   };
 };
+
+interface TypedField {
+  dataType?: string;
+  dataTypeDisplay?: string;
+}
+
+const shownDataType = ({ dataType, dataTypeDisplay }: TypedField) =>
+  (isEmpty(dataTypeDisplay)
+    ? dataType ?? ''
+    : dataTypeDisplay ?? ''
+  ).toLowerCase();
+
+export const dataTypeSorter = (a: TypedField, b: TypedField) =>
+  shownDataType(a).localeCompare(shownDataType(b));
