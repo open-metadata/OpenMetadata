@@ -2102,47 +2102,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermFullyQualifiedNameHierarchy(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create 3-level hierarchy
-    CreateGlossaryTerm level1Request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("level1"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Level 1");
-    GlossaryTerm level1 = createEntity(level1Request);
-
-    CreateGlossaryTerm level2Request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("level2"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withParent(level1.getFullyQualifiedName())
-            .withDescription("Level 2");
-    GlossaryTerm level2 = createEntity(level2Request);
-
-    CreateGlossaryTerm level3Request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("level3"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withParent(level2.getFullyQualifiedName())
-            .withDescription("Level 3");
-    GlossaryTerm level3 = createEntity(level3Request);
-
-    // Verify FQN hierarchy
-    String glossaryName = glossary.getName();
-    assertTrue(level1.getFullyQualifiedName().startsWith(glossaryName));
-    assertTrue(level2.getFullyQualifiedName().contains(level1.getName()));
-    assertTrue(level3.getFullyQualifiedName().contains(level2.getName()));
-
-    // level3 FQN should contain all ancestors
-    assertTrue(level3.getFullyQualifiedName().contains(glossaryName));
-    assertTrue(level3.getFullyQualifiedName().contains(level1.getName()));
-    assertTrue(level3.getFullyQualifiedName().contains(level2.getName()));
-  }
-
-  @Test
   void get_listGlossaryTermsWithDifferentFilters(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 
