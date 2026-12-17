@@ -1001,23 +1001,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermFullyQualifiedName(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_fqn_test"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term for FQN test");
-
-    GlossaryTerm term = createEntity(request);
-    assertNotNull(term);
-    assertNotNull(term.getFullyQualifiedName());
-    assertTrue(term.getFullyQualifiedName().contains(glossary.getName()));
-  }
-
-  @Test
   void test_glossaryTermFQNFormat(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
