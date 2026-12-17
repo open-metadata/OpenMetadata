@@ -502,9 +502,12 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       elasticsearch.withEnv("discovery.type", "single-node");
       elasticsearch.withEnv("xpack.security.enabled", "false");
       elasticsearch.withEnv("search.max_open_scroll_context", MAX_OPEN_SCROLL_CONTEXTS);
-      elasticsearch.withEnv("ES_JAVA_OPTS", "-Xms1g -Xmx1g");
+      // The same 2g heap and 2g tmpfs as OpenSearch above, for the same load. At 1g the parallel
+      // lane's update-by-query tasks ran 5 to 20 times longer than on OpenSearch, and a single
+      // lineage or search call outlasted the wait of the test that sent it.
+      elasticsearch.withEnv("ES_JAVA_OPTS", "-Xms2g -Xmx2g");
       elasticsearch.withStartupAttempts(3);
-      elasticsearch.withTmpFs(java.util.Map.of("/usr/share/elasticsearch/data", "rw,size=1g"));
+      elasticsearch.withTmpFs(java.util.Map.of("/usr/share/elasticsearch/data", "rw,size=2g"));
       elasticsearch.setWaitStrategy(
           new LogMessageWaitStrategy()
               .withRegEx(".*(\"message\":\\s?\"started[\\s?|\"].*|] started\n$)")
