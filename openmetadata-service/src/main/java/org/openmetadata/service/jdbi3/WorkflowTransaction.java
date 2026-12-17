@@ -16,6 +16,7 @@ package org.openmetadata.service.jdbi3;
 import java.sql.Connection;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import org.flowable.common.engine.impl.context.Context;
 import org.jdbi.v3.core.Handle;
@@ -42,6 +43,8 @@ public final class WorkflowTransaction {
   private static final String MYSQL_SET_LOCK_WAIT_SQL = "SET SESSION innodb_lock_wait_timeout = %d";
   private static final String POSTGRES_SET_LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '%dms'";
 
+  private static final AtomicLong SAVEPOINT_IDS = new AtomicLong();
+
   private WorkflowTransaction() {}
 
   /**
@@ -62,11 +65,50 @@ public final class WorkflowTransaction {
   }
 
   /**
-   * True while a workflow engine command runs on this thread: a step in it may catch a nested
-   * write's failure and carry on, so that write needs a savepoint.
+   * Joins the open transaction for a repository write nested in it: in a savepoint while a workflow
+   * engine command runs on this thread, as Spring's NESTED does, because a step there catches its
+   * own failure to take its failure path. Other nested writes join plainly: their failure fails the
+   * whole unit, and a savepoint each would cost a bulk operation one Postgres subtransaction per
+   * write.
    */
-  public static boolean insideEngineCommand() {
-    return Context.getCommandContext() != null;
+  static <R> R joinNested(final Supplier<R> work) {
+    return Context.getCommandContext() != null ? inSavepoint(work) : work.get();
+  }
+
+  /**
+   * Runs {@code work} in a savepoint of the open transaction. When it fails, its writes are undone
+   * and the transaction stays usable (Postgres aborts it otherwise), so a caller that handles the
+   * failure commits none of them. A failure that rolled back the whole transaction (a MySQL
+   * deadlock) leaves no savepoint, and the outermost boundary still fails the attempt.
+   */
+  private static <R> R inSavepoint(final Supplier<R> work) {
+    return Entity.getJdbi()
+        .inTransaction(
+            handle -> {
+              final String savepoint = "om_nested_" + SAVEPOINT_IDS.incrementAndGet();
+              handle.savepoint(savepoint);
+              final R result;
+              try {
+                result = work.get();
+              } catch (RuntimeException failure) {
+                rollBackToSavepoint(handle, savepoint, failure);
+                throw failure;
+              }
+              handle.releaseSavepoint(savepoint);
+              return result;
+            });
+  }
+
+  private static void rollBackToSavepoint(
+      final Handle handle, final String savepoint, final RuntimeException failure) {
+    try {
+      handle.rollbackToSavepoint(savepoint);
+      // The database keeps a savepoint it rolled back to, but Jdbi forgets it: release it by name,
+      // or each caught failure nests the next savepoint one level deeper.
+      handle.execute("RELEASE SAVEPOINT " + savepoint);
+    } catch (RuntimeException gone) {
+      failure.addSuppressed(gone);
+    }
   }
 
   private static Optional<Handle> openHandle() {
