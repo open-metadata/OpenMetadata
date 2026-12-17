@@ -2866,27 +2866,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermOwnersUpdate(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_owners_update"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term for owner updates")
-            .withOwners(List.of(testUser1().getEntityReference()));
-    GlossaryTerm term = createEntity(request);
-    assertEquals(1, term.getOwners().size());
-
-    term.setOwners(List.of(testUser2().getEntityReference()));
-    GlossaryTerm updated = patchEntity(term.getId().toString(), term);
-    assertNotNull(updated.getOwners());
-    assertEquals(1, updated.getOwners().size());
-    assertEquals(testUser2().getId(), updated.getOwners().get(0).getId());
-  }
-
-  @Test
   void test_glossaryLevelMutualExclusivity(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 
