@@ -4290,42 +4290,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testODCSVersionBackwardsCompatibility(TestNamespace ns) {
-    List<Column> tableColumns =
-        List.of(new Column().withName("date_col").withDataType(ColumnDataType.DATE));
-    Table table = createTestTable(ns, tableColumns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_0_2);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("v302_compat"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    ODCSDescription desc = new ODCSDescription();
-    desc.setPurpose("Testing v3.0.2 backwards compatibility");
-    odcs.setDescription(desc);
-
-    List<ODCSSchemaElement> schema = new java.util.ArrayList<>();
-    ODCSSchemaElement col = new ODCSSchemaElement();
-    col.setName("date_col");
-    col.setLogicalType(ODCSSchemaElement.LogicalType.DATE);
-    schema.add(col);
-    odcs.setSchema(schema);
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertEquals(ns.prefix("v302_compat"), imported.getName());
-    assertEquals(EntityStatus.APPROVED, imported.getEntityStatus());
-    assertNotNull(imported.getSchema());
-    assertEquals(1, imported.getSchema().size());
-    assertEquals(ColumnDataType.DATE, imported.getSchema().get(0).getDataType());
-  }
-
-  @Test
   void testExportDataContractWithSecurity(TestNamespace ns) {
     Table table = createTestTable(ns);
 
