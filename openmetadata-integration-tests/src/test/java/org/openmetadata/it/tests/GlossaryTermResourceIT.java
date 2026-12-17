@@ -2310,6 +2310,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     Awaitility.await("the child moves with its parent")
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () ->
                 assertEquals(
@@ -2344,6 +2345,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     Awaitility.await("term moves to the other glossary")
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () ->
                 assertEquals(
