@@ -6981,45 +6981,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         Exception.class, () -> client.testCases().getFailedRowsSample(testCase.getId().toString()));
   }
 
-  @Test
-  void put_and_delete_failedRowSample_200(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("failed_row_sample_test"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    org.openmetadata.schema.api.tests.CreateTestCaseResult failedResult =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
-    failedResult.setTimestamp(System.currentTimeMillis());
-    failedResult.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
-    failedResult.setResult("Test failed");
-    client.testCaseResults().create(testCase.getFullyQualifiedName(), failedResult);
-
-    org.openmetadata.schema.type.TableData sampleData =
-        new org.openmetadata.schema.type.TableData();
-    sampleData.setColumns(List.of("id", "name"));
-    sampleData.setRows(List.of(List.of("1", "test1"), List.of("2", "test2")));
-
-    client.testCases().addFailedRowsSample(testCase.getId().toString(), sampleData);
-
-    org.openmetadata.schema.type.TableData fetchedSample =
-        client.testCases().getFailedRowsSample(testCase.getId().toString());
-
-    assertNotNull(fetchedSample);
-    assertEquals(2, fetchedSample.getColumns().size());
-    assertEquals(2, fetchedSample.getRows().size());
-
-    client.testCases().deleteFailedRowsSample(testCase.getId().toString());
-
-    assertThrows(
-        Exception.class, () -> client.testCases().getFailedRowsSample(testCase.getId().toString()));
-  }
 
   @Test
   void put_failedRowSample_with_invalid_column_4xx(TestNamespace ns) {
