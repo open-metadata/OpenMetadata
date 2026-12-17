@@ -11,6 +11,7 @@ import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -84,9 +85,9 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
  * cycle keeps one pair whose ends share a service (dashboard to data model, which skips the service
  * lineage edge); every other pair crosses services.
  *
- * <p>Each pair runs what the lineage page runs: add the edge with one column mapping, read it back
- * from {@code /getLineage}, then remove the column mapping by re-saving the edge without it. The CSV
- * export of column rows and the edge delete do not depend on the entity types:
+ * <p>Each pair adds the edge with one column mapping, as the lineage page does, and reads it back
+ * from {@code /getLineage}. Removing the mapping by re-saving the edge without it does not depend on
+ * the entity types, so one table pair checks it. The CSV export of column rows and the edge delete do not depend on the entity types:
  * {@code LineageImpactAnalysisIT} exports column rows and every entity IT with lineage exports and
  * deletes an edge of its own type ({@code BaseEntityIT#testLineagePipelineExportAndRemoval}).
  */
@@ -148,10 +149,17 @@ public class LineageColumnMatrixIT {
   void columnLineage_eachTypeOnceOnEachSide(String fromType, String toType) {
     ColumnEndpoint from = createEndpoint(fromType);
     ColumnEndpoint to = createEndpoint(toType);
-    String pair = from.column() + "->" + to.column();
 
     saveEdge(from, to, List.of(columnLineage(from, to)));
-    awaitCanvasColumnPairs(from, to, Set.of(pair));
+    awaitCanvasColumnPairs(from, to, Set.of(from.column() + "->" + to.column()));
+  }
+
+  @Test
+  void columnLineage_resavingEdgeWithoutMappingRemovesIt() {
+    ColumnEndpoint from = createEndpoint(TABLE);
+    ColumnEndpoint to = createEndpoint(TABLE);
+    saveEdge(from, to, List.of(columnLineage(from, to)));
+    awaitCanvasColumnPairs(from, to, Set.of(from.column() + "->" + to.column()));
 
     saveEdge(from, to, List.of());
     awaitCanvasColumnPairs(from, to, Set.of());
