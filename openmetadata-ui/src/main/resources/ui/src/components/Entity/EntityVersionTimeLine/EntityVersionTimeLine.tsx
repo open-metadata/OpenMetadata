@@ -20,11 +20,11 @@ import {
 import { XClose } from '@openmetadata/ui-core-components/icons';
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { VERSION_PANEL_CLASS } from '../../../constants/entity.constants';
 import { useLimitStore } from '../../../context/LimitsProvider/useLimitsStore';
 import { EntityHistory } from '../../../generated/type/entityHistory';
 import { renderVersionButton } from '../../../utils/EntityVersionUtils';
 import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
-import { VERSION_PANEL_CLASS } from './EntityVersionTimeLine.constants';
 import { EntityVersionTimelineProps } from './EntityVersionTimeline.interface';
 
 const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({

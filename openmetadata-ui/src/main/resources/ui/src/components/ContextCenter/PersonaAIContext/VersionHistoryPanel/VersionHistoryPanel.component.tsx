@@ -24,6 +24,7 @@ import { AxiosError } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { VERSION_PANEL_CLASS } from '../../../../constants/entity.constants';
 import {
   getPersonaVersions,
   refreshPersonaAIContextDocument,
@@ -36,7 +37,6 @@ import {
 } from '../../../../utils/PersonaAIContextUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import Loader from '../../../common/Loader/Loader';
-import { VERSION_PANEL_CLASS } from '../../../Entity/EntityVersionTimeLine/EntityVersionTimeLine.constants';
 import { VersionButton } from '../../../Entity/EntityVersionTimeLine/VersionButton';
 
 interface VersionHistoryPanelProps {
