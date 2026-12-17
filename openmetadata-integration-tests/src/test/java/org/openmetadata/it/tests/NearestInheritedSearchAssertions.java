@@ -75,6 +75,14 @@ final class NearestInheritedSearchAssertions {
 
   static Map<String, List<String>> entryOwnersMatching(
       final String entityType, final String field, final UUID value) throws Exception {
+    return entryReferencesMatching(entityType, field, value, OWNERS);
+  }
+
+  // The ids of the references in {@code referenceField} of each entry whose {@code field} is
+  // {@code value}.
+  static Map<String, List<String>> entryReferencesMatching(
+      final String entityType, final String field, final UUID value, final String referenceField)
+      throws Exception {
     final JsonNode hits =
         MAPPER
             .readTree(
@@ -82,17 +90,17 @@ final class NearestInheritedSearchAssertions {
                     "POST",
                     "/%s/_search".formatted(indexOf(entityType)),
                     """
-                    {"size": 1000, "_source": ["id", "owners"],
+                    {"size": 1000, "_source": ["id", "%s"],
                      "query": {"term": {"%s": "%s"}}}
                     """
-                        .formatted(field, value)))
+                        .formatted(referenceField, field, value)))
             .path("hits")
             .path("hits");
     final Map<String, List<String>> owners = new LinkedHashMap<>();
     for (final JsonNode hit : hits) {
       owners.put(
           hit.path("_id").asText(),
-          StreamSupport.stream(hit.path("_source").path(OWNERS).spliterator(), false)
+          StreamSupport.stream(hit.path("_source").path(referenceField).spliterator(), false)
               .map(ref -> ref.path("id").asText())
               .toList());
     }
@@ -100,14 +108,23 @@ final class NearestInheritedSearchAssertions {
   }
 
   static void awaitColumnOwners(final UUID tableId, final List<String> expected) {
-    Awaitility.await("column owners of table %s in search".formatted(tableId))
+    awaitColumnReferences(tableId, OWNERS, expected);
+  }
+
+  static void awaitColumnDomains(final UUID tableId, final List<String> expected) {
+    awaitColumnReferences(tableId, DOMAINS, expected);
+  }
+
+  private static void awaitColumnReferences(
+      final UUID tableId, final String referenceField, final List<String> expected) {
+    Awaitility.await("column %s of table %s in search".formatted(referenceField, tableId))
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofMillis(500))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
               final Map<String, List<String>> columns =
-                  entryOwnersMatching(Entity.TABLE_COLUMN, "table.id", tableId);
+                  entryReferencesMatching(Entity.TABLE_COLUMN, "table.id", tableId, referenceField);
               assertEquals(1, columns.size());
               columns.values().forEach(owners -> assertEquals(expected, owners));
             });

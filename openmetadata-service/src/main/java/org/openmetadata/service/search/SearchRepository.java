@@ -4278,7 +4278,9 @@ public class SearchRepository {
                         !InheritedReferenceListPropagation.replacesCascade(
                             entityType, alias, FIELD_DOMAINS))
                 .toList());
-    if (!directAliases.isEmpty() || InheritedReferenceListPropagation.hasDescendants(entityType)) {
+    if (!directAliases.isEmpty()
+        || InheritedReferenceListPropagation.hasDescendants(entityType)
+        || InheritedReferenceListPropagation.isReconciled(entityType)) {
       String parentField = resolveParentFieldName(entityType);
       final List<EntityReference> inheritedDomains = copyWithInheritedFlag(newDomains);
       // Chunk so the terms query never approaches Elasticsearch's index.max_terms_count on an
@@ -4304,7 +4306,7 @@ public class SearchRepository {
         () -> {
           final List<String> ids = parentIds.stream().map(UUID::toString).toList();
           try {
-            reconcileMovedAssetDescendants(entityType, parentIds);
+            reconcileMovedAssets(entityType, parentIds);
             if (!childAliases.isEmpty()) {
               searchClient.updateChildren(
                   childAliases,
@@ -4333,6 +4335,7 @@ public class SearchRepository {
   private static InheritedReferenceReconciler.Parent movedParent(final EntityReference parent) {
     return new InheritedReferenceReconciler.Parent(
         parent.getFullyQualifiedName(),
+        parent.getId(),
         () ->
             SearchIndexRetryQueue.enqueueWithPropagation(
                 parent, domainChangeForReplay(), InheritedReferenceReconciler.REQUEUE_REASON));
@@ -4344,9 +4347,13 @@ public class SearchRepository {
   }
 
   // One reconcile for the whole chunk (up to MAX_PARENT_IDS_PER_TERMS_QUERY parents), so a move of
-  // many tables takes one slot of the queue, not one per table.
-  private void reconcileMovedAssetDescendants(final String entityType, final List<UUID> parentIds) {
-    if (InheritedReferenceListPropagation.hasDescendants(entityType)) {
+  // many tables takes one slot of the queue, not one per table. It writes the descendants of each
+  // moved asset and the asset's own documents again: the move leaves the asset's updatedAt, so a
+  // page of an ancestor that read it before the move would otherwise write the old domain over the
+  // move's, and a reconcile of the asset's descendants does not write the asset.
+  private void reconcileMovedAssets(final String entityType, final List<UUID> parentIds) {
+    if (InheritedReferenceListPropagation.hasDescendants(entityType)
+        || InheritedReferenceListPropagation.isReconciled(entityType)) {
       final List<InheritedReferenceReconciler.Parent> parents =
           Entity.getEntityRepository(entityType)
               .getDao()

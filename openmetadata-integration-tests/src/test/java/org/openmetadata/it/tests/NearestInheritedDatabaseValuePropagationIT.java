@@ -17,20 +17,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.apiTableDomains;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.apiTableOwners;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.apiTestCaseOwners;
+import static org.openmetadata.it.tests.NearestInheritedFixtures.createDataProduct;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createDatabase;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createDomain;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createSchema;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createTable;
+import static org.openmetadata.it.tests.NearestInheritedFixtures.createTableInDataProduct;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createTestCase;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.ids;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.refIds;
 import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.DOMAINS;
 import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.OWNERS;
 import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.assertEntryStays;
+import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.awaitColumnDomains;
 import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.awaitColumnOwners;
 import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.awaitEntry;
 import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.entryOwnersMatching;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -51,6 +56,7 @@ import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.StoredProcedure;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.User;
@@ -71,6 +77,8 @@ import org.openmetadata.service.Entity;
  */
 @ExtendWith(TestNamespaceExtension.class)
 public class NearestInheritedDatabaseValuePropagationIT {
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+
   @Test
   void aTableOwnerSetRightAfterADatabaseOwnerIsTheOneItsTestCasesKeepInSearch(
       final TestNamespace ns) throws Exception {
@@ -331,6 +339,50 @@ public class NearestInheritedDatabaseValuePropagationIT {
     assertEquals(ids(databaseOwner), apiTestCaseOwners(client, onOpenTable));
     awaitEntry(Entity.TEST_CASE, onOpenTable.getId(), OWNERS, ids(databaseOwner));
     assertEntryStays(Entity.TEST_CASE, onOwnedTable.getId(), OWNERS, ids(tableOwner));
+  }
+
+  /**
+   * A data product move leaves the table's {@code updatedAt}, so a reconcile page of its database
+   * that read the table before the move must not write the old domain over the table's document or
+   * its column documents. The move follows the database's domain change at once, which is as close
+   * as a test gets to the page's read and write; the unit test forces the interleaving.
+   */
+  @Test
+  void aTableMovedByADataProductRightAfterItsDatabaseDomainChangedKeepsTheMovedDomainInSearch(
+      final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Domain held = createDomain(client, ns, "held_domain");
+    final Domain movedTo = createDomain(client, ns, "moved_domain");
+    final Domain databaseDomain = createDomain(client, ns, "db_move_domain");
+    final DatabaseService service =
+        DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
+    final Database database = createDatabase(client, ns, service, "move_db", List.of());
+    final DatabaseSchema schema =
+        createSchema(client, ns, database, "move_schema", null, List.of());
+    final DataProduct dataProduct = createDataProduct(client, ns, "move_product", held);
+    final Table table =
+        createTableInDataProduct(client, ns, schema, "move_table", held, dataProduct);
+    awaitEntry(Entity.TABLE, table.getId(), DOMAINS, ids(held));
+
+    final String databaseId = database.getId().toString();
+    client
+        .databases()
+        .update(
+            databaseId,
+            client
+                .databases()
+                .get(databaseId, DOMAINS)
+                .withDomains(List.of(databaseDomain.getEntityReference())));
+    final ArrayNode domains = MAPPER.createArrayNode();
+    domains.addObject().put("id", movedTo.getId().toString()).put("type", Entity.DOMAIN);
+    final ArrayNode patch = MAPPER.createArrayNode();
+    patch.addObject().put("op", "add").put("path", "/domains").set("value", domains);
+    client.dataProducts().patch(dataProduct.getId(), patch);
+
+    assertEquals(ids(movedTo), apiTableDomains(client, table));
+    awaitEntry(Entity.TABLE, table.getId(), DOMAINS, ids(movedTo));
+    assertEntryStays(Entity.TABLE, table.getId(), DOMAINS, ids(movedTo));
+    awaitColumnDomains(table.getId(), ids(movedTo));
   }
 
   @Test

@@ -21,11 +21,13 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.tests.TestCase;
@@ -87,6 +89,39 @@ final class NearestInheritedFixtures {
                 .withName(ns.shortPrefix(name))
                 .withDatabaseSchema(schema.getFullyQualifiedName())
                 .withColumns(List.of(ColumnBuilder.of("id", "BIGINT").build())));
+  }
+
+  static DataProduct createDataProduct(
+      final OpenMetadataClient client,
+      final TestNamespace ns,
+      final String name,
+      final Domain domain) {
+    return client
+        .dataProducts()
+        .create(
+            new CreateDataProduct()
+                .withName(ns.shortPrefix(name))
+                .withDescription("Nearest inherited value propagation")
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+  }
+
+  // A table that holds the domain itself and is an asset of the data product.
+  static Table createTableInDataProduct(
+      final OpenMetadataClient client,
+      final TestNamespace ns,
+      final DatabaseSchema schema,
+      final String name,
+      final Domain domain,
+      final DataProduct dataProduct) {
+    return client
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(ns.shortPrefix(name))
+                .withDatabaseSchema(schema.getFullyQualifiedName())
+                .withColumns(List.of(ColumnBuilder.of("id", "BIGINT").build()))
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withDataProducts(List.of(dataProduct.getFullyQualifiedName())));
   }
 
   static TestCase createTestCase(

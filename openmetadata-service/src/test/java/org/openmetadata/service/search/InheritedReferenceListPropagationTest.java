@@ -40,6 +40,30 @@ class InheritedReferenceListPropagationTest {
   private static final Set<String> NOT_A_SOURCE = Set.of(Entity.DASHBOARD, Entity.TEST_SUITE);
 
   /**
+   * A move that leaves an entity's {@code updatedAt} is queued for the entity's own document when a
+   * page of a level above writes it: the children of a reconciled level, and the levels themselves.
+   */
+  @Test
+  void aTypeAPageOfALevelAboveWritesIsReconciled() {
+    for (final String type :
+        List.of(
+            Entity.DATABASE,
+            Entity.DATABASE_SCHEMA,
+            Entity.TABLE,
+            Entity.STORED_PROCEDURE,
+            Entity.TEST_CASE,
+            Entity.API_ENDPOINT,
+            Entity.GLOSSARY_TERM,
+            Entity.WORKSHEET)) {
+      assertTrue(InheritedReferenceListPropagation.isReconciled(type), type);
+    }
+    for (final String type :
+        List.of(Entity.DATABASE_SERVICE, Entity.TOPIC, Entity.DASHBOARD, Entity.CHART)) {
+      assertEquals(false, InheritedReferenceListPropagation.isReconciled(type), type);
+    }
+  }
+
+  /**
    * A level between a service and its leaves can hold an owner or a domain its children inherit
    * before the service's. Its change must be ordered behind a reconcile that is already reading the
    * levels above it, which only a reconcile of its own is. A level that is missing leaves a page

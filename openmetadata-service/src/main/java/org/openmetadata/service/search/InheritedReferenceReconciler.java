@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -46,8 +47,10 @@ import lombok.extern.slf4j.Slf4j;
  * write queues its own reconcile behind this one on the same server, which rewrites those
  * descendants from a later read. That holds for a change at every level that can hold an owner or a
  * domain for its children, such as a table, an API collection or a spreadsheet, as it does for a
- * service. A change of a nearer ancestor handled by another server keeps that window until that
- * server's reconcile writes, which it does after its own commit.
+ * service. A change that leaves the entity's {@code updatedAt}, such as a domain move, is queued
+ * for the entity's own document too (see {@link Parent}). A change of a nearer ancestor handled by
+ * another server keeps that window until that server's reconcile writes, which it does after its
+ * own commit.
  *
  * <p>A slot holds one change, which may cover many parents of one type: the parents of a domain
  * move chunk, or those a {@link #batch} collected from a bulk write. A single change whose parent
@@ -77,11 +80,25 @@ final class InheritedReferenceReconciler {
    * One parent of a change, by name, and how to put its change on the search retry queue. The
    * {@code requeue} holds what the retry needs, such as the parent's reference and change, rather
    * than the parent entity, since a queued change keeps it until it runs.
+   *
+   * <p>The {@code id} is set for a parent whose own document the change also writes: an asset that
+   * a move re-homed. A move changes the asset's relationships and its search document but leaves
+   * its {@code updatedAt}, so a page of an ancestor that read the asset before the move would write
+   * the earlier value over it; the change writes the asset again from a read after that page.
    */
-  record Parent(String fqn, Runnable requeue) {
+  record Parent(String fqn, UUID id, Runnable requeue) {
     Parent {
       Objects.requireNonNull(fqn, "fqn");
       Objects.requireNonNull(requeue, "requeue");
+    }
+
+    /** A parent whose descendants only are written. */
+    Parent(final String fqn, final Runnable requeue) {
+      this(fqn, null, requeue);
+    }
+
+    boolean writesItself() {
+      return id != null;
     }
   }
 
@@ -239,7 +256,8 @@ final class InheritedReferenceReconciler {
     return groups.values().stream().map(InheritedReferenceReconciler::merge).toList();
   }
 
-  // A parent named twice is reconciled and requeued once, with the change that named it first.
+  // A parent named twice is reconciled and requeued once, with the change that named it first;
+  // one that also writes itself is kept over one that does not.
   private static Reconcile merge(final List<Reconcile> group) {
     final Reconcile first = group.getFirst();
     return group.size() == 1
@@ -252,7 +270,7 @@ final class InheritedReferenceReconciler {
                         Collectors.toMap(
                             Parent::fqn,
                             parent -> parent,
-                            (kept, ignored) -> kept,
+                            (kept, other) -> kept.writesItself() ? kept : other,
                             LinkedHashMap::new))
                     .values()));
   }

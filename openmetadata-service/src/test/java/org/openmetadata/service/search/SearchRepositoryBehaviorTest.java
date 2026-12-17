@@ -3303,6 +3303,154 @@ class SearchRepositoryBehaviorTest {
         "the endpoint's search document after every write");
   }
 
+  /**
+   * A data product move changes a table's domain relationships and its search documents without
+   * moving the table's {@code updatedAt}. A database reconcile page that read the table before the
+   * move passes the page's {@code updatedAt} guard when it writes, so the reconcile that the move
+   * queues must write the table and its column documents again from a read after the page.
+   */
+  @Test
+  void aDataProductMoveDuringADatabaseReconcileIsNotUndoneByThePageItHolds() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(
+                Entity.DATABASE, DATABASE_MAPPING,
+                Entity.TABLE, TABLE_MAPPING,
+                Entity.TABLE_COLUMN, COLUMN_MAPPING),
+            "cluster");
+    final ThreadPoolExecutor queue =
+        new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10));
+    setPrivateField(
+        repo,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(repo::reconcileInheritedReferences, queue, Duration.ZERO));
+    final EntityInterface<?> database = mockEntity(Entity.DATABASE, UUID.randomUUID(), "db");
+    final EntityReference databaseDomain = domain("finance");
+    final EntityReference sales = domain("sales");
+    final Table table =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withFullyQualifiedName(database.getFullyQualifiedName() + ".orders")
+            .withUpdatedAt(TABLE_READ_BY_THE_PAGE);
+    final EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    when(tables
+            .getDao()
+            .listDescendantsAfter(
+                eq(database.getFullyQualifiedName()), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(
+            List.of(
+                new EntityDAO.EntityIdFqnPair(
+                    table.getId(), table.getFullyQualifiedName(), "h.orders")));
+    when(tables.getDao().findReferencesByIds(anyList(), eq(Include.ALL)))
+        .thenReturn(List.of(table.getEntityReference()));
+    final CountDownLatch pageRead = new CountDownLatch(1);
+    final CountDownLatch moved = new CountDownLatch(1);
+    final AtomicInteger reads = new AtomicInteger();
+    // The database's page reads the table with the domain it inherits from the database, then
+    // waits for the move; every later read sees the table in the domain it was moved to.
+    doAnswer(
+            invocation -> {
+              if (reads.getAndIncrement() == 0) {
+                final Table stale =
+                    JsonUtils.deepCopy(table, Table.class)
+                        .withDomains(List.of(databaseDomain.withInherited(true)));
+                pageRead.countDown();
+                assertTrue(moved.await(10, TimeUnit.SECONDS));
+                return List.of(stale);
+              }
+              return List.of(JsonUtils.deepCopy(table, Table.class).withDomains(List.of(sales)));
+            })
+        .when(tables)
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final ChangeDescription domainAdded =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_DOMAINS).withNewValue("[]")),
+            List.of(),
+            List.of());
+
+    // The worker is released and stopped even when a step fails, so it cannot outlive the test.
+    try {
+      repo.propagateInheritedFieldsToChildren(
+          Entity.DATABASE, database.getId().toString(), domainAdded, DATABASE_MAPPING, database);
+      assertTrue(pageRead.await(10, TimeUnit.SECONDS));
+      repo.updateAssetDomainsByIds(
+          List.of(table.getId()), List.of(databaseDomain.getName()), List.of(sales));
+      repo.propagateInheritedDomainsToChildren(
+          List.of(table.getEntityReference().withType(Entity.TABLE)), List.of(sales));
+    } finally {
+      moved.countDown();
+      queue.shutdown();
+    }
+    assertTrue(queue.awaitTermination(10, TimeUnit.SECONDS));
+
+    final String movedTo = sales.getId().toString();
+    assertEquals(
+        List.of(movedTo), tableDomains(table.getId()), "the table's search document at the end");
+    assertEquals(List.of(movedTo), columnDomains(table.getId()), "its column documents at the end");
+  }
+
+  private static EntityReference domain(final String name) {
+    return new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN).withName(name);
+  }
+
+  // The domain ids of a table's own document after every write made to it, in order: the move's
+  // update of its assets sets them, and a reconcile page writes the ones it read.
+  @SuppressWarnings("unchecked")
+  private List<String> tableDomains(final UUID tableId) {
+    List<String> domains = List.of();
+    for (final var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
+      final String method = invocation.getMethod().getName();
+      final Object[] args = invocation.getArguments();
+      if ("updateAssetDomainsByIds".equals(method) && ((List<UUID>) args[0]).contains(tableId)) {
+        domains =
+            ((List<EntityReference>) args[2]).stream().map(d -> d.getId().toString()).toList();
+      } else if (UPDATE_CHILDREN.equals(method) && args.length == 4 && ID_FIELD.equals(args[1])) {
+        domains =
+            pageWrite(tableId, ((Pair<String, Map<String, Object>>) args[3]).getRight(), domains);
+      }
+    }
+    return domains;
+  }
+
+  // The same for the column documents of the table, which a move rewrites with the table's ids and
+  // a reconcile page rewrites with the table's id in the page.
+  @SuppressWarnings("unchecked")
+  private List<String> columnDomains(final UUID tableId) {
+    List<String> domains = List.of();
+    for (final var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
+      final Object[] args = invocation.getArguments();
+      if (UPDATE_CHILDREN.equals(invocation.getMethod().getName())
+          && args.length == 4
+          && TABLE_ID_FIELD.equals(args[1])) {
+        final Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[3]).getRight();
+        if (params.get("updatedDomains") instanceof List<?> updated
+            && ((List<String>) args[2]).contains(tableId.toString())) {
+          domains =
+              updated.stream().map(ref -> ((EntityReference) ref).getId().toString()).toList();
+        } else {
+          domains = pageWrite(tableId, params, domains);
+        }
+      }
+    }
+    return domains;
+  }
+
+  // What a page of the reconcile writes for one child, or the domains it already has.
+  private static List<String> pageWrite(
+      final UUID childId, final Map<String, Object> params, final List<String> current) {
+    final JsonNode child = JsonUtils.valueToTree(params.get("children")).path(childId.toString());
+    if (!child.has("fields")) {
+      return current;
+    }
+    final List<String> written = new ArrayList<>();
+    child
+        .path("fields")
+        .path(Entity.FIELD_DOMAINS)
+        .forEach(ref -> written.add(ref.path("id").asText()));
+    return written;
+  }
+
   // The domain ids a document ends with, applying the child writes in the order they were made:
   // an update-by-query on the parent's id sets the parent's domains, a page writes its own read.
   @SuppressWarnings("unchecked")
@@ -3396,6 +3544,46 @@ class SearchRepositoryBehaviorTest {
           written.get(testCaseId.toString()),
           "the test case under a table of either chunk ends with the new domain");
     }
+  }
+
+  /**
+   * A moved test case has no descendants to reconcile, but a page of its table's database or schema
+   * writes its document, so its own document is queued; a moved topic is below no reconciled level
+   * and is not.
+   */
+  @Test
+  void aMoveQueuesTheMovedAssetsThatAPageAboveWritesAndNoOthers() throws Exception {
+    setPrivateField(repository, "childChunkAccess", mock(ChildChunkAccessRefresh.class));
+    final List<Runnable> queued = queuedReconciles();
+    final EntityReference sales = domain("Sales");
+    final TestCase testCase =
+        new TestCase()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("svc.db.s.orders.rows")
+            .withDomains(List.of(sales));
+    final EntityRepository<?> testCases = Entity.getEntityRepository(Entity.TEST_CASE);
+    when(testCases.getDao().findReferencesByIds(anyList(), eq(Include.ALL)))
+        .thenReturn(
+            List.of(
+                new EntityReference()
+                    .withId(testCase.getId())
+                    .withType(Entity.TEST_CASE)
+                    .withFullyQualifiedName(testCase.getFullyQualifiedName())));
+    doReturn(List.of(testCase)).when(testCases).get(isNull(), anyList(), isNull(), eq(Include.ALL));
+
+    repository.propagateInheritedDomainsToChildren(
+        List.of(new EntityReference().withId(UUID.randomUUID()).withType("topic")), List.of(sales));
+    assertEquals(List.of(), queued, "a topic is written by no page of a level above");
+    repository.propagateInheritedDomainsToChildren(
+        List.of(new EntityReference().withId(testCase.getId()).withType(Entity.TEST_CASE)),
+        List.of(sales));
+    assertEquals(1, queued.size());
+    queued.forEach(Runnable::run);
+
+    assertEquals(
+        List.of(sales.getId().toString()),
+        domainsWrittenToTestCases().get(testCase.getId().toString()),
+        "the moved test case's own document is written from the catalog");
   }
 
   // One test case under each table, which the catalog reads back with the given domain.

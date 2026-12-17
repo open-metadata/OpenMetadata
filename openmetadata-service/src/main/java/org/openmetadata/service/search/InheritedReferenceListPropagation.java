@@ -23,6 +23,7 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityDAO.EntityIdFqnPair;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.search.InheritedReferenceReconciler.Parent;
 import org.openmetadata.service.search.InheritedReferenceReconciler.Reconcile;
 import org.openmetadata.service.util.PerRequestContextCleaner;
 
@@ -122,6 +123,15 @@ final class InheritedReferenceListPropagation {
     return DESCENDANTS.containsKey(parentType);
   }
 
+  /**
+   * Whether a page of some level above writes documents of this type: it has a level above that
+   * reconciles it. A change of such an entity that leaves its {@code updatedAt}, such as a move
+   * between domains, must be written again after a page that read it earlier.
+   */
+  static boolean isReconciled(final String entityType) {
+    return DESCENDANTS.values().stream().anyMatch(children -> children.contains(entityType));
+  }
+
   static boolean isWrittenWithTheParent(final String parentType, final String childAlias) {
     return WRITTEN_WITH_THE_PARENT.getOrDefault(parentType, Set.of()).contains(childAlias);
   }
@@ -178,17 +188,25 @@ final class InheritedReferenceListPropagation {
   void reconcile(final Reconcile reconcile, final Consumer<List<EntityReference>> written)
       throws IOException {
     if (!reconcile.fields().isEmpty()) {
-      for (final String fqn : reconcile.parentFqns()) {
-        reconcileParent(reconcile, fqn, written);
+      for (final Parent parent : reconcile.parents()) {
+        reconcileParent(reconcile, parent, written);
       }
     }
   }
 
   private void reconcileParent(
-      final Reconcile reconcile, final String fqn, final Consumer<List<EntityReference>> written)
+      final Reconcile reconcile, final Parent parent, final Consumer<List<EntityReference>> written)
       throws IOException {
+    if (parent.writesItself() && isIndexed(reconcile.parentType())) {
+      writeRows(
+          search.getSearchClient(),
+          scopeOf(reconcile, parent.fqn(), reconcile.parentType()),
+          List.of(parent.id()),
+          page -> {});
+    }
     for (final String childType : childTypes(reconcile.parentType(), reconcile.skipped())) {
-      reconcilePages(search.getSearchClient(), scopeOf(reconcile, fqn, childType), written);
+      reconcilePages(
+          search.getSearchClient(), scopeOf(reconcile, parent.fqn(), childType), written);
     }
   }
 
@@ -205,12 +223,12 @@ final class InheritedReferenceListPropagation {
 
   private List<String> childTypes(final String parentType, final Set<String> skipped) {
     return DESCENDANTS.getOrDefault(parentType, List.of()).stream()
-        .filter(
-            childType ->
-                search.getIndexMapping(childType) != null
-                    && !skipped.contains(childType)
-                    && !search.isIndexDisabled(childType))
+        .filter(childType -> isIndexed(childType) && !skipped.contains(childType))
         .toList();
+  }
+
+  private boolean isIndexed(final String entityType) {
+    return search.getIndexMapping(entityType) != null && !search.isIndexDisabled(entityType);
   }
 
   private record Scope(
@@ -244,7 +262,7 @@ final class InheritedReferenceListPropagation {
     do {
       rows = nextPage(scope, cursor);
       if (!rows.isEmpty()) {
-        writeRows(client, scope, rows, written);
+        writeRows(client, scope, rows.stream().map(row -> row.id).toList(), written);
         cursor = rows.getLast().nameHash;
       }
     } while (rows.size() == PAGE_SIZE);
@@ -263,10 +281,9 @@ final class InheritedReferenceListPropagation {
   private static void writeRows(
       final SearchClient client,
       final Scope scope,
-      final List<EntityIdFqnPair> rows,
+      final List<UUID> ids,
       final Consumer<List<EntityReference>> written)
       throws IOException {
-    final List<UUID> ids = rows.stream().map(row -> row.id).toList();
     final var fields = scope.repository().getOnlySupportedFields(String.join(",", scope.fields()));
     final var entities = scope.repository().get(null, ids, fields, Include.ALL);
     writePage(client, scope, entities);

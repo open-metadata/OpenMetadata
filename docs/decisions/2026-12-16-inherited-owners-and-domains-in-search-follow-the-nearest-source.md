@@ -1,7 +1,7 @@
 # Inherited owners and domains in search follow the nearest ancestor that holds one
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none); v4 2026-12-17 (a table's owner or domain change writes its column documents with a write that retries version conflicts; a failed change of many parents requeues only those not done; a descendant created concurrently with the skip check)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none); v4 2026-12-17 (a table's owner or domain change writes its column documents with a write that retries version conflicts; a failed change of many parents requeues only those not done; a descendant created concurrently with the skip check); v5 2026-12-17 (a domain or data product move queues the moved assets' own documents on the same queue, not only their descendants)
 - **Deciders:** Felipe Maciel Cardoso
 - **Guard:** `NearestInheritedValuePropagationIT`, `InheritedReferenceReconcilerTest`, `InheritedReferenceListPropagationTest`, `SearchRepositoryBehaviorTest`
 - **Related:** #40779, ADR:2026-11-03-a-failed-background-propagation-is-replayed, ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity
@@ -57,7 +57,15 @@ domains then disagreed with what the API returns.
   changes. A change at any level that can hold a source for its children goes through the same
   queue, so that it always runs after a reconcile that had already read those children; if it were
   written at once, a page that read the children before the change could write the previous value
-  back, because the change leaves the children's own `updatedAt` alone. A change that cannot be
+  back, because the change leaves the children's own `updatedAt` alone. A domain or data product
+  move is such a change for the assets it re-homes: it rewrites their domain relationships and
+  their search documents and leaves their `updatedAt`, so a page of a database, schema or service
+  that read a moved table before the move would pass the guard and write the old domain over the
+  asset's document, and over its column documents. The move therefore queues each moved asset of a
+  reconciled type (a level in the list above, or a child of one) with its own document, which the
+  queued change writes from a catalog read made after any page already running, as it writes the
+  asset's descendants. The write is immediate as well, so the move shows at once and the queued
+  write only repairs a document an older page overwrote. A change that cannot be
   queued, fails at any page or is stopped by a server stop goes to the search retry queue with its
   parent and change, and is counted in `search.propagation.reconcile.missed` once per parent. A
   change of many parents runs them one after the other, and on a failure or a stop only the parent
@@ -65,7 +73,9 @@ domains then disagreed with what the API returns.
   which queues the reconcile again from the first page. A queued change holds each parent's
   reference and change, not the parent entity.
 - **Queue slots.** One slot holds one change, which can cover many parents of one type. A domain
-  or data product move queues one change per chunk of up to 1,024 moved assets, and a bulk write
+  or data product move queues one change per chunk of up to 1,024 moved assets, covering each
+  asset's own document and its descendants (one write per asset for its own document, and for a
+  table one more for its column documents), and a bulk write
   queues one change per parent type and set of fields for all its entities. A single change first
   lists one descendant per child type it would reconcile, and takes no slot when there is none, as
   for a table without test suites or test cases. The order above still holds: every change is
@@ -91,7 +101,14 @@ On one server an ancestor change that commits during a page queues its own recon
 which rewrites those descendants; across servers that window stays until the other server's
 reconcile writes. This holds at every level in the list above for the descendants the queue
 writes. A table's owner or domain reaches its test suites and test cases through this queue,
-behind any reconcile already waiting, rather than at once. Its column documents are still written
+behind any reconcile already waiting, rather than at once. A table moved to another domain by a
+data product move reaches its own document and its column documents through this queue too, as
+well as at once, for the reason given under "Off the request thread". Only changes that leave an
+entity's `updatedAt` need that: an owner or domain change made through the entity's own update
+writes a newer `updatedAt`, which a page that read it earlier leaves alone. The other changes that
+do rewrite asset documents without it are a domain's rename and delete, which reach them with an
+update-by-query over the domain's name and list no assets to queue; a page in flight on the same
+server keeps its window there. Its column documents are still written
 at once, with the table's own document, which a database, schema or service page also writes from
 its read of the table. For an owner or domain change that write is a synchronous update-by-query
 that retries the documents a concurrent write changed, rather than a background one that skips

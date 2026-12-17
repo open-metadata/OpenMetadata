@@ -25,6 +25,7 @@ import java.io.InterruptedIOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -37,6 +38,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.InheritedReferenceReconciler.Parent;
 import org.openmetadata.service.search.InheritedReferenceReconciler.Reconcile;
 
 class InheritedReferenceReconcilerTest {
@@ -188,6 +190,30 @@ class InheritedReferenceReconcilerTest {
 
     assertEquals(2, queued.size(), "one slot per parent type and fields");
     assertEquals(List.of("svc.db.s.a", "svc.db.s.b", "svc.db.s.d", "svc.db.s.c"), ran);
+  }
+
+  @Test
+  void aParentThatWritesItselfIsKeptWhenAnotherChangeNamesItToo() {
+    final List<Parent> ran = new CopyOnWriteArrayList<>();
+    final List<Runnable> queued = new CopyOnWriteArrayList<>();
+    final InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> ran.addAll(reconcile.parents()), queued::add, Duration.ZERO);
+    final UUID id = UUID.randomUUID();
+    InheritedReferenceReconciler.batch(
+        () -> {
+          reconciler.schedule(change("svc.db.s.a"));
+          reconciler.schedule(
+              new Reconcile(
+                  Entity.DATABASE,
+                  List.of(new Parent("svc.db.s.a", id, () -> {})),
+                  Set.of(Entity.FIELD_OWNERS),
+                  Set.of()));
+        });
+    queued.forEach(Runnable::run);
+
+    assertEquals(1, ran.size());
+    assertEquals(id, ran.getFirst().id());
   }
 
   @Test
