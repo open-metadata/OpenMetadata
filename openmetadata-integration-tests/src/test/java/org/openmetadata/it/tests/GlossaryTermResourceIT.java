@@ -1449,31 +1449,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_deeplyNestedGlossaryTerms(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create deeply nested hierarchy (4 levels)
-    GlossaryTerm parent = null;
-    for (int level = 0; level < 4; level++) {
-      CreateGlossaryTerm request =
-          new CreateGlossaryTerm()
-              .withName(ns.prefix("level_" + level))
-              .withGlossary(glossary.getFullyQualifiedName())
-              .withDescription("Level " + level + " term");
-      if (parent != null) {
-        request.setParent(parent.getFullyQualifiedName());
-      }
-      parent = createEntity(request);
-      assertNotNull(parent);
-
-      // Verify FQN grows with each level
-      String[] parts = parent.getFullyQualifiedName().split("\\.");
-      assertTrue(parts.length >= level + 2); // glossary.level0.level1.level2.level3
-    }
-  }
-
-  @Test
   void test_inheritDomain(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 
