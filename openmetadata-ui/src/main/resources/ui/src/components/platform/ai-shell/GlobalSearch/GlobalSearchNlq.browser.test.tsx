@@ -38,10 +38,17 @@ describe('AI-mode natural-language search', suiteTimeout(90_000), () => {
 
     await userEvent.click(toggle);
     await userEvent.click(page.getByText('Tables owned by marketing'));
+    const input = page.getByTestId('global-search-input');
+
+    // Focus comes back to the input a frame after the pick; typing before
+    // then goes nowhere.
+    await expect.element(input).toHaveValue('Tables owned by marketing');
+    await expect.element(input).toHaveFocus();
+
     await userEvent.keyboard(' and finance');
 
     await expect
-      .element(page.getByTestId('global-search-input'))
+      .element(input)
       .toHaveValue('Tables owned by marketing and finance');
   });
 });
