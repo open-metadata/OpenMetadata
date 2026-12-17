@@ -26,7 +26,8 @@ package org.openmetadata.it.search.shape;
  *       degradation listed in {@link AcceptedLimits}.
  * </ul>
  *
- * <p>A new entity type needs only a profile in {@link EntityShapeRegistry}: both classes pick it up.
+ * <p>A new entity type needs only a profile in {@link EntityShapeRegistry}: both classes pick it
+ * up.
  */
 public record Rung(String label, int magnitude, boolean scale) {
   public static Rung of(final String label, final int magnitude) {
