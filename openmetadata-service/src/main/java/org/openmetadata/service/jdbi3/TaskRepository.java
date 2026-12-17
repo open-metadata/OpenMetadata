@@ -41,6 +41,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -76,6 +78,7 @@ import org.openmetadata.service.events.lifecycle.handlers.IncidentTcrsSyncHandle
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.exception.TaskStateConflictException;
 import org.openmetadata.service.governance.approval.ChangeRequestReview;
 import org.openmetadata.service.governance.approval.ChangeRequestTasks;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
@@ -1364,6 +1367,26 @@ public class TaskRepository extends EntityRepository<Task> {
    * is executing.
    */
   public Task closeTaskAndCancelWorkflowRun(Task task, String user, String comment) {
+    AtomicReference<Task> closed = new AtomicReference<>();
+    boolean held =
+        TaskResolutionScope.holdExclusively(
+            task.getId(), () -> closed.set(closeUndecidedTaskAndItsRun(task, user, comment)));
+    if (!held) {
+      throw TaskStateConflictException.of(
+          "Task '%s' is being resolved; retry the close".formatted(task.getId()));
+    }
+    return closed.get();
+  }
+
+  // Runs holding the task against resolutions: one a reviewer decided since the caller read it
+  // keeps the decision and the run that carries it. Only an open task is closed: Approved, Granted
+  // and ManualRevoke are not terminal, but a close would erase the decision they carry.
+  private Task closeUndecidedTaskAndItsRun(Task task, String user, String comment) {
+    Task committed = findCommittedTask(task.getId());
+    if (committed != null && !OPEN_TASK_STATUSES.contains(committed.getStatus())) {
+      throw TaskStateConflictException.of(
+          "Task '%s' is already in status '%s'".formatted(task.getId(), committed.getStatus()));
+    }
     Task closed = closeTask(task, user, comment);
     if (closed.getWorkflowInstanceId() != null) {
       endWorkflowProcess(closed, user);
@@ -1397,19 +1420,34 @@ public class TaskRepository extends EntityRepository<Task> {
 
   /**
    * Closes the tasks the ended run still had open about the same entity, such as an approval in a
-   * parallel branch. Flowable keeps each task's id as a process-wide variable, so parallel branches
-   * of one process overwrite each other's and only the run identifies its other tasks.
+   * parallel branch. Each is held and closed only while still open, so a reviewer's decision on it
+   * stands.
    */
   private void closeOtherOpenTasksOfRun(Task closed, String user) {
-    if (closed.getAbout() != null && closed.getCategory() != null) {
-      String comment = "Task %s was closed by %s".formatted(closed.getId(), user);
-      listNonTerminalTasksByEntityAndCategory(
-              closed.getAbout().getFullyQualifiedName(), closed.getCategory())
-          .stream()
-          .filter(task -> closed.getWorkflowInstanceId().equals(task.getWorkflowInstanceId()))
-          .filter(task -> !closed.getId().equals(task.getId()))
-          .forEach(task -> closeTask(task, user, comment));
+    String comment = "Task %s was closed by %s".formatted(closed.getId(), user);
+    listOtherOpenTasksOfRun(closed).forEach(task -> closeIfStillOpen(task.getId(), user, comment));
+  }
+
+  /**
+   * The tasks of {@code task}'s run still open about the same entity, other than {@code task}.
+   * Flowable keeps each task's id as a process-wide variable, so parallel branches of one process
+   * overwrite each other's and only the run identifies its other tasks.
+   */
+  public List<Task> listOtherOpenTasksOfRun(Task task) {
+    List<Task> others = List.of();
+    if (task.getAbout() != null
+        && task.getCategory() != null
+        && task.getWorkflowInstanceId() != null) {
+      others =
+          listNonTerminalTasksByEntityAndCategory(
+                  task.getAbout().getFullyQualifiedName(), task.getCategory())
+              .stream()
+              .filter(other -> task.getWorkflowInstanceId().equals(other.getWorkflowInstanceId()))
+              .filter(other -> !task.getId().equals(other.getId()))
+              .filter(other -> OPEN_TASK_STATUSES.contains(other.getStatus()))
+              .toList();
     }
+    return others;
   }
 
   /**
@@ -2193,13 +2231,29 @@ public class TaskRepository extends EntityRepository<Task> {
   /**
    * Re-reads the task and closes it only while it is still open, so an outcome recorded since it
    * was looked up is never overwritten. Approved counts as non-terminal for the access-request
-   * lifecycle, so "still open" is the open statuses the close looks the task up by.
+   * lifecycle, so "still open" is the open statuses the close looks the task up by. The task is
+   * held against resolutions on every server while it is read and closed, so a reviewer resolving
+   * it finishes first and the close sees the outcome; a resolution this thread cannot wait for
+   * closes it when it ends, if it leaves it open. Returns whether it closed the task now.
    */
-  private void closeIfStillOpen(UUID taskId, String user, String comment) {
+  public boolean closeIfStillOpen(UUID taskId, String user, String comment) {
+    AtomicBoolean closed = new AtomicBoolean();
+    boolean held =
+        TaskResolutionScope.holdOrDefer(
+            taskId, () -> closed.set(closeIfOpenNow(taskId, user, comment)));
+    if (!held) {
+      LOG.info("[TaskRepository] Task {} is held by another server and stays open", taskId);
+    }
+    return closed.get();
+  }
+
+  private boolean closeIfOpenNow(UUID taskId, String user, String comment) {
     Task current = findCommittedTask(taskId);
-    if (current != null && OPEN_TASK_STATUSES.contains(current.getStatus())) {
+    boolean stillOpen = current != null && OPEN_TASK_STATUSES.contains(current.getStatus());
+    if (stillOpen) {
       closeTask(current, user, comment);
     }
+    return stillOpen;
   }
 
   @Override
