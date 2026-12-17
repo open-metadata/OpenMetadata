@@ -99,8 +99,8 @@ public final class ContextMemorySearchEvidence {
       if (candidate instanceof ObjectNode hit
           && RELATED_ENTITIES.equals(hit.path("_nested").path("field").asText())
           && isMemoryNestedHit(hit)) {
-        // Nested hit fields and highlights can carry details separately from _source.
-        hit.remove(List.of("fields", "highlight"));
+        // Nested hit metadata can carry evidence separately from _source.
+        hit.retain("_index", "_id", "_nested", "_score", SOURCE);
         if (hit.path(SOURCE) instanceof ObjectNode reference) {
           reference.retain("id", "type");
         }

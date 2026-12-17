@@ -284,7 +284,8 @@ public class SearchResource {
 
     final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        cachedSearch(request, subjectContext, decision),
+        ContextMemorySearchEvidence.redact(
+            cachedSearch(request, subjectContext, decision), subjectContext),
         securityContext,
         request,
         subjectContext,
@@ -348,7 +349,8 @@ public class SearchResource {
             .withIncludeAggregations(body.getIncludeAggregations());
     final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        cachedSearch(request, subjectContext, decision),
+        ContextMemorySearchEvidence.redact(
+            cachedSearch(request, subjectContext, decision), subjectContext),
         securityContext,
         request,
         subjectContext,
@@ -368,8 +370,7 @@ public class SearchResource {
       throws IOException {
     final var filtered =
         SearchHitLineageFilter.filter(
-            ContextMemorySearchEvidence.redact(
-                filterTestCaseResponses(response, securityContext, request), subject),
+            filterTestCaseResponses(response, securityContext, request),
             authorizer,
             securityContext,
             subject,

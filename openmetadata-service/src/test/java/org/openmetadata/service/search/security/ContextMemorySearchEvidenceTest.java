@@ -19,8 +19,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.Response;
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -84,7 +87,7 @@ class ContextMemorySearchEvidenceTest {
                   {"_index":"catalog_context_memory_search_index",
                    "_nested":{"field":"relatedEntities"},
                    "_source":{"type":"query","name":"reference details"},
-                   "fields":{"name":["reference details"]}}
+                   "fields":{"name":["reference details"]},"sort":["reference details"]}
                 ]}}}}]}}
                 """)
             .build();
@@ -95,6 +98,7 @@ class ContextMemorySearchEvidenceTest {
 
     assertEquals(JsonUtils.readTree("{\"type\":\"query\"}"), hit.path("_source"));
     assertFalse(hit.has("fields"));
+    assertFalse(hit.has("sort"));
   }
 
   @Test
@@ -110,8 +114,8 @@ class ContextMemorySearchEvidenceTest {
 
   @Test
   void aVectorPageKeepsDetailsOnlyForEvidenceThePolicyAllows() {
-    final Query shared = new Query().withId(UUID.randomUUID()).withName("shared query");
-    final Query restricted = new Query().withId(UUID.randomUUID()).withName("restricted query");
+    final Query shared = storedQuery("shared query");
+    final Query restricted = storedQuery("restricted query");
     final QueryRepository queries = mock(QueryRepository.class);
     final Authorizer authorizer = mock(Authorizer.class);
     final List<UUID> ids = List.of(shared.getId(), restricted.getId());
@@ -150,5 +154,14 @@ class ContextMemorySearchEvidenceTest {
     assertEquals(
         List.of(sharedReference, Map.of("id", restricted.getId().toString(), "type", Entity.QUERY)),
         memory.get("relatedEntities"));
+  }
+
+  private static Query storedQuery(String name) {
+    final UUID id = UUID.randomUUID();
+    final Query query = spy(new Query().withId(id).withName(name));
+    doReturn(new EntityReference().withId(id).withType(Entity.QUERY))
+        .when(query)
+        .getEntityReference();
+    return query;
   }
 }
