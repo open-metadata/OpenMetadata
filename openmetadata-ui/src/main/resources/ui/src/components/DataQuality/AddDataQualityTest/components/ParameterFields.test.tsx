@@ -230,7 +230,7 @@ describe('ParameterFields', () => {
     }
   );
 
-  it('skips the GreaterThanOrEquals rule while the dependent field is empty', async () => {
+  it('skips the GreaterThanOrEquals rule once the dependent field is cleared', async () => {
     const onSubmit = jest.fn();
     const definition = {
       name: 'columnValuesToBeBetween',
@@ -254,9 +254,14 @@ describe('ParameterFields', () => {
 
     renderWithForm(definition, undefined, onSubmit);
 
+    const minInput = screen.getByRole('spinbutton', { name: 'Min Value' });
+
+    // A cleared number input holds '', which Number() would read as 0.
     await act(async () => {
+      fireEvent.change(minInput, { target: { value: '5' } });
+      fireEvent.change(minInput, { target: { value: '' } });
       fireEvent.change(screen.getByRole('spinbutton', { name: 'Max Value' }), {
-        target: { value: '0' },
+        target: { value: '-5' },
       });
     });
 
