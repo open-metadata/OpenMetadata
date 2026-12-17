@@ -6823,7 +6823,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                                   return null;
                                 })));
       } else {
-        inSavepoint(
+        joinOpenTransaction(
             () -> {
               flushBody.run();
               return null;
@@ -7104,7 +7104,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   /** Nested boundary: the outermost one owns the retry, so this only joins its transaction. */
   private <R> R joinOpenTransaction(final DeferralScope scope, final Supplier<R> work) {
-    return inSavepoint(
+    return joinOpenTransaction(
         () -> {
           scope.reopenForAttempt();
           return work.get();
@@ -7112,11 +7112,20 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
-   * Runs a boundary nested in the open transaction in a savepoint, as Spring's NESTED does. When it
-   * fails, its writes are undone and the transaction stays usable (Postgres aborts it otherwise),
-   * so a caller that handles the failure, such as a workflow step taking its failure path, commits
-   * none of them. A failure that rolled back the whole transaction (a MySQL deadlock) leaves no
-   * savepoint, and the outermost boundary still fails the attempt.
+   * Joins the open transaction, in a savepoint when a workflow engine command runs on this thread,
+   * as Spring's NESTED does: a step there catches its own failure to take its failure path. Other
+   * nested writes join plainly, since their failure fails the whole unit and a savepoint each would
+   * cost a bulk operation one Postgres subtransaction per write.
+   */
+  private <R> R joinOpenTransaction(final Supplier<R> work) {
+    return WorkflowTransaction.insideEngineCommand() ? inSavepoint(work) : work.get();
+  }
+
+  /**
+   * Runs a boundary nested in the open transaction in a savepoint. When it fails, its writes are
+   * undone and the transaction stays usable (Postgres aborts it otherwise), so a caller that
+   * handles the failure commits none of them. A failure that rolled back the whole transaction (a
+   * MySQL deadlock) leaves no savepoint, and the outermost boundary still fails the attempt.
    */
   private <R> R inSavepoint(final Supplier<R> work) {
     return Entity.getJdbi()

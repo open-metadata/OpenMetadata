@@ -64,6 +64,7 @@ import org.flowable.engine.impl.cfg.StandaloneProcessEngineConfiguration;
 import org.flowable.engine.impl.cmd.SuspendProcessDefinitionCmd;
 import org.flowable.engine.impl.persistence.entity.DeploymentEntity;
 import org.flowable.engine.impl.persistence.entity.ProcessDefinitionEntity;
+import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.engine.repository.Deployment;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.repository.ProcessDefinitionQuery;
@@ -2022,12 +2023,29 @@ public class WorkflowHandler {
       for (ProcessInstance pi : instances) {
         endWorkflowInstanceForBusinessKey(
             pi.getBusinessKey(), WorkflowInstance.WorkflowStatus.CANCELLED, reason);
-        // A called process listed here is deleted with its caller when that comes first.
-        if (runtimeService.createProcessInstanceQuery().processInstanceId(pi.getId()).count() > 0) {
-          runtimeService.deleteProcessInstance(pi.getId(), reason);
-        }
+        deleteIfRunning(runtimeService, pi.getId(), reason);
       }
     }
+  }
+
+  /**
+   * Deletes a run that is still there: a called process listed here is deleted with its caller when
+   * that comes first. Check and delete are one command, so the delete reads the run the check found;
+   * a run another transaction ends meanwhile is then an engine conflict the boundary replays, not a
+   * missing run that fails the delete.
+   */
+  private void deleteIfRunning(
+      RuntimeService runtimeService, String processInstanceId, String reason) {
+    processEngine
+        .getManagementService()
+        .executeCommand(
+            context -> {
+              if (CommandContextUtil.getExecutionEntityManager(context).findById(processInstanceId)
+                  != null) {
+                runtimeService.deleteProcessInstance(processInstanceId, reason);
+              }
+              return null;
+            });
   }
 
   private static List<ProcessInstance> findProcessInstancesByVariable(

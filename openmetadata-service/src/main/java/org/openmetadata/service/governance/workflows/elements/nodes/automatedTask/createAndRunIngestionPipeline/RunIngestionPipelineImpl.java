@@ -1,5 +1,6 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.createAndRunIngestionPipeline;
 
+import static jakarta.ws.rs.core.Response.Status.SERVICE_UNAVAILABLE;
 import static org.openmetadata.service.util.EntityUtil.Fields.EMPTY_FIELDS;
 
 import java.util.List;
@@ -89,11 +90,16 @@ public class RunIngestionPipelineImpl {
                   ingestionPipeline.getService(), "ingestionRunner", Include.NON_DELETED));
       repository.recordQueuedPipelineStatus(
           null, ingestionPipeline.getFullyQualifiedName(), response.getRunId());
-    } catch (IngestionPipelineDeploymentException unreachable) {
+    } catch (IngestionPipelineDeploymentException refused) {
+      // Only a service that was not reached may take the run later; any answer it gave, such as
+      // a DAG that was never deployed, fails the node.
+      if (refused.getResponse().getStatus() != SERVICE_UNAVAILABLE.getStatusCode()) {
+        throw refused;
+      }
       LOG.warn(
-          "[GovernanceWorkflows] Pipeline service did not run '{}', trying again later: {}",
+          "[GovernanceWorkflows] Pipeline service was not reached for '{}', trying again later: {}",
           ingestionPipeline.getFullyQualifiedName(),
-          unreachable.getMessage());
+          refused.getMessage());
       start = Start.NOT_YET;
     }
     return start;

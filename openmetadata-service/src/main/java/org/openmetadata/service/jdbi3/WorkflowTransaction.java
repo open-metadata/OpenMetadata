@@ -17,6 +17,7 @@ import java.sql.Connection;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.function.Supplier;
+import org.flowable.common.engine.impl.context.Context;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.extension.HandleSupplier;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
@@ -58,6 +59,14 @@ public final class WorkflowTransaction {
   /** The connection of the transaction open on this thread, if any. Never opens one. */
   public static Optional<Connection> currentConnection() {
     return openHandle().map(Handle::getConnection);
+  }
+
+  /**
+   * True while a workflow engine command runs on this thread: a step in it may catch a nested
+   * write's failure and carry on, so that write needs a savepoint.
+   */
+  public static boolean insideEngineCommand() {
+    return Context.getCommandContext() != null;
   }
 
   private static Optional<Handle> openHandle() {

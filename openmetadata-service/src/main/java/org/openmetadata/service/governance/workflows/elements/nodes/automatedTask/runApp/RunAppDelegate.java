@@ -27,10 +27,10 @@ public class RunAppDelegate extends RunWait.Step {
                 variables.getNamespacedVariable(
                     inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE),
                     RELATED_ENTITY_VARIABLE));
-    return new RunAppImpl()
+    return new RunAppImpl(
+            (PipelineServiceClientInterface) pipelineServiceClientExpr.getValue(execution))
         .step(
             variables,
-            (PipelineServiceClientInterface) pipelineServiceClientExpr.getValue(execution),
             (String) appNameExpr.getValue(execution),
             Boolean.parseBoolean((String) waitForCompletionExpr.getValue(execution)),
             Long.parseLong((String) timeoutSecondsExpr.getValue(execution)) * 1000,

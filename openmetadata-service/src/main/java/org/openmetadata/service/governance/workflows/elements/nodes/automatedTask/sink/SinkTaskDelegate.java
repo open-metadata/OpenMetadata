@@ -186,7 +186,13 @@ public class SinkTaskDelegate extends RunWait.Step {
               (String) varHandler.getNodeRunVariable(SETTLED_VARIABLE),
               retry ? SinkResultSummary.from(run.result()).settled() : run.result());
       if (retry) {
-        pass = scheduleRetry(execution, varHandler, run, attempt, retryPolicy, result);
+        String delay = retryPolicy.delayBefore(attempt);
+        LOG.info(
+            "[{}] Sink writes {} failed entities again after {}",
+            context.getWorkflowName(),
+            run.failedLinks().size(),
+            delay);
+        pass = scheduleRetry(varHandler, run.failedLinks(), attempt + 1, delay, result);
       } else {
         pass = publishResult(execution, varHandler, result, run, batchMode && entityList != null);
       }
@@ -204,22 +210,16 @@ public class SinkTaskDelegate extends RunWait.Step {
 
   /** Leaves the next pass what it needs, the entities to write again and the totals, and waits. */
   private static RunWait.Pass scheduleRetry(
-      DelegateExecution execution,
       WorkflowVariableHandler varHandler,
-      SinkRun run,
-      int attempt,
-      SinkProvider.RetryPolicy retryPolicy,
+      List<String> failedLinks,
+      int nextAttempt,
+      String delay,
       SinkResult settledSoFar) {
-    varHandler.setNodeRunVariable(RETRY_ATTEMPT_VARIABLE, attempt + 1);
-    varHandler.setNodeRunVariable(RETRY_ENTITIES_VARIABLE, run.failedLinks());
+    varHandler.setNodeRunVariable(RETRY_ATTEMPT_VARIABLE, nextAttempt);
+    varHandler.setNodeRunVariable(RETRY_ENTITIES_VARIABLE, failedLinks);
     varHandler.setNodeRunVariable(
         SETTLED_VARIABLE, JsonUtils.pojoToJson(SinkResultSummary.from(settledSoFar)));
-    LOG.info(
-        "[{}] Sink writes {} failed entities again after {}",
-        getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
-        run.failedLinks().size(),
-        retryPolicy.delayBefore(attempt));
-    return new RunWait.Pass.Wait(retryPolicy.delayBefore(attempt));
+    return new RunWait.Pass.Wait(delay);
   }
 
   /** Sets the node's outputs from the last pass, and ends the node. */

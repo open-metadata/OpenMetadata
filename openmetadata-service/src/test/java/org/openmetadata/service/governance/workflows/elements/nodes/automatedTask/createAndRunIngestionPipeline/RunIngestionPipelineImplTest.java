@@ -15,6 +15,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.core.Response;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -124,15 +125,33 @@ class RunIngestionPipelineImplTest {
   }
 
   @Test
-  void aRunThePipelineServiceCannotTakeIsTriedAgainOnALaterPass() {
+  void aRunThePipelineServiceCouldNotBeReachedForIsTriedAgainOnALaterPass() {
     when(mockRepository.get(any(), any(UUID.class), any())).thenReturn(testPipeline);
-    doThrow(new IngestionPipelineDeploymentException("unreachable"))
+    doThrow(
+            IngestionPipelineDeploymentException.triggerFailed(
+                "test", "Connection refused", Response.Status.SERVICE_UNAVAILABLE))
         .when(mockPipelineServiceClient)
         .runPipeline(any(), any());
 
     assertEquals(Start.NOT_YET, runIngestionPipelineImpl.start(testPipeline.getId()));
 
     verify(mockPipelineServiceClient, times(1)).runPipeline(any(), any());
+    verify(mockRepository, never()).recordQueuedPipelineStatus(any(), anyString(), any());
+  }
+
+  @Test
+  void aRunThePipelineServiceRefusesFailsTheNode() {
+    when(mockRepository.get(any(), any(UUID.class), any())).thenReturn(testPipeline);
+    IngestionPipelineDeploymentException refused =
+        IngestionPipelineDeploymentException.triggerFailed(
+            "test", "Airflow answered the trigger with HTTP 404", Response.Status.NOT_FOUND);
+    doThrow(refused).when(mockPipelineServiceClient).runPipeline(any(), any());
+
+    assertSame(
+        refused,
+        assertThrows(
+            IngestionPipelineDeploymentException.class,
+            () -> runIngestionPipelineImpl.start(testPipeline.getId())));
     verify(mockRepository, never()).recordQueuedPipelineStatus(any(), anyString(), any());
   }
 

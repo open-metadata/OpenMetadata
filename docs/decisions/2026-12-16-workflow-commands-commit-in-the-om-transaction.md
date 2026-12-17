@@ -65,14 +65,23 @@ transaction-pooling proxies.
   caller catches the error: a delegate inside it may already have written. A caller that expects a
   command to fail checks first instead of catching. Code that catches a deadlock and throws its own
   error, such as a 409, still fails the attempt with the deadlock, so the boundary replays it.
-- **A repository write nested in an open transaction runs in a savepoint**, as Spring's NESTED
-  does. A workflow step catches its own failure to take its failure path; when its write fails,
-  the savepoint undoes that write and leaves the transaction usable (Postgres aborts it otherwise),
-  so the run continues without any of it. An engine command that joins an open transaction takes
-  none: its failure fails the attempt anyway, and a hard delete ending hundreds of runs would
-  otherwise hold one Postgres subtransaction per run.
+- **A repository write nested in an open transaction runs in a savepoint when an engine command
+  runs on the thread**, as Spring's NESTED does. A workflow step catches its own failure to take
+  its failure path; when its write fails, the savepoint undoes that write and leaves the
+  transaction usable (Postgres aborts it otherwise), so the run continues without any of it. Any
+  other nested write joins plainly, as before: its failure fails the whole unit, and a bulk
+  operation, such as an ontology change set of a thousand writes, would otherwise hold one
+  Postgres subtransaction per write, past the 64 a backend caches. An engine command that joins an
+  open transaction takes none either: its failure fails the attempt anyway, and a hard delete
+  ending hundreds of runs would otherwise hold one subtransaction per run.
 - **Side effects leave after the commit:** WebSocket notifications and the end of a superseded run
   go through `PostCommitActionQueue`, as does the approval close an entity's status change makes.
+  The one exception is a call that is the step's own work: starting a pipeline or app run, or a
+  sink's write. It is made inside the step's transaction, so a replay of that unit, after a
+  deadlock or lock-wait timeout in it, makes the call again, as a failed job's retry already could
+  before this change. The unit is one short pass of an async node, so a replay is rare. Committing
+  a marker before the call would trade that rare duplicate for a run recorded as started that
+  never was, which the node would then wait on until its timeout.
 - **No job sleeps: a node that waits does so on a BPMN timer** (`RunWait`). Its step runs once,
   and while the step asks to wait, a timer leads back to it, each pass a job of its own. A waiting
   step is one thing: `RunWait.add` builds its loop and refuses a step whose delegate is not a
@@ -109,7 +118,10 @@ transaction-pooling proxies.
 - **A global counter commits on its own connection**, as a database sequence does: the task number
   (`TaskIdGenerator`) is taken from the one-row `new_task_sequence` table and committed at once.
   Held to the end of a workflow transaction, that row would serialize every task creation behind
-  the slowest command. A rolled-back attempt leaves a gap in the numbers.
+  the slowest command. A rolled-back attempt leaves a gap in the numbers. A task created inside a
+  workflow transaction therefore holds a second pooled connection for that one statement; a pool
+  that has none to give times the creation out rather than deadlocking it. A database sequence
+  would remove the second connection, and is the change to make if it shows up in pool waits.
 
 ## Consequences
 - A decision and everything it causes are saved together or not at all; a crash leaves nothing

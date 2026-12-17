@@ -37,6 +37,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
+import org.flowable.common.engine.impl.context.Context;
+import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.transaction.TransactionException;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
@@ -140,18 +142,23 @@ class WorkflowTransactionTest {
   }
 
   @Test
-  void aFailedNestedRunRollsBackAndReleasesItsSavepoint() throws SQLException {
-    WorkflowTransaction.run(
-        () -> {
-          assertThrows(
-              IllegalStateException.class,
-              () ->
-                  WorkflowTransaction.run(
-                      () -> {
-                        throw new IllegalStateException("nested write failed");
-                      }));
-          return null;
-        });
+  void aFailedNestedRunInAnEngineCommandRollsBackAndReleasesItsSavepoint() throws SQLException {
+    Context.setCommandContext(mock(CommandContext.class));
+    try {
+      WorkflowTransaction.run(
+          () -> {
+            assertThrows(
+                IllegalStateException.class,
+                () ->
+                    WorkflowTransaction.run(
+                        () -> {
+                          throw new IllegalStateException("nested write failed");
+                        }));
+            return null;
+          });
+    } finally {
+      Context.removeCommandContext();
+    }
 
     verify(connection).rollback(any(Savepoint.class));
     assertTrue(statements.stream().anyMatch(sql -> sql.startsWith("RELEASE SAVEPOINT om_nested_")));

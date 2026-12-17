@@ -41,9 +41,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import org.jdbi.v3.core.Handle;
-import org.jdbi.v3.core.HandleCallback;
-import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
 import org.junit.jupiter.api.AfterEach;
@@ -90,7 +87,6 @@ class MemorySourceLifecycleTest {
   private CollectionDAO.ContextMemoryDAO memoryDAO;
   private CollectionDAO.EntityRelationshipDAO relationshipDAO;
   private CollectionDAO.EntityExtensionDAO extensionDAO;
-  private Jdbi previousJdbi;
 
   @BeforeEach
   void setUp() {
@@ -114,17 +110,6 @@ class MemorySourceLifecycleTest {
               TransactionalCallback<?, CollectionDAO, ?> work = call.getArgument(1);
               return work.inTransaction(daoCollection);
             });
-    // A write nested in the open transaction runs in a savepoint of it.
-    final Handle handle = mock(Handle.class);
-    final Jdbi jdbi = mock(Jdbi.class);
-    when(jdbi.inTransaction(any()))
-        .thenAnswer(
-            call -> {
-              HandleCallback<?, ?> work = call.getArgument(0);
-              return work.withHandle(handle);
-            });
-    previousJdbi = Entity.getJdbi();
-    Entity.setJdbi(jdbi);
     Entity.setCollectionDAO(daoCollection);
     Entity.setEntityRelationshipRepository(new EntityRelationshipRepository(daoCollection));
     repository = new ContextMemoryRepository();
@@ -132,7 +117,6 @@ class MemorySourceLifecycleTest {
 
   @AfterEach
   void tearDown() {
-    Entity.setJdbi(previousJdbi);
     Entity.cleanup();
   }
 

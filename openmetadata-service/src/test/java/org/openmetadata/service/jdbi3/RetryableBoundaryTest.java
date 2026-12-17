@@ -28,6 +28,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
+import org.flowable.common.engine.impl.context.Context;
+import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
@@ -47,8 +49,8 @@ import org.openmetadata.service.util.jdbi.OMSqlLogger;
  * so removing the production guard or its {@code finally} fails the suite.
  *
  * <p>JDBI joins a nested {@code inTransaction} to the handle already bound to the thread, so nested
- * boundaries share one database transaction; each nested one runs in a savepoint that undoes it when
- * it fails. A deadlock rolls the whole transaction back, so only the outermost boundary may retry: an inner retry would replay its
+ * boundaries share one database transaction; a nested one inside a workflow engine command runs in
+ * a savepoint that undoes it when it fails. A deadlock rolls the whole transaction back, so only the outermost boundary may retry: an inner retry would replay its
  * own body against a transaction the database has already discarded and commit a fragment of the
  * unit of work. Nesting is reachable in production: a hard delete runs {@code entitySpecificCleanup}
  * inside its boundary, and those hooks cascade into full entity deletes of their own.
@@ -263,22 +265,42 @@ class RetryableBoundaryTest {
   }
 
   @Test
-  void aNestedFlushThatFailsIsUndoneAndTheUnitThatHandlesItCommits() throws SQLException {
-    repo.runFlush(
-        () -> {
-          try {
+  void aNestedFlushThatFailsInAnEngineCommandIsUndoneAndTheUnitThatHandlesItCommits()
+      throws SQLException {
+    insideAnEngineCommand(
+        () ->
             repo.runFlush(
                 () -> {
-                  throw new IllegalStateException("a step's write failed");
-                });
-          } catch (IllegalStateException handled) {
-            // The caller takes its failure path, as a workflow step does.
-          }
-        });
+                  try {
+                    repo.runFlush(
+                        () -> {
+                          throw new IllegalStateException("a step's write failed");
+                        });
+                  } catch (IllegalStateException handled) {
+                    // The step takes its failure path.
+                  }
+                }));
 
     verify(connection).rollback(savepoint);
     verify(connection, never()).rollback();
     verify(connection, times(1)).commit();
+  }
+
+  @Test
+  void aNestedFlushOutsideAnEngineCommandJoinsWithoutASavepoint() throws SQLException {
+    repo.runFlush(() -> repo.runFlush(() -> {}));
+
+    verify(connection, never()).setSavepoint(anyString());
+    verify(connection, times(1)).commit();
+  }
+
+  private static void insideAnEngineCommand(Runnable work) {
+    Context.setCommandContext(mock(CommandContext.class));
+    try {
+      work.run();
+    } finally {
+      Context.removeCommandContext();
+    }
   }
 
   @Test

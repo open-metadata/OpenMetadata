@@ -3,6 +3,7 @@ package org.openmetadata.service.governance.workflows.elements.nodes.automatedTa
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -10,18 +11,20 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.RUN_POLL_INTERVAL;
 import static org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.STARTED_AT_VARIABLE;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.app.App;
-import org.openmetadata.schema.entity.app.AppExtension;
+import org.openmetadata.schema.entity.app.AppExtension.ExtensionType;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.entity.app.AppType;
 import org.openmetadata.schema.entity.applications.configuration.internal.DataAssetsConfig;
@@ -31,7 +34,6 @@ import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.apps.scheduler.AppAlreadyRunningException;
-import org.openmetadata.service.exception.AppException;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Pass;
 import org.openmetadata.service.jdbi3.AppRepository;
@@ -93,7 +95,7 @@ class RunAppImplTest {
         .thenReturn(new App().withName(otherApp).withAppType(AppType.Internal));
 
     assertEquals(
-        SUCCEEDED, new RunAppImpl().step(variables, null, otherApp, true, TIMEOUT_MILLIS, SERVICE));
+        SUCCEEDED, new RunAppImpl(null).step(variables, otherApp, true, TIMEOUT_MILLIS, SERVICE));
   }
 
   @Test
@@ -130,21 +132,47 @@ class RunAppImplTest {
     givenTheLatestRun(new AppRunRecord().withStatus(AppRunRecord.Status.RUNNING));
     assertEquals(WAIT, passAfterTheStart());
 
-    when(repository.getLatestAppRunsAfterStartTime(any(), anyLong()))
-        .thenThrow(AppException.byExtension(AppExtension.ExtensionType.STATUS));
+    givenNoRun();
     assertEquals(WAIT, passAfterTheStart());
+  }
+
+  /**
+   * The app runs once at a time, so the run this node started is the first one recorded since it
+   * started it: a later run another node started once it ended is never read as this node's.
+   */
+  @Test
+  void aCheckReadsTheFirstRunSinceTheNodeStartedItsRun() {
+    givenTheLatestRun(appRun(AppRunRecord.Status.SUCCESS));
+    long startedAt = System.currentTimeMillis();
+    nodeVariables.put(STARTED_AT_VARIABLE, startedAt);
+
+    assertEquals(SUCCEEDED, pass());
+    verify(repository)
+        .listAppExtensionInWindowByName(
+            app, startedAt, Long.MAX_VALUE, 1, 0, AppRunRecord.class, ExtensionType.STATUS);
   }
 
   @Test
   void aFailedRunReadFailsThePass() {
-    when(repository.getLatestAppRunsAfterStartTime(any(), anyLong()))
+    when(repository.listAppExtensionInWindowByName(
+            any(), anyLong(), anyLong(), anyInt(), anyInt(), eq(AppRunRecord.class), any()))
         .thenThrow(new IllegalStateException("connection lost"));
 
     assertThrows(IllegalStateException.class, this::passAfterTheStart);
   }
 
   private void givenTheLatestRun(AppRunRecord appRunRecord) {
-    when(repository.getLatestAppRunsAfterStartTime(any(), anyLong())).thenReturn(appRunRecord);
+    givenRuns(List.of(appRunRecord));
+  }
+
+  private void givenNoRun() {
+    givenRuns(List.of());
+  }
+
+  private void givenRuns(List<AppRunRecord> runs) {
+    when(repository.listAppExtensionInWindowByName(
+            any(), anyLong(), anyLong(), anyInt(), anyInt(), eq(AppRunRecord.class), any()))
+        .thenReturn(runs);
   }
 
   private Pass passAfterTheStart() {
@@ -153,7 +181,7 @@ class RunAppImplTest {
   }
 
   private Pass pass() {
-    return new RunAppImpl().step(variables, null, APP_NAME, true, TIMEOUT_MILLIS, SERVICE);
+    return new RunAppImpl(null).step(variables, APP_NAME, true, TIMEOUT_MILLIS, SERVICE);
   }
 
   private static AppRunRecord appRun(AppRunRecord.Status status) {

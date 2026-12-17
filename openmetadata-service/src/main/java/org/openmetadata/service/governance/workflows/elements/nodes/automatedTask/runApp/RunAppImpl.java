@@ -9,6 +9,7 @@ import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.entity.app.App;
+import org.openmetadata.schema.entity.app.AppExtension.ExtensionType;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.entity.app.AppType;
 import org.openmetadata.schema.entity.applications.configuration.internal.AppAnalyticsConfig;
@@ -28,7 +29,6 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.apps.scheduler.AppAlreadyRunningException;
-import org.openmetadata.service.exception.AppException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
@@ -45,6 +45,11 @@ import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 @Slf4j
 public class RunAppImpl {
   private static final String DATA_INSIGHTS_APPLICATION = "DataInsightsApplication";
+  private final PipelineServiceClientInterface pipelineServiceClient;
+
+  public RunAppImpl(PipelineServiceClientInterface pipelineServiceClient) {
+    this.pipelineServiceClient = pipelineServiceClient;
+  }
 
   /**
    * One pass of the node, see {@link RunWait#runStep}: starts the app's run for the service, trying
@@ -54,28 +59,18 @@ public class RunAppImpl {
    */
   public Pass step(
       WorkflowVariableHandler variables,
-      PipelineServiceClientInterface pipelineServiceClient,
       String appName,
       boolean waitForCompletion,
       long timeoutMillis,
       MessageParser.EntityLink entityLink) {
     return findApp(appName)
         .filter(this::validateAppShouldRun)
-        .map(
-            app ->
-                step(
-                    variables,
-                    pipelineServiceClient,
-                    app,
-                    waitForCompletion,
-                    timeoutMillis,
-                    entityLink))
+        .map(app -> step(variables, app, waitForCompletion, timeoutMillis, entityLink))
         .orElse(new Pass.Done(true));
   }
 
   private Pass step(
       WorkflowVariableHandler variables,
-      PipelineServiceClientInterface pipelineServiceClient,
       App app,
       boolean waitForCompletion,
       long timeoutMillis,
@@ -86,7 +81,7 @@ public class RunAppImpl {
             variables,
             timeoutMillis,
             waitForCompletion,
-            () -> start(pipelineServiceClient, app, entityLink),
+            () -> start(app, entityLink),
             startedAt ->
                 internal
                     ? appRunOutcome(app, startedAt)
@@ -98,17 +93,14 @@ public class RunAppImpl {
     return pass;
   }
 
-  private Start start(
-      PipelineServiceClientInterface pipelineServiceClient,
-      App app,
-      MessageParser.EntityLink entityLink) {
+  private Start start(App app, MessageParser.EntityLink entityLink) {
     ServiceEntityInterface service = Entity.getEntity(entityLink, "owners", Include.NON_DELETED);
     Map<String, Object> config = getConfig(app, service);
     LOG.info(
         "[GovernanceWorkflows] '{}' running for '{}'", app.getDisplayName(), service.getName());
     return app.getAppType().equals(AppType.Internal)
         ? runApp(app, config)
-        : runApp(pipelineServiceClient, withConfig(app, config));
+        : runExternalApp(withConfig(app, config));
   }
 
   private static Optional<App> findApp(String appName) {
@@ -187,20 +179,23 @@ public class RunAppImpl {
     return start;
   }
 
-  /** An app run is over once it has an execution time; no run recorded yet reads as going on. */
+  /**
+   * How the run this node started went: the app runs once at a time, so its run is the first one
+   * recorded since the node started it, never a later run another node started after it ended. A
+   * run is over once it has an execution time; no run recorded yet reads as going on.
+   */
   static Optional<Boolean> appRunOutcome(App app, long startedAt) {
     AppRepository repository = (AppRepository) Entity.getEntityRepository(Entity.APPLICATION);
-    AppRunRecord appRunRecord = null;
-    try {
-      appRunRecord = repository.getLatestAppRunsAfterStartTime(app, startedAt);
-    } catch (AppException notRecordedYet) {
-      LOG.debug("App '{}' has recorded no run yet", app.getName());
-    }
-    return appRunRecord == null || nullOrEmpty(appRunRecord.getExecutionTime())
-        ? Optional.empty()
-        : Optional.of(
-            appRunRecord.getStatus() == AppRunRecord.Status.SUCCESS
-                || appRunRecord.getStatus() == AppRunRecord.Status.COMPLETED);
+    return repository
+        .listAppExtensionInWindowByName(
+            app, startedAt, Long.MAX_VALUE, 1, 0, AppRunRecord.class, ExtensionType.STATUS)
+        .stream()
+        .findFirst()
+        .filter(run -> !nullOrEmpty(run.getExecutionTime()))
+        .map(
+            run ->
+                run.getStatus() == AppRunRecord.Status.SUCCESS
+                    || run.getStatus() == AppRunRecord.Status.COMPLETED);
   }
 
   private IngestionPipeline deployIngestionPipeline(App app) {
@@ -237,7 +232,7 @@ public class RunAppImpl {
   }
 
   // External App Logic
-  private Start runApp(PipelineServiceClientInterface pipelineServiceClient, App app) {
+  private Start runExternalApp(App app) {
     IngestionPipeline ingestionPipeline = deployIngestionPipeline(app);
     pipelineServiceClient.runPipeline(
         ingestionPipeline,
