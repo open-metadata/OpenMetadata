@@ -41,12 +41,14 @@
         "minConversations": {
           "description": "Conversations.",
           "type": "integer",
-          "minimum": 0
+          "minimum": 1,
+          "default": 20
         },
         "minUsers": {
           "description": "Distinct users.",
           "type": "integer",
-          "minimum": 0
+          "minimum": 1,
+          "default": 3
         }
       },
       "additionalProperties": false
@@ -103,6 +105,7 @@
         "excluded": {
           "description": "Excluded surfaces.",
           "type": "array",
+          "default": [],
           "items": {
             "description": "A surface name. Collate defines the surfaces and the server rejects unknown ones.",
             "type": "string"
@@ -111,15 +114,6 @@
       },
       "additionalProperties": false
     },
-    "sampleVisibility": {
-      "description": "Who sees sample questions.",
-      "type": "string",
-      "javaType": "org.openmetadata.schema.configuration.ContextHealthSampleVisibility",
-      "enum": [
-        "ADMINS",
-        "NOBODY"
-      ]
-    },
     "privacy": {
       "description": "Who sees sample questions.",
       "type": "object",
@@ -127,7 +121,13 @@
       "properties": {
         "sampleVisibility": {
           "description": "Who sees sample questions.",
-          "$ref": "#/definitions/sampleVisibility"
+          "$comment": "Inline and without a javaType: the Java generator starts a field at its default only for an enum it generates itself.",
+          "type": "string",
+          "enum": [
+            "ADMINS",
+            "NOBODY"
+          ],
+          "default": "ADMINS"
         }
       },
       "additionalProperties": false
@@ -136,7 +136,8 @@
   "properties": {
     "schedule": {
       "description": "Cron schedule of the analysis run.",
-      "type": "string"
+      "type": "string",
+      "default": "0 2 * * *"
     },
     "signals": {
       "description": "Toggleable signals and their thresholds; see `GET /v1/contextHealth/signals` for limits.",

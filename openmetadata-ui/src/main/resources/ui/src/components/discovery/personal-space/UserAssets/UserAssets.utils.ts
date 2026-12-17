@@ -13,7 +13,10 @@
 
 import { User } from '../../../../generated/entity/teams/user';
 import { SearchSourceAlias } from '../../../../interface/search.interface';
-import { getTermQuery } from '../../../../utils/SearchPureUtils';
+import {
+  getFollowedAssetsQuery,
+  getTermQuery,
+} from '../../../../utils/SearchPureUtils';
 
 export type UserAssetsKind = 'owned' | 'following';
 
@@ -37,10 +40,7 @@ export const getUserAssetsQueryFilter = (
         'should',
         1
       )
-    : getTermQuery({ followers: user.id }, 'should', 1)) as Record<
-    string,
-    unknown
-  >;
+    : getFollowedAssetsQuery(user.id)) as Record<string, unknown>;
 
 export const suffixedTestId = (testId: string | undefined, suffix: string) =>
   testId ? `${testId}-${suffix}` : undefined;
