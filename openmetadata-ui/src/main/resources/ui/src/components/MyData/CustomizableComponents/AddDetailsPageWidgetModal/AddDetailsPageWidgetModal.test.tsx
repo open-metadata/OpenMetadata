@@ -68,11 +68,11 @@ describe('AddDetailsPageWidgetModal', () => {
     ).toBeInTheDocument();
   });
 
-  it('adds a plain widget at the picked size from the footer', async () => {
+  it('adds the Description widget at the size of the picked style', async () => {
     const { handleAddWidget } = renderModal();
 
     await user.click(screen.getByTestId(`${DESCRIPTION_WIDGET.name}-widget`));
-    await user.click(screen.getByTestId('large-size-selector'));
+    await user.click(screen.getByTestId('widget-style-expanded'));
     await user.click(screen.getByTestId('add-widget-button'));
 
     expect(handleAddWidget).toHaveBeenCalledWith(
