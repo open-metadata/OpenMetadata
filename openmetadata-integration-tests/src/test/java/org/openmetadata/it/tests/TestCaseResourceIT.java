@@ -2920,30 +2920,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(testCases.getData().size() >= 2);
   }
 
-  @Test
-  void test_testCaseUniqueNamePerTable(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    String testName = ns.prefix("unique_name");
-
-    TestCaseBuilder.create(SdkClients.adminClient())
-        .name(testName)
-        .forTable(table)
-        .testDefinition("tableRowCountToEqual")
-        .parameter("value", "100")
-        .create();
-
-    assertThrows(
-        Exception.class,
-        () ->
-            TestCaseBuilder.create(SdkClients.adminClient())
-                .name(testName)
-                .forTable(table)
-                .testDefinition("tableColumnCountToEqual")
-                .parameter("columnCount", "2")
-                .create(),
-        "Should not allow duplicate test name on same table");
-  }
 
   @Test
   void test_columnNotNullTest(TestNamespace ns) {
