@@ -22,6 +22,13 @@ release, so no stored service is migrated. The `LobsterConnection` entry of
 `ClassConverterFactory`, a `NestedConfigClassConverter`, lists the four classes, so the database
 password and its `sslConfig` are typed, masked and encrypted.
 
+Each object option of `connection` sets `additionalProperties: false`, has its own `type` default
+and requires a field that no other option has: `awsConfig` for S3, `credentials` for Azure Blob and
+`database` for the Lobster database. The local path is a plain string. So a payload matches exactly
+one option, both in the schema's `oneOf` and in the converter, which takes the first class in its
+list that accepts the payload; a database payload can never be typed as a storage class. An option
+added later must keep this rule.
+
 What the connector reads from the database is decided and recorded with the connector, in Collate.
 Run history is read only from the database, inside the pipeline source config's
 `statusLookbackDays`; there is no separate switch. `exportFileFilterPattern` applies to the export
