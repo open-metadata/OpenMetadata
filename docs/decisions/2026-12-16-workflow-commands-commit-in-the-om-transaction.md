@@ -72,7 +72,10 @@ transaction-pooling proxies.
   and while the step asks to wait, a timer leads back to it, each pass a job of its own. A node
   that runs an ingestion pipeline or an app tries to start the run on each pass until it starts
   (an app still running for someone else, a pipeline service out of reach), then checks it on each
-  pass until it ends, all within the node's timeout. A sink writes the entities a pass failed again
+  pass until it ends, all within the node's timeout. Those passes are 30 seconds apart
+  (`RunWait.RUN_POLL_INTERVAL`), as ingestion checks already were; app runs were checked every 5
+  seconds. A node therefore ends up to 30 seconds after its run does and fails up to 30 seconds
+  past its timeout, in exchange for one short job per check. A sink writes the entities a pass failed again
   in the next pass, as often as its provider's retry policy allows, waiting longer each time.
   Between passes the node holds no thread, connection, transaction or row, so engine jobs stay short
   and share the OpenMetadata pool with requests. Sleeping inside a job would hold all of them for
