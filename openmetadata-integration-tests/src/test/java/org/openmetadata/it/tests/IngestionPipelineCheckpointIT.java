@@ -64,26 +64,30 @@ public class IngestionPipelineCheckpointIT {
     assertEquals(complete, savedCheckpoint(fixture));
     Map<?, ?> expected = lookup(SdkClients.adminClient(), fixture, fixture.table());
     assertTrue(expected.containsKey(fixture.table().getId().toString()));
-    Map<?, ?> outcomes =
-        SdkClients.adminClient()
-            .getHttpClient()
-            .execute(
-                HttpMethod.POST,
-                fixture.path() + "/lookup",
-                Map.of(
-                    "entityType", "table",
-                    "entityIds", List.of(fixture.table().getId()),
-                    "extra", "ignored"),
-                Map.class);
-    assertEquals(expected, outcomes);
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    SdkClients.adminClient()
+                        .getHttpClient()
+                        .execute(
+                            HttpMethod.POST,
+                            fixture.path() + "/lookup",
+                            Map.of(
+                                "entityType", "table",
+                                "entityIds", List.of(fixture.table().getId()),
+                                "extra", "ignored"),
+                            Map.class))
+            .getStatusCode());
   }
 
   @Test
   void lookupReturnsCompletedTablesAndTheirWarnings(TestNamespace ns) {
     Fixture first = fixture(ns);
     Table secondTable =
-        TableTestFactory.createSimple(
-            ns, first.table().getDatabaseSchema().getFullyQualifiedName());
+        TableTestFactory.createWithName(
+            ns, first.table().getDatabaseSchema().getFullyQualifiedName(), "second_table");
     Fixture second = new Fixture(first.service(), secondTable, first.pipeline(), first.runId());
     put(SdkClients.adminClient(), first, checkpoint(first, 2));
     put(SdkClients.adminClient(), second, checkpoint(second, 3));
