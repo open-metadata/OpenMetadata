@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.NullNode;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -66,10 +68,11 @@ public class McpTimeoutFieldsMigrationIT {
 
   @ParameterizedTest
   @EnumSource(Snapshot.class)
-  void migrationStripsTheTimeoutsFromTheSettingAndItsSnapshot(Snapshot shape) {
-    StoredRow original = readRow();
+  void migrationStripsTheTimeoutsFromTheSettingAndItsSnapshot(final Snapshot shape) {
+    assumeFalse(OssTestServer.isExternalMode(), "Rewrites the embedded server's settings rows");
+    final StoredRow original = readRow();
     assertNotNull(original, "precondition: the server stored an MCP setting");
-    ObjectNode legacy = withTimeouts(JsonUtils.readTree(original.json()));
+    final ObjectNode legacy = withTimeouts(JsonUtils.readTree(original.json()));
     try {
       writeLegacyRow(legacy, shape);
       assertThrows(
@@ -88,15 +91,15 @@ public class McpTimeoutFieldsMigrationIT {
   }
 
   /** The timeouts are gone from the setting and its snapshot, and nothing else is. */
-  private void assertRepaired(StoredRow original, Snapshot shape) {
-    StoredRow row = readRow();
-    JsonNode expected = JsonUtils.readTree(original.json());
+  private void assertRepaired(final StoredRow original, final Snapshot shape) {
+    final StoredRow row = readRow();
+    final JsonNode expected = JsonUtils.readTree(original.json());
     assertEquals(expected, JsonUtils.readTree(row.json()));
     assertDoesNotThrow(() -> JsonUtils.readValue(row.json(), MCPConfiguration.class));
     if (shape == Snapshot.NONE) {
       assertNull(row.snapshot(), "a row with no snapshot keeps none");
     } else {
-      JsonNode snapshot = JsonUtils.readTree(row.snapshot());
+      final JsonNode snapshot = JsonUtils.readTree(row.snapshot());
       assertEquals(expected, snapshot.get(VALUES), "the applied values lose only the timeouts");
       assertEquals(
           shape == Snapshot.SEED ? NullNode.getInstance() : expected,
@@ -108,7 +111,7 @@ public class McpTimeoutFieldsMigrationIT {
   }
 
   /** Only a hash that marked the old stored value follows it to the new one. */
-  private static JsonNode expectedHash(Snapshot shape) {
+  private static JsonNode expectedHash(final Snapshot shape) {
     return switch (shape) {
       case RECONCILED -> TextNode.valueOf(storedJsonHash());
       case STALE_HASH -> TextNode.valueOf(STALE_HASH_VALUE);
@@ -116,18 +119,18 @@ public class McpTimeoutFieldsMigrationIT {
     };
   }
 
-  private static ObjectNode withTimeouts(JsonNode setting) {
-    ObjectNode legacy = ((ObjectNode) setting).deepCopy();
+  private static ObjectNode withTimeouts(final JsonNode setting) {
+    final ObjectNode legacy = ((ObjectNode) setting).deepCopy();
     legacy.put(CONNECT_TIMEOUT, LEGACY_TIMEOUT);
     legacy.put(READ_TIMEOUT, LEGACY_TIMEOUT);
     return legacy;
   }
 
   /** A snapshot of {@code shape} over the legacy value; RECONCILED gets its hash in SQL. */
-  private static String legacySnapshot(ObjectNode legacy, Snapshot shape) {
-    ObjectNode snapshot = JsonUtils.getObjectNode();
+  private static String legacySnapshot(final ObjectNode legacy, final Snapshot shape) {
+    final ObjectNode snapshot = JsonUtils.getObjectNode();
     snapshot.set(VALUES, legacy.deepCopy());
-    ObjectNode meta = snapshot.putObject(META);
+    final ObjectNode meta = snapshot.putObject(META);
     meta.put("mode", "ENV");
     meta.set(PREVIOUS_STORED, shape == Snapshot.SEED ? NullNode.getInstance() : legacy.deepCopy());
     meta.set(
@@ -148,9 +151,9 @@ public class McpTimeoutFieldsMigrationIT {
    * Written as a row, because the API would refuse the removed fields: that is how these rows came
    * to exist, written before the schema lost them.
    */
-  private static void writeLegacyRow(ObjectNode legacy, Snapshot shape) {
-    String json = isPostgres() ? "CAST(:json AS JSONB)" : ":json";
-    String snapshot = isPostgres() ? "CAST(:snapshot AS JSONB)" : "CAST(:snapshot AS JSON)";
+  private static void writeLegacyRow(final ObjectNode legacy, final Snapshot shape) {
+    final String json = isPostgres() ? "CAST(:json AS JSONB)" : ":json";
+    final String snapshot = isPostgres() ? "CAST(:snapshot AS JSONB)" : "CAST(:snapshot AS JSON)";
     TestSuiteBootstrap.getJdbi()
         .useHandle(
             handle -> {
@@ -182,9 +185,9 @@ public class McpTimeoutFieldsMigrationIT {
             + "WHERE configType = :configType";
   }
 
-  private static void restore(StoredRow original) {
-    String json = isPostgres() ? "CAST(:json AS JSONB)" : ":json";
-    String snapshot = isPostgres() ? "CAST(:snapshot AS JSONB)" : ":snapshot";
+  private static void restore(final StoredRow original) {
+    final String json = isPostgres() ? "CAST(:json AS JSONB)" : ":json";
+    final String snapshot = isPostgres() ? "CAST(:snapshot AS JSONB)" : ":snapshot";
     TestSuiteBootstrap.getJdbi()
         .useHandle(
             handle ->
@@ -230,7 +233,7 @@ public class McpTimeoutFieldsMigrationIT {
   }
 
   private static void runMigration() {
-    List<String> statements =
+    final List<String> statements =
         MigrationFile.parseSQLFile(
                 migrationFile(isPostgres() ? "postgres" : "mysql").toFile(),
                 TestSuiteBootstrap.getConnectionType())
@@ -241,8 +244,8 @@ public class McpTimeoutFieldsMigrationIT {
     TestSuiteBootstrap.getJdbi().useHandle(handle -> statements.forEach(handle::execute));
   }
 
-  private static Path migrationFile(String dialect) {
-    Path file =
+  private static Path migrationFile(final String dialect) {
+    final Path file =
         Path.of(
             "bootstrap",
             "sql",
