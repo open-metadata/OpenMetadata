@@ -914,18 +914,15 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
         SdkClients.adminClient()
             .tasks()
             .listWithFilters(
-                java.util.Map.of(
+                Map.of(
                     "type", TaskEntityType.GlossaryApproval.value(),
                     "statusGroup", "open",
                     "fields", "about",
-                    "limit", "1000"));
+                    // Tasks about the glossary or any term below it
+                    "aboutEntity", glossaryFqn,
+                    "limit", "100"));
 
-    return tasks.getData().stream()
-        .map(Task::getAbout)
-        .filter(java.util.Objects::nonNull)
-        .filter(reference -> reference.getFullyQualifiedName().startsWith(glossaryFqn + "."))
-        .map(org.openmetadata.schema.type.EntityReference::getName)
-        .toList();
+    return tasks.getData().stream().map(Task::getAbout).map(EntityReference::getName).toList();
   }
 
   @Test
