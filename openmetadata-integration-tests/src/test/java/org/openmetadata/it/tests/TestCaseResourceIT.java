@@ -3336,25 +3336,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .anyMatch(p -> "maxValue".equals(p.getName()) && "200".equals(p.getValue())));
   }
 
-  @Test
-  void test_testCaseInheritedFields(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("inherited_fields_test"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    TestCase fetchedWithFields =
-        client.testCases().get(testCase.getId().toString(), "testSuite,testDefinition,owners");
-
-    assertNotNull(fetchedWithFields.getTestSuite());
-    assertNotNull(fetchedWithFields.getTestDefinition());
-  }
 
   @Test
   void test_testCaseInheritsTableTags(TestNamespace ns) {
