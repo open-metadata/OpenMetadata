@@ -1,6 +1,6 @@
 # A secret id is logged only when it is a server-made path
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR:2026-11-19-an-unreadable-secret-reference-stops-ingestion
 - **Revisions:** v1 2026-12-15 (initial)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `test_only_a_server_made_reference_is_shown`, `TestSecretReferenceLogging`, `test_a_credential_typed_as_a_reference_does_not_reach_the_logs`
