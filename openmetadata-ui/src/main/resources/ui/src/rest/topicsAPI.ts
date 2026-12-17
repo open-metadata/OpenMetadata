@@ -23,6 +23,7 @@ import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
 import { ServicePageData } from '../interface/platform/service.interface';
+import { TagFilterParams } from '../interface/table.interface';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
@@ -144,7 +145,7 @@ export const updateTopicVotes = async (id: string, data: QueryVote) => {
   return response.data;
 };
 
-export interface TopicSchemaFieldParams {
+export interface TopicSchemaFieldParams extends TagFilterParams {
   limit?: number;
   offset?: number;
   fields?: string;
@@ -162,13 +163,18 @@ export const getTopicSchemaFieldsByFQN = async (
   fqn: string,
   params?: TopicSchemaFieldParams
 ) => {
-  const { q, sortOrder, ...rest } = params ?? {};
+  const { q, sortOrder, tags, glossaryTerms, ...rest } = params ?? {};
+  const isSearch = Boolean(q || tags || glossaryTerms);
   const response = await APIClient.get<PagingResponse<Field[]>>(
-    `${BASE_URL}/name/${getEncodedFqn(fqn)}/columns${q ? '/search' : ''}`,
+    `${BASE_URL}/name/${getEncodedFqn(fqn)}/columns${
+      isSearch ? '/search' : ''
+    }`,
     {
       params: {
         ...rest,
         ...(q && { q }),
+        ...(tags && { tags }),
+        ...(glossaryTerms && { glossaryTerms }),
         ...schemaFieldSortParams(sortOrder),
         include: rest.include ?? Include.All,
       },

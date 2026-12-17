@@ -24,7 +24,7 @@ import { useState } from 'react';
 import { describe, expect, test } from 'vitest';
 import { page, server, userEvent } from 'vitest/browser';
 import { EntityType } from '../../../enums/entity.enum';
-import { Table } from '../../../generated/entity/data/table';
+import { DataType, Table } from '../../../generated/entity/data/table';
 import { saveDescription } from '../../../test/browser/entity-matrix/entityMatrix';
 import {
   ALL_COLUMNS,
@@ -65,11 +65,15 @@ const mockColumnsApi = (columns = ALL_COLUMNS) => {
       const params = new URL(request.url).searchParams;
       const q = params.get('q') ?? '';
       const missingDescription = params.get('hasDescription') === 'false';
+      const dataTypes = params.get('dataTypes')?.split(',');
 
       return respond(
         request,
         columns.filter(
-          (c) => c.name.includes(q) && (!missingDescription || !c.description)
+          (c) =>
+            c.name.includes(q) &&
+            (!missingDescription || !c.description) &&
+            (!dataTypes || dataTypes.includes(c.dataType))
         )
       );
     })
@@ -80,11 +84,12 @@ const mockColumnsApi = (columns = ALL_COLUMNS) => {
 
 const renderSchemaTab = (
   search = '?pageSize=25',
-  permissions = { ...DEFAULT_ENTITY_PERMISSION, ViewAll: true }
+  permissions = { ...DEFAULT_ENTITY_PERMISSION, ViewAll: true },
+  table = makeTable()
 ) =>
   renderWithApp(
     <GenericProvider<Table>
-      data={makeTable()}
+      data={table}
       permissions={permissions}
       type={EntityType.TABLE}
       onUpdate={async () => undefined}>
@@ -310,6 +315,41 @@ describe('Table page › Schema tab (UI integration)', () => {
     expect(last.params.get('hasDescription')).toBe('false');
     expect(last.params.get('offset')).toBe('0');
     expect(rows()).toHaveLength(2);
+  });
+
+  test('the Type filter asks the search endpoint for the chosen data types', async () => {
+    // order_col_081 sits on page 4, so only a server-side filter can return it.
+    const columns = ALL_COLUMNS.map((column) =>
+      column.name === 'order_col_081'
+        ? { ...column, dataType: DataType.Int, dataTypeDisplay: 'int' }
+        : column
+    );
+    const calls = mockColumnsApi(columns);
+    renderSchemaTab(
+      '?pageSize=25&currentPage=2',
+      undefined,
+      makeTable({ columns })
+    );
+
+    await expect.element(page.getByText('order_col_026')).toBeVisible();
+
+    await userEvent.click(
+      page
+        .getByRole('columnheader', { name: /^Type\b/ })
+        .getByTestId('filter-icon')
+    );
+    await userEvent.click(
+      page.getByTestId('filter-dropdown').getByText('INT', { exact: true })
+    );
+
+    await expect.element(page.getByText('order_col_081')).toBeVisible();
+
+    const last = calls[calls.length - 1];
+
+    expect(last.path).toMatch(/\/columns\/search$/);
+    expect(last.params.get('dataTypes')).toBe('INT');
+    expect(last.params.get('offset')).toBe('0');
+    expect(rows()).toHaveLength(1);
   });
 
   test('describing a column with the filter on refetches, so the next match is not skipped', async () => {

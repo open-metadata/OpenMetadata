@@ -15,6 +15,9 @@ import {
   TableColumnDropdownList,
 } from '../components/common/Table/Table.interface';
 
+const getColumnLabel = <T,>(column: ColumnType<T>) =>
+  (column.titleText ?? column.title) as string;
+
 /**
  * Get customizable column details for table dropdown
  * @param columns - Table columns configuration
@@ -34,7 +37,7 @@ export const getCustomizeColumnDetails = <T extends ColumnType<T>>(
       (item) => !(staticVisibleColumns ?? []).includes(item.key as string)
     )
     .map((item) => ({
-      label: item.title as string,
+      label: getColumnLabel(item),
       value: item.key as string,
     }));
 };
@@ -60,10 +63,8 @@ export const getReorderedColumns = <T extends ColumnType<T>>(
   // sort columns based on the order in labels
   // creating a new reference for oldColumns, so that the useAntdColumnResize hook is triggered
   return [...oldColumns].sort((a, b) => {
-    const titleA = String(a.title);
-    const titleB = String(b.title);
-    const indexA = orderedColumns[titleA];
-    const indexB = orderedColumns[titleB];
+    const indexA = orderedColumns[getColumnLabel(a)];
+    const indexB = orderedColumns[getColumnLabel(b)];
 
     return indexA - indexB;
   });

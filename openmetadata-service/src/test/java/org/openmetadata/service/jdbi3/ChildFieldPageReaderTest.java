@@ -8,6 +8,9 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.FieldInterface;
 import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.Field;
+import org.openmetadata.schema.type.FieldDataType;
 import org.openmetadata.schema.type.Task;
 
 /**
@@ -150,5 +153,48 @@ class ChildFieldPageReaderTest {
     second.sort(comparator);
     assertEquals("a", first.get(0).getName());
     assertEquals("c", second.get(0).getName());
+  }
+
+  @Test
+  void childComparator_dataType_caseInsensitiveWithUntypedLast() {
+    List<FieldInterface> children =
+        List.of(
+            new Column().withName("untyped"),
+            new Column().withName("label").withDataType(ColumnDataType.VARCHAR),
+            new Field().withName("payload").withDataType(FieldDataType.ARRAY),
+            new Column().withName("id").withDataType(ColumnDataType.INT));
+
+    List<FieldInterface> sorted = ChildFieldPageReader.sortChildFields(children, "dataType", "asc");
+
+    assertEquals(
+        List.of("payload", "id", "label", "untyped"),
+        sorted.stream().map(FieldInterface::getName).toList());
+  }
+
+  @Test
+  void childComparator_dataType_keepsStoredOrderForEqualTypes() {
+    List<FieldInterface> children =
+        List.of(
+            new Column().withName("b_id").withDataType(ColumnDataType.INT),
+            new Column().withName("a_id").withDataType(ColumnDataType.INT));
+
+    List<FieldInterface> sorted = ChildFieldPageReader.sortChildFields(children, "dataType", null);
+
+    assertEquals(List.of("b_id", "a_id"), sorted.stream().map(FieldInterface::getName).toList());
+  }
+
+  @Test
+  void childComparatorWithSortOrder_descReversesTheWholeOrder() {
+    List<FieldInterface> sorted =
+        new ArrayList<>(
+            List.<FieldInterface>of(
+                new Column().withName("label").withDataType(ColumnDataType.VARCHAR),
+                new Column().withName("untyped"),
+                new Column().withName("id").withDataType(ColumnDataType.INT)));
+
+    sorted.sort(ChildFieldPageReader.childComparator("dataType", "desc"));
+
+    assertEquals(
+        List.of("untyped", "label", "id"), sorted.stream().map(FieldInterface::getName).toList());
   }
 }

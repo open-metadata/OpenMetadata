@@ -93,7 +93,41 @@ describe('CustomizeColumnUtils', () => {
     });
   });
 
+  describe('getCustomizeColumnDetails with a node title', () => {
+    it('labels the column with its titleText', () => {
+      const columns = [
+        { key: 'type', title: <button>Type</button>, titleText: 'Type' },
+      ];
+
+      expect(getCustomizeColumnDetails(columns)).toEqual([
+        { label: 'Type', value: 'type' },
+      ]);
+    });
+  });
+
   describe('getReorderedColumns', () => {
+    it('moves a node-titled column by its titleText without moving another node-titled column', () => {
+      const propsColumns = [
+        { key: 'name', title: <button>Name</button> },
+        { key: 'type', title: <button>Type</button>, titleText: 'Type' },
+        { key: 'tags', title: 'Tags' },
+      ];
+
+      const result = getReorderedColumns(
+        [
+          { label: 'Tags', value: 'tags' },
+          { label: 'Type', value: 'type' },
+        ],
+        propsColumns
+      );
+
+      expect(result.map((column) => column.key)).toEqual([
+        'name',
+        'tags',
+        'type',
+      ]);
+    });
+
     it('should reorder columns based on updatedColumnDropdownList', () => {
       const updatedColumnDropdownList = [
         { label: 'Column 3' },
