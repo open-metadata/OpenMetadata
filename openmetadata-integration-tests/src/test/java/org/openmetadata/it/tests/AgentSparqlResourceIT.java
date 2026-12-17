@@ -497,14 +497,17 @@ public class AgentSparqlResourceIT {
     Runnable restoreEnforcement =
         RbacPreferencesFixture.enforceUntilRestored(
             SdkClients.adminClient(), Surface.KNOWLEDGE_GRAPH);
-    recordRdfIndexRun(AppRunRecord.Status.SUCCESS, false);
     try {
-      assertError(
-          post(grantedToken, query(selectFixture())),
-          503,
-          AgentSparqlErrorCode.PROJECTION_NOT_READY);
+      recordRdfIndexRun(AppRunRecord.Status.SUCCESS, false);
+      try {
+        assertError(
+            post(grantedToken, query(selectFixture())),
+            503,
+            AgentSparqlErrorCode.PROJECTION_NOT_READY);
+      } finally {
+        recordRdfIndexRun(AppRunRecord.Status.SUCCESS);
+      }
     } finally {
-      recordRdfIndexRun(AppRunRecord.Status.SUCCESS);
       restoreEnforcement.run();
     }
     success(grantedToken, selectFixture());
@@ -518,11 +521,14 @@ public class AgentSparqlResourceIT {
   void preUpgradeProjectionServesCallersWhileGraphEnforcementIsOff() throws Exception {
     boolean wasEnforced =
         RbacPreferencesFixture.enforce(SdkClients.adminClient(), Surface.KNOWLEDGE_GRAPH, false);
-    recordRdfIndexRun(AppRunRecord.Status.SUCCESS, false);
     try {
-      success(grantedToken, selectFixture());
+      recordRdfIndexRun(AppRunRecord.Status.SUCCESS, false);
+      try {
+        success(grantedToken, selectFixture());
+      } finally {
+        recordRdfIndexRun(AppRunRecord.Status.SUCCESS);
+      }
     } finally {
-      recordRdfIndexRun(AppRunRecord.Status.SUCCESS);
       RbacPreferencesFixture.enforce(
           SdkClients.adminClient(), Surface.KNOWLEDGE_GRAPH, wasEnforced);
     }
