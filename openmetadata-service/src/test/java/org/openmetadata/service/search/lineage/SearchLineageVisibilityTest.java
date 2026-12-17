@@ -501,7 +501,7 @@ class SearchLineageVisibilityTest {
 
   /**
    * The walks read as many nodes a hop as the counts, with only the fields deciding needs, and stop
-   * once they hold as many nodes past the root as one hop reads.
+   * once they hold more nodes than the ceiling decides.
    */
   @Test
   void visibilityWalksReadAsManyNodesAHopAsTheCountsWithSlimDocuments() throws Exception {
@@ -529,9 +529,20 @@ class SearchLineageVisibilityTest {
     }
     assertEquals(
         List.of(
-            AbstractLineageGraphBuilder.MAX_SEARCH_HITS,
-            AbstractLineageGraphBuilder.MAX_SEARCH_HITS),
+            SearchLineagePermissionFilter.MAX_WHOLE_LINEAGE_REFERENCES,
+            SearchLineagePermissionFilter.MAX_WHOLE_LINEAGE_REFERENCES),
         limits);
+  }
+
+  /**
+   * A walk stops on the most nodes the ceiling decides, and is taken as partial because it then
+   * holds as many nodes as one hop reads: that holds while the ceiling is no lower than a hop.
+   */
+  @Test
+  void theCeilingDecidesAtLeastAsManyNodesAsAWalkReadsInOneHop() {
+    assertTrue(
+        SearchLineagePermissionFilter.MAX_WHOLE_LINEAGE_REFERENCES
+            >= AbstractLineageGraphBuilder.MAX_SEARCH_HITS);
   }
 
   /**
@@ -704,9 +715,72 @@ class SearchLineageVisibilityTest {
    * is the id of the asset named {@code toAsset}.
    */
   private static EsLineageData identifiedEdge(String from, String to, String toAsset) {
+    return linkBetween(from, from, to, toAsset);
+  }
+
+  /**
+   * An edge whose ends are named by FQN and carry the ids of the assets {@code fromAsset} and
+   * {@code toAsset}, which need not be the assets that FQN names on the page.
+   */
+  private static EsLineageData linkBetween(
+      String from, String fromAsset, String to, String toAsset) {
     return new EsLineageData()
-        .withFromEntity(new RelationshipRef().withFullyQualifiedName(from).withId(idOf(from)))
+        .withFromEntity(new RelationshipRef().withFullyQualifiedName(from).withId(idOf(fromAsset)))
         .withToEntity(new RelationshipRef().withFullyQualifiedName(to).withId(idOf(toAsset)));
+  }
+
+  /**
+   * A link from the asset that holds {@link #VISIBLE}'s FQN on the page, and one from another asset
+   * (of another type) that shares it, both to the root. Only the first was decided.
+   */
+  private static Map<String, EsLineageData> linksFromAssetsSharingTheFqnOfAPageNode() {
+    return new HashMap<>(
+        Map.of(
+            "held", linkBetween(VISIBLE, VISIBLE, ROOT, ROOT),
+            "shared", linkBetween(VISIBLE, SAME_FQN_OTHER_TYPE, ROOT, ROOT)));
+  }
+
+  /** The root and {@link #VISIBLE}, as a page holds them, drawing {@code links} upstream. */
+  private static SearchLineageResult pageOfRootAndVisibleDrawing(Map<String, EsLineageData> links) {
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(ROOT, new NodeInformation().withEntity(document(ROOT)));
+    nodes.put(VISIBLE, new NodeInformation().withEntity(document(VISIBLE)));
+    return new SearchLineageResult()
+        .withNodes(nodes)
+        .withUpstreamEdges(links)
+        .withDownstreamEdges(new HashMap<>());
+  }
+
+  /**
+   * A link's end that names an asset other than the one the page holds under its FQN is dropped,
+   * though the FQN is a node of the page: its id was never decided.
+   */
+  @Test
+  void anEntityCountPageDropsALinkToAnotherAssetUnderAPageNodesFqn() {
+    SearchLineagePermissionFilter filter = filterHiding();
+    EntityCountLineageRequest request = page(LineageDirection.UPSTREAM, 1);
+    LineageVisibility visibility = filter.visibilityOf(SECURITY, CALLER, request);
+    SearchLineageResult page =
+        pageOfRootAndVisibleDrawing(linksFromAssetsSharingTheFqnOfAPageNode());
+
+    filter.filterPage(SECURITY, CALLER, page, request, visibility);
+
+    assertEquals(Set.of(ROOT, VISIBLE), page.getNodes().keySet());
+    assertEquals(Set.of("held"), page.getUpstreamEdges().keySet());
+  }
+
+  @Test
+  void aGraphPageDropsALinkToAnotherAssetUnderAPageNodesFqn() {
+    SearchLineagePermissionFilter filter = filterHiding();
+    LineageVisibility visibility =
+        filter.visibilityOfGraph(
+            SECURITY, CALLER, lineage(LineageDirection.UPSTREAM), ROOT, Set.of(ROOT, VISIBLE));
+    SearchLineageResult page =
+        pageOfRootAndVisibleDrawing(linksFromAssetsSharingTheFqnOfAPageNode());
+
+    filter.filterGraph(SECURITY, new LineageVisibility.Graph(page, visibility));
+
+    assertEquals(Set.of("held"), page.getUpstreamEdges().keySet());
   }
 
   /**
@@ -765,6 +839,50 @@ class SearchLineageVisibilityTest {
         .withNodes(nodes)
         .withUpstreamEdges(edges)
         .withDownstreamEdges(new HashMap<>());
+  }
+
+  /**
+   * A filtered lineage (the CSV export's) is cut from a walk as an entity-count page is, so it holds
+   * a node only when its asset is the one decided under its FQN, or another the caller can view.
+   */
+  @Test
+  void aFilteredLineageDropsAnAssetThatSharesADecidedFqnButIsHiddenFromTheCaller()
+      throws Exception {
+    when(search.lineageWalkedForPage(any(), any()))
+        .thenAnswer(call -> lineage(LineageDirection.UPSTREAM));
+    SearchLineageResult page = pageWithOtherAssetUnder(VISIBLE);
+
+    filterHiding(SAME_FQN_OTHER_TYPE)
+        .filterLineagePage(SECURITY, CALLER, page, filteredLineageRequest(false));
+
+    assertEquals(Set.of(ROOT), page.getNodes().keySet());
+  }
+
+  @Test
+  void aFilteredLineageDropsALinkToAnotherAssetUnderADecidedFqn() throws Exception {
+    when(search.lineageWalkedForPage(any(), any()))
+        .thenAnswer(call -> lineage(LineageDirection.UPSTREAM));
+    SearchLineageResult page =
+        pageOfRootAndVisibleDrawing(linksFromAssetsSharingTheFqnOfAPageNode());
+
+    filterHiding().filterLineagePage(SECURITY, CALLER, page, filteredLineageRequest(false));
+
+    assertEquals(Set.of(ROOT, VISIBLE), page.getNodes().keySet());
+    assertEquals(Set.of("held"), page.getUpstreamEdges().keySet());
+  }
+
+  @Test
+  void aFilteredGraphPageDecidedOnItselfDropsALinkToAnotherAssetUnderAPageNodesFqn() {
+    SearchLineageResult page =
+        pageOfRootAndVisibleDrawing(linksFromAssetsSharingTheFqnOfAPageNode());
+
+    filterHiding().filterLineagePage(SECURITY, CALLER, page, filteredLineageRequest(true));
+
+    assertEquals(Set.of("held"), page.getUpstreamEdges().keySet());
+  }
+
+  private static SearchLineageRequest filteredLineageRequest(boolean graphPage) {
+    return new SearchLineageRequest().withFqn(ROOT).withGraphPage(graphPage);
   }
 
   /**

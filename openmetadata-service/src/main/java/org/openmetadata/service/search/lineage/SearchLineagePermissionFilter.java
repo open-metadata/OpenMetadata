@@ -87,9 +87,12 @@ public class SearchLineagePermissionFilter {
 
   /**
    * The ceiling for a request that covers a whole lineage rather than one page of it, such as the
-   * lineage filter options: ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request.
+   * lineage filter options: ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request. The
+   * walks that decide counts stop on it ({@link #walkLineage}), and it is at least as many nodes as
+   * such a walk reads in one hop ({@link AbstractLineageGraphBuilder#MAX_SEARCH_HITS}), which marks
+   * a stopped walk as partial.
    */
-  private static final int MAX_WHOLE_LINEAGE_REFERENCES = 10000;
+  static final int MAX_WHOLE_LINEAGE_REFERENCES = 10000;
 
   private static final List<LineageDirection> COUNTED_DIRECTIONS =
       List.of(LineageDirection.UPSTREAM, LineageDirection.DOWNSTREAM);
@@ -333,15 +336,18 @@ public class SearchLineagePermissionFilter {
   }
 
   /**
-   * Drops the links of {@code lineage} whose end on another page is not the asset decided under its
-   * FQN: assets of different types can share an FQN, and only the decided one was checked.
+   * Drops the links of {@code lineage} whose end is not the asset decided under its FQN: assets of
+   * different types can share an FQN, and only the decided one was checked. An end on the page must
+   * be the asset the page holds under that FQN; an end on another page, an asset in {@code
+   * decidedIds}.
    */
   private static void dropLinksToUndecidedAssets(
       SearchLineageResult lineage, Set<UUID> decidedIds) {
+    Map<String, EntityReference> held = nodeReferences(lineage.getNodes());
     Predicate<EsLineageData> undecided =
         edge ->
-            endsAtUndecidedAsset(lineage, edge.getFromEntity(), decidedIds)
-                || endsAtUndecidedAsset(lineage, edge.getToEntity(), decidedIds);
+            endsAtUndecidedAsset(held, edge.getFromEntity(), decidedIds)
+                || endsAtUndecidedAsset(held, edge.getToEntity(), decidedIds);
     removeEdges(lineage.getUpstreamEdges(), undecided);
     removeEdges(lineage.getDownstreamEdges(), undecided);
     removeEdges(lineage.getCrossEdges(), undecided);
@@ -355,10 +361,11 @@ public class SearchLineagePermissionFilter {
   }
 
   private static boolean endsAtUndecidedAsset(
-      SearchLineageResult lineage, RelationshipRef end, Set<UUID> decidedIds) {
+      Map<String, EntityReference> held, RelationshipRef end, Set<UUID> decidedIds) {
+    EntityReference onThePage = end == null ? null : held.get(end.getFullyQualifiedName());
+    UUID heldId = onThePage == null ? null : onThePage.getId();
     return end != null
-        && !lineage.getNodes().containsKey(end.getFullyQualifiedName())
-        && !decidedIds.contains(end.getId());
+        && (heldId == null ? !decidedIds.contains(end.getId()) : !heldId.equals(end.getId()));
   }
 
   /**
@@ -612,12 +619,13 @@ public class SearchLineagePermissionFilter {
 
   /**
    * A filtered lineage is decided on the whole lineage it is cut from, walked from the root: the
-   * page keeps the nodes the root reaches there through nodes the caller can view. A graph page
-   * draws only links the walk found, so a node the root reaches through viewable nodes on the page
-   * itself is settled there, and the walk is needed only when a viewable node is cut off on the page,
-   * as on a page of a node's children, which leaves the root out, or when a cross link reaches a node
-   * on another page. Any other filtered lineage draws
-   * every edge between its nodes, some the walk never followed, so it is always decided on the walk.
+   * page keeps the nodes the root reaches there through nodes the caller can view, and the links
+   * between them, as an entity-count page does. A graph page draws only links the walk found, so a
+   * node the root reaches through viewable nodes on the page itself is settled there, and the walk
+   * is needed only when a viewable node is cut off on the page, as on a page of a node's children,
+   * which leaves the root out, or when a cross link reaches a node on another page. Any other
+   * filtered lineage draws every edge between its nodes, some the walk never followed, so it is
+   * always decided on the walk.
    */
   public SearchLineageResult filterLineagePage(
       SecurityContext securityContext,
@@ -625,38 +633,61 @@ public class SearchLineagePermissionFilter {
       SearchLineageResult page,
       SearchLineageRequest request) {
     if (needsFiltering(subjectContext) && !isEmpty(page)) {
-      String rootFqn = request.getFqn();
-      boolean settlesOnThePage =
-          Boolean.TRUE.equals(request.getGraphPage())
-              && isRooted(page, rootFqn)
-              && !LineageDomainFilter.reachesOtherPages(page);
-      Set<String> viewable =
-          settlesOnThePage
-              ? visibleNodeKeys(
-                  securityContext, nodeReferences(page.getNodes()), page, rootFqn, Set.of())
-              : Set.of();
-      Set<String> keep =
-          settlesOnThePage
-              ? LineageDomainFilter.reachableFromRoot(page, viewable, rootFqn)
-              : new HashSet<>();
-      if (!settlesOnThePage || !keep.containsAll(viewable)) {
-        keep.addAll(reachableOnTheWalk(securityContext, request, subjectContext));
-      }
+      Walk decided = decidedForFilteredPage(securityContext, subjectContext, page, request);
+      Set<String> keep = keptWithLinks(securityContext, page, decided.keep(), decided.ids());
       // The caller was authorized to view the root before the page was read.
-      keep.add(rootFqn);
+      keep.add(request.getFqn());
       retainOnly(securityContext, page, keep);
+      dropLinksToUndecidedAssets(page, decided.ids());
     }
     return page;
   }
 
-  private Set<String> reachableOnTheWalk(
+  /** The nodes a filtered {@code page} is cut from, and the ids of the assets decided under them. */
+  private Walk decidedForFilteredPage(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      SearchLineageResult page,
+      SearchLineageRequest request) {
+    String rootFqn = request.getFqn();
+    boolean settlesOnThePage =
+        Boolean.TRUE.equals(request.getGraphPage())
+            && isRooted(page, rootFqn)
+            && !LineageDomainFilter.reachesOtherPages(page);
+    Set<String> viewable =
+        settlesOnThePage
+            ? visibleNodeKeys(
+                securityContext, nodeReferences(page.getNodes()), page, rootFqn, Set.of())
+            : Set.of();
+    Set<String> keep =
+        settlesOnThePage
+            ? LineageDomainFilter.reachableFromRoot(page, viewable, rootFqn)
+            : new HashSet<>();
+    Set<UUID> ids = new HashSet<>(idsOf(keep, nodeReferences(page.getNodes())));
+    if (!settlesOnThePage || !keep.containsAll(viewable)) {
+      Walk walked = reachableOnTheWalk(securityContext, request, subjectContext);
+      keep.addAll(walked.keep());
+      ids.addAll(walked.ids());
+    }
+    keep.add(rootFqn);
+    ids.addAll(idsOf(Set.of(rootFqn), nodeReferences(page.getNodes())));
+    return new Walk(keep, ids, false);
+  }
+
+  private Walk reachableOnTheWalk(
       SecurityContext securityContext,
       SearchLineageRequest request,
       SubjectContext subjectContext) {
     SearchLineageResult wholeLineage = lineageWalkedFor(request, subjectContext);
-    return isEmpty(wholeLineage)
-        ? new HashSet<>()
-        : reachableThroughViewable(securityContext, wholeLineage, request.getFqn());
+    Set<String> reachable =
+        isEmpty(wholeLineage)
+            ? new HashSet<>()
+            : reachableThroughViewable(securityContext, wholeLineage, request.getFqn());
+    Set<UUID> ids =
+        isEmpty(wholeLineage)
+            ? Set.of()
+            : idsOf(reachable, nodeReferences(wholeLineage.getNodes()));
+    return new Walk(reachable, ids, false);
   }
 
   private static SearchLineageResult lineageWalkedFor(
@@ -690,14 +721,17 @@ public class SearchLineagePermissionFilter {
   }
 
   /**
-   * {@code walk} as the search walks it, stopping once it holds as many nodes past its root as it
-   * reads in one hop: such a walk is already taken as partial ({@link #reachedHopLimit}), and no
-   * ceiling decides more nodes than that, so nodes read past them would never be decided.
+   * {@code walk} as the search walks it, stopping after the hop at which it holds more than {@link
+   * #MAX_WHOLE_LINEAGE_REFERENCES} nodes: no ceiling decides more, so nodes read past them would
+   * never be decided. Such a walk holds as many nodes past its root as it reads in one hop, so it is
+   * already taken as partial ({@link #reachedHopLimit}). A caller limited by domain is left with
+   * fewer nodes than the walk reads, so its walk is not stopped.
    */
   private static SearchLineageResult walkLineage(
       SearchLineageRequest walk, SubjectContext subjectContext) {
     try {
-      return Entity.getSearchRepository().walkLineage(walk, subjectContext, walk.getLayerSize());
+      return Entity.getSearchRepository()
+          .walkLineage(walk, subjectContext, MAX_WHOLE_LINEAGE_REFERENCES);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
