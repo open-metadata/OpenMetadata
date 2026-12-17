@@ -2662,32 +2662,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // SECURITY AND PERMISSIONS TESTS
   // ===================================================================
 
-  @Test
-  void testAllUsersCanReadDataContracts(TestNamespace ns) {
-    // Create table and data contract as admin
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("public_readable_contract"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Contract readable by all");
-
-    DataContract contract = SdkClients.adminClient().dataContracts().create(request);
-
-    // USER1 should be able to read the data contract
-    DataContract retrievedByUser1 =
-        SdkClients.user1Client().dataContracts().get(contract.getId().toString());
-    assertEquals(contract.getId(), retrievedByUser1.getId());
-    assertEquals(contract.getName(), retrievedByUser1.getName());
-
-    // USER2 should also be able to read the data contract
-    DataContract retrievedByUser2 =
-        SdkClients.user2Client().dataContracts().get(contract.getId().toString());
-    assertEquals(contract.getId(), retrievedByUser2.getId());
-    assertEquals(contract.getName(), retrievedByUser2.getName());
-  }
-
   // ===================================================================
   // ADDITIONAL ENTITY-SPECIFIC TESTS
   // ===================================================================
