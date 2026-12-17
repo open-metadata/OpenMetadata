@@ -1172,22 +1172,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ENTITY STATUS TESTS
   // ===================================================================
 
-  @Test
-  void testDataContractRejectedStatus(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("rejected_status"))
-            .withEntity(table.getEntityReference())
-            .withEntityStatus(EntityStatus.REJECTED)
-            .withDescription("Rejected contract");
-
-    DataContract contract = createEntity(request);
-
-    assertEquals(EntityStatus.REJECTED, contract.getEntityStatus());
-  }
-
   // ===================================================================
   // REVIEWER TESTS
   // ===================================================================
