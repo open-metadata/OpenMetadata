@@ -36,6 +36,9 @@ record EntityCreationSpec(
           "processingStatus",
           "votes");
 
+  private static final Set<String> DERIVE_SERVICE_FROM_PARENT =
+      Set.of(Entity.DATABASE_SCHEMA, Entity.API_ENDPOINT, Entity.WORKSHEET);
+
   private static final Map<String, String> DEDICATED_CREATE_FLOWS =
       Map.ofEntries(
           entry(
@@ -114,9 +117,14 @@ record EntityCreationSpec(
     return (EntityRepository<EntityInterface>) repository;
   }
 
-  boolean hasMcpDefault(String field) {
+  boolean hasMcpDefault(final String field) {
     return (Domain.class.equals(entityClass) && "domainType".equals(field))
-        || (Tag.class.equals(entityClass) && "classification".equals(field));
+        || (Tag.class.equals(entityClass) && "classification".equals(field))
+        || (DERIVE_SERVICE_FROM_PARENT.contains(entityType) && Entity.FIELD_SERVICE.equals(field));
+  }
+
+  boolean requiresCreateField(final String field) {
+    return Entity.API_ENDPOINT.equals(entityType) && Entity.API_COLLECTION.equals(field);
   }
 
   boolean isMcpOwned(String field) {
