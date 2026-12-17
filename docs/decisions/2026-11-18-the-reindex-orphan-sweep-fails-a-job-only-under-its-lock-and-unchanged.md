@@ -3,7 +3,10 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-18 (initial); v2 2026-12-15 (a job running on this server is never
   failed by this server's sweep; the coordinator keeps its lock through promotion; heartbeats on
-  their own pool; abandonment and shutdown say what happened; promotion steps are retried)
+  their own pool; abandonment and shutdown say what happened; promotion steps are retried);
+  v3 2026-12-17 (registered from job creation; workers retry database failures instead of
+  leaving partitions to nobody; job status writes are conditional on the status read; a shutdown
+  hands back only partitions its stopped worker still holds)
 - **Deciders:** Mohit Yadav
 - **Guard:** `DistributedSearchIndexExecutorTest#createJobRenewsTheJobsOwnLockWhileItsPartitionsAreBuilt`,
   `JobRecoveryManagerTest#testStartupRecovery_LeavesOrphanForALaterSweepWhileTheReindexLockIsHeld`,
@@ -89,3 +92,18 @@ executor if the run fails there, so a renewal spanning that gap would keep the l
 `finally`. The local check only protects a job from the sweep of the server running it; another
 server still judges it by the database signals, so a database stall on a multi-server deployment
 can still fail a live job from a peer's sweep.
+
+## Amendment (v3, 2026-12-17)
+
+- The coordinator registers the job with this server's sweep as soon as the job row exists, so a
+  long partition build is protected too; `finishRun()` ends the registration.
+- Keeping the lock through promotion means a run whose workers all left with partitions pending
+  would wait for ever, its lock renewed. A worker therefore retries a failed database call with
+  backoff (1 to 30 seconds) rather than exiting, and leaves only when the job ends or every
+  partition is done.
+- Status writes made from an earlier read (the completion check, `failJob`,
+  `markPromotionComplete`) land only while the job still has the status read
+  (`SearchIndexJobDAO.updateIfStatus`), so a concurrent failure is never overwritten.
+- On shutdown a participant's partitions go back to PENDING only if its worker thread stopped, and
+  only rows that server still processes (`releaseIfProcessingBy`); otherwise the stale-partition
+  reclaim takes them.

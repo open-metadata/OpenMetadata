@@ -14,7 +14,11 @@
   `DistributedIndexingStrategyTest#aRunStoppedByAWriteBlockFailsWithTheBlockAndKeepsLiveIndexes`,
   `DefaultRecreateHandlerTest#aRunStoppedByAWriteBlockKeepsTheLiveIndexAndDropsTheStagedOne`,
   `DefaultRecreateHandlerTest#aStagedIndexThatNeverGetsItsPrimariesStopsTheSetupAndDropsTheOthers`,
-  `ReindexClusterBlockIT`
+  `aBlockedItemIsCountedOnlyOnceTheSinkKnowsOfTheBlock` in both bulk processor tests,
+  `PartitionWorkerTest#aPartitionWhoseWritesWereRefusedFailsTheJobInsteadOfCompleting`,
+  `DefaultRecreateHandlerTest#aRunStoppedByAWriteBlockKeepsALiveIndexItCannotCount`,
+  `DefaultRecreateHandlerTest#aStagedIndexThatWasNeverCreatedStopsTheSetup`,
+  `PrimaryShardReadinessTest`, `ReindexClusterBlockIT`
 - **Related:** [ADR:2026-11-24-bulk-items-rejected-for-capacity-are-re-sent](2026-11-24-bulk-items-rejected-for-capacity-are-re-sent.md),
   [ADR:2026-11-18-the-reindex-orphan-sweep-fails-a-job-only-under-its-lock-and-unchanged](2026-11-18-the-reindex-orphan-sweep-fails-a-job-only-under-its-lock-and-unchanged.md),
   open-metadata/OpenMetadata#40634
@@ -56,20 +60,26 @@ being sent, and the listener runs once. The coordinator's executor and each part
 the job through `DistributedSearchIndexCoordinator.failJob` with
 "Search cluster refused writes on server ..." and the block's reason, cancel its unfinished
 partitions, and stop. Live indexing never arms its latch, so it does not stop sending once the
-block is lifted.
+block is lifted. The latch trips before the refused items are counted, and a worker about to
+complete a partition checks its sink first: if the sink was blocked it fails the job itself and
+leaves the partition uncompleted. No entity can therefore be promoted from an incomplete staged
+index before the block is on the job record, whichever thread records it first.
 
 **A run stopped by a write block keeps its live indexes.** Any server can hit the block first, so
 the coordinator reads the cause from the job record (`ReindexWriteBlock.isWriteBlockFailure`), not
 from its own memory, and marks each entity's promotion context `stoppedByWriteBlock`. For such an
 entity, a staged index that did not finish is dropped whenever the index it was served from has
-documents, or its count cannot be read; only an entity with no live documents still gets the
+documents, or its count cannot be known (an alias that cannot be resolved counts as unknown, never as
+empty); only an entity with no live documents still gets the
 partial index. Dropping the staged copy is also the fastest way to give the full cluster its disk
 back. The run reports FAILED with the block as its failure, which the app run shows.
 
-**A staged index is written to only once its primaries are allocated.** After creating a staged
-index the handler waits up to 30 seconds for it to be yellow
-(`IndexManagementClient.waitForPrimaryShards`). If it is not, setup fails before any document is
-written, and every staged index already created for the run is deleted and unregistered, so live
+**A staged index is written to only once its primaries are allocated.** After creating a staged index the handler checks that it exists and waits up to 30 seconds for
+it to be yellow (`IndexManagementClient.waitForPrimaryShards`, one decision for both engines in
+`PrimaryShardReadiness`). Only a definite answer stops the run: an index that does not exist, a
+wait that timed out, or a red index. A cluster that will not answer the health call (no
+`monitor` privilege) is not a reason to refuse a reindex. When setup stops, it stops before any
+document is written, and every staged index already created for the run is deleted and unregistered, so live
 writes stop being routed to indexes nothing will promote.
 
 ## Consequences

@@ -51,9 +51,9 @@ whatever its alias points at; the column index with the table index) to the node
 any node would pass the high watermark, read as a percent, a ratio, or free bytes to keep, the run
 fails with the node, its current and projected use, the watermark, and the largest indexes on it.
 The limit is the cluster's own watermark and not a new setting: an operator who has raised the
-watermark has raised the limit, and past it the cluster itself stops allocating to the node. A
-cluster that cannot be asked (a managed cluster that hides an endpoint, a probe that fails) is not
-blocked; the check logs a warning and the run goes ahead.
+watermark has raised the limit, and past it the cluster itself stops allocating to the node. A cluster with disk thresholds turned off (`threshold_enabled: false`) is not checked, and neither
+is one whose settings cannot be read: the check does not guess a limit. A cluster that cannot be
+asked for node or shard data is not blocked either; the check logs and the run goes ahead.
 
 ## Consequences
 

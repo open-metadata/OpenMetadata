@@ -36,8 +36,8 @@ deletion is wrong for backfilled documents, which carry old timestamps.
 - **Expunge** the deleted documents (`_forcemerge?only_expunge_deletes=true`) of a sealed index
   kept, once they are a quarter of its documents.
 
-The inputs come from `_data_stream`, one `_cat/indices` call on the stream, and one aggregation of
-the newest `@timestamp` per backing index. A retention change therefore applies on the next run. A
+The inputs come from `_data_stream`, one `_cat/indices` call on the stream, and one aggregation of the newest `@timestamp` per backing index. That aggregation decides what
+is deleted, so a search that timed out or missed shards is rejected and the run plans nothing. A retention change therefore applies on the next run. A
 retention of zero deletes nothing by age. An index that reports no document count is never judged
 empty. A stream that does not exist, or a cluster that refuses any of these calls, logs a warning
 and the run goes on with the retention deletes, as before.
