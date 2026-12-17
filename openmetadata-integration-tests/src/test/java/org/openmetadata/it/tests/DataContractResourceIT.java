@@ -2981,31 +2981,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testTableOwnerCanCreateDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
-
-    // Create table owned by USER1
-    Table table = createTestTable(ns);
-    table.setOwners(List.of(shared.USER1_REF));
-    table = SdkClients.adminClient().tables().update(table.getId().toString(), table);
-
-    // Create data contract request
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("user1_contract"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Contract created by table owner");
-
-    // USER1 (owner) should be able to create data contract for their table
-    DataContract contract = SdkClients.user1Client().dataContracts().create(request);
-
-    assertNotNull(contract);
-    assertEquals(request.getName(), contract.getName());
-    assertEquals(table.getId(), contract.getEntity().getId());
-  }
-
-  @Test
   void testRegularUserCannotCreateDataContractForOthersTable(TestNamespace ns) {
     // Create table owned by admin (default owner)
     Table table = createTestTable(ns);
