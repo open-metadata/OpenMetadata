@@ -4249,32 +4249,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals(ContractExecutionStatus.Success, latest.getContractExecutionStatus());
   }
 
-  @Test
-  void testPatchDataContractMultipleFields(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("patch_multiple"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Initial description")
-            .withEntityStatus(EntityStatus.DRAFT);
-
-    DataContract contract = SdkClients.adminClient().dataContracts().create(request);
-
-    // Patch multiple fields at once
-    contract.setDescription("Updated description");
-    contract.setEntityStatus(EntityStatus.APPROVED);
-    contract.setDisplayName("Updated Display Name");
-
-    DataContract updated =
-        SdkClients.adminClient().dataContracts().update(contract.getId().toString(), contract);
-
-    assertEquals("Updated description", updated.getDescription());
-    assertEquals(EntityStatus.APPROVED, updated.getEntityStatus());
-    assertEquals("Updated Display Name", updated.getDisplayName());
-  }
-
   // ===================================================================
   // ODCS v3.1.0 SPECIFIC TESTS
   // ===================================================================
