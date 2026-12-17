@@ -31,8 +31,10 @@ added later must keep this rule.
 
 What the connector reads from the database is decided and recorded with the connector, in Collate.
 Run history is read only from the database, inside the pipeline source config's
-`statusLookbackDays`; there is no separate switch. `exportFileFilterPattern` applies to the export
-location only.
+`statusLookbackDays`; there is no separate switch. There is no export file filter: every `.xml`
+file in an export location is read, so the location must hold only Lobster exports. Profiles are
+chosen with `pipelineFilterPattern` from either source; the connection carries it as the default
+for a new metadata agent, like other pipeline connections.
 
 The test connection keeps its one mandatory step, `CheckAccess`, which lists the chosen source:
 the `.xml` files of the export location, or the profiles in the database. No step is declared for

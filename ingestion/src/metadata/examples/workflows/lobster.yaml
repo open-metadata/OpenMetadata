@@ -4,7 +4,7 @@ source:
   serviceConnection:
     config:
       type: Lobster
-      # Folder that holds the QuickReport and ExportProfiles XML files.
+      # Folder that holds only Lobster QuickReport and ExportProfiles XML files: every .xml file is read.
       connection: /opt/lobster/exports
       # # For an S3 bucket, swap connection with:
       # connection:
@@ -29,9 +29,6 @@ source:
       #   database: lobster
       #   username: username
       #   password: password
-      # exportFileFilterPattern:
-      #   includes:
-      #     - ^quickreport/.*
       hostPort: https://lobster.example.com
   sourceConfig:
     config:

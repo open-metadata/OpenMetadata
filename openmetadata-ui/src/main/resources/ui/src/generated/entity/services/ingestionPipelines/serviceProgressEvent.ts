@@ -747,9 +747,6 @@ export enum AuthProvider {
  *
  * Regex exclude or include pipelines that match the pattern.
  *
- * Regex to include or exclude export files by their path relative to the location root.
- * Only files ending in .xml are read. Not used for a Lobster database.
- *
  * Regex to only include/exclude directories that match the pattern.
  *
  * Regex to only include/exclude files that match the pattern.
@@ -5052,8 +5049,9 @@ export interface AirflowConnectionObject {
      * Matillion Auth Configuration
      *
      * Where to read the Lobster profiles from: the location of the QuickReport and
-     * ExportProfiles XML files, or a Lobster database. The database is only read, so a login
-     * with read access is enough. Run history is ingested only from the database.
+     * ExportProfiles XML files, or a Lobster database. Every .xml file in an export location is
+     * read, so it must hold only Lobster exports. The database is only read, so a login with
+     * read access is enough. Run history is ingested only from the database.
      */
     connection?: SupersetConnectionClass | string;
     /**
@@ -6629,11 +6627,6 @@ export interface AirflowConnectionObject {
      * administrator.
      */
     includeExtractRefreshes?: boolean;
-    /**
-     * Regex to include or exclude export files by their path relative to the location root.
-     * Only files ending in .xml are read. Not used for a Lobster database.
-     */
-    exportFileFilterPattern?: FilterPattern;
     /**
      * Regex to only fetch MlModels with names matching the pattern.
      */

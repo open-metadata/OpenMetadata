@@ -55,5 +55,6 @@ exclusion fixture, and superseding this record.
 ADR:2026-12-16-lobster-connection-also-offers-a-lobster-database renames `exportConnection` to
 `connection` and adds `mssqlConnection` to its `oneOf`, so a service reads either the export
 location or a Lobster database. The converter lists `S3Connection`, `ADLSConnection`,
-`MssqlConnection` and `String`. `CheckAccess` lists whichever source is chosen. The merge order
-above still holds.
+`MssqlConnection` and `String`. `CheckAccess` lists whichever source is chosen.
+`exportFileFilterPattern` is removed, so `CheckAccess` passes when the location holds any `.xml`
+file. The merge order above still holds.

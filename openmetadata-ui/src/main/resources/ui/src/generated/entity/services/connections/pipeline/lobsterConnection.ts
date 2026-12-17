@@ -18,21 +18,21 @@
 export interface LobsterConnection {
     /**
      * Where to read the Lobster profiles from: the location of the QuickReport and
-     * ExportProfiles XML files, or a Lobster database. The database is only read, so a login
-     * with read access is enough. Run history is ingested only from the database.
+     * ExportProfiles XML files, or a Lobster database. Every .xml file in an export location is
+     * read, so it must hold only Lobster exports. The database is only read, so a login with
+     * read access is enough. Run history is ingested only from the database.
      */
     connection: Connection | string;
-    /**
-     * Regex to include or exclude export files by their path relative to the location root.
-     * Only files ending in .xml are read. Not used for a Lobster database.
-     */
-    exportFileFilterPattern?: FilterPattern;
     /**
      * Base URL of the Lobster_data web interface, used to link each pipeline to its profile.
      * The exports only contain the server's local address, so no link is created without this
      * value.
      */
-    hostPort?:                   string;
+    hostPort?: string;
+    /**
+     * Regex exclude pipelines.
+     */
+    pipelineFilterPattern?:      FilterPattern;
     supportsMetadataExtraction?: boolean;
     /**
      * Service Type
@@ -227,8 +227,7 @@ export interface AWSCredentials {
  *
  * Regex to only include/exclude tables that matches the pattern.
  *
- * Regex to include or exclude export files by their path relative to the location root.
- * Only files ending in .xml are read. Not used for a Lobster database.
+ * Regex exclude pipelines.
  */
 export interface FilterPattern {
     /**
