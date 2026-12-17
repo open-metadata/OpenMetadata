@@ -874,7 +874,10 @@ public class TeamDefaultPersonaIT {
     assertNotEquals(newPersona.getId(), afterLeaving == null ? null : afterLeaving.getId());
   }
 
-  /** A consolidated edit reverts to a version holding the team persona from before its change. */
+  /**
+   * A consolidated edit that sends back the team default replays the version from before the team's
+   * persona changed, which holds the earlier team persona.
+   */
   @Test
   void test_sessionEditsAcrossATeamPersonaChangeKeepFollowingTheTeam(TestNamespace ns) {
     Persona firstPersona = createPersona(ns, "followFirstPersona");
@@ -888,7 +891,7 @@ public class TeamDefaultPersonaIT {
 
     patch(admin, userPath, "[{\"op\":\"add\",\"path\":\"/displayName\",\"value\":\"First\"}]");
     patch(admin, teamPath, setDefaultPersonaPatch(secondPersona));
-    patch(admin, userPath, "[{\"op\":\"replace\",\"path\":\"/displayName\",\"value\":\"Second\"}]");
+    patch(admin, userPath, setDefaultPersonaPatch(secondPersona));
     patch(admin, teamPath, setDefaultPersonaPatch(thirdPersona));
 
     EntityReference resolved = defaultPersonaOf(user);

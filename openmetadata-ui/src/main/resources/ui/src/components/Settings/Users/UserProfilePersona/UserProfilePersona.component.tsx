@@ -57,9 +57,12 @@ const UserProfilePersonas = ({
 
   const handleDefaultPersonaUpdate = useCallback(
     async (defaultPersona?: EntityReference) => {
-      await updateUserDetails({ defaultPersona }, 'defaultPersona');
+      // Clearing a team default stores nothing, so the team persona would come straight back.
+      if (defaultPersona || !activeDefaultPersona?.inherited) {
+        await updateUserDetails({ defaultPersona }, 'defaultPersona');
+      }
     },
-    [updateUserDetails]
+    [activeDefaultPersona, updateUserDetails]
   );
 
   const combinedPersonas = useMemo(() => {
