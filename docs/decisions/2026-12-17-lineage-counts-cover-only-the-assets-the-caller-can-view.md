@@ -12,7 +12,9 @@
   `aWalkAsLargeAsItsPerHopLimitIsCountedOverItsDecidedNodes`,
   `visibilityWalksReadAsManyNodesAHopAsTheCountsWithSlimDocuments`,
   `aGraphPageDropsAnAssetThatSharesADecidedFqnButIsHiddenFromTheCaller`,
-  `anEntityCountPageDropsAnAssetThatSharesADecidedFqnButIsHiddenFromTheCaller`);
+  `anEntityCountPageDropsAnAssetThatSharesADecidedFqnButIsHiddenFromTheCaller`,
+  `anUpstreamWalkMissingASoftDeletedParentIsCountedOverItsDecidedNodes`,
+  `anUpstreamWalkMissingAParentItsStructuralFilterLeavesOutIsCountedOverItsDecidedNodes`);
   `AbstractLineageGraphBuilderTest.aFilteredGraphPageDecidesItsOwnNodesFirst`;
   `ESLineageGraphBuilderTest` and `OSLineageGraphBuilderTest`
   (`getLineagePaginationInfo_partialVisibility_countsDepthsThroughCountedNodesOnly`);
@@ -70,6 +72,11 @@ its `/getPaginationInfo` rule and the order and size of its ceiling:
   count traversals read. A direction is never counted as it is when its walk may have been cut:
   when it names more nodes than the ceiling authorizes, or as many nodes besides its root as one hop
   reads. Such a direction is counted over its decided nodes only.
+- **Unfetched parents.** Upstream counts count a node's upstream entries, while the walk holds a
+  node only for a document it fetched. A direction whose walk names a parent within its depth that it
+  holds no node for (one soft-deleted, or one the request's structural filter leaves out) is counted
+  over its decided nodes only, so the totals count what the pages show. An admin's counts are left as
+  they were and still count such entries.
 
 ## Consequences
 Counts, pages and the graph agree for every caller. A non-admin's graph request costs one more walk
