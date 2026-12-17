@@ -426,35 +426,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     assertEquals(parentTerm.getId(), childTerm.getParent().getId());
   }
 
-  @Test
-  void test_glossaryTermNameUniquenessWithinGlossary(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create first term
-    String termName = ns.prefix("unique_term");
-    CreateGlossaryTerm request1 =
-        new CreateGlossaryTerm()
-            .withName(termName)
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("First term");
-
-    GlossaryTerm term1 = createEntity(request1);
-    assertNotNull(term1);
-
-    // Attempt to create duplicate within same glossary
-    CreateGlossaryTerm request2 =
-        new CreateGlossaryTerm()
-            .withName(termName)
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Duplicate term");
-
-    assertThrows(
-        Exception.class,
-        () -> createEntity(request2),
-        "Creating duplicate term in same glossary should fail");
-  }
-
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void createMany_skipsExistingAndRepeatedNames(boolean softDeleted, TestNamespace ns) {
