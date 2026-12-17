@@ -841,6 +841,36 @@ public class DistributedSearchIndexExecutor {
     closeCoordinatorRegistration();
   }
 
+  /**
+   * Whether another run has taken the reindex lock from this one. After a stall the lock lapses,
+   * the sweep fails the job and a new run may start, building indexes under the same names; this
+   * run must then not promote, which moves aliases and deletes indexes by name. Renews the lock, or
+   * takes it back when nothing else holds it. A lock that cannot be read is not reported as lost,
+   * so a database blip does not leave a healthy run unpromoted.
+   */
+  public boolean lostReindexLock() {
+    final SearchIndexJob job = currentJob;
+    boolean lost = false;
+    if (job != null) {
+      try {
+        lost =
+            !coordinator.refreshReindexLock(job.getId())
+                && !coordinator.tryAcquireReindexLock(job.getId());
+      } catch (JdbiException e) {
+        LOG.warn("Could not read the reindex lock of job {}; promoting as before", job.getId(), e);
+      }
+    }
+    return lost;
+  }
+
+  /** Fails this run's job with {@code reason}, unless it has already ended. */
+  public void failRun(String reason) {
+    final SearchIndexJob job = currentJob;
+    if (job != null) {
+      failJobLogged(job.getId(), reason);
+    }
+  }
+
   private void releaseLockLogged(UUID jobId, String when) {
     try {
       coordinator.releaseReindexLock(jobId);
@@ -1685,6 +1715,12 @@ public class DistributedSearchIndexExecutor {
     if (stagedIndexContext.getStagedIndex(entityType).isEmpty()) {
       LOG.debug("No staged index for entity '{}', skipping promotion", entityType);
       return true;
+    }
+    if (lostReindexLock()) {
+      LOG.warn(
+          "Not promoting '{}': another reindex holds the reindex lock and builds the same indexes",
+          entityType);
+      return false;
     }
     EntityReindexContext entityContext =
         EntityReindexContextMapper.fromStagedContext(stagedIndexContext, entityType);

@@ -13,9 +13,11 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -868,6 +870,104 @@ class DistributedIndexingStrategyTest {
           ArgumentCaptor.forClass(EntityReindexContext.class);
       verify(indexPromotionHandler).finalizeReindex(promoted.capture(), eq(false));
       assertTrue(promoted.getValue().isStoppedByWriteBlock());
+    }
+  }
+
+  /**
+   * A job failed by its workers has no failed records when they failed before writing any. The
+   * run used to report it completed; it reports the job's failure and its cause.
+   */
+  @Test
+  void aJobItsWorkersFailedIsReportedFailedWithTheirCause() {
+    String cause =
+        "Every reindex worker on server server-1 stopped on an error; the last one: boom";
+    FinishedRun run = runEndingWith(failedTableJob(cause, 0), false);
+
+    assertEquals(ExecutionResult.Status.FAILED, run.result().status());
+    assertEquals(cause, run.result().metadata().get(ExecutionResult.FAILURE_REASON_KEY));
+  }
+
+  /**
+   * After a stall the lock lapsed, the sweep failed the job and another run took the lock. This
+   * run's promotion would move aliases and delete indexes by name, which the new run is building,
+   * so it leaves every index alone.
+   */
+  @Test
+  void aRunThatLostItsLockToAnotherRunLeavesTheIndexesAlone() {
+    FinishedRun run =
+        runEndingWith(
+            failedTableJob("Job abandoned: no heartbeat for 12 min (a stalled database)", 0), true);
+
+    assertEquals(ExecutionResult.Status.FAILED, run.result().status());
+    assertEquals(
+        DistributedIndexingStrategy.LOST_LOCK_FAILURE,
+        run.result().metadata().get(ExecutionResult.FAILURE_REASON_KEY));
+    verify(run.promotionHandler(), never()).finalizeReindex(any(), anyBoolean());
+    verify(run.executor()).failRun(DistributedIndexingStrategy.LOST_LOCK_FAILURE);
+  }
+
+  private record FinishedRun(
+      ExecutionResult result,
+      RecreateIndexHandler promotionHandler,
+      DistributedSearchIndexExecutor executor) {}
+
+  private static SearchIndexJob failedTableJob(String cause, int failedRecords) {
+    return SearchIndexJob.builder()
+        .id(UUID.fromString("00000000-0000-0000-0000-000000000035"))
+        .status(IndexJobStatus.FAILED)
+        .errorMessage(cause)
+        .totalRecords(5)
+        .successRecords(0)
+        .failedRecords(failedRecords)
+        .build();
+  }
+
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  private FinishedRun runEndingWith(SearchIndexJob finalJob, boolean lostLock) {
+    EntityRepository entityRepository = mock(EntityRepository.class);
+    EntityDAO entityDao = mock(EntityDAO.class);
+    BulkSink bulkSink = mock(BulkSink.class);
+    RecreateIndexHandler indexPromotionHandler = mock(RecreateIndexHandler.class);
+    lenient().when(indexPromotionHandler.finalizeReindex(any(), anyBoolean())).thenReturn(true);
+    ReindexContext stagedIndexContext = stagedContext(Entity.TABLE);
+    ReindexingConfiguration reindexConfig =
+        ReindexingConfiguration.builder()
+            .entities(Set.of(Entity.TABLE))
+            .batchSize(25)
+            .maxConcurrentRequests(3)
+            .payloadSize(1024L)
+            .build();
+    when(entityRepository.getDao()).thenReturn(entityDao);
+    when(entityRepository.getReindexFilter()).thenReturn(new ListFilter(Include.ALL));
+    when(entityDao.listCount(any(ListFilter.class))).thenReturn(5);
+    when(searchRepository.createBulkSink(anyInt(), anyInt(), anyLong(), any(BulkRetryPolicy.class)))
+        .thenReturn(bulkSink);
+    when(searchRepository.createReindexHandler()).thenReturn(indexPromotionHandler);
+    when(indexPromotionHandler.reCreateIndexes(reindexConfig.entities()))
+        .thenReturn(stagedIndexContext);
+    when(bulkSink.flushAndAwait(60)).thenReturn(true);
+    lenient().when(bulkSink.getStats()).thenReturn(new StepStats());
+    lenient()
+        .when(collectionDAO.searchIndexServerStatsDAO())
+        .thenReturn(mock(CollectionDAO.SearchIndexServerStatsDAO.class));
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedConstruction<DistributedSearchIndexExecutor> executorConstruction =
+            mockConstruction(
+                DistributedSearchIndexExecutor.class,
+                (mock, context) -> {
+                  when(mock.createJob(
+                          any(Set.class), any(EventPublisherJob.class), eq("admin"), any()))
+                      .thenReturn(finalJob);
+                  when(mock.getJobWithFreshStats()).thenReturn(finalJob);
+                  when(mock.lostReindexLock()).thenReturn(lostLock);
+                })) {
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(entityRepository);
+      entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+
+      ExecutionResult result = strategy.execute(reindexConfig, context(finalJob.getId()));
+      return new FinishedRun(
+          result, indexPromotionHandler, executorConstruction.constructed().getFirst());
     }
   }
 

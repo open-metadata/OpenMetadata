@@ -29,6 +29,9 @@
   `DistributedSearchIndexExecutorTest#aSetupFailureAfterTheRunOwnsTheLockFailsTheJobAndStopsWhatItStarted`,
   `DistributedSearchIndexExecutorTest#aJobWhoseWorkersAllFailIsFailedWithTheCauseInsteadOfLeftRunning`,
   `RunProgressWatchTest`,
+  `DistributedSearchIndexExecutorTest#anEntityIsNotPromotedOnceAnotherRunHoldsTheLock`,
+  `DistributedIndexingStrategyTest#aRunThatLostItsLockToAnotherRunLeavesTheIndexesAlone`,
+  `DistributedIndexingStrategyTest#aJobItsWorkersFailedIsReportedFailedWithTheirCause`,
   `SearchReindexOrphanSweepIT`
 - **Related:** open-metadata/OpenMetadata#38016, open-metadata/OpenMetadata#29547
 
@@ -126,6 +129,14 @@ can still fail a live job from a peer's sweep.
   database alone never stops the renewal.
 - A worker that leaves on an exception still stops alone; when every worker has, the job fails at
   once with the last cause ("Every reindex worker on server … stopped on an error").
+- A run whose lock lapsed may find another run holding it when it resumes. Promotion moves aliases
+  and deletes indexes by name, so it then promotes nothing, mid-run or at the end: it renews its
+  lock, or takes it back if nothing holds it, and otherwise fails its job ("Another reindex took
+  the reindex lock …") and leaves every index alone (`lostReindexLock`). A lock that cannot be read
+  is not taken as lost.
+- A run whose job was failed (every worker failing, a write block) reports FAILED with the job's
+  reason even when it recorded no failed records; an abandonment the run outlived still yields to
+  the promotion outcome.
 - `execute()` takes the lock over before the rest of its setup. If that setup throws (reading the
   partitions on a saturated database), `execute()` fails the job, stops what it had started and
   drops the job from this server's coordinated set; `failIfNotStarted` covers only failures before

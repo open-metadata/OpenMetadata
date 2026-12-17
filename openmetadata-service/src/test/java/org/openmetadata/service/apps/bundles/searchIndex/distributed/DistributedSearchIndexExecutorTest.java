@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -16,6 +17,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
@@ -111,6 +113,8 @@ class DistributedSearchIndexExecutorTest {
     setField("recoveryManager", recoveryManager);
     // Unit tests exercise the force-cancel logic, not the participant-drain grace timing.
     setField("participantDrainTimeoutMs", 0L);
+    // The run holds its lock unless a test says otherwise; promotion checks it.
+    lenient().when(coordinator.refreshReindexLock(any())).thenReturn(true);
   }
 
   @AfterEach
@@ -667,6 +671,31 @@ class DistributedSearchIndexExecutorTest {
         ArgumentCaptor.forClass(EntityReindexContext.class);
     verify(defaultHandler).promoteEntityIndex(contextCaptor.capture(), eq(false));
     assertTrue(contextCaptor.getValue().isStoppedByWriteBlock());
+  }
+
+  /**
+   * After a stall the lock lapsed and another run took it: an entity finishing here must not be
+   * promoted, which would move aliases and delete indexes the new run is building.
+   */
+  @Test
+  void anEntityIsNotPromotedOnceAnotherRunHoldsTheLock() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    ReindexContext stagedIndexContext = mock(ReindexContext.class);
+    DefaultRecreateHandler defaultHandler = mock(DefaultRecreateHandler.class);
+    when(stagedIndexContext.getStagedIndex("table")).thenReturn(Optional.of("staged_table"));
+    setField("stagedIndexContext", stagedIndexContext);
+    setField("indexPromotionHandler", defaultHandler);
+    setField(
+        "currentJob", SearchIndexJob.builder().id(jobId).status(IndexJobStatus.RUNNING).build());
+    when(coordinator.refreshReindexLock(jobId)).thenReturn(false);
+    when(coordinator.tryAcquireReindexLock(jobId)).thenReturn(false);
+
+    Object promoted =
+        invokePrivate(
+            "promoteEntityIndex", new Class<?>[] {String.class, boolean.class}, "table", true);
+
+    assertEquals(false, promoted);
+    verify(defaultHandler, never()).promoteEntityIndex(any(), anyBoolean());
   }
 
   @Test

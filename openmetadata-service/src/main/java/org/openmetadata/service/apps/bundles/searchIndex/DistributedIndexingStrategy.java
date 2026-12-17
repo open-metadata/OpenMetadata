@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -20,6 +21,8 @@ import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.DistributedSearchIndexExecutor;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.IndexJobStatus;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.JobRecoveryManager;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.LocalReindexRegistry;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.ReindexWriteBlock;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.SearchIndexJob;
@@ -37,6 +40,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Slf4j
 public class DistributedIndexingStrategy {
   private static final long MONITOR_POLL_INTERVAL_MS = 2000;
+  static final String LOST_LOCK_FAILURE =
+      "Another reindex took the reindex lock while this one was stalled; this run left the live and"
+          + " staged indexes as they were, and its staged indexes are removed by a later run's cleanup";
 
   private final CollectionDAO collectionDAO;
   private final SearchRepository searchRepository;
@@ -155,18 +161,39 @@ public class DistributedIndexingStrategy {
     final SearchIndexJob finalJob = distributedExecutor.getJobWithFreshStats();
     final boolean stoppedByWriteBlock = ReindexWriteBlock.isWriteBlockFailure(finalJob);
     final Map<String, Object> metadata = collectFinalStats(stats, finalJob);
+    final boolean ownsIndexes = !distributedExecutor.lostReindexLock();
     final boolean allPromoted =
-        promoteAll(
-            distributedJob.getId(),
-            stagedIndexHandler,
-            stagedIndexContext,
-            stats,
-            stoppedByWriteBlock);
-    if (stoppedByWriteBlock) {
-      metadata.put(ExecutionResult.FAILURE_REASON_KEY, finalJob.getErrorMessage());
-    }
+        ownsIndexes
+            && promoteAll(
+                distributedJob.getId(),
+                stagedIndexHandler,
+                stagedIndexContext,
+                stats,
+                stoppedByWriteBlock);
+    final Optional<String> failure = runFailure(finalJob, ownsIndexes);
+    failure.ifPresent(reason -> metadata.put(ExecutionResult.FAILURE_REASON_KEY, reason));
     return buildResult(
-        stats, resultStatus(stats, allPromoted, stoppedByWriteBlock), metadata, startTime);
+        stats, resultStatus(stats, allPromoted, failure.isPresent()), metadata, startTime);
+  }
+
+  /**
+   * Why the run failed, if it did. Either another run took the reindex lock while this one was
+   * stalled, and this one left every index alone, since promotion moves and deletes indexes by
+   * name; or its job was failed (a write block, every worker failing) other than by an abandonment
+   * it outlived. A failed job with no failed records used to be reported as completed.
+   */
+  private Optional<String> runFailure(SearchIndexJob finalJob, boolean ownsIndexes) {
+    Optional<String> failure = Optional.empty();
+    if (!ownsIndexes) {
+      failure = Optional.of(LOST_LOCK_FAILURE);
+      distributedExecutor.failRun(LOST_LOCK_FAILURE);
+    } else if (finalJob != null
+        && finalJob.getStatus() == IndexJobStatus.FAILED
+        && !JobRecoveryManager.isAbandonment(finalJob.getErrorMessage())) {
+      failure =
+          Optional.of(Objects.requireNonNullElse(finalJob.getErrorMessage(), "Reindex failed"));
+    }
+    return failure;
   }
 
   private ReindexContext prepareStagedIndexes(
@@ -231,8 +258,7 @@ public class DistributedIndexingStrategy {
     return allPromoted;
   }
 
-  private ExecutionResult.Status resultStatus(
-      Stats stats, boolean allPromoted, boolean stoppedByWriteBlock) {
+  private ExecutionResult.Status resultStatus(Stats stats, boolean allPromoted, boolean failed) {
     final ExecutionResult.Status status = determineStatus(stats);
     final boolean staleIndexesLeft = !allPromoted && status == ExecutionResult.Status.COMPLETED;
     if (staleIndexesLeft) {
@@ -242,7 +268,7 @@ public class DistributedIndexingStrategy {
     }
     final ExecutionResult.Status promotedStatus =
         staleIndexesLeft ? ExecutionResult.Status.COMPLETED_WITH_ERRORS : status;
-    return stoppedByWriteBlock ? ExecutionResult.Status.FAILED : promotedStatus;
+    return failed ? ExecutionResult.Status.FAILED : promotedStatus;
   }
 
   private ExecutionResult buildResult(
