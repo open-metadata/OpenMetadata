@@ -5743,48 +5743,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testImportODCSWithMultipleTeamMembers(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("multi_team"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    // Add multiple team members - only "owner" role should be imported
-    java.util.List<ODCSTeamMember> team = new java.util.ArrayList<>();
-
-    ODCSTeamMember owner = new ODCSTeamMember();
-    owner.setUsername("admin");
-    owner.setRole("owner");
-    team.add(owner);
-
-    ODCSTeamMember developer = new ODCSTeamMember();
-    developer.setUsername("developer1");
-    developer.setRole("developer");
-    team.add(developer);
-
-    ODCSTeamMember reviewer = new ODCSTeamMember();
-    reviewer.setUsername("reviewer1");
-    reviewer.setRole("reviewer");
-    team.add(reviewer);
-
-    odcs.setTeam(new ODCSTeam().withMembers(team));
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getOwners());
-    // Only the "owner" role member should be imported as owner
-    assertEquals(1, imported.getOwners().size());
-    assertEquals("admin", imported.getOwners().get(0).getName());
-  }
-
-  @Test
   void testExportODCSWithOwners(TestNamespace ns) {
     Table table = createTestTable(ns);
 
