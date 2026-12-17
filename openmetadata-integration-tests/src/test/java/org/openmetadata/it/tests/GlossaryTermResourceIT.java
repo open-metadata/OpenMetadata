@@ -2554,35 +2554,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  @org.junit.jupiter.api.Disabled("JsonValue conversion error in PATCH - needs SDK investigation")
-  void patch_addDeleteTags(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_patch_tags"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term for tag patching");
-    GlossaryTerm term = createEntity(request);
-
-    org.openmetadata.schema.type.TagLabel tag =
-        new org.openmetadata.schema.type.TagLabel()
-            .withTagFQN("PII.Sensitive")
-            .withSource(org.openmetadata.schema.type.TagLabel.TagSource.CLASSIFICATION)
-            .withLabelType(org.openmetadata.schema.type.TagLabel.LabelType.MANUAL);
-
-    term.setTags(List.of(tag));
-    GlossaryTerm updated = patchEntity(term.getId().toString(), term);
-    assertNotNull(updated.getTags());
-    assertTrue(updated.getTags().size() >= 1);
-
-    updated.setTags(null);
-    GlossaryTerm updated2 = patchEntity(updated.getId().toString(), updated);
-    assertTrue(updated2.getTags() == null || updated2.getTags().isEmpty());
-  }
-
-  @Test
   void patch_addDeleteStyle(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
