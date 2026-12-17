@@ -198,9 +198,15 @@ describe('people hover-card configs', () => {
         t
       );
 
-      expect((searchQuery as jest.Mock).mock.calls[0][0].queryFilter).toEqual(
-        getTermQuery({ followers: 'u1' }, 'should', 1)
-      );
+      expect((searchQuery as jest.Mock).mock.calls[0][0].queryFilter).toEqual({
+        query: {
+          bool: {
+            minimum_should_match: 1,
+            must_not: [{ term: { entityType: 'tableColumn' } }],
+            should: [{ term: { followers: 'u1' } }],
+          },
+        },
+      });
     });
   });
 

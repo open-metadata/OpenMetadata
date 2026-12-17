@@ -108,6 +108,7 @@ import org.openmetadata.schema.type.BulkCreateItemResult;
 import org.openmetadata.schema.type.BulkCreateItemResult.Reason;
 import org.openmetadata.schema.type.BulkCreateItemResult.Status;
 import org.openmetadata.schema.type.BulkCreateResult;
+import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityHistory;
@@ -9178,6 +9179,58 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertFalse(
         searchListTestCaseNames(client, unownedLink, mine).contains(unownedFailure.getName()),
         "a failing test on a table the user does not own is not theirs");
+  }
+
+  /**
+   * The landing page's Data Quality card, scoped to "Followed", lists tests with {@code
+   * followedBy=<user>}. A test's followers are its table's, so a follow lists the table's tests at
+   * once, however long ago they were indexed, and an unfollow takes them out.
+   */
+  @Test
+  void test_searchListByFollower_listsTestsOnFollowedTables(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    User follower = SharedEntities.get().USER1;
+    Table followed = createTable(ns);
+    Table unfollowed = createTable(ns);
+    TestCase followedTest =
+        createTestCaseWithStatus(client, ns, followed, "followed_failed", TestCaseStatus.Failed);
+    TestCase unfollowedTest =
+        createTestCaseWithStatus(
+            client, ns, unfollowed, "unfollowed_failed", TestCaseStatus.Failed);
+    String followedLink = String.format("<#E::table::%s>", followed.getFullyQualifiedName());
+    String unfollowedLink = String.format("<#E::table::%s>", unfollowed.getFullyQualifiedName());
+    String byFollower = "followedBy=" + follower.getName();
+
+    Awaitility.await("both tests are indexed")
+        .atMost(120, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertTrue(
+                  searchListTestCaseNames(client, followedLink, "")
+                      .contains(followedTest.getName()));
+              assertTrue(
+                  searchListTestCaseNames(client, unfollowedLink, "")
+                      .contains(unfollowedTest.getName()));
+            });
+
+    String followers = "/v1/tables/" + followed.getId() + "/followers";
+    client.getHttpClient().execute(HttpMethod.PUT, followers, follower.getId(), ChangeEvent.class);
+    assertTrue(
+        searchListTestCaseNames(client, followedLink, byFollower).contains(followedTest.getName()),
+        "a test on a table the user follows is followed");
+    assertFalse(
+        searchListTestCaseNames(client, unfollowedLink, byFollower)
+            .contains(unfollowedTest.getName()),
+        "a test on a table the user does not follow is not");
+
+    client
+        .getHttpClient()
+        .execute(HttpMethod.DELETE, followers + "/" + follower.getId(), null, ChangeEvent.class);
+    assertFalse(
+        searchListTestCaseNames(client, followedLink, byFollower).contains(followedTest.getName()),
+        "an unfollow takes the table's tests out");
   }
 
   @Test
