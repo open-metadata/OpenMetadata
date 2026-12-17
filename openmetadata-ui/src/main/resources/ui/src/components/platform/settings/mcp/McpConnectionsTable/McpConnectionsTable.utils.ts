@@ -25,9 +25,11 @@ export const getConnectionRowId = (connection: MCPConnection) =>
     connection.userName,
     connection.kind,
     connection.clientId ?? connection.clientName,
+    // One user can have a row per bot that called as them.
+    connection.botName,
   ].join('|');
 
-/** OAuth rows carry no calls: calls do not name their grant yet. */
+/** An OAuth row carries calls only when its grant made some in the window. */
 export const getConnectionCalls = (connection: MCPConnection) =>
   connection.calls ?? NO_DATA_PLACEHOLDER;
 

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -32,6 +33,7 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.mcp.prompts.DefaultPromptsContext;
 import org.openmetadata.mcp.tools.DefaultToolContext;
+import org.openmetadata.mcp.usage.McpCaller;
 import org.openmetadata.mcp.usage.McpUsageRecorder;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
@@ -146,9 +148,7 @@ class McpServerRequestContextTest {
 
     try (MockedStatic<McpUsageRecorder> usage = mockStatic(McpUsageRecorder.class)) {
       usage
-          .when(
-              () ->
-                  McpUsageRecorder.record(any(), any(), Mockito.anyBoolean(), any(), any(), any()))
+          .when(() -> McpUsageRecorder.record(any(), any(), Mockito.anyBoolean(), any(), any()))
           .thenThrow(new IllegalStateException("usage store down"));
 
       assertThatThrownBy(() -> callTool(server, "alice")).hasMessageContaining("usage store down");
@@ -224,9 +224,9 @@ class McpServerRequestContextTest {
       callTool(server, "bob");
 
       usage.verify(
-          () -> McpUsageRecorder.record(eq(TOOL), eq("alice"), eq(true), any(), any(), any()));
+          () -> McpUsageRecorder.record(eq(TOOL), callerNamed("alice"), eq(true), any(), any()));
       usage.verify(
-          () -> McpUsageRecorder.record(eq(TOOL), eq("bob"), eq(true), any(), any(), any()));
+          () -> McpUsageRecorder.record(eq(TOOL), callerNamed("bob"), eq(true), any(), any()));
     }
   }
 
@@ -396,6 +396,10 @@ class McpServerRequestContextTest {
     CatalogSecurityContext securityContext = securityContextFor(userName);
     when(jwtFilter.getCatalogSecurityContext(anyString())).thenReturn(securityContext);
     return jwtFilter;
+  }
+
+  private static McpCaller callerNamed(String userName) {
+    return argThat(caller -> caller != null && userName.equals(caller.userName()));
   }
 
   private static CatalogSecurityContext securityContextFor(String userName) {

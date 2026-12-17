@@ -187,7 +187,7 @@ describe('McpConnectionsTable', () => {
     const row = await rowOf('alice');
 
     expect(within(row).getByText('label.mcp-last-token-refresh')).toBeVisible();
-    // Calls do not name their grant yet, so an OAuth row has none to show.
+    // A grant with no calls in the window has no call count to show.
     expect(within(row).getByText(NO_DATA_PLACEHOLDER)).toBeVisible();
 
     await chooseAction(row, 'label.mcp-revoke-access');
@@ -248,6 +248,56 @@ describe('McpConnectionsTable', () => {
 
     expect(within(row).queryByText('label.revoked')).not.toBeInTheDocument();
     expect(within(row).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('shows OAuth sign-ins with their own calls, and personal access token calls on their own row', async () => {
+    list.mockResolvedValue(
+      page([
+        { ...oauth, lastUsed: 1_700_000_400_000, calls: 4 },
+        {
+          ...personWithTokens,
+          userName: 'erin',
+          kind: ConnectionKind.PersonalAccessToken,
+        },
+        {
+          ...oauth,
+          userName: 'frank',
+          clientId: 'client-ended',
+          lastRefreshedAt: undefined,
+          lastUsed: 1_700_000_500_000,
+          calls: 5,
+        },
+      ])
+    );
+    renderTable();
+    const signIn = await rowOf('alice');
+
+    expect(within(signIn).getByText('4')).toBeVisible();
+    expect(
+      within(signIn).queryByText('label.mcp-last-token-refresh')
+    ).not.toBeInTheDocument();
+
+    const tokenCalls = await rowOf('erin');
+
+    expect(
+      within(tokenCalls).getByText('label.personal-access-token')
+    ).toBeVisible();
+
+    fireEvent.click(within(tokenCalls).getByTestId('connection-actions'));
+
+    expect(
+      await screen.findByRole('menuitem', {
+        name: 'label.mcp-revoke-personal-access-tokens',
+      })
+    ).toBeVisible();
+
+    // A sign-in that has ended keeps its calls but has nothing left to revoke.
+    const ended = await rowOf('frank');
+
+    expect(within(ended).getByText('5')).toBeVisible();
+    expect(
+      within(ended).queryByTestId('connection-actions')
+    ).not.toBeInTheDocument();
   });
 
   it('goes back to the first page when a kept page is past the end of the list', async () => {
