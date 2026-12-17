@@ -1067,7 +1067,8 @@ export const DataAssetsHeader = ({
   ];
 
   // Usage stays off the header for a viewer who may not see it, rather than
-  // showing as an empty cell. The customize page lists it for the persona.
+  // showing as an empty cell. The customize page lists it for the persona,
+  // except on tables, where usage is the TableUsageStrip and not a property.
   const showsUsage = isCustomizedView || flags.canViewUsage;
   const headerProperties: HeaderProperty[] = [
     ...getStandardProperties(),

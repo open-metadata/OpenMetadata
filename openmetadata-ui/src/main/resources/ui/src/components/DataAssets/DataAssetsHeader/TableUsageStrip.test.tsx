@@ -37,13 +37,13 @@ describe('TableUsageStrip', () => {
 
     expect(screen.getByText('label.query-usage:')).toBeInTheDocument();
     expect(screen.getByTestId('usage-daily')).toHaveTextContent(
-      'label.last-24-hours128'
+      '128label.last-24-hours'
     );
     expect(screen.getByTestId('usage-weekly')).toHaveTextContent(
-      'label.last-7-days842'
+      '842label.last-7-days'
     );
     expect(screen.getByTestId('usage-monthly')).toHaveTextContent(
-      'label.last-30-days3,620'
+      '3,620label.last-30-days'
     );
   });
 
@@ -51,7 +51,7 @@ describe('TableUsageStrip', () => {
     render(<TableUsageStrip usageSummary={usageSummary} />);
 
     expect(screen.getByTestId('usage-percentile')).toHaveTextContent(
-      'label.ordinal-percentile {"number":68,"ordinal":"68label.ordinal-suffix-th"}'
+      'label.ordinal-percentile {"number":"68","ordinal":"68label.ordinal-suffix-th"}'
     );
   });
 
@@ -66,7 +66,7 @@ describe('TableUsageStrip', () => {
     );
 
     expect(screen.getByTestId('usage-percentile')).toHaveTextContent(
-      '"number":68.4'
+      '"number":"68.4"'
     );
   });
 
@@ -86,7 +86,22 @@ describe('TableUsageStrip', () => {
     );
 
     expect(screen.getByTestId('usage-monthly')).toHaveTextContent(
-      'label.last-30-days0'
+      '0label.last-30-days'
+    );
+  });
+
+  it('shows zero for a missing daily period rather than failing', () => {
+    render(
+      <TableUsageStrip
+        usageSummary={{
+          ...usageSummary,
+          dailyStats: undefined as unknown as UsageDetails['dailyStats'],
+        }}
+      />
+    );
+
+    expect(screen.getByTestId('usage-daily')).toHaveTextContent(
+      '0label.last-24-hours'
     );
   });
 
@@ -126,7 +141,7 @@ describe('TableUsageStrip', () => {
     );
 
     expect(screen.getByTestId('usage-monthly')).toHaveTextContent(
-      'label.last-30-days5'
+      '5label.last-30-days'
     );
   });
 });

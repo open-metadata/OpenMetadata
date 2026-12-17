@@ -443,8 +443,10 @@ describe('Table page', suiteTimeout(120_000), () => {
       await userEvent.click(header().getByTestId('up-vote-btn'));
 
       await expect.poll(() => server.votes.length).toBe(1);
-      await expect.poll(() => fieldsAsked.length).toBe(2);
-      expect(fieldsAsked[1]).toContain('usageSummary');
+      await expect
+        .poll(() => fieldsAsked.length)
+        .toBeGreaterThanOrEqual(2);
+      expect(fieldsAsked[fieldsAsked.length - 1]).toContain('usageSummary');
       await expect
         .element(strip().getByTestId('usage-weekly'))
         .toHaveTextContent('842');

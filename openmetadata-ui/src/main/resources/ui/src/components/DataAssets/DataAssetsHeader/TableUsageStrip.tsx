@@ -51,7 +51,7 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
   const counts = [
     {
       key: 'daily',
-      count: usageSummary.dailyStats.count,
+      count: usageSummary.dailyStats?.count,
       label: t('label.last-24-hours'),
     },
     {
@@ -86,22 +86,22 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
         <span className="tw:text-sm tw:font-semibold tw:text-secondary">
           {`${t('label.query-usage')}:`}
         </span>
-        <dl className="tw:m-0 tw:flex tw:flex-wrap tw:items-center">
+        <Box align="center" wrap="wrap">
+          {/* Value before label in the DOM too, so it reads as it shows. */}
           {counts.map(({ key, count, label }) => (
             <Box
               align="baseline"
               className="tw:border-secondary tw:px-4 tw:first:pl-0 tw:not-first:border-l"
               data-testid={`usage-${key}`}
-              direction="row-reverse"
               gap={2}
               key={key}>
-              <dt className="tw:text-sm tw:text-tertiary">{label}</dt>
-              <dd className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary">
+              <span className="tw:text-sm tw:font-semibold tw:text-primary">
                 {formatNumberWithComma(count ?? 0)}
-              </dd>
+              </span>
+              <span className="tw:text-sm tw:text-tertiary">{label}</span>
             </Box>
           ))}
-        </dl>
+        </Box>
       </Box>
       <Box align="center" gap={2}>
         <span className="tw:text-sm tw:text-tertiary" data-testid="usage-as-of">
@@ -117,7 +117,7 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
           size="sm"
           type="pill-color">
           {t('label.ordinal-percentile', {
-            number: percentile,
+            number: formatNumberWithComma(percentile),
             ordinal: ordinalize(percentile),
           })}
         </Badge>
