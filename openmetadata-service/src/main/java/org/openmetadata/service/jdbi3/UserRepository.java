@@ -321,14 +321,9 @@ public class UserRepository extends EntityRepository<User> {
    */
   private void validateDefaultPersona(User user) {
     if (user.getDefaultPersona() != null) {
-      EntityReference persona =
-          Entity.getEntityReferenceById(
-              Entity.PERSONA, user.getDefaultPersona().getId(), NON_DELETED);
-      // Keep the mark of a team default read back, so the updater does not store it as a choice.
       user.setDefaultPersona(
-          Boolean.TRUE.equals(user.getDefaultPersona().getInherited())
-              ? inheritedReference(persona)
-              : persona);
+          Entity.getEntityReferenceById(
+              Entity.PERSONA, user.getDefaultPersona().getId(), NON_DELETED));
     }
   }
 
@@ -1529,7 +1524,7 @@ public class UserRepository extends EntityRepository<User> {
 
   /** Each user's distinct, non-deleted team personas, keyed by user id; bots get none. */
   private Map<UUID, List<EntityReference>> batchInheritedPersonas(List<User> users) {
-    // Step 1: Collect all team IDs across all users.
+    // Collect all team IDs across all users.
     // Use pre-loaded teams when available, batch-fetch only for users that need it.
     Map<UUID, List<UUID>> userToTeamIds = new HashMap<>();
     Set<String> allTeamIds = new HashSet<>();
@@ -1570,7 +1565,7 @@ public class UserRepository extends EntityRepository<User> {
     Map<UUID, EntityReference> teamToPersona =
         allTeamIds.isEmpty() ? Collections.emptyMap() : batchTeamPersonas(allTeamIds);
 
-    // Step 3: Distribute inherited personas to each user (bots were never mapped to teams)
+    // Distribute inherited personas to each user (bots were never mapped to teams)
     Map<UUID, List<EntityReference>> inheritedByUser = new HashMap<>();
     userToTeamIds.forEach(
         (userId, teamIds) -> {
@@ -1587,7 +1582,7 @@ public class UserRepository extends EntityRepository<User> {
     return inheritedByUser;
   }
 
-  /** Step 2: one batch query for every Team→Persona HAS relationship, non-deleted personas only. */
+  /** One batch query for every Team→Persona HAS relationship, non-deleted personas only. */
   private Map<UUID, EntityReference> batchTeamPersonas(Set<String> allTeamIds) {
     List<CollectionDAO.EntityRelationshipObject> personaRecords =
         daoCollection
@@ -2475,24 +2470,23 @@ public class UserRepository extends EntityRepository<User> {
       EntityReference updatedDefaultPersona = updated.getDefaultPersona();
 
       // A user without their own default reads back the fallback (team or organization persona).
-      // Sending that value back unchanged is not a choice, so it must not be stored as one. A team
-      // default keeps its inherited mark through prepare(), which also covers a consolidated
-      // session update, where neither side holds the teams the value was resolved from. A client
-      // that drops the mark is caught by comparing ids with the fallback of either side's teams.
+      // Sending that value back unchanged is not a choice, so it must not be stored as one;
+      // prepare() re-hydrates the reference, so compare ids rather than the inherited flag.
+      // Check the fallback of both sides' teams: a session-consolidated update compares an older
+      // version, whose teams are not the ones the value was resolved from.
       boolean isFallbackBeingApplied =
           updatedDefaultPersona != null
               && originalDefaultPersona == null
-              && (Boolean.TRUE.equals(updatedDefaultPersona.getInherited())
-                  || Stream.of(original, updated)
-                      .map(
-                          user ->
-                              fallbackDefaultPersona(
-                                  getInheritedPersonas(user),
-                                  UserRepository.this::systemDefaultPersonaReference))
-                      .anyMatch(
-                          fallback ->
-                              fallback != null
-                                  && fallback.getId().equals(updatedDefaultPersona.getId())));
+              && Stream.of(original, updated)
+                  .map(
+                      user ->
+                          fallbackDefaultPersona(
+                              getInheritedPersonas(user),
+                              UserRepository.this::systemDefaultPersonaReference))
+                  .anyMatch(
+                      fallback ->
+                          fallback != null
+                              && fallback.getId().equals(updatedDefaultPersona.getId()));
 
       if (!isFallbackBeingApplied) {
         if (originalDefaultPersona != null) {

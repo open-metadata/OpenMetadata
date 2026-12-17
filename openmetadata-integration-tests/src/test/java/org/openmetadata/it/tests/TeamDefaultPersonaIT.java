@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -812,7 +813,7 @@ public class TeamDefaultPersonaIT {
     assertEquals(1, listed.size(), "The live group should list exactly its one member");
     // Both reads fall through to the organization default, which other classes change
     // concurrently, so assert only that neither gives the deleted team's persona.
-    for (EntityReference resolved : List.of(single, listed.get(0).getDefaultPersona())) {
+    for (EntityReference resolved : Arrays.asList(single, listed.get(0).getDefaultPersona())) {
       assertNotEquals(persona.getId(), resolved == null ? null : resolved.getId());
       assertNotEquals(Boolean.TRUE, resolved == null ? null : resolved.getInherited());
     }

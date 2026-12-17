@@ -31,9 +31,9 @@ and picking one (for example alphabetically) would confuse users and admins.
 - A team default is returned marked `inherited: true`. It is computed on read and never stored.
 - An update that sends back the fallback the user already reads (team or organization persona)
   while they have no choice of their own is not a choice and stores nothing, so leaving the team
-  or changing its persona still moves the member. A value marked `inherited: true` is such a
-  fallback; the mark survives the update, so it holds for edits the server consolidates within a
-  session. Any other value is stored as their own.
+  or changing its persona still moves the member. The value is compared with the fallback of
+  both the earlier and the new teams, so this holds for edits the server consolidates within a
+  session, which compare against an older version. Any other value is stored as their own.
 - Single reads, list reads and user PATCH responses resolve the same way.
 - The team persona beats the organization default. A member of a single-persona Group no longer
   reads the organization default. The persona picker lists only their own and inherited personas,
