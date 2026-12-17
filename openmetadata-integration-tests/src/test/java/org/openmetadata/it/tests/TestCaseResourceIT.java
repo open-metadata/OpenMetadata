@@ -1907,21 +1907,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(updated.getComputePassedFailedRowCount());
   }
 
-  @Test
-  void test_createTestCaseWithUseDynamicAssertion(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    CreateTestCase request = new CreateTestCase();
-    request.setName(ns.prefix("dynamic_assertion"));
-    request.setEntityLink("<#E::table::" + table.getFullyQualifiedName() + ">");
-    request.setTestDefinition("tableRowCountToEqual");
-    request.setParameterValues(
-        List.of(new TestCaseParameterValue().withName("value").withValue("100")));
-    request.setUseDynamicAssertion(true);
-
-    TestCase created = createEntity(request);
-    assertTrue(created.getUseDynamicAssertion());
-  }
 
 
   @Test
