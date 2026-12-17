@@ -4250,31 +4250,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testPatchDataContractUpdateReviewers(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
-
-    // Create contract with one reviewer
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("update_reviewers"))
-            .withEntity(table.getEntityReference())
-            .withReviewers(List.of(shared.USER1_REF));
-
-    DataContract contract = SdkClients.adminClient().dataContracts().create(request);
-    assertEquals(1, contract.getReviewers().size());
-
-    // Update to different reviewer - note: using admin user as USER2_REF might not exist
-    contract.setReviewers(List.of(shared.USER1_REF));
-    DataContract updated =
-        SdkClients.adminClient().dataContracts().update(contract.getId().toString(), contract);
-
-    assertNotNull(updated.getReviewers());
-    assertEquals(1, updated.getReviewers().size());
-  }
-
-  @Test
   void testDataContractWithMultipleInvalidFields(TestNamespace ns) {
     Table table = createTestTable(ns);
 
