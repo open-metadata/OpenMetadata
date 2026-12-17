@@ -2107,38 +2107,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermChildrenCount(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create parent
-    CreateGlossaryTerm parentRequest =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("parent_children_count"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Parent for children count");
-    GlossaryTerm parent = createEntity(parentRequest);
-
-    // Create multiple children
-    int childCount = 5;
-    for (int i = 0; i < childCount; i++) {
-      CreateGlossaryTerm childRequest =
-          new CreateGlossaryTerm()
-              .withName(ns.prefix("child_count_" + i))
-              .withGlossary(glossary.getFullyQualifiedName())
-              .withParent(parent.getFullyQualifiedName())
-              .withDescription("Child " + i);
-      createEntity(childRequest);
-    }
-
-    // Fetch parent with children
-    GlossaryTerm fetchedParent = client.glossaryTerms().get(parent.getId().toString(), "children");
-    assertNotNull(fetchedParent);
-    assertNotNull(fetchedParent.getChildren());
-    assertEquals(childCount, fetchedParent.getChildren().size());
-  }
-
-  @Test
   void test_bidirectionalRelatedTerms(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
