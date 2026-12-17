@@ -122,10 +122,7 @@ import { getSettingOptionByEntityType } from '../GlobalSettingsUtils';
 import { t } from '../i18next/LocalUtil';
 import { getSettingPath } from '../RouterUtils';
 import { getTermQuery } from '../SearchPureUtils';
-import {
-  getSettingsHashForHref,
-  getSettingsLink,
-} from '../SettingsModalLinkUtils';
+import { getSettingsHashForHref } from '../SettingsModalLinkUtils';
 import {
   escapeESReservedCharacters,
   getEncodedFqn,
@@ -1517,18 +1514,13 @@ const InlineCustomPropertiesEditor = ({
 
   const handleClearAll = () => setDraft({});
 
-  const handleOpenCustomPropertySettings = () => {
-    window.open(
-      getSettingsLink(
-        getSettingPath(
-          GlobalSettingsMenuCategory.CUSTOM_PROPERTIES,
-          getSettingOptionByEntityType(entityType)
-        )
-      ),
-      '_blank',
-      'noopener,noreferrer'
+  const handleOpenCustomPropertySettings = () =>
+    openBulkEditPickerPath(
+      getSettingPath(
+        GlobalSettingsMenuCategory.CUSTOM_PROPERTIES,
+        getSettingOptionByEntityType(entityType)
+      )
     );
-  };
 
   const handleComplete = () => {
     onComplete(

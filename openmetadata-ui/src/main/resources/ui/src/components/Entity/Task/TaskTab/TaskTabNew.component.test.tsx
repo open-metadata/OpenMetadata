@@ -608,6 +608,29 @@ describe('TaskTabNew Component', () => {
     );
   });
 
+  // A task about a user resolves to a settings-modal link in AI mode; it must
+  // reach navigate() whole, not as a pathname that drops the hash.
+  it('should navigate to the task link as given when the title is clicked', async () => {
+    const mockNavigate = jest.fn();
+    const { useNavigate } = require('react-router-dom');
+    const {
+      getTaskDetailPathFromTask,
+    } = require('../../../../utils/TaskNavigationUtils');
+    useNavigate.mockReturnValue(mockNavigate);
+    getTaskDetailPathFromTask.mockReturnValueOnce(
+      '?a=1#members/user/alice/tasks'
+    );
+
+    await act(async () => {
+      render(<TaskTabNew {...mockProps} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+    fireEvent.click(screen.getByTestId('task-title'));
+
+    expect(mockNavigate).toHaveBeenCalledWith('?a=1#members/user/alice/tasks');
+  });
+
   it('should display created by information', async () => {
     await act(async () => {
       render(<TaskTabNew {...mockProps} />, {

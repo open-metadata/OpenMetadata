@@ -1194,16 +1194,9 @@ describe('CSV utils ClassBase', () => {
       expect(onClose).toHaveBeenCalledWith(true);
     });
 
-    it.each([
-      ['classic', DEFAULT_APP_MODE, '/settings/customProperties/metrics'],
-      ['AI', AI_APP_MODE, '#custom-properties/metric'],
-    ])(
-      'should open the custom-properties settings for the entity in %s mode when none are defined',
-      async (_mode, appMode, expectedUrl) => {
+    describe('custom-properties empty state', () => {
+      const openAddCustomProperty = async (appMode: string) => {
         mockGetTypeByFQN.mockResolvedValueOnce({ customProperties: [] });
-        const openSpy = jest
-          .spyOn(globalThis, 'open')
-          .mockImplementation(() => null);
         useAppModeStore.getState().setMode(appMode);
         const editor = csvUtils.getEditor(
           'extension',
@@ -1216,42 +1209,60 @@ describe('CSV utils ClassBase', () => {
           throw new Error('Expected extension editor to be defined');
         }
 
-        try {
-          await act(async () => {
-            render(
-              <>
-                {editor({
-                  row: { extension: '' },
-                  column: { key: 'extension' },
-                  onRowChange: jest.fn(),
-                  onClose: jest.fn(),
-                } as unknown as Parameters<typeof editor>[0])}
-              </>
-            );
-          });
+        await act(async () => {
+          render(
+            <>
+              {editor({
+                row: { extension: '' },
+                column: { key: 'extension' },
+                onRowChange: jest.fn(),
+                onClose: jest.fn(),
+              } as unknown as Parameters<typeof editor>[0])}
+            </>
+          );
+        });
 
-          await waitFor(() =>
-            expect(
-              document.querySelector('.bulk-edit-custom-property-empty-action')
-            ).not.toBeNull()
-          );
-          fireEvent.click(
-            document.querySelector(
-              '.bulk-edit-custom-property-empty-action'
-            ) as HTMLElement
-          );
+        await waitFor(() =>
+          expect(
+            document.querySelector('.bulk-edit-custom-property-empty-action')
+          ).not.toBeNull()
+        );
+        fireEvent.click(
+          document.querySelector(
+            '.bulk-edit-custom-property-empty-action'
+          ) as HTMLElement
+        );
+      };
 
-          expect(openSpy).toHaveBeenCalledWith(
-            expectedUrl,
-            '_blank',
-            'noopener,noreferrer'
-          );
-        } finally {
-          useAppModeStore.getState().setMode(DEFAULT_APP_MODE);
-          openSpy.mockRestore();
-        }
-      }
-    );
+      let openSpy: jest.SpyInstance;
+
+      beforeEach(() => {
+        openSpy = jest.spyOn(globalThis, 'open').mockImplementation(() => null);
+      });
+
+      afterEach(() => {
+        useAppModeStore.getState().setMode(DEFAULT_APP_MODE);
+        openSpy.mockRestore();
+        globalThis.history.replaceState(null, '', '/');
+      });
+
+      it('should open the classic custom-properties settings page in a new tab', async () => {
+        await openAddCustomProperty(DEFAULT_APP_MODE);
+
+        expect(openSpy).toHaveBeenCalledWith(
+          '/settings/customProperties/metrics',
+          '_blank',
+          'noopener,noreferrer'
+        );
+      });
+
+      it('should open the settings modal over the grid in AI mode', async () => {
+        await openAddCustomProperty(AI_APP_MODE);
+
+        expect(openSpy).not.toHaveBeenCalled();
+        expect(globalThis.location.hash).toBe('#custom-properties/metric');
+      });
+    });
 
     it('should edit a metric hyperlink custom property as URL|display text', async () => {
       mockGetTypeByFQN.mockResolvedValueOnce({
