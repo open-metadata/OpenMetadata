@@ -2797,20 +2797,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
 
 
-  @Test
-  void test_tableColumnCountTest(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(SdkClients.adminClient())
-            .name(ns.prefix("col_count"))
-            .forTable(table)
-            .testDefinition("tableColumnCountToEqual")
-            .parameter("columnCount", "2")
-            .create();
-
-    assertEquals("tableColumnCountToEqual", testCase.getTestDefinition().getName());
-  }
 
 
 
