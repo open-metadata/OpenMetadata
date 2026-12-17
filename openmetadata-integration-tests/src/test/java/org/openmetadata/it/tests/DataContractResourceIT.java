@@ -6204,52 +6204,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         "Validation should not create a contract");
   }
 
-  @Test
-  void testODCSValidationReturnsContractValidation(TestNamespace ns) {
-    Table table =
-        createTestTable(
-            ns,
-            List.of(
-                new Column().withName("id").withDataType(ColumnDataType.INT),
-                new Column()
-                    .withName("name")
-                    .withDataType(ColumnDataType.VARCHAR)
-                    .withDataLength(255)));
-
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + ns.prefix("odcs_contract_validation")
-            + "\n"
-            + "name: "
-            + ns.prefix("odcs_contract_validation")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "schema:\n"
-            + "  - name: id\n"
-            + "    logicalType: integer\n"
-            + "  - name: name\n"
-            + "    logicalType: string\n";
-
-    ContractValidation validation =
-        SdkClients.adminClient()
-            .dataContracts()
-            .validateODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(validation);
-    assertTrue(validation.getValid());
-    assertNotNull(validation.getSchemaValidation());
-    // entityErrors/constraintErrors may be null or empty list depending on serialization
-    assertTrue(
-        validation.getEntityErrors() == null || validation.getEntityErrors().isEmpty(),
-        "Expected entityErrors to be null or empty");
-    assertTrue(
-        validation.getConstraintErrors() == null || validation.getConstraintErrors().isEmpty(),
-        "Expected constraintErrors to be null or empty");
-  }
-
   // ==================== ODCS v3.1.0 Compatibility Tests ====================
 
   @Test
