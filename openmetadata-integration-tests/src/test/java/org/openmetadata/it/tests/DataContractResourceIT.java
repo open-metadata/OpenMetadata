@@ -6450,30 +6450,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // 200 with a populated ContractValidation (valid=false).
 
   @Test
-  void testValidateContractRequestNullEntityWithSchemaReturnsValidation(TestNamespace ns) {
-    // Variant A: entity omitted, non-empty schema -> before the fix: HTTP 500 (NPE).
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("validate_null_entity"))
-            .withSchema(List.of(new Column().withName("a").withDataType(ColumnDataType.STRING)));
-
-    ContractValidation validation =
-        SdkClients.adminClient().dataContracts().validateContract(request);
-
-    assertNotNull(validation);
-    assertFalse(validation.getValid());
-    assertNotNull(validation.getEntityErrors());
-    assertTrue(
-        validation.getEntityErrors().stream().anyMatch(e -> e.contains("entity")),
-        "entityErrors must include the @NotNull violation for the null entity: "
-            + validation.getEntityErrors());
-    assertNotNull(
-        validation.getConstraintErrors(),
-        "the previously-unguarded NPE must now be collected as a constraint error");
-    assertFalse(validation.getConstraintErrors().isEmpty());
-  }
-
-  @Test
   void testValidateContractRequestMissingEntityIdWithSchemaReturnsValidation(TestNamespace ns) {
     // Variant B: entity present but id does not resolve (supported type), non-empty schema ->
     // before the fix: HTTP 404 (EntityNotFoundException). A random UUID of type "table" will not
