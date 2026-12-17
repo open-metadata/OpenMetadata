@@ -2294,6 +2294,126 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     assertEquals(3, response.getData().get(2).getOrdinalPosition());
   }
 
+  /** Issue #40740: a profile-metric sort orders every column before the page is cut. */
+  @Test
+  void test_getTableColumnsSortByProfileMetric_200(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table =
+        createTableWithNullProportions(
+            ns, "profile_sort", Map.of("low", 0.1, "high", 0.9, "mid", 0.5), null);
+
+    assertEquals(
+        List.of("high", "mid"),
+        columnNames(listColumns(client, table, "sortBy=nullProportion&sortOrder=desc&limit=2")));
+    assertEquals(
+        List.of("low", "unprofiled"),
+        columnNames(
+            listColumns(client, table, "sortBy=nullProportion&sortOrder=desc&limit=2&offset=2")));
+    assertEquals(
+        List.of("low", "mid", "high", "unprofiled"),
+        columnNames(listColumns(client, table, "sortBy=nullProportion&sortOrder=asc&limit=10")));
+
+    String encodedFqn = URLEncoder.encode(table.getFullyQualifiedName(), StandardCharsets.UTF_8);
+    assertEquals(
+        List.of("high", "mid"),
+        columnNames(
+            searchColumns(
+                client,
+                encodedFqn,
+                "sortBy=nullProportion&sortOrder=desc&limit=2&fields=profile")));
+  }
+
+  /** A masked column sorts as unprofiled, so its position does not reveal its hidden metric. */
+  @Test
+  void test_getTableColumnsSortByProfileMetric_masksPiiColumns(TestNamespace ns) {
+    User owner = UserTestFactory.createUser(ns, "sort_owner");
+    User nonOwner = UserTestFactory.createUser(ns, "sort_non_owner");
+    Table table =
+        createTableWithNullProportions(
+            ns, "profile_sort_pii", Map.of("secret", 0.9, "plain", 0.5), owner);
+    String query = "sortBy=nullProportion&sortOrder=desc&limit=10";
+
+    assertEquals(
+        List.of("secret", "plain", "unprofiled"),
+        columnNames(listColumns(SdkClients.adminClient(), table, query)));
+    OpenMetadataClient nonOwnerClient =
+        SdkClients.createClient(nonOwner.getEmail(), nonOwner.getEmail(), new String[] {});
+    assertNull(
+        listColumns(nonOwnerClient, table, "fields=profile&limit=10").getData().stream()
+            .filter(column -> column.getName().startsWith("secret"))
+            .findFirst()
+            .orElseThrow()
+            .getProfile(),
+        "the non-owner must see the PII.Sensitive column's profile masked");
+    assertEquals(
+        List.of("plain", "secret", "unprofiled"),
+        columnNames(listColumns(nonOwnerClient, table, query)));
+    String encodedFqn = URLEncoder.encode(table.getFullyQualifiedName(), StandardCharsets.UTF_8);
+    assertEquals(
+        List.of("plain", "secret", "unprofiled"),
+        columnNames(searchColumns(nonOwnerClient, encodedFqn, query)));
+  }
+
+  /**
+   * A table with one column per entry, profiled with that null proportion, plus an unprofiled
+   * column. With an owner, the "secret" column carries PII.Sensitive.
+   */
+  private Table createTableWithNullProportions(
+      TestNamespace ns, String name, Map<String, Double> nullProportions, User owner) {
+    List<Column> columns = new ArrayList<>();
+    nullProportions
+        .keySet()
+        .forEach(column -> columns.add(ColumnBuilder.of(column, "STRING").build()));
+    columns.add(ColumnBuilder.of("unprofiled", "STRING").build());
+    columns.stream()
+        .filter(column -> owner != null && "secret".equals(column.getName()))
+        .forEach(
+            column ->
+                column.setTags(
+                    List.of(
+                        new TagLabel()
+                            .withTagFQN("PII.Sensitive")
+                            .withSource(TagSource.CLASSIFICATION)
+                            .withLabelType(TagLabel.LabelType.MANUAL))));
+    CreateTable createRequest = createRequest(ns.prefix(name), ns);
+    createRequest.setColumns(columns);
+    if (owner != null) {
+      createRequest.setOwners(List.of(owner.getEntityReference()));
+    }
+    Table table = createEntity(createRequest);
+
+    long timestamp = System.currentTimeMillis();
+    List<ColumnProfile> profiles = new ArrayList<>();
+    nullProportions.forEach(
+        (column, proportion) ->
+            profiles.add(
+                new ColumnProfile()
+                    .withName(column)
+                    .withNullProportion(proportion)
+                    .withTimestamp(timestamp)));
+    SdkClients.adminClient()
+        .tables()
+        .updateTableProfile(
+            table.getId(),
+            new CreateTableProfile()
+                .withTableProfile(new TableProfile().withTimestamp(timestamp).withRowCount(10.0))
+                .withColumnProfile(profiles));
+    return table;
+  }
+
+  private TableColumnList listColumns(OpenMetadataClient client, Table table, String query) {
+    String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET, "/v1/tables/" + table.getId() + "/columns?" + query, null);
+    return JsonUtils.readValue(response, TableColumnList.class);
+  }
+
+  private List<String> columnNames(TableColumnList columns) {
+    return columns.getData().stream().map(Column::getName).toList();
+  }
+
   @Test
   void test_getTableColumnsEmptyTable_200(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
