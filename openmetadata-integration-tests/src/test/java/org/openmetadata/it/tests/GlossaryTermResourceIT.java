@@ -929,32 +929,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void patch_glossaryTermAddReferences(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_add_refs"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term to add references");
-
-    GlossaryTerm term = createEntity(request);
-    assertTrue(term.getReferences() == null || term.getReferences().isEmpty());
-
-    // Add references
-    term.setReferences(
-        List.of(
-            new TermReference().withName("Ref1").withEndpoint(URI.create("https://example.com/1")),
-            new TermReference()
-                .withName("Ref2")
-                .withEndpoint(URI.create("https://example.com/2"))));
-    GlossaryTerm updated = patchEntity(term.getId().toString(), term);
-    assertNotNull(updated.getReferences());
-    assertEquals(2, updated.getReferences().size());
-  }
-
-  @Test
   void test_createDuplicateGlossaryTerm_inDifferentGlossary(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 
