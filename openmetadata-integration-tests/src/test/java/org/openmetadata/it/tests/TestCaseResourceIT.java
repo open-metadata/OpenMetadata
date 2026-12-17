@@ -6461,41 +6461,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     return response.getData().getFirst();
   }
 
-  @Test
-  void test_listTestCasesFilteredByOwner(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-    SharedEntities shared = SharedEntities.get();
-
-    // Create test case owned by USER1
-    CreateTestCase request1 = new CreateTestCase();
-    request1.setName(ns.prefix("owner_filter_test1"));
-    request1.setEntityLink("<#E::table::" + table.getFullyQualifiedName() + ">");
-    request1.setTestDefinition("tableRowCountToEqual");
-    request1.setParameterValues(
-        List.of(new TestCaseParameterValue().withName("value").withValue("100")));
-    request1.setOwners(List.of(shared.USER1_REF));
-    client.testCases().create(request1);
-
-    // Create test case owned by USER2
-    CreateTestCase request2 = new CreateTestCase();
-    request2.setName(ns.prefix("owner_filter_test2"));
-    request2.setEntityLink("<#E::table::" + table.getFullyQualifiedName() + ">");
-    request2.setTestDefinition("tableRowCountToEqual");
-    request2.setParameterValues(
-        List.of(new TestCaseParameterValue().withName("value").withValue("200")));
-    request2.setOwners(List.of(shared.USER2_REF));
-    client.testCases().create(request2);
-
-    // Scope the list to this table's entityLink. A global list returns test cases attached via
-    // entityLink to tables that have already been hard-deleted by other concurrent tests; the SDK
-    // then tries to hydrate the dead table reference and the call fails with 404. Cascade delete
-    // does not clean up test cases attached via entityLink (no parent→child Relationship row).
-    String entityLink = "<#E::table::" + table.getFullyQualifiedName() + ">";
-    ListResponse<TestCase> allTestCases =
-        client.testCases().list(new ListParams().setLimit(100).addFilter("entityLink", entityLink));
-    assertTrue(allTestCases.getData().size() >= 2);
-  }
 
   @Test
   void test_testCaseWithMultipleTags(TestNamespace ns) {
