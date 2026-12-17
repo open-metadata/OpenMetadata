@@ -253,21 +253,21 @@ const ColumnProfileTable = () => {
         }
       }
     },
-    [tableFqn, pageSize, sortDescriptor]
+    [tableFqn, pageSize, sortDescriptor, handlePagingChange]
   );
 
   const handleColumnProfilePageChange = useCallback(
     ({ currentPage }: PagingHandlerParams) => {
       handlePageChange(currentPage);
     },
-    [paging, fetchTableColumnWithProfiler, searchText]
+    [handlePageChange]
   );
 
   useEffect(() => {
     if (tableFqn) {
       fetchTableColumnWithProfiler(currentPage, searchText);
     }
-  }, [tableFqn, currentPage, searchText, pageSize, sortDescriptor]);
+  }, [tableFqn, currentPage, searchText, fetchTableColumnWithProfiler]);
 
   const renderProportionCell = (value: number | undefined) => (
     <Table.Cell className="tw:w-50">
