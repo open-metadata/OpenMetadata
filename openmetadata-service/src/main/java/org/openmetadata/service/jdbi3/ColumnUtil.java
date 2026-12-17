@@ -47,14 +47,19 @@ public final class ColumnUtil {
       final List<Column> updated,
       final BiPredicate<Column, Column> columnMatch) {
     final Set<String> repeatedNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-    final Set<String> originalNames = indexColumnNames(original, repeatedNames);
-    final Set<String> updatedNames = indexColumnNames(updated, repeatedNames);
-    final Map<String, List<Column>> unmatchedOriginal =
-        groupUnmatchedColumns(original, updatedNames);
-    final Map<String, List<Column>> unmatchedUpdated =
-        groupUnmatchedColumns(updated, originalNames);
-    return new ColumnNameMatches(
-        repeatedNames, findCaseOnlyMatches(unmatchedOriginal, unmatchedUpdated, columnMatch));
+    final Set<String> sharedNames = indexColumnNames(original, repeatedNames);
+    sharedNames.retainAll(indexColumnNames(updated, repeatedNames));
+    final Map<String, String> caseOnlyMatches =
+        findCaseOnlyMatches(
+            groupRenameCandidates(original, sharedNames, repeatedNames),
+            groupRenameCandidates(updated, sharedNames, repeatedNames),
+            columnMatch);
+    caseOnlyMatches
+        .entrySet()
+        .removeIf(
+            match ->
+                sharedNames.contains(match.getKey()) || sharedNames.contains(match.getValue()));
+    return new ColumnNameMatches(repeatedNames, caseOnlyMatches);
   }
 
   private static Set<String> indexColumnNames(
@@ -68,45 +73,59 @@ public final class ColumnUtil {
     return names;
   }
 
-  private static Map<String, List<Column>> groupUnmatchedColumns(
-      final List<Column> columns, final Set<String> otherNames) {
-    // Reserve exact names across type changes so the add/delete path can carry metadata forward.
+  private static Map<String, Map<String, List<Column>>> groupRenameCandidates(
+      final List<Column> columns, final Set<String> sharedNames, final Set<String> repeatedNames) {
+    // Shared names still count toward ambiguity where the updater uses legacy matching.
     return columns.stream()
-        .filter(column -> !otherNames.contains(column.getName()))
+        .filter(
+            column ->
+                !sharedNames.contains(column.getName()) || repeatedNames.contains(column.getName()))
         .collect(
             Collectors.groupingBy(
                 Column::getName,
                 () -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER),
-                Collectors.toList()));
+                Collectors.groupingBy(Column::getName)));
   }
 
   private static Map<String, String> findCaseOnlyMatches(
-      final Map<String, List<Column>> unmatchedOriginal,
-      final Map<String, List<Column>> unmatchedUpdated,
+      final Map<String, Map<String, List<Column>>> original,
+      final Map<String, Map<String, List<Column>>> updated,
       final BiPredicate<Column, Column> columnMatch) {
     final Map<String, String> matches = new HashMap<>();
-    for (Map.Entry<String, List<Column>> group : unmatchedOriginal.entrySet()) {
-      final List<Column> candidates = unmatchedUpdated.getOrDefault(group.getKey(), List.of());
-      for (Column stored : group.getValue()) {
-        final Column incoming = findUniqueColumnMatch(stored, candidates, columnMatch);
+    for (Map.Entry<String, Map<String, List<Column>>> group : original.entrySet()) {
+      final Map<String, List<Column>> candidates = updated.getOrDefault(group.getKey(), Map.of());
+      for (Map.Entry<String, List<Column>> stored : group.getValue().entrySet()) {
+        final String incoming =
+            findUniqueCompatibleName(stored.getValue(), candidates, columnMatch);
         if (incoming != null
-            && findUniqueColumnMatch(incoming, group.getValue(), columnMatch) == stored) {
+            && stored
+                .getKey()
+                .equals(
+                    findUniqueCompatibleName(
+                        candidates.get(incoming), group.getValue(), columnMatch))) {
           // The list diff matches in both directions.
-          matches.put(stored.getName(), incoming.getName());
-          matches.put(incoming.getName(), stored.getName());
+          matches.put(stored.getKey(), incoming);
+          matches.put(incoming, stored.getKey());
         }
       }
     }
     return matches;
   }
 
-  private static Column findUniqueColumnMatch(
-      final Column column,
-      final List<Column> candidates,
+  private static String findUniqueCompatibleName(
+      final List<Column> columns,
+      final Map<String, List<Column>> candidatesByName,
       final BiPredicate<Column, Column> columnMatch) {
-    final List<Column> matches =
-        candidates.stream()
-            .filter(candidate -> columnMatch.test(column, candidate))
+    final List<String> matches =
+        candidatesByName.entrySet().stream()
+            .filter(
+                entry ->
+                    columns.stream()
+                        .anyMatch(
+                            column ->
+                                entry.getValue().stream()
+                                    .anyMatch(candidate -> columnMatch.test(column, candidate))))
+            .map(Map.Entry::getKey)
             .limit(2)
             .toList();
     return matches.size() == 1 ? matches.getFirst() : null;

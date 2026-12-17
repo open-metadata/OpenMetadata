@@ -1,7 +1,7 @@
 # A column update reserves exact names before matching case-only renames
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-17 (initial), v2 2026-12-17 (glossary approval and nested tags)
+- **Revisions:** v1 2026-12-17 (initial), v2 2026-12-17 (glossary approval and nested tags), v3 2026-12-17 (repeated worksheet headers)
 - **Deciders:** harshsoni2024
 - **Guard:** `ColumnUtilTest`, `TableResourceIT#put_tableTagsStayOnCaseDistinctColumns`,
   `TableResourceIT#put_tableTagsPersistOnNewCaseDistinctStructChildren`,
@@ -41,7 +41,9 @@ Persist tags on newly added columns and all of their descendants.
 
 Use the exact name or an unambiguous case-only rename when checking whether a column already
 holds a glossary term that has left Approved. A separate case-distinct sibling needs its own
-approval check.
+approval check. Count repeated copies of an exact header as one target for alias matching.
+An alias requires a unique type-compatible target in both directions, accounting for all
+spellings in a repeated header group that the updater could match.
 
 For dbt annotations, resolve the model column against the stored columns by exact name first.
 The case-insensitive fallback requires exactly one stored candidate. Resolve names independently

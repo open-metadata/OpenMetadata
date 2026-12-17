@@ -20,6 +20,7 @@ class ColumnUtilTest {
   private static final String LOWERCASE_COORDINATE = "coord";
   private static final String UPPERCASE_COORDINATE = "COORD";
   private static final String MIXED_CASE_COORDINATE = "Coord";
+  private static final String LOWERCASE_HEADING = "heading";
   private static final String UPPERCASE_HEADING = "HEADING";
 
   @Test
@@ -90,7 +91,7 @@ class ColumnUtilTest {
 
   @Test
   void columnUpdateRetainsMatchingForRepeatedExactHeaders() {
-    Column originalHeader = column("heading", ColumnDataType.STRING);
+    Column originalHeader = column(LOWERCASE_HEADING, ColumnDataType.STRING);
     Column firstHeader = column(UPPERCASE_HEADING, ColumnDataType.STRING);
     Column secondHeader = column(UPPERCASE_HEADING, ColumnDataType.STRING);
     Column lower = column(LOWERCASE_COORDINATE, ColumnDataType.NUMERIC);
@@ -104,6 +105,18 @@ class ColumnUtilTest {
     assertTrue(match.test(originalHeader, firstHeader));
     assertTrue(match.test(secondHeader, originalHeader));
     assertFalse(match.test(lower, upper));
+  }
+
+  @Test
+  void repeatedHeadersHaveNoRenameAliasWhenARetainedSpellingAlsoMatches() {
+    final Column lower = column(LOWERCASE_HEADING, ColumnDataType.STRING);
+    final Column retained = column("Heading", ColumnDataType.STRING);
+    final Column upper = column(UPPERCASE_HEADING, ColumnDataType.STRING);
+    final ColumnUtil.ColumnNameMatches matches =
+        ColumnUtil.matchColumnNames(
+            List.of(retained, lower), List.of(retained, upper, upper), EntityUtil.columnMatch);
+
+    assertTrue(matches.caseOnlyMatches().isEmpty());
   }
 
   private Column column(String name, ColumnDataType dataType, Column... children) {

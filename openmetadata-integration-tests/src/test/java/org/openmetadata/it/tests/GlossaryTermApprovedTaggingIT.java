@@ -50,7 +50,9 @@ import org.openmetadata.schema.api.data.CreateFile;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateMetric;
+import org.openmetadata.schema.api.data.CreateSpreadsheet;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.data.CreateWorksheet;
 import org.openmetadata.schema.api.data.UpdateColumn;
 import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.entity.data.APICollection;
@@ -60,6 +62,7 @@ import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.data.Worksheet;
 import org.openmetadata.schema.entity.services.ApiService;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.DriveService;
@@ -102,6 +105,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @ExtendWith(TestNamespaceExtension.class)
 public class GlossaryTermApprovedTaggingIT {
   private static final String UPPERCASE_ID = "ID";
+  private static final String LOWERCASE_HEADING = "heading";
+  private static final String UPPERCASE_HEADING = "HEADING";
+  private static final String WORKSHEETS_PATH = "/v1/drives/worksheets";
 
   @Test
   void createTableWithDeprecatedTerm_holdsIt(TestNamespace ns) {
@@ -287,6 +293,91 @@ public class GlossaryTermApprovedTaggingIT {
     assertFalse(hasTerm(stored.getColumns().getLast().getTags(), term));
     final String siblingFqn = FullyQualifiedName.add(table.getFullyQualifiedName(), UPPERCASE_ID);
     assertEquals(List.of(FullyQualifiedName.buildHash(siblingFqn)), pendingTargets(term));
+  }
+
+  @Test
+  void putWorksheetRenamingToRepeatedHeaders_doesNotHoldExistingTerm(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final GlossaryTerm term = approvedTerm(client, ns);
+    final CreateWorksheet request =
+        worksheetRequest(
+            client, ns, worksheetHeader(LOWERCASE_HEADING, ColumnDataType.STRING, label(term)));
+    final Worksheet worksheet = client.worksheets().create(request);
+    assertTrue(hasTerm(worksheet.getColumns().getFirst().getTags(), term));
+    deprecate(client, term);
+
+    final Worksheet updated =
+        putWorksheet(
+            client,
+            request
+                .withColumnCount(2)
+                .withColumns(
+                    List.of(
+                        worksheetHeader(UPPERCASE_HEADING, ColumnDataType.STRING, label(term)),
+                        worksheetHeader(UPPERCASE_HEADING, ColumnDataType.STRING))));
+
+    assertEquals(
+        List.of(UPPERCASE_HEADING, UPPERCASE_HEADING),
+        updated.getColumns().stream().map(Column::getName).toList());
+    assertEquals(List.of(), pendingTargets(term));
+  }
+
+  @Test
+  void putWorksheetReplacingRepeatedHeaders_holdsTermOnIncompatibleType(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final GlossaryTerm term = approvedTerm(client, ns);
+    final CreateWorksheet request =
+        worksheetRequest(
+            client,
+            ns,
+            worksheetHeader(LOWERCASE_HEADING, ColumnDataType.STRING, label(term)),
+            worksheetHeader(LOWERCASE_HEADING, ColumnDataType.STRING));
+    final Worksheet worksheet = client.worksheets().create(request);
+    deprecate(client, term);
+
+    final Worksheet updated =
+        putWorksheet(
+            client,
+            request
+                .withColumnCount(1)
+                .withColumns(
+                    List.of(worksheetHeader(UPPERCASE_HEADING, ColumnDataType.INT, label(term)))));
+    final Worksheet stored = client.worksheets().get(worksheet.getId().toString(), "columns,tags");
+    assertHeld(term, 1, updated.getColumns(), stored.getColumns());
+    final String targetFqn =
+        FullyQualifiedName.add(worksheet.getFullyQualifiedName(), UPPERCASE_HEADING);
+    assertEquals(List.of(FullyQualifiedName.buildHash(targetFqn)), pendingTargets(term));
+  }
+
+  private static CreateWorksheet worksheetRequest(
+      final OpenMetadataClient client, final TestNamespace ns, final Column... columns) {
+    final DriveService drive =
+        ns.trackRoot(Entity.DRIVE_SERVICE, DriveServiceTestFactory.createGoogleDrive(ns));
+    final String spreadsheetFqn =
+        client
+            .spreadsheets()
+            .create(
+                new CreateSpreadsheet()
+                    .withName(ns.shortPrefix("sheet"))
+                    .withService(drive.getFullyQualifiedName()))
+            .getFullyQualifiedName();
+    return new CreateWorksheet()
+        .withName(ns.shortPrefix("headers"))
+        .withSpreadsheet(spreadsheetFqn)
+        .withColumnCount(columns.length)
+        .withColumns(List.of(columns));
+  }
+
+  private static Column worksheetHeader(
+      final String name, final ColumnDataType type, final TagLabel... tags) {
+    return new Column().withName(name).withDataType(type).withTags(List.of(tags));
+  }
+
+  private static Worksheet putWorksheet(
+      final OpenMetadataClient client, final CreateWorksheet request) {
+    return client
+        .getHttpClient()
+        .execute(HttpMethod.PUT, WORKSHEETS_PATH, request, Worksheet.class);
   }
 
   @Test
