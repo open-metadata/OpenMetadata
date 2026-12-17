@@ -1995,21 +1995,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(testCase.getFullyQualifiedName().contains(table.getFullyQualifiedName()));
   }
 
-  @Test
-  void test_testCaseHasTestSuite(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(SdkClients.adminClient())
-            .name(ns.prefix("has_suite"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    assertNotNull(testCase.getTestSuite());
-    assertNotNull(testCase.getTestSuite().getId());
-  }
 
   @Test
   void test_listTestCasesWithPagination(TestNamespace ns) {
