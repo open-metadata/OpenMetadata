@@ -583,6 +583,91 @@ class OSLineageGraphBuilderTest {
     }
   }
 
+  /**
+   * A visibility walk stops after the hop at which it holds more nodes than its limit, here two:
+   * nodes past that many are never decided, so reading on would change no decision.
+   */
+  @Test
+  void walkLineage_stopsAfterTheHopThatTakesItPastItsNodeLimit() throws IOException {
+    String parentA = "service.database.schema.parent_a";
+    String parentB = "service.database.schema.parent_b";
+    String grandparentA = "service.database.schema.grandparent_a";
+    String grandparentB = "service.database.schema.grandparent_b";
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<OsUtils> utilsMock = mockStatic(OsUtils.class)) {
+      entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      stubOsUtilsGetSearchRequest(utilsMock);
+      Map<String, Object> rootDoc =
+          entityDoc(
+              ROOT_FQN, List.of(lineageEdge(parentA, ROOT_FQN), lineageEdge(parentB, ROOT_FQN)));
+      utilsMock
+          .when(
+              () ->
+                  OsUtils.searchEntityByKey(
+                      any(OpenSearchClient.class),
+                      any(),
+                      anyString(),
+                      anyString(),
+                      any(),
+                      anyList()))
+          .thenReturn(rootDoc);
+      Map<JsonData, Map<String, Object>> sources = new HashMap<>();
+      utilsMock
+          .when(() -> OsUtils.jsonDataToMap(any(JsonData.class)))
+          .thenAnswer(call -> sources.getOrDefault(call.getArgument(0), Map.of()));
+      SearchResponse<JsonData> rootHop = hopReturning(sources, rootDoc);
+      SearchResponse<JsonData> parentHop =
+          hopReturning(
+              sources,
+              entityDoc(parentA, List.of(lineageEdge(grandparentA, parentA))),
+              entityDoc(parentB, List.of(lineageEdge(grandparentB, parentB))));
+      SearchResponse<JsonData> grandparentHop =
+          hopReturning(
+              sources, entityDoc(grandparentA, List.of()), entityDoc(grandparentB, List.of()));
+      SearchResponse<JsonData> emptyHop = hopReturning(sources);
+      Mockito.lenient()
+          .when(esClient.search(any(SearchRequest.class), eq(JsonData.class)))
+          .thenReturn(rootHop, parentHop, grandparentHop, emptyHop);
+
+      SearchLineageResult walk =
+          new OSLineageGraphBuilder(esClient)
+              .walkLineage(
+                  new SearchLineageRequest()
+                      .withFqn(ROOT_FQN)
+                      .withDirection(LineageDirection.UPSTREAM)
+                      .withUpstreamDepth(10000)
+                      .withDownstreamDepth(0)
+                      .withLayerFrom(0)
+                      .withLayerSize(10000)
+                      .withIncludeDeleted(false)
+                      .withIncludeSourceFields(Set.of())
+                      .withIsConnectedVia(false),
+                  2);
+
+      assertEquals(Set.of(ROOT_FQN, parentA, parentB), walk.getNodes().keySet());
+    }
+  }
+
+  /** One hop's search response, returning {@code docs}; {@code sources} maps each hit to its doc. */
+  @SafeVarargs
+  @SuppressWarnings("unchecked")
+  private static SearchResponse<JsonData> hopReturning(
+      Map<JsonData, Map<String, Object>> sources, Map<String, Object>... docs) {
+    List<Hit<JsonData>> hits = new java.util.ArrayList<>();
+    for (Map<String, Object> doc : docs) {
+      JsonData json = Mockito.mock(JsonData.class);
+      Hit<JsonData> hit = (Hit<JsonData>) Mockito.mock(Hit.class);
+      Mockito.lenient().when(hit.source()).thenReturn(json);
+      sources.put(json, doc);
+      hits.add(hit);
+    }
+    SearchResponse<JsonData> response = Mockito.mock(SearchResponse.class);
+    HitsMetadata<JsonData> metadata = Mockito.mock(HitsMetadata.class);
+    Mockito.lenient().when(response.hits()).thenReturn(metadata);
+    Mockito.lenient().when(metadata.hits()).thenReturn(hits);
+    return response;
+  }
+
   private Map<String, Object> entityDoc(String fqn, List<EsLineageData> upstreamLineage) {
     Map<String, Object> entityDoc = new HashMap<>();
     entityDoc.put("id", idOf(fqn).toString());

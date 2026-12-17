@@ -905,6 +905,15 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     return traversalDepth(nodeDepth, maxDepth);
   }
 
+  /**
+   * The depth an entity-count request reads in its own direction: its traversal depth, or its node
+   * depth when that lies past it, since a page at a node depth is searched down to that depth.
+   */
+  public static int readDepth(Integer nodeDepth, Integer maxDepth) {
+    int requested = nodeDepth == null ? 0 : nodeDepth;
+    return Math.max(traversalDepth(nodeDepth, maxDepth), requested);
+  }
+
   /** The depth an entity-count request walks to: its node depth, capped by its max depth. */
   public static int traversalDepth(Integer nodeDepth, Integer maxDepth) {
     int boundedMaxDepth = maxDepth != null && maxDepth > 0 ? maxDepth : 0;

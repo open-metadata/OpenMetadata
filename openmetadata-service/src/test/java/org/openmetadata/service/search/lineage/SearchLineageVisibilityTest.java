@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -85,7 +86,7 @@ class SearchLineageVisibilityTest {
   void walkTheFixture() throws Exception {
     previous = Entity.getSearchRepository();
     search = mock(SearchRepository.class);
-    when(search.searchLineage(any(SearchLineageRequest.class), any()))
+    when(search.walkLineage(any(SearchLineageRequest.class), any(), anyInt()))
         .thenAnswer(
             call -> lineage(call.getArgument(0, SearchLineageRequest.class).getDirection()));
     Entity.setSearchRepository(search);
@@ -102,7 +103,7 @@ class SearchLineageVisibilityTest {
         filterHiding(HIDDEN).visibilityOf(SECURITY, ADMIN, page(LineageDirection.UPSTREAM, 1));
 
     assertSame(LineageVisibility.EVERYTHING, visibility);
-    verify(search, never()).searchLineage(any(SearchLineageRequest.class), any());
+    verify(search, never()).walkLineage(any(SearchLineageRequest.class), any(), anyInt());
   }
 
   @Test
@@ -139,7 +140,7 @@ class SearchLineageVisibilityTest {
     assertEquals(Set.of(ROOT, VISIBLE), visibility.countedIn(LineageDirection.DOWNSTREAM));
     ArgumentCaptor<SearchLineageRequest> walks =
         ArgumentCaptor.forClass(SearchLineageRequest.class);
-    verify(search, times(2)).searchLineage(walks.capture(), any());
+    verify(search, times(2)).walkLineage(walks.capture(), any(), anyInt());
     SearchLineageRequest downstream = walks.getAllValues().get(1);
     assertEquals(LineageDirection.DOWNSTREAM, downstream.getDirection());
     assertEquals(3, downstream.getDownstreamDepth());
@@ -156,7 +157,7 @@ class SearchLineageVisibilityTest {
                 .withDownstreamDepth(3)
                 .withIncludePaginationInfo(false));
 
-    verify(search, times(1)).searchLineage(any(SearchLineageRequest.class), any());
+    verify(search, times(1)).walkLineage(any(SearchLineageRequest.class), any(), anyInt());
   }
 
   @Test
@@ -177,7 +178,7 @@ class SearchLineageVisibilityTest {
 
     assertEquals(Set.of(ROOT, VISIBLE), visibility.countedIn(LineageDirection.UPSTREAM));
     assertNull(visibility.reachableIn(LineageDirection.DOWNSTREAM), "depth 0 is not walked");
-    verify(search, times(1)).searchLineage(any(SearchLineageRequest.class), any());
+    verify(search, times(1)).walkLineage(any(SearchLineageRequest.class), any(), anyInt());
   }
 
   @Test
@@ -190,7 +191,7 @@ class SearchLineageVisibilityTest {
     filter.filterPage(SECURITY, CALLER, page, request, visibility);
 
     assertEquals(Set.of(ROOT, VISIBLE), page.getNodes().keySet());
-    verify(search, times(1)).searchLineage(any(SearchLineageRequest.class), any());
+    verify(search, times(1)).walkLineage(any(SearchLineageRequest.class), any(), anyInt());
   }
 
   @Test
@@ -458,7 +459,7 @@ class SearchLineageVisibilityTest {
   void aWalkCutByItsPerHopLimitDoesNotCountNodesItNeverDecided() throws Exception {
     List<String> consumers = consumers(1300);
     List<String> hidden = consumers.subList(1000, consumers.size());
-    when(search.searchLineage(any(SearchLineageRequest.class), any()))
+    when(search.walkLineage(any(SearchLineageRequest.class), any(), anyInt()))
         .thenAnswer(call -> walkReadingOneHop(call.getArgument(0), consumers));
     SearchLineagePermissionFilter filter = filterHiding(hidden.toArray(String[]::new));
 
@@ -483,7 +484,7 @@ class SearchLineageVisibilityTest {
    */
   @Test
   void aWalkAsLargeAsItsPerHopLimitIsCountedOverItsDecidedNodes() throws Exception {
-    when(search.searchLineage(any(SearchLineageRequest.class), any()))
+    when(search.walkLineage(any(SearchLineageRequest.class), any(), anyInt()))
         .thenAnswer(
             call -> {
               SearchLineageRequest walk = call.getArgument(0);
@@ -498,21 +499,214 @@ class SearchLineageVisibilityTest {
     assertFalse(visibility.isEverything());
   }
 
+  /**
+   * The walks read as many nodes a hop as the counts, with only the fields deciding needs, and stop
+   * once they hold as many nodes past the root as one hop reads.
+   */
   @Test
   void visibilityWalksReadAsManyNodesAHopAsTheCountsWithSlimDocuments() throws Exception {
+    List<SearchLineageRequest> walks = new ArrayList<>();
+    List<Integer> limits = new ArrayList<>();
+    when(search.walkLineage(any(SearchLineageRequest.class), any(), anyInt()))
+        .thenAnswer(
+            call -> {
+              SearchLineageRequest walk = call.getArgument(0);
+              walks.add(walk);
+              limits.add(call.getArgument(2));
+              return lineage(walk.getDirection());
+            });
+    Set<String> slimFields = new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS);
+    slimFields.add("domains.fullyQualifiedName");
+
     filterHiding(HIDDEN).visibilityOf(SECURITY, CALLER, page(LineageDirection.DOWNSTREAM, 1));
     filterHiding(HIDDEN).visibilityOf(SECURITY, CALLER, countedDownstream(1));
 
-    ArgumentCaptor<SearchLineageRequest> walks =
-        ArgumentCaptor.forClass(SearchLineageRequest.class);
-    verify(search, times(2)).searchLineage(walks.capture(), any());
-    for (SearchLineageRequest walk : walks.getAllValues()) {
+    assertEquals(2, walks.size());
+    for (SearchLineageRequest walk : walks) {
       assertEquals(0, walk.getLayerFrom());
       assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, walk.getLayerSize());
-      assertTrue(
-          walk.getIncludeSourceFields().containsAll(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS));
-      assertTrue(walk.getIncludeSourceFields().contains("domains.fullyQualifiedName"));
+      assertEquals(slimFields, walk.getIncludeSourceFields());
     }
+    assertEquals(
+        List.of(
+            AbstractLineageGraphBuilder.MAX_SEARCH_HITS,
+            AbstractLineageGraphBuilder.MAX_SEARCH_HITS),
+        limits);
+  }
+
+  /**
+   * A filtered graph page draws cross links whose far end is a node on another page. When the walk
+   * decided that node and the caller may view it, the link stays, as it does for an admin.
+   */
+  @Test
+  void aGraphPageKeepsALinkToADecidedNodeOnAnotherPage() {
+    SearchLineagePermissionFilter filter = filterHiding();
+    LineageVisibility visibility =
+        filter.visibilityOfGraph(
+            SECURITY, CALLER, lineage(LineageDirection.UPSTREAM), ROOT, Set.of(ROOT));
+    SearchLineageResult page = rootOnlyPage();
+    page.setCrossEdges(new HashMap<>(Map.of("x", identifiedEdge(VISIBLE, ROOT, ROOT))));
+
+    filter.filterGraph(SECURITY, new LineageVisibility.Graph(page, visibility));
+
+    assertEquals(Set.of("x"), page.getCrossEdges().keySet());
+  }
+
+  /**
+   * An entity-count page holds a slice of one depth; its nodes' links to the depth before end at
+   * nodes on other pages. A decided node the caller may view keeps its link.
+   */
+  @Test
+  void anEntityCountPageKeepsALinkToADecidedNodeOnAnotherPage() {
+    SearchLineagePermissionFilter filter = filterHiding();
+    EntityCountLineageRequest request = page(LineageDirection.UPSTREAM, 2);
+    LineageVisibility visibility = filter.visibilityOf(SECURITY, CALLER, request);
+    SearchLineageResult page =
+        pageOfBehindHiddenLinkedTo(identifiedEdge(BEHIND_HIDDEN, HIDDEN, HIDDEN));
+
+    filter.filterPage(SECURITY, CALLER, page, request, visibility);
+
+    assertEquals(Set.of(ROOT, BEHIND_HIDDEN), page.getNodes().keySet());
+    assertEquals(Set.of("link"), page.getUpstreamEdges().keySet());
+  }
+
+  /**
+   * A link whose far end, on another page, is an asset other than the one decided under its FQN
+   * (assets of different types can share one) is dropped: that asset was never decided.
+   */
+  @Test
+  void anEntityCountPageDropsALinkToAnotherAssetUnderADecidedFqn() {
+    SearchLineagePermissionFilter filter = filterHiding();
+    EntityCountLineageRequest request = page(LineageDirection.UPSTREAM, 2);
+    LineageVisibility visibility = filter.visibilityOf(SECURITY, CALLER, request);
+    SearchLineageResult page =
+        pageOfBehindHiddenLinkedTo(identifiedEdge(BEHIND_HIDDEN, HIDDEN, "dashboard:" + HIDDEN));
+
+    filter.filterPage(SECURITY, CALLER, page, request, visibility);
+
+    assertEquals(Set.of(ROOT, BEHIND_HIDDEN), page.getNodes().keySet());
+    assertTrue(page.getUpstreamEdges().isEmpty());
+  }
+
+  /**
+   * An entity-count request whose node depth lies past its max depth pages and counts to its node
+   * depth, so its walk decides to that depth too: a node the caller may not view there is not
+   * counted.
+   */
+  @Test
+  void anEntityCountPageDeeperThanItsMaxDepthIsDecidedToItsNodeDepth() throws Exception {
+    when(search.walkLineage(any(SearchLineageRequest.class), any(), anyInt()))
+        .thenAnswer(call -> downstreamChainTo(call.getArgument(0, SearchLineageRequest.class)));
+    EntityCountLineageRequest request =
+        page(LineageDirection.DOWNSTREAM, 2).withMaxDepth(1).withUpstreamDepth(0);
+
+    LineageVisibility visibility = filterHiding(HIDDEN).visibilityOf(SECURITY, CALLER, request);
+
+    assertEquals(Set.of(ROOT, VISIBLE), visibility.countedIn(LineageDirection.DOWNSTREAM));
+  }
+
+  /**
+   * Upstream counts of a pipeline or stored procedure also search, at every depth, for lineage
+   * that runs through that depth's nodes as an edge's pipeline; the walk does so at the root only.
+   * A pipeline the walk holds within its depth, past the root, can bring lineage the walk never
+   * read into the counts, so the walk is counted over its decided nodes.
+   */
+  @Test
+  void aConnectedViaWalkHoldingAPipelineWithinItsDepthIsCountedOverItsDecidedNodes()
+      throws Exception {
+    when(search.walkLineage(any(SearchLineageRequest.class), any(), anyInt()))
+        .thenAnswer(call -> upstreamWalkThroughPipeline());
+
+    LineageVisibility visibility =
+        filterHiding().visibilityOf(SECURITY, CALLER, pipelineCountedUpstream(2, true));
+
+    assertEquals(Set.of(ROOT, PIPELINE_PARENT), visibility.countedIn(LineageDirection.UPSTREAM));
+  }
+
+  @Test
+  void aWalkHoldingAPipelineOnlyAtItsDeepestDepthOrNotConnectedViaIsCountedAsItIs()
+      throws Exception {
+    when(search.walkLineage(any(SearchLineageRequest.class), any(), anyInt()))
+        .thenAnswer(call -> upstreamWalkThroughPipeline());
+    SearchLineagePermissionFilter filter = filterHiding();
+
+    assertTrue(
+        filter.visibilityOf(SECURITY, CALLER, pipelineCountedUpstream(1, true)).isEverything());
+    assertTrue(
+        filter.visibilityOf(SECURITY, CALLER, pipelineCountedUpstream(2, false)).isEverything());
+  }
+
+  private static final String PIPELINE_PARENT = "svc.pipeline_parent";
+
+  /** The root and, upstream of it at depth 1, a pipeline. */
+  private static SearchLineageResult upstreamWalkThroughPipeline() {
+    Map<String, Object> pipeline = document(PIPELINE_PARENT);
+    pipeline.put("entityType", Entity.PIPELINE);
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(ROOT, new NodeInformation().withEntity(document(ROOT)).withNodeDepth(0));
+    nodes.put(PIPELINE_PARENT, new NodeInformation().withEntity(pipeline).withNodeDepth(-1));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    edges.put("1", edge(PIPELINE_PARENT, ROOT, true));
+    return new SearchLineageResult()
+        .withNodes(nodes)
+        .withUpstreamEdges(edges)
+        .withDownstreamEdges(new HashMap<>());
+  }
+
+  /** What {@code getPaginationInfo} counts upstream of a pipeline root, to {@code depth}. */
+  private static SearchLineageRequest pipelineCountedUpstream(int depth, boolean connectedVia) {
+    return countedUpstream(depth).withEntityType(Entity.PIPELINE).withIsConnectedVia(connectedVia);
+  }
+
+  /** ROOT → VISIBLE → HIDDEN downstream, as deep as {@code walk} reads. */
+  private static SearchLineageResult downstreamChainTo(SearchLineageRequest walk) {
+    List<String> chain = List.of(ROOT, VISIBLE, HIDDEN);
+    int depth = Math.min(walk.getDownstreamDepth(), chain.size() - 1);
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    Map<String, EsLineageData> edges = new HashMap<>();
+    for (int i = 0; i <= depth; i++) {
+      nodes.put(
+          chain.get(i), new NodeInformation().withEntity(document(chain.get(i))).withNodeDepth(i));
+      if (i > 0) {
+        edges.put(chain.get(i), edge(chain.get(i), chain.get(i - 1), false));
+      }
+    }
+    return new SearchLineageResult()
+        .withNodes(nodes)
+        .withUpstreamEdges(new HashMap<>())
+        .withDownstreamEdges(edges);
+  }
+
+  /** A graph page holding only the root. */
+  private static SearchLineageResult rootOnlyPage() {
+    return new SearchLineageResult()
+        .withNodes(new HashMap<>(Map.of(ROOT, new NodeInformation().withEntity(document(ROOT)))))
+        .withUpstreamEdges(new HashMap<>())
+        .withDownstreamEdges(new HashMap<>());
+  }
+
+  /**
+   * An upstream entity-count page at depth 2 holding the root and {@link #BEHIND_HIDDEN}, with
+   * {@code link} to a node of depth 1 on another page.
+   */
+  private static SearchLineageResult pageOfBehindHiddenLinkedTo(EsLineageData link) {
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(ROOT, new NodeInformation().withEntity(document(ROOT)));
+    nodes.put(BEHIND_HIDDEN, new NodeInformation().withEntity(document(BEHIND_HIDDEN)));
+    return new SearchLineageResult()
+        .withNodes(nodes)
+        .withUpstreamEdges(new HashMap<>(Map.of("link", link)))
+        .withDownstreamEdges(new HashMap<>());
+  }
+
+  /**
+   * An upstream edge from {@code from} to {@code to} whose ends carry their asset ids; {@code to}'s
+   * is the id of the asset named {@code toAsset}.
+   */
+  private static EsLineageData identifiedEdge(String from, String to, String toAsset) {
+    return new EsLineageData()
+        .withFromEntity(new RelationshipRef().withFullyQualifiedName(from).withId(idOf(from)))
+        .withToEntity(new RelationshipRef().withFullyQualifiedName(to).withId(idOf(toAsset)));
   }
 
   /**
@@ -592,7 +786,7 @@ class SearchLineageVisibilityTest {
   /** A parent of the walk's deepest nodes lies past the requested depth: nothing is missing. */
   @Test
   void parentsPastTheRequestedDepthDoNotMakeAWalkPartial() throws Exception {
-    when(search.searchLineage(any(SearchLineageRequest.class), any()))
+    when(search.walkLineage(any(SearchLineageRequest.class), any(), anyInt()))
         .thenAnswer(call -> upstreamWalkNaming("svc.db.schema.beyond", VISIBLE));
 
     LineageVisibility visibility =
@@ -602,7 +796,7 @@ class SearchLineageVisibilityTest {
   }
 
   private void assertUnfetchedParentIsNotCounted(String unfetched) throws Exception {
-    when(search.searchLineage(any(SearchLineageRequest.class), any()))
+    when(search.walkLineage(any(SearchLineageRequest.class), any(), anyInt()))
         .thenAnswer(call -> upstreamWalkNaming(unfetched, ROOT));
     SearchLineagePermissionFilter filter = filterHiding();
 

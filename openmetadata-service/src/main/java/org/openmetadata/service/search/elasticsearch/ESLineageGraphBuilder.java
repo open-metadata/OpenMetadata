@@ -107,6 +107,11 @@ public class ESLineageGraphBuilder
   }
 
   public SearchLineageResult getUpstreamLineage(SearchLineageRequest request) throws IOException {
+    return getUpstreamLineage(request, Integer.MAX_VALUE);
+  }
+
+  private SearchLineageResult getUpstreamLineage(SearchLineageRequest request, int nodeLimit)
+      throws IOException {
     SearchLineageResult result =
         new SearchLineageResult()
             .withNodes(new HashMap<>())
@@ -117,7 +122,8 @@ public class ESLineageGraphBuilder
         request,
         result,
         Map.of(FullyQualifiedName.buildHash(request.getFqn()), request.getFqn()),
-        request.getUpstreamDepth());
+        request.getUpstreamDepth(),
+        nodeLimit);
     return result;
   }
 
@@ -125,9 +131,10 @@ public class ESLineageGraphBuilder
       SearchLineageRequest lineageRequest,
       SearchLineageResult result,
       Map<String, String> hasToFqnMap,
-      int remainingDepth)
+      int remainingDepth,
+      int nodeLimit)
       throws IOException {
-    if (remainingDepth < 0 || hasToFqnMap.isEmpty()) {
+    if (remainingDepth < 0 || hasToFqnMap.isEmpty() || result.getNodes().size() > nodeLimit) {
       return;
     }
 
@@ -196,15 +203,21 @@ public class ESLineageGraphBuilder
           newReq.withDirectionValue(directionValue).withIsConnectedVia(false),
           result,
           hasToFqnMapForLayer,
-          remainingDepth - 1);
+          remainingDepth - 1,
+          nodeLimit);
     } else {
       fetchUpstreamNodesRecursively(
-          lineageRequest, result, hasToFqnMapForLayer, remainingDepth - 1);
+          lineageRequest, result, hasToFqnMapForLayer, remainingDepth - 1, nodeLimit);
     }
   }
 
   public SearchLineageResult getDownstreamLineage(SearchLineageRequest lineageRequest)
       throws IOException {
+    return getDownstreamLineage(lineageRequest, Integer.MAX_VALUE);
+  }
+
+  private SearchLineageResult getDownstreamLineage(
+      SearchLineageRequest lineageRequest, int nodeLimit) throws IOException {
     SearchLineageResult result =
         new SearchLineageResult()
             .withNodes(new HashMap<>())
@@ -215,7 +228,8 @@ public class ESLineageGraphBuilder
         lineageRequest,
         result,
         Map.of(FullyQualifiedName.buildHash(lineageRequest.getFqn()), lineageRequest.getFqn()),
-        lineageRequest.getDownstreamDepth());
+        lineageRequest.getDownstreamDepth(),
+        nodeLimit);
     return result;
   }
 
@@ -223,9 +237,10 @@ public class ESLineageGraphBuilder
       SearchLineageRequest lineageRequest,
       SearchLineageResult result,
       Map<String, String> hasToFqnMap,
-      int remainingDepth)
+      int remainingDepth,
+      int nodeLimit)
       throws IOException {
-    if (remainingDepth <= 0 || hasToFqnMap.isEmpty()) {
+    if (remainingDepth <= 0 || hasToFqnMap.isEmpty() || result.getNodes().size() > nodeLimit) {
       return;
     }
 
@@ -321,10 +336,11 @@ public class ESLineageGraphBuilder
           newReq.withDirectionValue(directionValue).withIsConnectedVia(false),
           result,
           hasToFqnMapForLayer,
-          remainingDepth - 1);
+          remainingDepth - 1,
+          nodeLimit);
     } else {
       fetchDownstreamNodesRecursively(
-          lineageRequest, result, hasToFqnMapForLayer, remainingDepth - 1);
+          lineageRequest, result, hasToFqnMapForLayer, remainingDepth - 1, nodeLimit);
     }
   }
 
@@ -450,6 +466,24 @@ public class ESLineageGraphBuilder
     return result;
   }
 
+  /**
+   * {@code request} walked in its direction to decide what a caller may see of it. The walk stops
+   * after the hop at which it holds more than {@code nodeLimit} nodes: nodes past that many are
+   * never decided, so reading on would change no decision. It is not sized or run through a graph
+   * strategy, which would estimate the whole lineage first. A walk that stopped is not cached, so
+   * it never answers a request that reads the whole lineage.
+   */
+  public SearchLineageResult walkLineage(SearchLineageRequest request, int nodeLimit)
+      throws IOException {
+    java.util.Optional<SearchLineageResult> cached = checkCache(request);
+    SearchLineageResult walk =
+        cached.isPresent() ? cached.get() : searchLineageWithDirectionInternal(request, nodeLimit);
+    if (cached.isEmpty() && walk.getNodes().size() <= nodeLimit) {
+      cacheResult(request, walk);
+    }
+    return walk;
+  }
+
   public SearchLineageResult searchLineageWithDirection(SearchLineageRequest lineageRequest)
       throws IOException {
     // Check cache first (if no path preservation or column filters)
@@ -513,6 +547,15 @@ public class ESLineageGraphBuilder
    */
   private SearchLineageResult searchLineageWithDirectionInternal(
       SearchLineageRequest lineageRequest) throws IOException {
+    return searchLineageWithDirectionInternal(lineageRequest, Integer.MAX_VALUE);
+  }
+
+  /**
+   * {@code lineageRequest} walked in its direction, stopping after the hop at which the walk holds
+   * more than {@code nodeLimit} nodes.
+   */
+  private SearchLineageResult searchLineageWithDirectionInternal(
+      SearchLineageRequest lineageRequest, int nodeLimit) throws IOException {
     SearchLineageResult result =
         new SearchLineageResult()
             .withNodes(new HashMap<>())
@@ -541,7 +584,8 @@ public class ESLineageGraphBuilder
                     .withDirection(LineageDirection.UPSTREAM)
                     .withDirectionValue(
                         getLineageDirection(
-                            LineageDirection.UPSTREAM, lineageRequest.getIsConnectedVia())));
+                            LineageDirection.UPSTREAM, lineageRequest.getIsConnectedVia())),
+                nodeLimit);
         mergeNonRootNodes(upstreamLineage, result, lineageRequest.getFqn());
         result.getUpstreamEdges().putAll(upstreamLineage.getUpstreamEdges());
       }
@@ -553,7 +597,8 @@ public class ESLineageGraphBuilder
                     .withDirection(LineageDirection.DOWNSTREAM)
                     .withDirectionValue(
                         getLineageDirection(
-                            LineageDirection.DOWNSTREAM, lineageRequest.getIsConnectedVia())));
+                            LineageDirection.DOWNSTREAM, lineageRequest.getIsConnectedVia())),
+                nodeLimit);
         mergeNonRootNodes(downstreamLineage, result, lineageRequest.getFqn());
         result.getDownstreamEdges().putAll(downstreamLineage.getDownstreamEdges());
       }

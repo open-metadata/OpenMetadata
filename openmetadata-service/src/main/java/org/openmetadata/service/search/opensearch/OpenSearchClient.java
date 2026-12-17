@@ -431,6 +431,12 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
+  public SearchLineageResult walkLineage(SearchLineageRequest request, int nodeLimit)
+      throws IOException {
+    return ensureLineageBuilder().walkLineage(request, nodeLimit);
+  }
+
+  @Override
   public Optional<EntityReference> getLineageRoot(String fqn) throws IOException {
     return ensureLineageBuilder().getLineageRoot(fqn);
   }

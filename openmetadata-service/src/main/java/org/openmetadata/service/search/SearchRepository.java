@@ -5742,6 +5742,17 @@ public class SearchRepository {
     return pruneByDomain(result, lineageRequest, subjectContext);
   }
 
+  /**
+   * {@code request} walked in its direction to decide what a caller may see of it, as the caller's
+   * domains let them reach it, stopping after the hop at which it holds more than {@code nodeLimit}
+   * nodes.
+   */
+  public SearchLineageResult walkLineage(
+      SearchLineageRequest request, SubjectContext subjectContext, int nodeLimit)
+      throws IOException {
+    return pruneByDomain(searchClient.walkLineage(request, nodeLimit), request, subjectContext);
+  }
+
   public LineageVisibility.Graph searchLineageGraph(
       SearchLineageRequest request,
       SubjectContext subjectContext,

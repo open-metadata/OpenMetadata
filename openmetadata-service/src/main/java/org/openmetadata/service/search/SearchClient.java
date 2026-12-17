@@ -1056,6 +1056,16 @@ public interface SearchClient
       throws IOException;
 
   /**
+   * {@code request} walked in its direction to decide what a caller may see of it, stopping after
+   * the hop at which it holds more than {@code nodeLimit} nodes. A client that cannot stop early
+   * walks the whole lineage, which decides the same.
+   */
+  default SearchLineageResult walkLineage(SearchLineageRequest request, int nodeLimit)
+      throws IOException {
+    return searchLineage(request);
+  }
+
+  /**
    * The entity search lineage roots a graph on for {@code fqn}: the indexed document with that FQN,
    * found the way {@link #searchLineage} finds it. Empty when nothing is indexed under the FQN.
    */

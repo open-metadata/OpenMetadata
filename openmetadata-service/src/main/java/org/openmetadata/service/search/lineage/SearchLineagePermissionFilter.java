@@ -29,11 +29,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageDirection;
+import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.type.EntityReference;
@@ -41,6 +43,7 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.CatalogPrincipal;
 import org.openmetadata.service.security.ViewPermissionFilter;
@@ -254,10 +257,10 @@ public class SearchLineagePermissionFilter {
     SearchLineageResult lineage = graph.result();
     Set<String> keep = graph.visibility().graphNodes();
     if (keep != null && !isEmpty(lineage)) {
+      Set<UUID> decidedIds = graph.visibility().decidedIds();
       retainOnly(
-          securityContext,
-          lineage,
-          decidedOn(securityContext, lineage, keep, graph.visibility().decidedIds()));
+          securityContext, lineage, keptWithLinks(securityContext, lineage, keep, decidedIds));
+      dropLinksToUndecidedAssets(lineage, decidedIds);
     }
     return lineage;
   }
@@ -287,33 +290,75 @@ public class SearchLineagePermissionFilter {
       EntityCountLineageRequest request,
       LineageVisibility visibility) {
     if (needsFiltering(subjectContext) && !isEmpty(page)) {
-      retainOnly(
-          securityContext,
-          page,
-          keptOnPage(securityContext, subjectContext, page, request, visibility));
+      Walk decided = decidedFor(securityContext, subjectContext, request, visibility);
+      Set<String> keep = keptWithLinks(securityContext, page, decided.keep(), decided.ids());
+      // The caller was authorized to view the root before the page was read.
+      keep.add(request.getFqn());
+      retainOnly(securityContext, page, keep);
+      dropLinksToUndecidedAssets(page, decided.ids());
     }
     return page;
   }
 
   /**
-   * What an entity-count page keeps: the nodes decided on the walk {@code visibility} made of its
-   * direction, or else on a walk made now, and its root.
+   * The walk an entity-count page is decided on: the one {@code visibility} made of its direction,
+   * or else one made now.
    */
-  private Set<String> keptOnPage(
+  private Walk decidedFor(
       SecurityContext securityContext,
       SubjectContext subjectContext,
-      SearchLineageResult page,
       EntityCountLineageRequest request,
       LineageVisibility visibility) {
     Set<String> walked = visibility.reachableIn(request.getDirection());
-    Walk decided =
-        walked != null
-            ? new Walk(walked, visibility.decidedIds(), false)
-            : reachableOnWalk(securityContext, subjectContext, wholeGraphRequest(request));
-    Set<String> keep = decidedOn(securityContext, page, decided.keep(), decided.ids());
-    // The caller was authorized to view the root before the page was read.
-    keep.add(request.getFqn());
+    return walked != null
+        ? new Walk(walked, visibility.decidedIds(), false)
+        : reachableOnWalk(securityContext, subjectContext, wholeGraphRequest(request));
+  }
+
+  /**
+   * The keys a page {@code lineage} keeps of those {@code decided} holds: its own nodes, as {@link
+   * #decidedOn} keeps them, and the decided nodes it does not hold. A page draws links to nodes on
+   * other pages (an entity-count page's links to the depth before, a filtered page's cross links),
+   * and a link stays when both its ends are kept.
+   */
+  private Set<String> keptWithLinks(
+      SecurityContext securityContext,
+      SearchLineageResult lineage,
+      Set<String> decided,
+      Set<UUID> decidedIds) {
+    Set<String> keep = new HashSet<>(decided);
+    keep.removeAll(lineage.getNodes().keySet());
+    keep.addAll(decidedOn(securityContext, lineage, decided, decidedIds));
     return keep;
+  }
+
+  /**
+   * Drops the links of {@code lineage} whose end on another page is not the asset decided under its
+   * FQN: assets of different types can share an FQN, and only the decided one was checked.
+   */
+  private static void dropLinksToUndecidedAssets(
+      SearchLineageResult lineage, Set<UUID> decidedIds) {
+    Predicate<EsLineageData> undecided =
+        edge ->
+            endsAtUndecidedAsset(lineage, edge.getFromEntity(), decidedIds)
+                || endsAtUndecidedAsset(lineage, edge.getToEntity(), decidedIds);
+    removeEdges(lineage.getUpstreamEdges(), undecided);
+    removeEdges(lineage.getDownstreamEdges(), undecided);
+    removeEdges(lineage.getCrossEdges(), undecided);
+  }
+
+  private static void removeEdges(
+      Map<String, EsLineageData> edges, Predicate<EsLineageData> removed) {
+    if (edges != null) {
+      edges.values().removeIf(removed);
+    }
+  }
+
+  private static boolean endsAtUndecidedAsset(
+      SearchLineageResult lineage, RelationshipRef end, Set<UUID> decidedIds) {
+    return end != null
+        && !lineage.getNodes().containsKey(end.getFullyQualifiedName())
+        && !decidedIds.contains(end.getId());
   }
 
   /**
@@ -429,7 +474,7 @@ public class SearchLineagePermissionFilter {
       SubjectContext subjectContext,
       SearchLineageRequest request) {
     SearchLineageRequest walk = asVisibilityWalk(request);
-    SearchLineageResult lineage = searchLineage(walk, subjectContext);
+    SearchLineageResult lineage = walkLineage(walk, subjectContext);
     boolean narrowedByDomains = LineageDomainFilter.shouldApply(subjectContext);
     Walk walked = new Walk(new HashSet<>(), Set.of(), narrowedByDomains);
     if (!isEmpty(lineage)) {
@@ -442,6 +487,7 @@ public class SearchLineagePermissionFilter {
               narrowedByDomains
                   || reachedHopLimit(walk, walkedNodes)
                   || namesUnfetchedParents(walk, lineage)
+                  || countsThroughEdgePipelines(walk, lineage)
                   || !keep.containsAll(walkedNodes));
     }
     return walked;
@@ -478,6 +524,31 @@ public class SearchLineagePermissionFilter {
               String parent = LineageDomainFilter.edgeFqn(edge.getFromEntity());
               return child != null && depthOf(child) < depth && !nodes.containsKey(parent);
             });
+  }
+
+  /**
+   * Whether upstream counts of {@code walk} may read lineage it never walked. A pipeline or stored
+   * procedure root is counted, at every depth, also through lineage that runs via that depth's nodes
+   * as an edge's pipeline, while the walk follows such lineage at the root only. So a pipeline or
+   * stored procedure it holds past the root and within its depth, whose own edges the counts read,
+   * can bring in lineage nobody decided.
+   */
+  private static boolean countsThroughEdgePipelines(
+      SearchLineageRequest walk, SearchLineageResult lineage) {
+    int depth = walk.getUpstreamDepth() == null ? 0 : walk.getUpstreamDepth();
+    return Boolean.TRUE.equals(walk.getIsConnectedVia())
+        && lineage.getNodes().values().stream()
+            .anyMatch(
+                node ->
+                    depthOf(node) > 0
+                        && depthOf(node) < depth
+                        && SearchUtils.isConnectedVia(entityTypeOf(node)));
+  }
+
+  private static String entityTypeOf(NodeInformation node) {
+    return node.getEntity() == null
+        ? null
+        : Objects.toString(node.getEntity().get(Entity.FIELD_ENTITY_TYPE), null);
   }
 
   /** How far {@code node} lies from the root; a node with no depth is taken as the root. */
@@ -520,7 +591,7 @@ public class SearchLineagePermissionFilter {
   /** The depth an entity-count page walks in {@code direction}: none in the other direction. */
   private static int pageDepthIn(EntityCountLineageRequest request, LineageDirection direction) {
     return request.getDirection() == direction
-        ? AbstractLineageGraphBuilder.traversalDepth(request.getNodeDepth(), request.getMaxDepth())
+        ? AbstractLineageGraphBuilder.readDepth(request.getNodeDepth(), request.getMaxDepth())
         : 0;
   }
 
@@ -599,7 +670,7 @@ public class SearchLineagePermissionFilter {
 
   /** The depth-based request for the graph an entity-count page is cut from. */
   static SearchLineageRequest wholeGraphRequest(EntityCountLineageRequest page) {
-    int depth = AbstractLineageGraphBuilder.traversalDepth(page.getNodeDepth(), page.getMaxDepth());
+    int depth = AbstractLineageGraphBuilder.readDepth(page.getNodeDepth(), page.getMaxDepth());
     boolean upstream = page.getDirection() == LineageDirection.UPSTREAM;
     return new SearchLineageRequest()
         .withFqn(page.getFqn())
@@ -618,10 +689,15 @@ public class SearchLineagePermissionFilter {
         .withEndTime(page.getEndTime());
   }
 
-  private static SearchLineageResult searchLineage(
+  /**
+   * {@code walk} as the search walks it, stopping once it holds as many nodes past its root as it
+   * reads in one hop: such a walk is already taken as partial ({@link #reachedHopLimit}), and no
+   * ceiling decides more nodes than that, so nodes read past them would never be decided.
+   */
+  private static SearchLineageResult walkLineage(
       SearchLineageRequest walk, SubjectContext subjectContext) {
     try {
-      return Entity.getSearchRepository().searchLineage(walk, subjectContext);
+      return Entity.getSearchRepository().walkLineage(walk, subjectContext, walk.getLayerSize());
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
