@@ -747,6 +747,7 @@ class SearchRepositoryTest {
     doCallRealMethod().when(realSearchRepository).updateEntitiesBulk(any());
     EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
     when(repository.loadUnsetFieldsForSearchIndex(any(), any())).thenReturn(loadable);
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.putIfAbsent("table", Entity.TABLE);
     Table table =
         new Table()
             .withId(UUID.randomUUID())
