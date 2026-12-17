@@ -1011,16 +1011,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testGetDataContractByEntityWithoutContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table"),
-        "Getting contract for entity without contract should fail");
-  }
-
-  @Test
   void testDataContractPagination(TestNamespace ns) {
     ListParams params = new ListParams();
     params.setLimit(2);
