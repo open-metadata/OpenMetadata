@@ -18,13 +18,22 @@
   `aGraphPageKeepsALinkToADecidedNodeOnAnotherPage`,
   `anEntityCountPageKeepsALinkToADecidedNodeOnAnotherPage`,
   `anEntityCountPageDropsALinkToAnotherAssetUnderADecidedFqn`,
+  `anEntityCountPageDropsALinkToAnotherAssetUnderAPageNodesFqn`,
+  `aGraphPageDropsALinkToAnotherAssetUnderAPageNodesFqn`,
+  `aFilteredLineageDropsAnAssetThatSharesADecidedFqnButIsHiddenFromTheCaller`,
+  `aFilteredLineageDropsALinkToAnotherAssetUnderADecidedFqn`,
+  `aFilteredGraphPageDecidedOnItselfDropsALinkToAnotherAssetUnderAPageNodesFqn`,
+  `theCeilingDecidesAtLeastAsManyNodesAsAWalkReadsInOneHop`,
   `anEntityCountPageDeeperThanItsMaxDepthIsDecidedToItsNodeDepth`,
   `aConnectedViaWalkHoldingAPipelineWithinItsDepthIsCountedOverItsDecidedNodes`);
   `AbstractLineageGraphBuilderTest.aFilteredGraphPageDecidesItsOwnNodesFirst`;
   `ESLineageGraphBuilderTest` and `OSLineageGraphBuilderTest`
   (`getLineagePaginationInfo_partialVisibility_countsDepthsThroughCountedNodesOnly`,
-  `walkLineage_stopsAfterTheHopThatTakesItPastItsNodeLimit`);
-  `SearchRepositoryBehaviorTest.aDomainOnlyPageKeepsADecidedNodeWhoseLinkToTheRootIsOnAnotherPage`;
+  `walkLineage_stopsAfterTheHopThatTakesItPastItsNodeLimit`,
+  `walkLineage_doesNotCacheAWalkThatStopped`,
+  `walkLineage_answersARepeatedCompleteWalkFromTheCache`);
+  `SearchRepositoryBehaviorTest.aDomainOnlyPageKeepsADecidedNodeWhoseLinkToTheRootIsOnAnotherPage`,
+  `SearchRepositoryBehaviorTest.aWalkForACallerLimitedByDomainDoesNotStopOnNodesTheirDomainsLeaveOut`;
   `LineageRepositoryTest.testExportByEntityCountCsvAsync_CutsItsPageFromWhatTheCallerMayView`
 - **Related:** open-metadata/OpenMetadata#40840, open-metadata/OpenMetadata#40841, supersedes
   ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view; keeps the ceiling of
@@ -61,9 +70,10 @@ its `/getPaginationInfo` rule and the order and size of its ceiling:
   (ADR:2026-12-07-search-lineage-roots-resolve-by-type-and-id), so a page searched apart from its
   walk keeps a node only when its asset is the one decided under that key, or another the caller
   can view. A page keeps its links to decided nodes on other pages (an entity-count page's links to
-  the depth before, a filtered page's cross links), unless the far end is another asset than the
-  one decided under its FQN. Totals count FQNs, so a page that drops such an asset holds one node
-  fewer than its totals.
+  the depth before, a filtered page's cross links), and a link ends at the asset the page holds
+  under its FQN or the one decided under it, never another asset under that FQN. Totals count FQNs,
+  so a page that drops such an asset holds one node fewer than its totals. The filtered lineage of
+  the CSV export is cut from its walk and checked the same way.
 - **Callers who see everything.** A direction whose walk met no node the caller may not see, and
   was not cut by its limits (below), is counted as it is, so such a caller gets an admin's numbers.
   Admins take no walk. Only those results use the entity-count cache.
@@ -83,9 +93,14 @@ its `/getPaginationInfo` rule and the order and size of its ceiling:
 - **Walk limit.** Every walk that decides counts reads up to 10,000 nodes per hop, as many as the
   count traversals read. A direction is never counted as it is when its walk may have been cut:
   when it names more nodes than the ceiling authorizes, or as many nodes besides its root as one hop
-  reads. Such a direction is counted over its decided nodes only. A walk stops after the hop at
-  which it holds that many nodes: the ceiling never decides more, so reading on would change no
-  decision. It is not sized or run through a graph strategy first.
+  reads. Such a direction is counted over its decided nodes only. The count walks
+  (`/getPaginationInfo`, entity-count pages and their export) stop after the hop at which they hold
+  more than the ceiling's 10,000 nodes: the ceiling never decides more, so reading on would change
+  no decision. They are not sized or run through a graph strategy first. A caller limited by domain
+  is left with fewer nodes than the walk reads, because the domains are pruned after it, so their
+  walk is not stopped and the ceiling decides at most 10,000 of the nodes left; the price is a walk
+  bounded only by its depths. Graph pages are not stopped: their walks are sized and run through a
+  graph strategy as before.
 - **Unfetched parents.** Upstream counts count a node's upstream entries, while the walk holds a
   node only for a document it fetched. A direction whose walk names a parent within its depth that it
   holds no node for (one soft-deleted, or one the request's structural filter leaves out) is counted
@@ -100,7 +115,7 @@ its `/getPaginationInfo` rule and the order and size of its ceiling:
 Counts, pages and the graph agree for every caller. A non-admin's graph request costs one more walk
 (one level past the requested upstream depth, slim documents) and an entity-count page or
 `/getPaginationInfo` one walk per counted direction (slim documents, up to 10,000 per hop, and
-stopped once it holds 10,000 nodes), each followed by one batched authorization of up to 10,000
+stopped once it holds more than 10,000 nodes, unless the caller is limited by domain), each followed by one batched authorization of up to 10,000
 references. The UI asks for `/getPaginationInfo` on every entity page, to depth 10,000, so this runs
 on each non-admin entity page view; their entity-count results are
 not cached unless the caller sees everything. Graph layer pages are still cut before the filter, so a page can

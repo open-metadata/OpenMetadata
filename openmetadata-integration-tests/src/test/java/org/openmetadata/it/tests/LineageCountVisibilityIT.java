@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import org.awaitility.Awaitility;
@@ -84,6 +85,7 @@ public class LineageCountVisibilityIT {
 
   private static final String PII_SENSITIVE = "PII.Sensitive";
   private static final String TABLE_INDEX = "table_search_index";
+  private static final String PIPELINE_INDEX = "pipeline_search_index";
 
   /** More direct consumers than a lineage walk once read per hop, linked before the hidden ones. */
   private static final int WIDE_VIEWABLE = 1000;
@@ -495,6 +497,9 @@ public class LineageCountVisibilityIT {
     edgeVia(elsewhereIn.getEntityReference(), elsewhereOut.getEntityReference(), parent);
     SearchDocs.awaitDoc(TABLE_INDEX, output.getId(), doc -> upstreamCount(doc) == 2);
     SearchDocs.awaitDoc(TABLE_INDEX, elsewhereOut.getId(), doc -> upstreamCount(doc) == 1);
+    // The walk reads the parent pipeline's own document, which is in another index than the tables.
+    awaitIndexed(PIPELINE_INDEX, root.getId());
+    awaitIndexed(PIPELINE_INDEX, parent.getId());
     String path =
         "/v1/lineage/getPaginationInfo?fqn="
             + encodeURIComponent(root.getFullyQualifiedName())
@@ -503,6 +508,9 @@ public class LineageCountVisibilityIT {
     Counts all = counts(SdkClients.adminClient(), path);
     Counts seen = counts(restricted, path);
 
+    // The admin's count includes the hidden table, which only the pipeline-as-edge read reaches. A
+    // fixture that stopped reaching it would give the restricted caller 2 whatever the code does.
+    assertEquals(3, all.totalUpstream(), path + ": admin " + all + ", restricted " + seen);
     // input and parent, which the walk from the root reads and the caller may view.
     assertEquals(2, seen.totalUpstream(), path + ": admin " + all + ", restricted " + seen);
   }
@@ -946,6 +954,10 @@ public class LineageCountVisibilityIT {
     SearchDocs.awaitDoc(TABLE_INDEX, f.root().getId(), doc -> upstreamCount(doc) == 2);
     SearchDocs.awaitDoc(TABLE_INDEX, f.hiddenDown().getId(), doc -> upstreamCount(doc) == 1);
     SearchDocs.awaitDoc(TABLE_INDEX, f.visibleDown().getId(), doc -> upstreamCount(doc) == 1);
+  }
+
+  private static void awaitIndexed(String index, UUID id) {
+    SearchDocs.awaitDoc(index, id, doc -> id.toString().equals(doc.path("id").asText()));
   }
 
   private static int upstreamCount(JsonNode doc) {
