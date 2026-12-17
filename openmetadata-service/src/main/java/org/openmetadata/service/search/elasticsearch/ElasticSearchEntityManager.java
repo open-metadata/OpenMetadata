@@ -310,7 +310,13 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
 
   private static DeleteByQueryRequest deleteRequest(List<String> indexNames, Query query) {
     return DeleteByQueryRequest.of(
-        d -> d.index(indexNames).query(query).conflicts(Conflicts.Proceed).refresh(true));
+        d ->
+            d.index(indexNames)
+                .query(query)
+                // A staged index in the targets can be dropped just before this runs.
+                .ignoreUnavailable(true)
+                .conflicts(Conflicts.Proceed)
+                .refresh(true));
   }
 
   /**
@@ -321,7 +327,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   private void deleteWithRetry(DeleteByQueryRequest request) throws IOException {
     for (int attempt = 1; attempt <= MAX_DELETE_ATTEMPTS; attempt++) {
       if (attempt > 1) {
-        client.indices().refresh(r -> r.index(request.index()));
+        client.indices().refresh(r -> r.index(request.index()).ignoreUnavailable(true));
       }
       DeleteByQueryResponse response = client.deleteByQuery(request);
       LOG.info(

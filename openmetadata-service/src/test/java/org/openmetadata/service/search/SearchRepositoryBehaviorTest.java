@@ -2079,6 +2079,51 @@ class SearchRepositoryBehaviorTest {
         .updateChildren(eq(List.of(GLOBAL_ALIAS, staged)), any(Pair.class), any(Pair.class));
   }
 
+  /**
+   * A child cascade reaches the child type's own staged index, never every one: a script written
+   * for column documents must not run on a staged table index another server is building.
+   */
+  @Test
+  void aChildCascadeReachesOnlyTheChildTypesOwnStagedIndex() throws IOException {
+    SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    String stagedColumns = "cluster_column_search_index_rebuild_1797000000000";
+    repo.syncClusterStagedIndices(
+        Map.of(
+            Entity.TABLE,
+            "cluster_table_search_index_rebuild_1797000000000",
+            Entity.TABLE_COLUMN,
+            stagedColumns));
+    Table table = mock(Table.class);
+    UUID tableId = UUID.randomUUID();
+    when(table.getId()).thenReturn(tableId);
+    when(table.getEntityReference())
+        .thenReturn(new EntityReference().withId(tableId).withType(Entity.TABLE));
+    when(table.getCertification())
+        .thenReturn(
+            new AssetCertification()
+                .withTagLabel(new TagLabel().withName("Gold").withTagFQN("Certification.Gold")));
+
+    try (MockedStatic<SettingsCache> settingsCache = columnIndexing(true)) {
+      repo.propagateCertificationTags(
+          Entity.TABLE,
+          table,
+          changeDescription(
+              List.of(),
+              List.of(
+                  new FieldChange()
+                      .withName("certification")
+                      .withOldValue("{}")
+                      .withNewValue("{}")),
+              List.of()));
+    }
+
+    verify(searchClient)
+        .updateChildren(
+            eq(List.of("cluster_tableColumn", stagedColumns)), any(Pair.class), any(Pair.class));
+  }
+
   @Test
   void aRecordedStagedIndexThatIsNotARebuildOfTheEntitysIndexIsNeverWrittenTo() {
     repository.syncClusterStagedIndices(Map.of(Entity.TABLE, "cluster_user_search_index"));

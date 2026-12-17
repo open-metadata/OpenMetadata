@@ -9,6 +9,7 @@
   `SearchRepositoryBehaviorTest#stagedIndexesReadFromTheJobStopRoutingOnceTheyAreThirtySecondsOld`,
   `StagedIndexRoutingRefresherTest`,
   `SearchRepositoryBehaviorTest#anUpdateByQueryOnTheGlobalAliasAlsoReachesTheIndexesBeingRebuilt`,
+  `SearchRepositoryBehaviorTest#aChildCascadeReachesOnlyTheChildTypesOwnStagedIndex`,
   `DistributedSearchIndexExecutorTest#aPromotedEntityLeavesTheJobsStagedIndexMappingSoOtherServersStopWritingToIt`,
   `DistributedReindexFinalizerTest#theColumnIndexIsReportedWithTheTableOnceFinalized`,
   `DistributedIndexingStrategyTest#executeReturnsCompletedResultForSuccessfulSinglePassDistributedRun`,
@@ -44,11 +45,14 @@ came back on promotion.
 too.** `SearchRepository.getWriteIndexNames` returns the canonical index and the staged index, if
 any. Every single-document write site (create, update, scripted update, delete, delete by FQN
 prefix, soft delete, lineage, pipeline status, column documents) loops over it. Every
-update-by-query targets its alias or index plus the staged indexes (`withStagedIndexes`): the one
-staged index of an entity's own index, every staged index for a shared or child alias, since a
-staged index cannot be told apart by alias. The query still matches only the documents it names.
-An index in that list that was dropped a moment before is skipped (`ignore_unavailable`) rather
-than failing the update for the live indexes. Search stays current during a run, and a write
+update-by-query and child delete-by-query targets its alias or index plus the staged indexes it
+would miss: for an entity's own index its one staged index; for a child alias (inherited-field
+propagation, certification and service-style cascades, child deletes) each child type's own staged
+index, never another type's, whose documents may not fit the script (`childWriteTargets`); for the
+shared `all` and `dataAsset` aliases every staged index (`withStagedIndexes`), as a staged index
+carries none of them. The query still matches only the documents it names. An index in that list
+that was dropped a moment before is skipped (`ignore_unavailable`) rather than failing the write for
+the live indexes. Search stays current during a run, and a write
 survives whichever of the two indexes is served afterwards.
 
 **A staged index that is promoted or dropped leaves the job's mapping.** Entities are promoted as

@@ -3794,7 +3794,7 @@ public class SearchRepository {
       if (hasScript(updates)) {
         taskIds.add(
             searchClient.updateChildrenInBackground(
-                withClusterAlias(group.getValue()), parentMatch, updates));
+                childWriteTargets(group.getValue()), parentMatch, updates));
       }
     }
     propagationCheck.watch(taskIds, entity, changeDescription, propagated.origin());
@@ -3948,7 +3948,7 @@ public class SearchRepository {
     }
 
     List<String> timeSeriesChildren =
-        filterChildAliasesByCapability(
+        filterChildWriteTargetsByCapability(
             indexMapping, capability -> capability != null && capability.isTimeSeries());
     if (nullOrEmpty(timeSeriesChildren)) {
       return;
@@ -3962,7 +3962,7 @@ public class SearchRepository {
       tagParams.put("tagDeleted", updateParams.get("tagDeleted"));
     }
     searchClient.updateChildren(
-        withStagedIndexes(timeSeriesChildren),
+        timeSeriesChildren,
         parentMatch,
         new ImmutablePair<>(
             generateEmbeddedTestCaseTagLabelScript(hasAddedTags, hasDeletedTags), tagParams));
@@ -3991,14 +3991,21 @@ public class SearchRepository {
 
   private List<String> filterChildWriteTargetsByCapability(
       IndexMapping indexMapping, Predicate<EntityIndexCapability> includeCapability) {
-    List<String> childAliases = childAliasesWithCapability(indexMapping, includeCapability);
+    return childWriteTargets(childAliasesWithCapability(indexMapping, includeCapability));
+  }
+
+  /**
+   * The child aliases, and the staged index any server's reindex is building for each child type:
+   * a staged index carries no alias until it is promoted. Each child's own canonical index is
+   * resolved; fanning out a short alias would include staged indices of unrelated types, whose
+   * documents may not support the script.
+   */
+  private List<String> childWriteTargets(List<String> childAliases) {
     List<String> targets = new ArrayList<>(withClusterAlias(childAliases));
-    // Resolve each child's canonical key: fanning out a short alias would include staged indices
-    // of unrelated types, whose documents may not support this script's deleted field.
     childAliases.stream()
         .map(this::canonicalIndexFor)
         .filter(Objects::nonNull)
-        .map(activeStagedIndices::get)
+        .map(this::stagedIndexFor)
         .filter(Objects::nonNull)
         .forEach(targets::add);
     return targets;
@@ -4129,7 +4136,7 @@ public class SearchRepository {
     List<String> childAliases =
         indexMapping == null
             ? List.of()
-            : filterChildAliasesByCapability(
+            : filterChildWriteTargetsByCapability(
                 indexMapping, capability -> capability == null || !capability.isTimeSeries());
     if (!nullOrEmpty(childAliases)) {
       Pair<String, Map<String, Object>> updates = buildInheritedDomainUpdate(newDomains);
@@ -4166,8 +4173,7 @@ public class SearchRepository {
     deferIfFlushScopeActive(
         () -> {
           try {
-            searchClient.updateChildren(
-                withStagedIndexes(childAliases), parentField, parentIds, updates);
+            searchClient.updateChildren(childAliases, parentField, parentIds, updates);
           } catch (IOException e) {
             String reason =
                 SearchIndexRetryQueue.failureReason("propagateInheritedDomainsToChildren", e);
@@ -4313,7 +4319,7 @@ public class SearchRepository {
     if (indexMapping == null) {
       return;
     }
-    List<String> childAliases = clusterChildAliasesOf(indexMapping);
+    List<String> childAliases = childWriteTargets(childAliasesOf(indexMapping));
     if (nullOrEmpty(childAliases)) {
       return;
     }
@@ -4325,9 +4331,7 @@ public class SearchRepository {
 
     try {
       searchClient.updateChildren(
-          withStagedIndexes(childAliases),
-          parentMatch,
-          new ImmutablePair<>(CASCADE_SERVICE_STYLE_SCRIPT, params));
+          childAliases, parentMatch, new ImmutablePair<>(CASCADE_SERVICE_STYLE_SCRIPT, params));
     } catch (Exception e) {
       LOG.error(
           "Failed to cascade style for service [{}]: {}",
@@ -4355,7 +4359,7 @@ public class SearchRepository {
     if (indexMapping == null) {
       return;
     }
-    List<String> childAliases = clusterChildAliasesOf(indexMapping);
+    List<String> childAliases = childWriteTargets(childAliasesOf(indexMapping));
     if (nullOrEmpty(childAliases)) {
       return;
     }
@@ -4367,9 +4371,7 @@ public class SearchRepository {
 
     try {
       searchClient.updateChildren(
-          withStagedIndexes(childAliases),
-          parentMatch,
-          new ImmutablePair<>(CASCADE_CERTIFICATION_SCRIPT, params));
+          childAliases, parentMatch, new ImmutablePair<>(CASCADE_CERTIFICATION_SCRIPT, params));
     } catch (Exception e) {
       LOG.error(
           "Failed to cascade certification for table [{}]: {}",
@@ -5287,7 +5289,7 @@ public class SearchRepository {
         // we are doing below because we want to delete the data products with domain when domain is
         // deleted
         searchClient.deleteEntityByFields(
-            clusterChildAliasesOf(indexMapping),
+            childWriteTargets(childAliasesOf(indexMapping)),
             List.of(new ImmutablePair<>(entityType + ".id", docId)));
       }
       case Entity.DATA_PRODUCT -> updateChildrenOrRetryLater(
@@ -5307,11 +5309,11 @@ public class SearchRepository {
         TestSuite testSuite = (TestSuite) entity;
         if (Boolean.TRUE.equals(testSuite.getBasic())) {
           searchClient.deleteEntityByFields(
-              clusterChildAliasesOf(indexMapping),
+              childWriteTargets(childAliasesOf(indexMapping)),
               List.of(new ImmutablePair<>("testSuite.id", docId)));
         } else {
           searchClient.updateChildren(
-              withStagedIndexes(clusterChildAliasesOf(indexMapping)),
+              childWriteTargets(childAliasesOf(indexMapping)),
               new ImmutablePair<>("testSuites.id", testSuite.getId().toString()),
               new ImmutablePair<>(
                   REMOVE_TEST_SUITE_CHILDREN_SCRIPT,
@@ -5328,7 +5330,8 @@ public class SearchRepository {
           Entity.SEARCH_SERVICE,
           Entity.SECURITY_SERVICE,
           Entity.DRIVE_SERVICE -> searchClient.deleteEntityByFields(
-          clusterChildAliasesOf(indexMapping), List.of(new ImmutablePair<>("service.id", docId)));
+          childWriteTargets(childAliasesOf(indexMapping)),
+          List.of(new ImmutablePair<>("service.id", docId)));
         // Knowledge Center pages are nested via FQN (parent.fqn -> parent.fqn.child),
         // not via a parent.id field on the child doc. A recursive hard-delete on the
         // parent must therefore also remove every descendant from search by FQN
@@ -5336,7 +5339,7 @@ public class SearchRepository {
         // hierarchy / search results until a full reindex.
       case Entity.PAGE -> deleteEntityByFQNPrefix(entity);
       default -> {
-        List<String> indexNames = clusterChildAliasesOf(indexMapping);
+        List<String> indexNames = childWriteTargets(childAliasesOf(indexMapping));
         if (!indexNames.isEmpty()) {
           searchClient.deleteEntityByFields(
               indexNames, List.of(new ImmutablePair<>(entityType + ".id", docId)));
