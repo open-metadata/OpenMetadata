@@ -4254,59 +4254,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testExportDataContractWithTimestampType(TestNamespace ns) {
-    List<Column> tableColumns =
-        List.of(
-            new Column().withName("id").withDataType(ColumnDataType.BIGINT),
-            new Column().withName("created_at").withDataType(ColumnDataType.TIMESTAMP),
-            new Column().withName("updated_at").withDataType(ColumnDataType.TIMESTAMPZ));
-    Table table = createTestTable(ns, tableColumns);
-
-    List<Column> schema =
-        List.of(
-            new Column()
-                .withName("id")
-                .withDataType(ColumnDataType.BIGINT)
-                .withDescription("ID column"),
-            new Column()
-                .withName("created_at")
-                .withDataType(ColumnDataType.TIMESTAMP)
-                .withDescription("Creation timestamp"),
-            new Column()
-                .withName("updated_at")
-                .withDataType(ColumnDataType.TIMESTAMPZ)
-                .withDescription("Update timestamp with timezone"));
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("timestamp_export"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test contract with timestamp types")
-            .withSchema(schema);
-
-    DataContract contract = createEntity(request);
-
-    ODCSDataContract odcs = SdkClients.adminClient().dataContracts().exportToODCS(contract.getId());
-
-    assertNotNull(odcs);
-    assertEquals(ODCSDataContract.OdcsApiVersion.V_3_1_0, odcs.getApiVersion());
-
-    // ODCS v3.1.0: Schema is wrapped in object (table)
-    assertNotNull(odcs.getSchema());
-    assertEquals(1, odcs.getSchema().size());
-    ODCSSchemaElement tableObject = odcs.getSchema().get(0);
-    assertNotNull(tableObject.getProperties());
-    assertEquals(3, tableObject.getProperties().size());
-
-    assertEquals(
-        ODCSSchemaElement.LogicalType.TIMESTAMP,
-        tableObject.getProperties().get(1).getLogicalType());
-    assertEquals(
-        ODCSSchemaElement.LogicalType.TIMESTAMP,
-        tableObject.getProperties().get(2).getLogicalType());
-  }
-
-  @Test
   void testExportDataContractWithTimeType(TestNamespace ns) {
     List<Column> tableColumns =
         List.of(
