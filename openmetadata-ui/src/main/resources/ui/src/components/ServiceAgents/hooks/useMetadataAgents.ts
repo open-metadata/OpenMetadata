@@ -184,6 +184,12 @@ export const useMetadataAgents = (
   );
 
   const syncCompletedAgents = useCallback(() => {
+    if (
+      !isMountedRef.current ||
+      agentsRef.current.some((agent) => agent.status === 'running')
+    ) {
+      return;
+    }
     const completedFqns = Array.from(completedThisSessionRef.current);
     completedThisSessionRef.current.clear();
     completedFqns.forEach((fqn) => {
@@ -258,15 +264,10 @@ export const useMetadataAgents = (
       setAgents(nextAgents);
 
       if (isClassification && isTerminal) {
-        void refetchAgent(event.pipelineFqn, event);
+        void refetchAgent(event.pipelineFqn, event).then(syncCompletedAgents);
       } else if (isTerminal) {
         completedThisSessionRef.current.add(event.pipelineFqn);
-        const anyRunning = nextAgents.some(
-          (agent) => agent.status === 'running'
-        );
-        if (!anyRunning) {
-          syncCompletedAgents();
-        }
+        syncCompletedAgents();
       }
     },
     [syncCompletedAgents, refetchAgent, serviceCategory]

@@ -358,6 +358,74 @@ describe('classification status reconciliation', () => {
     expect(result.current.agents[1].status).toBe('running');
   });
 
+  it.each([true, false])(
+    'refreshes both agents (classification finishes last: %s)',
+    async (classificationLast) => {
+      let finishClassification!: (value: IngestionPipeline) => void;
+      const metadataFqn = 'testSnowflake.metadata_agent';
+      const metadata = buildPipeline('metadata_agent');
+      const finalMetadata = {
+        ...metadata,
+        pipelineStatuses: [
+          {
+            runId: 'run-1',
+            pipelineState: PipelineState.Success,
+            status: [{ name: 'Source', records: 10, warnings: 3 }],
+          },
+        ],
+      };
+      mockGetIngestionPipelineByFqn.mockImplementation((fqn: string) =>
+        fqn === 'testSnowflake.classification'
+          ? new Promise<IngestionPipeline>((resolve) => {
+              finishClassification = resolve;
+            })
+          : Promise.resolve(finalMetadata)
+      );
+      const { result } = renderAgentsHook([pipeline(), metadata]);
+      act(() => {
+        emit(ProgressUpdateType.Processing, 100);
+        capturedOnEvent(buildEvent(metadataFqn));
+      });
+      const finishMetadata = () =>
+        capturedOnEvent(
+          buildEvent(
+            metadataFqn,
+            {},
+            {
+              timestamp: 1751500000001,
+              updateType: ProgressUpdateType.PipelineComplete,
+            }
+          )
+        );
+      await act(async () => {
+        if (classificationLast) {
+          finishMetadata();
+          emit(ProgressUpdateType.PipelineComplete, 101);
+        } else {
+          emit(ProgressUpdateType.PipelineComplete, 101);
+          finishMetadata();
+        }
+      });
+
+      expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        finishClassification(pipeline('run-1', PipelineState.PartialSuccess));
+      });
+
+      expect(result.current.agents[0]).toMatchObject({
+        status: 'partial',
+        errors: 2,
+      });
+      expect(result.current.agents[1]).toMatchObject({
+        status: 'success',
+        warnings: 3,
+        assets: 10,
+      });
+      expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(2);
+    }
+  );
+
   it('preserves a confirmed stopped status', async () => {
     mockGetIngestionPipelineByFqn.mockResolvedValue(
       pipeline('run-1', PipelineState.Stopped, 99)
