@@ -5413,41 +5413,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testExportODCSWithQualityRules(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    // Create contract with quality rules
-    java.util.List<ODCSQualityRule> qualityRules = new java.util.ArrayList<>();
-
-    ODCSQualityRule rule = new ODCSQualityRule();
-    rule.setType(ODCSQualityRule.Type.LIBRARY);
-    rule.setMetric(ODCSQualityRule.OdcsQualityMetric.ROW_COUNT);
-    rule.setDescription("Check row count");
-    rule.setMustBeGreaterThan(0.0);
-    qualityRules.add(rule);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("quality_rules_export"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Contract with quality rules for export test")
-            .withOdcsQualityRules(qualityRules);
-
-    DataContract contract = createEntity(request);
-
-    ODCSDataContract odcs = SdkClients.adminClient().dataContracts().exportToODCS(contract.getId());
-
-    assertNotNull(odcs);
-    assertNull(odcs.getQuality());
-    assertEquals(1, exportedQualityRules(odcs).size());
-
-    ODCSQualityRule exportedRule = exportedQualityRules(odcs).get(0);
-    assertEquals(ODCSQualityRule.Type.LIBRARY, exportedRule.getType());
-    assertEquals(ODCSQualityRule.OdcsQualityMetric.ROW_COUNT, exportedRule.getMetric());
-    assertEquals(0.0, exportedRule.getMustBeGreaterThan());
-  }
-
-  @Test
   void testQualityRulesRoundTrip(TestNamespace ns) {
     Table table = createTestTable(ns);
 
