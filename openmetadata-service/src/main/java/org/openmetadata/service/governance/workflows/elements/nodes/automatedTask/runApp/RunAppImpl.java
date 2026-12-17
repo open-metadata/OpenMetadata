@@ -33,6 +33,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Pass;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Start;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.createAndRunIngestionPipeline.RunIngestionPipelineImpl;
 import org.openmetadata.service.jdbi3.AppRepository;
@@ -51,7 +52,7 @@ public class RunAppImpl {
    * started went. An app this node does not run succeeds at once. An external app's pipeline is
    * deployed back to its own configuration once the node ends.
    */
-  public Optional<Boolean> step(
+  public Pass step(
       WorkflowVariableHandler variables,
       PipelineServiceClientInterface pipelineServiceClient,
       String appName,
@@ -69,10 +70,10 @@ public class RunAppImpl {
                     waitForCompletion,
                     timeoutMillis,
                     entityLink))
-        .orElse(Optional.of(true));
+        .orElse(new Pass.Done(true));
   }
 
-  private Optional<Boolean> step(
+  private Pass step(
       WorkflowVariableHandler variables,
       PipelineServiceClientInterface pipelineServiceClient,
       App app,
@@ -80,7 +81,7 @@ public class RunAppImpl {
       long timeoutMillis,
       MessageParser.EntityLink entityLink) {
     boolean internal = app.getAppType().equals(AppType.Internal);
-    Optional<Boolean> outcome =
+    Pass pass =
         RunWait.runStep(
             variables,
             timeoutMillis,
@@ -91,10 +92,10 @@ public class RunAppImpl {
                     ? appRunOutcome(app, startedAt)
                     : RunIngestionPipelineImpl.outcome(
                         app.getPipelines().get(0).getId(), startedAt, timeoutMillis));
-    if (!internal) {
-      outcome.ifPresent(ignored -> deployIngestionPipeline(app));
+    if (!internal && pass instanceof Pass.Done) {
+      deployIngestionPipeline(app);
     }
-    return outcome;
+    return pass;
   }
 
   private Start start(

@@ -14,11 +14,8 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink;
 
 import static org.openmetadata.service.governance.workflows.Workflow.ENTITY_LIST_VARIABLE;
-import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
-import static org.openmetadata.service.governance.workflows.Workflow.RESULT_VARIABLE;
-import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
 import java.util.ArrayList;
@@ -30,11 +27,8 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.common.engine.api.delegate.Expression;
-import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
-import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -67,7 +61,7 @@ import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
  * provider's {@link SinkProvider#retryPolicy} allows. The node's outputs are set by the last pass.
  */
 @Slf4j
-public class SinkTaskDelegate implements JavaDelegate {
+public class SinkTaskDelegate extends RunWait.Step {
 
   /** Sub-batches in a row that may write nothing before the remaining ones are skipped. */
   static final int MAX_CONSECUTIVE_FAILED_SUB_BATCHES = 3;
@@ -79,7 +73,6 @@ public class SinkTaskDelegate implements JavaDelegate {
   static final String RETRY_ATTEMPT_VARIABLE = "retryAttempt";
 
   static final String RETRY_ENTITIES_VARIABLE = "retryEntities";
-  public static final String RETRY_DELAY_VARIABLE = "retryDelay";
 
   /** What earlier passes synced, skipped or committed, as a {@link SinkResultSummary}. */
   static final String SETTLED_VARIABLE = "settled";
@@ -101,11 +94,14 @@ public class SinkTaskDelegate implements JavaDelegate {
   private Expression inputNamespaceMapExpr;
   private Expression failureHandledByBranchExpr;
 
+  /**
+   * One pass of the sink: writes the batch, or the entities an earlier pass failed, and waits before
+   * writing the ones it failed again while its retry policy allows; see {@link RunWait}.
+   */
   @Override
-  public void execute(DelegateExecution execution) {
-    WorkflowVariableHandler varHandler = new WorkflowVariableHandler(execution);
+  protected RunWait.Pass pass(DelegateExecution execution, WorkflowVariableHandler varHandler) {
     SinkProvider sinkProvider = null;
-
+    RunWait.Pass pass;
     try {
       String sinkType = (String) sinkTypeExpr.getValue(execution);
       // The deployed sink config carries its secrets encrypted; the provider gets the plaintext.
@@ -184,28 +180,16 @@ public class SinkTaskDelegate implements JavaDelegate {
         run = executeSingleEntityMode(context, sinkProvider, inputNamespaces, varHandler);
       }
       SinkProvider.RetryPolicy retryPolicy = sinkProvider.retryPolicy();
-      boolean retry = shouldRetry(run, attempt, retryPolicy) && RunWait.canWait(execution);
+      boolean retry = shouldRetry(run, attempt, retryPolicy);
       SinkResult result =
           total(
               (String) varHandler.getNodeRunVariable(SETTLED_VARIABLE),
               retry ? SinkResultSummary.from(run.result()).settled() : run.result());
-      varHandler.setNodeRunVariable(RunWait.WAITING_VARIABLE, retry);
       if (retry) {
-        scheduleRetry(execution, varHandler, run, attempt, retryPolicy, result);
+        pass = scheduleRetry(execution, varHandler, run, attempt, retryPolicy, result);
       } else {
-        publishResult(execution, varHandler, result, run, batchMode && entityList != null);
+        pass = publishResult(execution, varHandler, result, run, batchMode && entityList != null);
       }
-    } catch (Exception exc) {
-      LOG.error(
-          "[{}] Sink operation failed: ",
-          getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
-          exc);
-      varHandler.setGlobalVariable(EXCEPTION_VARIABLE, ExceptionUtils.getStackTrace(exc));
-      // The BpmnError ends the run at the Error end event, so no failure branch ever runs for it.
-      // A periodic-batch trigger maps the exception to a variable its end state does not read; the
-      // persisted failure flag reaches it, as it does for a sink that completes failed.
-      varHandler.setGlobalVariable(FAILURE_VARIABLE, true);
-      throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, exc.getMessage());
     } finally {
       if (sinkProvider != null) {
         try {
@@ -215,10 +199,11 @@ public class SinkTaskDelegate implements JavaDelegate {
         }
       }
     }
+    return pass;
   }
 
-  /** Leaves the next pass what it needs: the entities to write again, when, and the totals. */
-  private static void scheduleRetry(
+  /** Leaves the next pass what it needs, the entities to write again and the totals, and waits. */
+  private static RunWait.Pass scheduleRetry(
       DelegateExecution execution,
       WorkflowVariableHandler varHandler,
       SinkRun run,
@@ -227,7 +212,6 @@ public class SinkTaskDelegate implements JavaDelegate {
       SinkResult settledSoFar) {
     varHandler.setNodeRunVariable(RETRY_ATTEMPT_VARIABLE, attempt + 1);
     varHandler.setNodeRunVariable(RETRY_ENTITIES_VARIABLE, run.failedLinks());
-    varHandler.setNodeRunVariable(RETRY_DELAY_VARIABLE, retryPolicy.delayBefore(attempt));
     varHandler.setNodeRunVariable(
         SETTLED_VARIABLE, JsonUtils.pojoToJson(SinkResultSummary.from(settledSoFar)));
     LOG.info(
@@ -235,10 +219,11 @@ public class SinkTaskDelegate implements JavaDelegate {
         getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
         run.failedLinks().size(),
         retryPolicy.delayBefore(attempt));
+    return new RunWait.Pass.Wait(retryPolicy.delayBefore(attempt));
   }
 
-  /** Sets the node's outputs from the last pass. */
-  private void publishResult(
+  /** Sets the node's outputs from the last pass, and ends the node. */
+  private RunWait.Pass publishResult(
       DelegateExecution execution,
       WorkflowVariableHandler varHandler,
       SinkResult result,
@@ -248,14 +233,11 @@ public class SinkTaskDelegate implements JavaDelegate {
     varHandler.setNodeVariable("syncedCount", result.getSyncedCount());
     varHandler.setNodeVariable("failedCount", result.getFailedCount());
     varHandler.setNodeVariable("skippedCount", result.getSkippedCount());
-    // A stopped run reports failure as well: an edge leaves on the result value it names, and
-    // Flowable fails a node whose conditional edges match none.
-    varHandler.setNodeVariable(RESULT_VARIABLE, result.isSuccess() ? "success" : "failure");
-    varHandler.setFailure(!result.isSuccess());
     if (!result.isSuccess() && !run.stopRequested() && !isFailureHandledByBranch(execution)) {
       // Persisted so the trigger process, which owns the WorkflowInstance, can read it back
-      // through the call activity's output mapping; the transient flag above does not outlive
-      // this transaction. A failure the workflow routes to its own branch is not raised, nor is
+      // through the call activity's output mapping; the transient failure flag the node's result
+      // sets does not outlive this transaction. A failure the workflow routes to its own branch is
+      // not raised, nor is
       // a stop an administrator asked for: the WorkflowInstance records that one itself.
       varHandler.setGlobalVariable(FAILURE_VARIABLE, true);
     }
@@ -267,6 +249,9 @@ public class SinkTaskDelegate implements JavaDelegate {
         result.getSkippedCount(),
         result.isSuccess(),
         batchMode);
+    // A stopped run reports failure as well: an edge leaves on the result value it names, and
+    // Flowable fails a node whose conditional edges match none.
+    return new RunWait.Pass.Done(result.isSuccess());
   }
 
   /**

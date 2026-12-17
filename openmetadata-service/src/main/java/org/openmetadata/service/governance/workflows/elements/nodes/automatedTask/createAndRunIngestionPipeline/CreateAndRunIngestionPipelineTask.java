@@ -77,7 +77,7 @@ public class CreateAndRunIngestionPipelineTask implements NodeInterface {
             getNamespacedVariableName(nodeDefinition.getName(), INGESTION_PIPELINE_ID_VARIABLE)));
     subProcess.addFlowElement(runIngestionPipelineIfNotNull);
 
-    RunWait.add(subProcess, runIngestionPipeline, endEvent, RunWait.RUN_POLL_INTERVAL);
+    RunWait.add(subProcess, runIngestionPipeline, endEvent);
 
     SequenceFlow skipRunIngestionPipelineIfNull =
         new SequenceFlow(createIngestionPipeline.getId(), endEvent.getId());

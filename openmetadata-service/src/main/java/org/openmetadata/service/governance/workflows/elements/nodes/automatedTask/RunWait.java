@@ -13,14 +13,20 @@
 
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask;
 
+import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RESULT_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 import static org.openmetadata.service.governance.workflows.Workflow.getFlowableElementId;
 import static org.openmetadata.service.governance.workflows.Workflow.getResultFromBoolean;
+import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
 
 import java.util.Optional;
 import java.util.function.LongFunction;
 import java.util.function.Supplier;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.bpmn.model.FlowElementsContainer;
 import org.flowable.bpmn.model.FlowNode;
 import org.flowable.bpmn.model.IntermediateCatchEvent;
@@ -28,18 +34,24 @@ import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.bpmn.model.SubProcess;
 import org.flowable.bpmn.model.TimerEventDefinition;
+import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
+import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 
 /**
- * Lets a node's step wait without holding its job: for an ingestion or app run to end, or before
- * it tries again. While the step leaves {@link #WAITING_VARIABLE} set, the node waits on a timer and
- * then runs the step again. Each pass is a short job that commits, so a wait holds no thread,
- * connection, transaction or row (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction).
- * The wait's state is a node-run variable, so it ends with the node.
+ * A node step that waits without holding its job: for an ingestion or app run to end, or before it
+ * tries again. Both halves live here, so a node cannot get one without the other: {@link #add}
+ * builds the step's loop in the node's subprocess, and the step's delegate extends {@link Step},
+ * whose passes decide whether to wait and for how long. While a pass waits, a timer leads back to
+ * the step. Each pass is a short job that commits, so a wait holds no thread, connection,
+ * transaction or row (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction). The wait's
+ * state is a node-run variable, so it ends with the node.
  */
+@Slf4j
 public final class RunWait {
-  public static final String WAITING_VARIABLE = "waiting";
+  static final String WAITING_VARIABLE = "waiting";
+  static final String INTERVAL_VARIABLE = "waitInterval";
   public static final String STARTED_AT_VARIABLE = "runStartedAt";
   static final String DEADLINE_VARIABLE = "waitDeadline";
   private static final String TIMER = "wait";
@@ -58,18 +70,60 @@ public final class RunWait {
     REFUSED
   }
 
+  /** What one pass of a step decided: run again after a wait, or end the node. */
+  public sealed interface Pass {
+    /** Run the step again after {@code interval}, an ISO-8601 duration. */
+    record Wait(String interval) implements Pass {}
+
+    /** End the node with this result. */
+    record Done(boolean succeeded) implements Pass {}
+  }
+
+  /**
+   * The delegate of a step that waits. A subclass decides one pass; this records the decision for
+   * the loop {@link #add} built, sets the node's result once it is done, and sends an error down
+   * the node's error path, failing the run.
+   */
+  public abstract static class Step implements JavaDelegate {
+    /** One pass of the step. */
+    protected abstract Pass pass(DelegateExecution execution, WorkflowVariableHandler variables);
+
+    @Override
+    public final void execute(DelegateExecution execution) {
+      WorkflowVariableHandler variables = new WorkflowVariableHandler(execution);
+      try {
+        requireWait(execution);
+        record(variables, pass(execution, variables));
+      } catch (Exception exc) {
+        LOG.error(
+            "[{}] Failure: ",
+            getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
+            exc);
+        variables.setGlobalVariable(EXCEPTION_VARIABLE, ExceptionUtils.getStackTrace(exc));
+        // The error ends the run at its Error end event, so no failure branch runs. A periodic
+        // batch's trigger reads this persisted flag, not the exception, to record the failure.
+        variables.setGlobalVariable(FAILURE_VARIABLE, true);
+        throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, exc.getMessage());
+      }
+    }
+  }
+
   private RunWait() {}
 
   /**
-   * Adds the wait between {@code step} and {@code end}: while the step is waiting, a timer of
-   * {@code interval} (an ISO-8601 duration, or an expression for one) leads back to the step.
+   * Adds {@code step}'s loop between it and {@code end}: while a pass waits, a timer of the
+   * interval it asked for leads back to the step. The step's delegate must be a {@link Step}.
    */
-  public static void add(SubProcess subProcess, ServiceTask step, FlowNode end, String interval) {
-    String isWaiting =
-        // Looked up by a quoted name: a node name may hold '-' or '.', which would not parse as a
-        // variable reference. It is a BPMN id, an XML NCName, so it holds no quote to escape.
-        "variables:get('" + getNamespacedVariableName(subProcess.getId(), WAITING_VARIABLE) + "')";
-    IntermediateCatchEvent timer = timer(getFlowableElementId(subProcess.getId(), TIMER), interval);
+  public static void add(SubProcess subProcess, ServiceTask step, FlowNode end) {
+    requireStepDelegate(step);
+    String node = subProcess.getId();
+    // Looked up by a quoted name: a node name may hold '-' or '.', which would not parse as a
+    // variable reference. It is a BPMN id, an XML NCName, so it holds no quote to escape.
+    String isWaiting = nodeRunVariable(node, WAITING_VARIABLE);
+    IntermediateCatchEvent timer =
+        timer(
+            getFlowableElementId(node, TIMER),
+            "${" + nodeRunVariable(node, INTERVAL_VARIABLE) + "}");
     subProcess.addFlowElement(timer);
     subProcess.addFlowElement(flow(step, timer, "${" + isWaiting + "}"));
     subProcess.addFlowElement(flow(step, end, "${!" + isWaiting + "}"));
@@ -77,29 +131,11 @@ public final class RunWait {
   }
 
   /**
-   * Whether the node running {@code execution} has the wait. A run of a definition deployed before
-   * nodes waited on a timer has none: such a node ends right after its step, waiting or not.
-   */
-  public static boolean canWait(DelegateExecution execution) {
-    FlowElementsContainer node = execution.getCurrentFlowElement().getParentContainer();
-    return node instanceof SubProcess subProcess
-        && subProcess.getFlowElement(getFlowableElementId(subProcess.getId(), TIMER)) != null;
-  }
-
-  /** Fails a node that has no wait before its step starts a run it could not wait for. */
-  public static void requireWait(DelegateExecution execution) {
-    if (!canWait(execution)) {
-      throw new IllegalStateException(
-          "This workflow run was deployed before its nodes could wait for a run: run it again");
-    }
-  }
-
-  /**
    * One pass of a step that starts a run and waits for it: tries to start the run until it starts,
    * then reads how it went since, until it has ended or {@code timeoutMillis} since the first pass
-   * have gone by. Returns empty while the node should wait, else whether it succeeded.
+   * have gone by. A run not started by then is never started.
    */
-  public static Optional<Boolean> runStep(
+  public static Pass runStep(
       WorkflowVariableHandler variables,
       long timeoutMillis,
       boolean waitForCompletion,
@@ -121,17 +157,56 @@ public final class RunWait {
       outcome =
           open ? afterStart(variables, now, start.get(), waitForCompletion) : Optional.empty();
     }
-    return outcome.or(() -> open ? Optional.empty() : Optional.of(false));
+    return outcome
+        .or(() -> open ? Optional.empty() : Optional.of(false))
+        .<Pass>map(Pass.Done::new)
+        .orElse(new Pass.Wait(RUN_POLL_INTERVAL));
   }
 
-  /** Records a step's outcome: empty keeps the node waiting, a value ends it with that result. */
-  public static void record(WorkflowVariableHandler variables, Optional<Boolean> succeeded) {
-    variables.setNodeRunVariable(WAITING_VARIABLE, succeeded.isEmpty());
-    succeeded.ifPresent(
-        success -> {
-          variables.setNodeVariable(RESULT_VARIABLE, getResultFromBoolean(success));
-          variables.setFailure(!success);
-        });
+  /**
+   * Whether the node running {@code execution} has the loop. A run of a definition deployed before
+   * nodes waited on a timer has none: such a node would end right after its step, waiting or not.
+   */
+  static boolean canWait(DelegateExecution execution) {
+    FlowElementsContainer node = execution.getCurrentFlowElement().getParentContainer();
+    return node instanceof SubProcess subProcess
+        && subProcess.getFlowElement(getFlowableElementId(subProcess.getId(), TIMER)) != null;
+  }
+
+  /** Fails a step with no loop before its pass starts anything it could not wait for. */
+  private static void requireWait(DelegateExecution execution) {
+    if (!canWait(execution)) {
+      throw new IllegalStateException(
+          "This workflow run was deployed before its nodes could wait: run it again");
+    }
+  }
+
+  private static void record(WorkflowVariableHandler variables, Pass pass) {
+    variables.setNodeRunVariable(WAITING_VARIABLE, pass instanceof Pass.Wait);
+    switch (pass) {
+      case Pass.Wait wait -> variables.setNodeRunVariable(INTERVAL_VARIABLE, wait.interval());
+      case Pass.Done done -> {
+        variables.setNodeVariable(RESULT_VARIABLE, getResultFromBoolean(done.succeeded()));
+        variables.setFailure(!done.succeeded());
+      }
+    }
+  }
+
+  private static void requireStepDelegate(ServiceTask step) {
+    boolean isStep;
+    try {
+      isStep = Step.class.isAssignableFrom(Class.forName(step.getImplementation()));
+    } catch (ClassNotFoundException e) {
+      isStep = false;
+    }
+    if (!isStep) {
+      throw new IllegalArgumentException(
+          "Step '%s' waits, so its delegate must extend RunWait.Step".formatted(step.getId()));
+    }
+  }
+
+  private static String nodeRunVariable(String node, String name) {
+    return "variables:get('" + getNamespacedVariableName(node, name) + "')";
   }
 
   private static Optional<Boolean> afterStart(

@@ -11,11 +11,11 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
+import static org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.RUN_POLL_INTERVAL;
 import static org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.STARTED_AT_VARIABLE;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,11 +33,15 @@ import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.apps.scheduler.AppAlreadyRunningException;
 import org.openmetadata.service.exception.AppException;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Pass;
 import org.openmetadata.service.jdbi3.AppRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
 /** One pass of the node over Data Insights, an internal app: start it, or read how its run went. */
 class RunAppImplTest {
+  private static final Pass WAIT = new Pass.Wait(RUN_POLL_INTERVAL);
+  private static final Pass SUCCEEDED = new Pass.Done(true);
+  private static final Pass FAILED = new Pass.Done(false);
   private static final String APP_NAME = "DataInsightsApplication";
   private static final long TIMEOUT_MILLIS = 60_000;
   private static final MessageParser.EntityLink SERVICE =
@@ -89,8 +93,7 @@ class RunAppImplTest {
         .thenReturn(new App().withName(otherApp).withAppType(AppType.Internal));
 
     assertEquals(
-        Optional.of(true),
-        new RunAppImpl().step(variables, null, otherApp, true, TIMEOUT_MILLIS, SERVICE));
+        SUCCEEDED, new RunAppImpl().step(variables, null, otherApp, true, TIMEOUT_MILLIS, SERVICE));
   }
 
   @Test
@@ -100,36 +103,36 @@ class RunAppImplTest {
         .when(handler)
         .triggerApplicationOnDemand(any(), any(), any(), any(), any());
 
-    assertEquals(Optional.empty(), pass());
+    assertEquals(WAIT, pass());
     assertEquals(null, nodeVariables.get(STARTED_AT_VARIABLE));
-    assertEquals(Optional.empty(), pass());
+    assertEquals(WAIT, pass());
     assertEquals(Long.class, nodeVariables.get(STARTED_AT_VARIABLE).getClass());
   }
 
   @Test
   void aRunThatEndedWellIsASuccess() {
     givenTheLatestRun(appRun(AppRunRecord.Status.SUCCESS));
-    assertEquals(Optional.of(true), passAfterTheStart());
+    assertEquals(SUCCEEDED, passAfterTheStart());
 
     givenTheLatestRun(appRun(AppRunRecord.Status.COMPLETED));
-    assertEquals(Optional.of(true), passAfterTheStart());
+    assertEquals(SUCCEEDED, passAfterTheStart());
   }
 
   @Test
   void aRunThatFailedIsAFailure() {
     givenTheLatestRun(appRun(AppRunRecord.Status.FAILED));
 
-    assertEquals(Optional.of(false), passAfterTheStart());
+    assertEquals(FAILED, passAfterTheStart());
   }
 
   @Test
   void aRunWithNoExecutionTimeOrNoRecordYetIsStillGoing() {
     givenTheLatestRun(new AppRunRecord().withStatus(AppRunRecord.Status.RUNNING));
-    assertEquals(Optional.empty(), passAfterTheStart());
+    assertEquals(WAIT, passAfterTheStart());
 
     when(repository.getLatestAppRunsAfterStartTime(any(), anyLong()))
         .thenThrow(AppException.byExtension(AppExtension.ExtensionType.STATUS));
-    assertEquals(Optional.empty(), passAfterTheStart());
+    assertEquals(WAIT, passAfterTheStart());
   }
 
   @Test
@@ -144,12 +147,12 @@ class RunAppImplTest {
     when(repository.getLatestAppRunsAfterStartTime(any(), anyLong())).thenReturn(appRunRecord);
   }
 
-  private Optional<Boolean> passAfterTheStart() {
+  private Pass passAfterTheStart() {
     nodeVariables.put(STARTED_AT_VARIABLE, System.currentTimeMillis());
     return pass();
   }
 
-  private Optional<Boolean> pass() {
+  private Pass pass() {
     return new RunAppImpl().step(variables, null, APP_NAME, true, TIMEOUT_MILLIS, SERVICE);
   }
 

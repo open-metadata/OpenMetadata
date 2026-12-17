@@ -34,6 +34,7 @@ import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.type.TaskResolutionType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
@@ -301,7 +302,9 @@ public class IndependentOntologyReviewRecoveryIT extends BaseOntologyApprovalIT 
     tasks.executeInTransaction(
         () -> {
           tasks.storeEntity(task, false);
-          tasks.storeRelationships(task);
+          // The row an older server left when it crashed between the task's commit and its run's
+          // start: storing the relationships of a pending task now starts the run with them.
+          tasks.storeRelationships(JsonUtils.deepCopy(task, Task.class).withWorkflowStageId(null));
           return null;
         });
     return ns.trackRoot(Entity.TASK, task);

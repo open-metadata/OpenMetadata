@@ -51,7 +51,7 @@ public class RunAppTask implements NodeInterface {
     subProcess.addFlowElement(endEvent);
 
     subProcess.addFlowElement(new SequenceFlow(startEvent.getId(), runApp.getId()));
-    RunWait.add(subProcess, runApp, endEvent, RunWait.RUN_POLL_INTERVAL);
+    RunWait.add(subProcess, runApp, endEvent);
 
     if (config.getStoreStageStatus()) {
       attachWorkflowInstanceStageListeners(subProcess);

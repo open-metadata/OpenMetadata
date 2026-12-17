@@ -59,32 +59,28 @@ class WorkflowLocksTest {
   }
 
   @Test
-  void locksSubjectsGroupedByTypeInTypeOrder() {
+  void locksSubjectsGroupedByTypeInTypeOrderThenTheTasksInOneStatement() {
     UUID table = UUID.randomUUID();
     UUID term = UUID.randomUUID();
     UUID otherTerm = UUID.randomUUID();
+    UUID first = UUID.randomUUID();
+    UUID second = UUID.randomUUID();
 
-    WorkflowLocks.lockSubjects(
+    WorkflowLocks.lock(
         List.of(
             reference(Entity.TABLE, table),
             reference(Entity.GLOSSARY_TERM, term),
-            reference(Entity.GLOSSARY_TERM, otherTerm)));
+            reference(Entity.GLOSSARY_TERM, otherTerm)),
+        List.of(first, second));
 
-    InOrder order = inOrder(glossaryTerms, tables);
+    InOrder order = inOrder(glossaryTerms, tables, tasks);
     order
         .verify(glossaryTerms)
         .lockIdsForUpdate("glossary_term_entity", List.of(term.toString(), otherTerm.toString()));
     order.verify(tables).lockIdsForUpdate("table_entity", List.of(table.toString()));
-  }
-
-  @Test
-  void locksTaskRowsInOneStatement() {
-    UUID first = UUID.randomUUID();
-    UUID second = UUID.randomUUID();
-
-    WorkflowLocks.lockTasks(List.of(first, second));
-
-    verify(tasks).lockIdsForUpdate("task_entity", List.of(first.toString(), second.toString()));
+    order
+        .verify(tasks)
+        .lockIdsForUpdate("task_entity", List.of(first.toString(), second.toString()));
   }
 
   @Test
@@ -101,14 +97,14 @@ class WorkflowLocksTest {
         mockStatic(TransactionRollbackTracker.class)) {
       assertSame(
           refused,
-          assertThrows(RuntimeException.class, () -> WorkflowLocks.lockTasks(List.of(task))));
+          assertThrows(RuntimeException.class, () -> WorkflowLocks.lock(List.of(), List.of(task))));
       tracker.verify(() -> TransactionRollbackTracker.recordRollback(refused));
     }
   }
 
   @Test
   void noTasksLockNothing() {
-    WorkflowLocks.lockTasks(List.of());
+    WorkflowLocks.lock(List.of(), List.of());
 
     verify(tasks, never()).lockIdsForUpdate(any(), any());
   }

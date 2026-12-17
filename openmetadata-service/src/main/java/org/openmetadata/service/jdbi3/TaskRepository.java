@@ -854,6 +854,9 @@ public class TaskRepository extends EntityRepository<Task> {
   public void storeEntity(Task task, boolean update) {
     if (!update && OntologyApprovalWorkflow.isReview(task)) {
       OntologyApprovalWorkflow.lockTarget(task);
+    } else if (!update && isPendingWorkflowManagedTask(task)) {
+      // Subject first, as every workflow writer does: the run this creation starts locks it next.
+      WorkflowLocks.lockSubject(task.getAbout());
     }
     List<EntityReference> domains = task.getDomains();
     EntityReference about = task.getAbout();
@@ -924,6 +927,7 @@ public class TaskRepository extends EntityRepository<Task> {
           Relationship.MENTIONED_IN);
     }
     OntologyApprovalWorkflow.start(task);
+    startWorkflowRun(task);
   }
 
   @Override
@@ -1275,60 +1279,6 @@ public class TaskRepository extends EntityRepository<Task> {
               "Incident task %s is resolved and cannot be reopened; a new test failure opens a new incident",
               task.getId()));
     }
-  }
-
-  /**
-   * Reopen a resolved workflow-managed task and restart its governance workflow. The prior Flowable
-   * instance ended at the workflow's end event and can't be resumed, so it is re-triggered from
-   * scratch on the same task.
-   */
-  public Task reopenTaskWithWorkflow(Task task, String user) {
-    Task terminalSnapshot = JsonUtils.deepCopy(task, Task.class);
-    Task reopened = reopenTask(task, user);
-    if (reopened.getWorkflowDefinitionId() == null) {
-      return reopened;
-    }
-
-    Task openSnapshot = JsonUtils.deepCopy(reopened, Task.class);
-    reopened.setWorkflowInstanceId(null);
-    reopened.setWorkflowStageId(PENDING_WORKFLOW_START_STAGE_ID);
-    reopened.setWorkflowStageDisplayName("Starting");
-    reopened.setAvailableTransitions(List.of());
-    EntityUtil.recordWriter(reopened, user);
-    reopened.setUpdatedAt(System.currentTimeMillis());
-    storeEntity(reopened, true);
-    postUpdate(openSnapshot, reopened);
-
-    boolean started = triggerWorkflowManagedTask(reopened);
-
-    Task refreshed =
-        get(
-            null,
-            reopened.getId(),
-            getFields(
-                "assignees,reviewers,watchers,about,domains,createdBy,payload,resolution,availableTransitions"));
-    // Use the trigger's own success signal: a null workflowInstanceId would also appear if the
-    // workflow started then immediately completed, and the failure-marker stage is brittle to
-    // match.
-    if (!started) {
-      // Roll back to the prior terminal state so no Open task is left without a live workflow.
-      restoreTerminalTask(terminalSnapshot, refreshed, user);
-      throw new IllegalStateException(
-          String.format("Workflow restart failed for reopened task %s", reopened.getId()));
-    }
-    return refreshed;
-  }
-
-  private void restoreTerminalTask(Task terminalSnapshot, Task current, String user) {
-    Task original = get(null, current.getId(), getFields("*"));
-    Task restored = JsonUtils.deepCopy(original, Task.class);
-    restored.setStatus(terminalSnapshot.getStatus());
-    restored.setResolution(terminalSnapshot.getResolution());
-    restored.setWorkflowInstanceId(terminalSnapshot.getWorkflowInstanceId());
-    restored.setWorkflowStageId(terminalSnapshot.getWorkflowStageId());
-    restored.setWorkflowStageDisplayName(terminalSnapshot.getWorkflowStageDisplayName());
-    restored.setAvailableTransitions(terminalSnapshot.getAvailableTransitions());
-    persistLifecycleChange(original, restored, user);
   }
 
   /**
@@ -2217,12 +2167,12 @@ public class TaskRepository extends EntityRepository<Task> {
   /** Locks the subjects of {@code taskIds}, then the tasks, in the workflow lock order. */
   public void lockAllForWorkflow(Collection<UUID> taskIds) {
     List<UUID> existing = taskIds.stream().filter(id -> findCommittedTask(id) != null).toList();
-    WorkflowLocks.lockSubjects(
+    WorkflowLocks.lock(
         existing.stream()
             .map(id -> get(null, id, getFields("about"), Include.ALL, false).getAbout())
             .filter(Objects::nonNull)
-            .toList());
-    WorkflowLocks.lockTasks(existing);
+            .toList(),
+        existing);
   }
 
   /**
@@ -2250,7 +2200,6 @@ public class TaskRepository extends EntityRepository<Task> {
   @Override
   protected void postCreate(Task entity) {
     super.postCreate(entity);
-    triggerWorkflowManagedTask(entity);
     IncidentTcrsSyncHandler.sync(entity);
   }
 
@@ -2262,8 +2211,8 @@ public class TaskRepository extends EntityRepository<Task> {
 
   @Override
   protected void flushInOneTransaction(final List<Task> tasks, final Runnable work) {
-    if (tasks.stream().anyMatch(OntologyApprovalWorkflow::isReview)) {
-      executeInTransaction(
+    if (tasks.stream().anyMatch(this::startsAWorkflowRun)) {
+      WorkflowTransaction.run(
           () -> {
             work.run();
             return null;
@@ -2301,15 +2250,15 @@ public class TaskRepository extends EntityRepository<Task> {
             });
   }
 
-  /** Returns true only if the Flowable workflow instance was started successfully. */
-  private boolean triggerWorkflowManagedTask(Task task) {
-    if (!isPendingWorkflowManagedTask(task)) {
-      return false;
-    }
-
-    try {
+  /**
+   * Starts the run of a workflow-managed task in the transaction that creates it, so the task and
+   * its run commit together or not at all: a run that cannot start fails the creation
+   * (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction).
+   */
+  private void startWorkflowRun(Task task) {
+    if (isPendingWorkflowManagedTask(task)) {
       LOG.info(
-          "[TaskRepository] triggerWorkflowManagedTask taskId='{}' draftAssignees={} createdBy='{}' updatedBy='{}'",
+          "[TaskRepository] startWorkflowRun taskId='{}' draftAssignees={} createdBy='{}' updatedBy='{}'",
           task.getId(),
           task.getAssignees() != null
               ? task.getAssignees().stream().map(EntityReference::getName).toList()
@@ -2350,30 +2299,12 @@ public class TaskRepository extends EntityRepository<Task> {
               getTriggerWorkflowId(workflowDefinition.getFullyQualifiedName()),
               task.getId().toString(),
               variables);
-      return true;
-    } catch (Exception e) {
-      LOG.error(
-          "Failed to trigger workflow-managed task {} using workflow definition {}",
-          task.getId(),
-          task.getWorkflowDefinitionId(),
-          e);
-      markWorkflowTriggerFailure(task);
-      return false;
     }
   }
 
-  private void markWorkflowTriggerFailure(Task task) {
-    try {
-      task.setWorkflowStageId(WORKFLOW_START_FAILED_STAGE_ID);
-      task.setWorkflowStageDisplayName("Workflow start failed");
-      task.setUpdatedAt(System.currentTimeMillis());
-      storeEntity(task, true);
-    } catch (Exception persistenceException) {
-      LOG.error(
-          "Failed to persist workflow trigger failure state for task {}",
-          task.getId(),
-          persistenceException);
-    }
+  /** A task whose creation starts a workflow run, which it must commit with. */
+  private boolean startsAWorkflowRun(Task task) {
+    return OntologyApprovalWorkflow.isReview(task) || isPendingWorkflowManagedTask(task);
   }
 
   private boolean shouldCreateWorkflowManagedTask(Task task) {

@@ -38,7 +38,7 @@ public final class WorkflowLocks {
   private WorkflowLocks() {}
 
   public static void lockSubject(EntityReference subject) {
-    lockSubjects(List.of(subject));
+    lock(List.of(subject), List.of());
   }
 
   /** Locks the row of the entity a workflow's entity link names. */
@@ -48,8 +48,11 @@ public final class WorkflowLocks {
             subject.getEntityType(), subject.getEntityFQN(), Include.ALL));
   }
 
-  /** Locks each subject's own row, ordered by entity type, then id. */
-  public static void lockSubjects(Collection<EntityReference> subjects) {
+  /**
+   * Locks each subject's own row, ordered by entity type, then id; then the task rows, ordered by
+   * id. One call takes both, so no caller can lock a task before its subject.
+   */
+  public static void lock(Collection<EntityReference> subjects, Collection<UUID> taskIds) {
     subjects.stream()
         .collect(
             groupingBy(
@@ -57,13 +60,9 @@ public final class WorkflowLocks {
                 TreeMap::new,
                 mapping(subject -> subject.getId().toString(), toList())))
         .forEach((type, ids) -> lockRows(Entity.getEntityRepository(type).getDao(), ids));
-  }
-
-  /** Locks the task rows, ordered by id. Call after {@link #lockSubjects}. */
-  public static void lockTasks(Collection<UUID> taskIds) {
-    List<String> ids = taskIds.stream().map(UUID::toString).toList();
-    if (!ids.isEmpty()) {
-      lockRows(Entity.getEntityRepository(Entity.TASK).getDao(), ids);
+    List<String> tasks = taskIds.stream().map(UUID::toString).toList();
+    if (!tasks.isEmpty()) {
+      lockRows(Entity.getEntityRepository(Entity.TASK).getDao(), tasks);
     }
   }
 

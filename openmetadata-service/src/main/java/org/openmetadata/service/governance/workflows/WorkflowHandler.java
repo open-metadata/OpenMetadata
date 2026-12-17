@@ -107,10 +107,12 @@ import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineMapper;
 import org.openmetadata.service.tasks.TaskReviewVotes;
 import org.openmetadata.service.util.FreshReadScope;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 @Slf4j
 public class WorkflowHandler {
@@ -518,23 +520,21 @@ public class WorkflowHandler {
   public List<String> deployChanged(List<WorkflowDefinition> workflowDefinitions) {
     final List<String> deployed = new ArrayList<>();
     for (final WorkflowDefinition workflowDefinition : workflowDefinitions) {
-      if (deployIfChanged(workflowDefinition)) {
+      if (deployOnStartIfChanged(workflowDefinition)) {
         deployed.add(workflowDefinition.getName());
       }
     }
     return List.copyOf(deployed);
   }
 
-  /** A workflow that cannot be built or deployed keeps its deployment, so the others still start. */
-  private boolean deployIfChanged(WorkflowDefinition workflowDefinition) {
+  /**
+   * A workflow that cannot be built or deployed keeps its deployment, so the others still start:
+   * its deploy is one transaction, which the failure rolls back whole.
+   */
+  private boolean deployOnStartIfChanged(WorkflowDefinition workflowDefinition) {
     boolean deployed = false;
     try {
-      final Workflow workflow = new Workflow(workflowDefinition);
-      final WorkflowBpmn bpmn = toBpmn(workflow);
-      if (!isDeployedAs(workflow, bpmn)) {
-        deploy(workflow, bpmn, false);
-        deployed = true;
-      }
+      deployed = WorkflowTransaction.run(() -> deployIfChanged(workflowDefinition, false));
     } catch (RuntimeException e) {
       LOG.error(
           "Workflow '{}' could not be deployed and keeps its current deployment",
@@ -542,6 +542,23 @@ public class WorkflowHandler {
           e);
     }
     return deployed;
+  }
+
+  /**
+   * Deploys the workflow if its BPMN, built from {@code workflowDefinition}, differs from its latest
+   * deployment. Call inside the transaction that stores the definition, so the two commit together
+   * (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction).
+   *
+   * @return whether it deployed
+   */
+  public boolean deployIfChanged(WorkflowDefinition workflowDefinition, boolean drainOldVersions) {
+    final Workflow workflow = new Workflow(workflowDefinition);
+    final WorkflowBpmn bpmn = toBpmn(workflow);
+    final boolean changed = !isDeployedAs(workflow, bpmn);
+    if (changed) {
+      deploy(workflow, bpmn, drainOldVersions);
+    }
+    return changed;
   }
 
   private boolean isDeployedAs(Workflow workflow, WorkflowBpmn bpmn) {
@@ -586,8 +603,12 @@ public class WorkflowHandler {
   public void redeploy(WorkflowDefinition workflowDefinition) {
     Workflow workflow = new Workflow(workflowDefinition);
     WorkflowBpmn bpmn = toBpmn(workflow);
-    deleteWorkflowDefinition(workflowDefinition);
-    deploy(workflow, bpmn, !isMigrationContext);
+    WorkflowTransaction.run(
+        () -> {
+          deleteWorkflowDefinition(workflowDefinition);
+          deploy(workflow, bpmn, !isMigrationContext);
+          return null;
+        });
   }
 
   private void deploy(Workflow workflow, WorkflowBpmn bpmn, boolean drainOldVersions) {
@@ -602,40 +623,33 @@ public class WorkflowHandler {
     if (workflow.getWorkflowDefinition().getTrigger() != null
         && "periodicBatchEntity".equals(workflow.getWorkflowDefinition().getTrigger().getType())) {
 
-      try {
-        // Cancel old timer jobs to prevent duplicate scheduled executions
-        List<Job> timerJobs =
-            managementService.createTimerJobQuery().processDefinitionKey(triggerWorkflowKey).list();
+      // Cancel old timer jobs to prevent duplicate scheduled executions
+      List<Job> timerJobs =
+          managementService.createTimerJobQuery().processDefinitionKey(triggerWorkflowKey).list();
 
-        for (Job timerJob : timerJobs) {
-          LOG.info(
-              "Cancelling old timer job {} for workflow {}", timerJob.getId(), triggerWorkflowKey);
-          managementService.deleteJob(timerJob.getId());
-        }
+      for (Job timerJob : timerJobs) {
+        LOG.info(
+            "Cancelling old timer job {} for workflow {}", timerJob.getId(), triggerWorkflowKey);
+        managementService.deleteJob(timerJob.getId());
+      }
 
-        // Also check for entity-specific timer jobs (e.g.,
-        // TableEntityCertificationWorkflowTrigger-table)
-        // These are created when workflows target specific entity types
-        List<Job> allTimerJobs = managementService.createTimerJobQuery().list();
-        for (Job timerJob : allTimerJobs) {
-          // Get the process definition ID and extract the key
-          String processDefId = timerJob.getProcessDefinitionId();
-          if (processDefId != null) {
-            final String jobKey = deployedProcessDefinitionKey(repositoryService, processDefId);
-            if (jobKey.startsWith(triggerWorkflowKey + "-")) {
-              LOG.info(
-                  "Cancelling old entity-specific timer job {} for workflow {}",
-                  timerJob.getId(),
-                  jobKey);
-              managementService.deleteJob(timerJob.getId());
-            }
+      // Also check for entity-specific timer jobs (e.g.,
+      // TableEntityCertificationWorkflowTrigger-table)
+      // These are created when workflows target specific entity types
+      List<Job> allTimerJobs = managementService.createTimerJobQuery().list();
+      for (Job timerJob : allTimerJobs) {
+        // Get the process definition ID and extract the key
+        String processDefId = timerJob.getProcessDefinitionId();
+        if (processDefId != null) {
+          final String jobKey = deployedProcessDefinitionKey(repositoryService, processDefId);
+          if (jobKey.startsWith(triggerWorkflowKey + "-")) {
+            LOG.info(
+                "Cancelling old entity-specific timer job {} for workflow {}",
+                timerJob.getId(),
+                jobKey);
+            managementService.deleteJob(timerJob.getId());
           }
         }
-      } catch (Exception e) {
-        LOG.warn(
-            "Error cancelling old timer jobs for workflow {}: {}",
-            triggerWorkflowKey,
-            e.getMessage());
       }
     }
 
@@ -687,21 +701,37 @@ public class WorkflowHandler {
     // a start, into a multi-hour job. Runtime user-CRUD deploys still trigger the drain below, so
     // the backlog is not orphaned — it is just deferred out of the critical path.
     if (drainOldVersions) {
-      // Spared by version, not by deployment: a deploy of the same workflow that overlaps this one
-      // may already have deployed a newer version, which this drain must not delete
-      // (ADR:2026-10-29-a-workflow-redeploy-deploys-before-it-drains).
-      Map<String, Integer> deployedVersions =
-          deployedVersionsByKey(
-              repositoryService, Set.of(mainDeployment.getId(), triggerDeployment.getId()));
-      try {
-        drainOldDeploymentsForKey(
-            repositoryService, managementService, triggerWorkflowKey, true, deployedVersions);
-        drainOldDeploymentsForKey(
-            repositoryService, managementService, workflowName, false, deployedVersions);
-      } catch (Exception e) {
-        LOG.warn(
-            "Error draining old deployments for workflow {}: {}", workflowName, e.getMessage());
-      }
+      // After the commit: the drain deletes only versions no run uses, so it is cleanup that holds
+      // no state of its own, and a backlog of versions must not hold the definition's transaction.
+      PostCommitActionQueue.runOrDefer(
+          () ->
+              drainOldVersions(
+                  repositoryService,
+                  managementService,
+                  workflowName,
+                  triggerWorkflowKey,
+                  Set.of(mainDeployment.getId(), triggerDeployment.getId())));
+    }
+  }
+
+  private void drainOldVersions(
+      RepositoryService repositoryService,
+      ManagementService managementService,
+      String workflowName,
+      String triggerWorkflowKey,
+      Set<String> deploymentIds) {
+    // Spared by version, not by deployment: a deploy of the same workflow that overlaps this one
+    // may already have deployed a newer version, which this drain must not delete
+    // (ADR:2026-10-29-a-workflow-redeploy-deploys-before-it-drains).
+    Map<String, Integer> deployedVersions = deployedVersionsByKey(repositoryService, deploymentIds);
+    try {
+      drainOldDeploymentsForKey(
+          repositoryService, managementService, triggerWorkflowKey, true, deployedVersions);
+      drainOldDeploymentsForKey(
+          repositoryService, managementService, workflowName, false, deployedVersions);
+    } catch (Exception e) {
+      // Each delete commits on its own; what is left is drained by the next deploy.
+      LOG.warn("Error draining old deployments for workflow {}: {}", workflowName, e.getMessage());
     }
   }
 
@@ -764,52 +794,38 @@ public class WorkflowHandler {
             .processDefinitionKeyLike(triggerWorkflowId + "%")
             .list();
 
-    // For workflow deletion: Force delete ALL instances and cleanup everything
+    // One transaction with the definition's delete: a failure keeps both, never one of them.
     RuntimeService runtimeService = processEngine.getRuntimeService();
     Set<String> deploymentsToDelete = new HashSet<>();
-    try {
-      for (ProcessDefinition pd : processDefinitions) {
-        List<ProcessInstance> runningInstances =
-            runtimeService.createProcessInstanceQuery().processDefinitionId(pd.getId()).list();
-        if (!runningInstances.isEmpty()) {
-          LOG.info(
-              "Force deleting {} running instances for workflow definition {} (deletion requested)",
-              runningInstances.size(),
-              pd.getKey());
-        }
-        deleteRuntimeJobsForProcessDefinition(
-            managementService, pd.getId(), "Workflow definition deleted");
-        deploymentsToDelete.add(pd.getDeploymentId());
+    for (ProcessDefinition pd : processDefinitions) {
+      List<ProcessInstance> runningInstances =
+          runtimeService.createProcessInstanceQuery().processDefinitionId(pd.getId()).list();
+      if (!runningInstances.isEmpty()) {
+        LOG.info(
+            "Force deleting {} running instances for workflow definition {} (deletion requested)",
+            runningInstances.size(),
+            pd.getKey());
       }
-      for (ProcessDefinition pd : triggerProcessDefinitions) {
-        List<ProcessInstance> runningInstances =
-            runtimeService.createProcessInstanceQuery().processDefinitionId(pd.getId()).list();
-        if (!runningInstances.isEmpty()) {
-          LOG.info(
-              "Force deleting {} running instances for trigger workflow {} (deletion requested)",
-              runningInstances.size(),
-              pd.getKey());
-        }
-        deleteRuntimeJobsForProcessDefinition(
-            managementService, pd.getId(), "Workflow definition deleted");
-        deploymentsToDelete.add(pd.getDeploymentId());
-      }
-    } catch (Exception e) {
-      LOG.warn("Error cleaning up runtime jobs for workflow {}: {}", wf.getName(), e.getMessage());
+      deleteRuntimeJobsForProcessDefinition(
+          managementService, pd.getId(), "Workflow definition deleted");
+      deploymentsToDelete.add(pd.getDeploymentId());
     }
-
-    // Second: Delete deployments (with individual error handling)
-    for (String deploymentId : deploymentsToDelete) {
-      try {
-        LOG.info("Deleting deployment: {}", deploymentId);
-        repositoryService.deleteDeployment(deploymentId, false);
-      } catch (Exception e) {
-        LOG.warn(
-            "Error deleting deployment {} for workflow {}: {}",
-            deploymentId,
-            wf.getName(),
-            e.getMessage());
+    for (ProcessDefinition pd : triggerProcessDefinitions) {
+      List<ProcessInstance> runningInstances =
+          runtimeService.createProcessInstanceQuery().processDefinitionId(pd.getId()).list();
+      if (!runningInstances.isEmpty()) {
+        LOG.info(
+            "Force deleting {} running instances for trigger workflow {} (deletion requested)",
+            runningInstances.size(),
+            pd.getKey());
       }
+      deleteRuntimeJobsForProcessDefinition(
+          managementService, pd.getId(), "Workflow definition deleted");
+      deploymentsToDelete.add(pd.getDeploymentId());
+    }
+    for (String deploymentId : deploymentsToDelete) {
+      LOG.info("Deleting deployment: {}", deploymentId);
+      repositoryService.deleteDeployment(deploymentId, false);
     }
   }
 
@@ -1396,80 +1412,70 @@ public class WorkflowHandler {
       UUID customTaskId, Map<String, Object> variables, boolean inspectProcess) {
     TaskService taskService = processEngine.getTaskService();
     LOG.debug("[WorkflowTask] RESOLVE: customTaskId='{}' variables={}", customTaskId, variables);
-    try {
-      Optional<Task> oTask = Optional.ofNullable(getTaskFromCustomTaskId(customTaskId));
-      if (oTask.isPresent()) {
-        Task task = oTask.get();
-        LOG.debug(
-            "[WorkflowTask] Found task: flowableTaskId='{}' processInstanceId='{}' name='{}'",
-            task.getId(),
-            task.getProcessInstanceId(),
-            task.getName());
+    // No catch: a failed engine command fails the whole attempt, which the boundary rolls back
+    // (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction). A missing task is checked.
+    Optional<Task> oTask = Optional.ofNullable(getTaskFromCustomTaskId(customTaskId));
+    if (oTask.isPresent()) {
+      Task task = oTask.get();
+      LOG.debug(
+          "[WorkflowTask] Found task: flowableTaskId='{}' processInstanceId='{}' name='{}'",
+          task.getId(),
+          task.getProcessInstanceId(),
+          task.getName());
 
-        // Check if this is a multi-approval task
-        Integer approvalThreshold =
-            parseThresholdValue(taskService.getVariable(task.getId(), "approvalThreshold"));
-        Integer rejectionThreshold =
-            parseThresholdValue(taskService.getVariable(task.getId(), "rejectionThreshold"));
-        if ((approvalThreshold != null && approvalThreshold > 1)
-            || (rejectionThreshold != null && rejectionThreshold > 1)) {
-          // This is a multi-reviewer approval task
-          boolean taskCompleted =
-              processEngine
-                  .getManagementService()
-                  .executeCommand(
-                      context ->
-                          handleMultiApproval(
-                              customTaskId,
-                              task,
-                              new HashMap<>(variables),
-                              approvalThreshold,
-                              rejectionThreshold));
-          if (taskCompleted) {
-            LOG.debug(
-                "[WorkflowTask] SUCCESS: Multi-approval task '{}' completed with threshold met",
-                customTaskId);
-          } else {
-            LOG.debug(
-                "[WorkflowTask] SUCCESS: Multi-approval task '{}' recorded vote, waiting for more votes",
-                customTaskId);
-            removeTaskFromVoterFeedForTaskEntity(task, customTaskId, variables);
-            return TaskResolutionOutcome.WAITING_FOR_VOTES;
-          }
+      // Check if this is a multi-approval task
+      Integer approvalThreshold =
+          parseThresholdValue(taskService.getVariable(task.getId(), "approvalThreshold"));
+      Integer rejectionThreshold =
+          parseThresholdValue(taskService.getVariable(task.getId(), "rejectionThreshold"));
+      if ((approvalThreshold != null && approvalThreshold > 1)
+          || (rejectionThreshold != null && rejectionThreshold > 1)) {
+        // This is a multi-reviewer approval task
+        boolean taskCompleted =
+            processEngine
+                .getManagementService()
+                .executeCommand(
+                    context ->
+                        handleMultiApproval(
+                            customTaskId,
+                            task,
+                            new HashMap<>(variables),
+                            approvalThreshold,
+                            rejectionThreshold));
+        if (taskCompleted) {
+          LOG.debug(
+              "[WorkflowTask] SUCCESS: Multi-approval task '{}' completed with threshold met",
+              customTaskId);
         } else {
-          // Single approval - original behavior
-          Optional.ofNullable(variables)
-              .ifPresentOrElse(
-                  variablesValue -> {
-                    LOG.debug(
-                        "[WorkflowTask] Completing with variables: taskId='{}' vars={}",
-                        task.getId(),
-                        variablesValue);
-                    taskService.complete(task.getId(), variablesValue);
-                  },
-                  () -> {
-                    LOG.debug(
-                        "[WorkflowTask] Completing without variables: taskId='{}'", task.getId());
-                    taskService.complete(task.getId());
-                  });
-          LOG.debug("[WorkflowTask] SUCCESS: Task '{}' resolved", customTaskId);
+          LOG.debug(
+              "[WorkflowTask] SUCCESS: Multi-approval task '{}' recorded vote, waiting for more votes",
+              customTaskId);
+          removeTaskFromVoterFeedForTaskEntity(task, customTaskId, variables);
+          return TaskResolutionOutcome.WAITING_FOR_VOTES;
         }
-        return inspectProcess
-            ? taskResolutionOutcome(task.getProcessInstanceId())
-            : TaskResolutionOutcome.COMPLETED;
       } else {
-        LOG.warn("[WorkflowTask] NOT_FOUND: No Flowable task for customTaskId='{}'", customTaskId);
-        return TaskResolutionOutcome.RESOLUTION_FAILED;
+        // Single approval - original behavior
+        Optional.ofNullable(variables)
+            .ifPresentOrElse(
+                variablesValue -> {
+                  LOG.debug(
+                      "[WorkflowTask] Completing with variables: taskId='{}' vars={}",
+                      task.getId(),
+                      variablesValue);
+                  taskService.complete(task.getId(), variablesValue);
+                },
+                () -> {
+                  LOG.debug(
+                      "[WorkflowTask] Completing without variables: taskId='{}'", task.getId());
+                  taskService.complete(task.getId());
+                });
+        LOG.debug("[WorkflowTask] SUCCESS: Task '{}' resolved", customTaskId);
       }
-    } catch (FlowableObjectNotFoundException ex) {
-      LOG.error(
-          "[WorkflowTask] ERROR: Flowable task not found for customTaskId='{}': {}",
-          customTaskId,
-          ex.getMessage());
-      return TaskResolutionOutcome.RESOLUTION_FAILED;
-    } catch (Exception e) {
-      LOG.error(
-          "[WorkflowTask] ERROR: Failed to resolve task '{}': {}", customTaskId, e.getMessage(), e);
+      return inspectProcess
+          ? taskResolutionOutcome(task.getProcessInstanceId())
+          : TaskResolutionOutcome.COMPLETED;
+    } else {
+      LOG.warn("[WorkflowTask] NOT_FOUND: No Flowable task for customTaskId='{}'", customTaskId);
       return TaskResolutionOutcome.RESOLUTION_FAILED;
     }
   }
@@ -1680,15 +1686,10 @@ public class WorkflowHandler {
           "[WorkflowTask] Added user '{}' to voted users list for Flowable task", currentUser);
     }
 
-    try {
-      String currentAssignee = flowableTask.getAssignee();
-      if (currentUser.equals(currentAssignee)) {
-        taskService.unclaim(flowableTask.getId());
-      }
-      taskService.deleteCandidateUser(flowableTask.getId(), currentUser);
-    } catch (Exception e) {
-      LOG.debug("[WorkflowTask] Could not update Flowable task assignees: {}", e.getMessage());
+    if (currentUser.equals(flowableTask.getAssignee())) {
+      taskService.unclaim(flowableTask.getId());
     }
+    taskService.deleteCandidateUser(flowableTask.getId(), currentUser);
   }
 
   private boolean handleMultiApproval(

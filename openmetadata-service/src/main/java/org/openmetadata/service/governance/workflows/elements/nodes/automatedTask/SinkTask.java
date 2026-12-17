@@ -17,7 +17,6 @@ import static org.openmetadata.service.governance.workflows.Workflow.ENTITY_LIST
 import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_RESULT;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 import static org.openmetadata.service.governance.workflows.Workflow.getFlowableElementId;
-import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
 
 import java.util.HashMap;
 import java.util.List;
@@ -99,13 +98,7 @@ public class SinkTask implements NodeInterface {
 
     subProcess.addFlowElement(new SequenceFlow(startEvent.getId(), sinkTask.getId()));
     // The sink writes the entities it failed again after a timer, see SinkProvider#retryPolicy.
-    RunWait.add(
-        subProcess,
-        sinkTask,
-        endEvent,
-        "${variables:get('"
-            + getNamespacedVariableName(subProcessId, SinkTaskDelegate.RETRY_DELAY_VARIABLE)
-            + "')}");
+    RunWait.add(subProcess, sinkTask, endEvent);
 
     if (config.getStoreStageStatus()) {
       attachWorkflowInstanceStageListeners(subProcess);

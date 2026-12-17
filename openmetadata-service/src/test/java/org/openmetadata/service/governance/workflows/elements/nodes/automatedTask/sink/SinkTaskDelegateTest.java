@@ -112,6 +112,7 @@ class SinkTaskDelegateTest {
     when(execution.getProcessDefinitionId()).thenReturn("process:1:test");
     when(execution.getProcessInstanceId()).thenReturn("exec-123");
     when(execution.getCurrentActivityId()).thenReturn("process.executeSink");
+    when(execution.getCurrentFlowElement()).thenReturn(stepOfNode(true));
   }
 
   @AfterEach
@@ -1016,7 +1017,7 @@ class SinkTaskDelegateTest {
 
     assertEquals(true, variables.get("process_waiting"));
     assertEquals(List.of("<#E::table::svc.db.sch.t1>"), variables.get("process_retryEntities"));
-    assertEquals("PT5S", variables.get("process_retryDelay"));
+    assertEquals("PT5S", variables.get("process_waitInterval"));
     assertFalse(variables.containsKey("process_result"), "only the last pass sets the outputs");
     assertFalse(variables.containsKey("process_syncResult"), "only the last pass sets the outputs");
 
@@ -1043,15 +1044,13 @@ class SinkTaskDelegateTest {
   }
 
   @Test
-  void aNodeOfADefinitionDeployedBeforeTheWaitWritesOnceAndEndsWithItsFailures() {
+  void aNodeOfADefinitionDeployedBeforeTheWaitFailsBeforeWriting() {
     List<List<String>> writes = new ArrayList<>();
-    Map<String, Object> variables =
-        runPasses(retrying(2, writes, (write, fqn) -> fqn.contains("t1")), 1, false);
 
-    assertEquals(1, writes.size());
-    assertEquals(false, variables.get("process_waiting"));
-    assertEquals("failure", variables.get("process_result"));
-    assertEquals(1, variables.get("process_failedCount"));
+    assertThrows(
+        BpmnError.class,
+        () -> runPasses(retrying(2, writes, (write, fqn) -> fqn.contains("t1")), 1, false));
+    assertEquals(List.of(), writes);
   }
 
   @Test
@@ -1068,18 +1067,7 @@ class SinkTaskDelegateTest {
    * node that has the wait or, as a definition deployed before it, not.
    */
   private Map<String, Object> runPasses(SinkProvider provider, int passes, boolean withWait) {
-    SubProcess node = new SubProcess();
-    node.setId("process");
-    ServiceTask step = new ServiceTask();
-    step.setId("process.executeSink");
-    EndEvent end = new EndEvent();
-    end.setId("process.endEvent");
-    node.addFlowElement(step);
-    node.addFlowElement(end);
-    if (withWait) {
-      RunWait.add(node, step, end, "PT5S");
-    }
-    when(execution.getCurrentFlowElement()).thenReturn(step);
+    when(execution.getCurrentFlowElement()).thenReturn(stepOfNode(withWait));
     Map<String, Object> variables = new HashMap<>();
     variables.put(
         "global_entityList",
@@ -1102,6 +1090,23 @@ class SinkTaskDelegateTest {
       delegate.execute(execution);
     }
     return variables;
+  }
+
+  /** The sink step of a node that has the wait or, as a definition deployed before it, not. */
+  private static ServiceTask stepOfNode(boolean withWait) {
+    SubProcess node = new SubProcess();
+    node.setId("process");
+    ServiceTask step = new ServiceTask();
+    step.setId("process.executeSink");
+    step.setImplementation(SinkTaskDelegate.class.getName());
+    EndEvent end = new EndEvent();
+    end.setId("process.endEvent");
+    node.addFlowElement(step);
+    node.addFlowElement(end);
+    if (withWait) {
+      RunWait.add(node, step, end);
+    }
+    return step;
   }
 
   /** A provider that retries, failing the entities {@code fails} names on the n-th write. */

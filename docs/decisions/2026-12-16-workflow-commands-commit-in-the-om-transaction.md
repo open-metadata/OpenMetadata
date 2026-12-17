@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** Adrià Manero
-- **Guard:** `WorkflowCommandTransactionIT`; `WorkflowTransactionTest`; `OmTransactionBridgeTest`;
+- **Guard:** `WorkflowCommandTransactionIT`; `WorkflowLifecycleTransactionIT`;
+  `WorkflowStartupDeployIT`; `WorkflowTransactionTest`; `OmTransactionBridgeTest`;
   `WorkflowLocksTest`; `RetryableBoundaryTest`; `DeadlockRetryTest`; `RunWaitTest`;
   `SinkTaskDelegateTest`; `WebhookSinkProviderTest`;
   `WorkflowDefinitionResourceIT.test_aStepWaitingForAnAppRunWaitsOnATimerUntilTheRunEnds`;
@@ -45,8 +46,9 @@ transaction-pooling proxies.
   ending that entity's workflows, runs at that transaction's level and lock wait, and JDBI refuses
   a nested one at another isolation level.
 - **Lock order: the subject entity's row first, then the task rows, each group in id order, then
-  anything else.** `WorkflowLocks` takes them as the first statements of the transaction, and every
-  lock waits, bounded by `LOCK_WAIT`. Subject first because every path can find it, every path
+  anything else.** `WorkflowLocks` takes them as the first statements of the transaction, subjects
+  and tasks in one call so no caller can take them out of order, and every lock waits, bounded by
+  `LOCK_WAIT`. Subject first because every path can find it, every path
   writes it, and a newer run writes it before it looks up the older task. Writers that follow the
   order therefore never find a task row held: they queue on the subject, and then read whether the
   task is decided or still open. A run locks its subject by the id its trigger recorded: the name in
@@ -72,7 +74,11 @@ transaction-pooling proxies.
 - **Side effects leave after the commit:** WebSocket notifications and the end of a superseded run
   go through `PostCommitActionQueue`, as does the approval close an entity's status change makes.
 - **No job sleeps: a node that waits does so on a BPMN timer** (`RunWait`). Its step runs once,
-  and while the step asks to wait, a timer leads back to it, each pass a job of its own. A node
+  and while the step asks to wait, a timer leads back to it, each pass a job of its own. A waiting
+  step is one thing: `RunWait.add` builds its loop and refuses a step whose delegate is not a
+  `RunWait.Step`, and that base records each pass, the interval it asked for and the node's result,
+  and fails the run on an error, so a node cannot get the loop without the step or the step without
+  the loop. A node
   that runs an ingestion pipeline or an app tries to start the run on each pass until it starts
   (an app still running for someone else, a pipeline service out of reach), then checks it on each
   pass until it ends, all within the node's timeout. Those passes are 30 seconds apart
@@ -90,6 +96,16 @@ transaction-pooling proxies.
   many entities keep one transaction per entity on their pool threads; the parent locks no batch
   subject, and a batch run on the calling thread takes no batch permit, because waiting on a
   permit while holding rows would be a cycle the database cannot see.
+- **A write that changes a workflow in the engine changes it in the same transaction.** Creating a
+  workflow-managed task starts its run in the creation's transaction, after the task's subject is
+  locked: a run that cannot start fails the creation, and no task is left without a run. Writing a
+  workflow definition (create, update, restore, soft or hard delete) then makes the engine match
+  the row as stored, read under lock: no row, its deployment is deleted; soft-deleted, it starts
+  no new runs; otherwise it is deployed if its BPMN changed. Suspend and resume write the flag and
+  the engine together, and AutoPilot suspends through the repository, so the flag never disagrees
+  with the engine. The server's deploy on start runs each changed definition in its own
+  transaction. Draining the old versions' timer jobs is the one step left after the commit: each
+  job delete commits on its own, and a missed one only fires a timer of a superseded version.
 - **A global counter commits on its own connection**, as a database sequence does: the task number
   (`TaskIdGenerator`) is taken from the one-row `new_task_sequence` table and committed at once.
   Held to the end of a workflow transaction, that row would serialize every task creation behind
@@ -106,11 +122,20 @@ transaction-pooling proxies.
   cannot get the row gives up after the boundary's four attempts, about 40 seconds, with a 409; a
   periodic batch's termination records its stop request instead and answers 202.
 - A run of a workflow definition deployed before this change keeps that definition, which has no
-  wait timer. Its first ingestion or app node after the upgrade, including one it was waiting in,
-  fails before it starts anything (`RunWait.requireWait`), so the run is recorded as failed and can
-  be run again; without the guard the node would start its run and either end at once or fail its
-  outgoing condition, starting the run again on every job retry. Its sink nodes write once and do
-  not retry.
+  wait timer. Its first ingestion, app or sink node after the upgrade, including one it was waiting
+  in, fails before it starts anything (`RunWait.Step`), so the run is recorded as failed and can be
+  run again; without the guard the node would start its run and either end at once or fail its
+  outgoing condition, starting the run again on every job retry.
+- A task whose run cannot start, for example because its workflow is suspended, is refused instead
+  of stored as a task with no run. An ontology review an older server left between the task's
+  commit and its run's start is still recovered by `OntologyReviewReconciler`.
+- A definition update deploys a new version only when its BPMN changed; it used to deploy one on
+  every update.
+- A failed engine command inside a task resolution fails the request with its own error; the
+  catches that logged it and carried on were inert once the command joined the transaction.
+- There is no runtime check that an engine write runs inside a workflow transaction: Flowable
+  exposes no way to tell whether a command wrote. The rule is held by the entry points above and
+  their tests.
 - The bridge relies on Flowable's public configuration hooks and MyBatis' managed transaction: a
   Flowable upgrade must pass the bridge's tests.
 - Revisit if Flowable moves to its own pool again or the engine runs out of process: the rule

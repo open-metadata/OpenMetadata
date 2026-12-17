@@ -79,7 +79,7 @@ class SinkTaskTest {
         IntermediateCatchEvent wait =
             (IntermediateCatchEvent) subProcess.getFlowElement("testSink.wait");
         assertEquals(
-            "${variables:get('testSink_retryDelay')}",
+            "${variables:get('testSink_waitInterval')}",
             ((TimerEventDefinition) wait.getEventDefinitions().get(0)).getTimeDuration(),
             "A retry waits on a timer as long as the delegate asks");
         assertEquals(
