@@ -10,7 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Badge, Box, FeaturedIcon } from '@openmetadata/ui-core-components';
+import {
+  Badge,
+  Box,
+  FeaturedIcon,
+  Typography,
+} from '@openmetadata/ui-core-components';
 import { QueryUsage } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { UsageDetails } from '../../../generated/entity/data/table';
@@ -83,9 +88,9 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
           size="sm"
           theme="light"
         />
-        <span className="tw:text-sm tw:font-semibold tw:text-secondary">
+        <Typography size="text-sm" weight="semibold">
           {`${t('label.query-usage')}:`}
-        </span>
+        </Typography>
         <Box align="center" wrap="wrap">
           {/* Value before label in the DOM too, so it reads as it shows. */}
           {counts.map(({ key, count, label }) => (
@@ -95,22 +100,26 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
               data-testid={`usage-${key}`}
               gap={2}
               key={key}>
-              <span className="tw:text-sm tw:font-semibold tw:text-primary">
+              <Typography size="text-sm" weight="semibold">
                 {formatNumberWithComma(count ?? 0)}
-              </span>
-              <span className="tw:text-sm tw:text-tertiary">{label}</span>
+              </Typography>
+              <Typography color="secondary" size="text-sm">
+                {label}
+              </Typography>
             </Box>
           ))}
         </Box>
       </Box>
       <Box align="center" gap={2}>
-        <span className="tw:text-sm tw:text-tertiary" data-testid="usage-as-of">
+        <Typography color="secondary" data-testid="usage-as-of" size="text-sm">
           {t('label.as-of-date', { date: asOf })}
-        </span>
-        <span aria-hidden className="tw:text-sm tw:text-quaternary">
+        </Typography>
+        <Typography aria-hidden color="quaternary" size="text-sm">
           ·
-        </span>
-        <span className="tw:text-sm tw:text-tertiary">{t('label.usage')}</span>
+        </Typography>
+        <Typography color="secondary" size="text-sm">
+          {t('label.usage')}
+        </Typography>
         <Badge
           color="gray"
           data-testid="usage-percentile"
