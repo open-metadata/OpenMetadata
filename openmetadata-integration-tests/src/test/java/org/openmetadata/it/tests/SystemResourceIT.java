@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -697,6 +698,31 @@ public class SystemResourceIT {
         400, statusOf(() -> putSettings(SettingsType.CONTEXT_HEALTH_SETTINGS, belowMinimum)));
     assertEquals(400, statusOf(() -> patchSettings(path, belowMinimumPatch)));
     assertEquals(stored, storedConfigValue(path));
+  }
+
+  @Test
+  void contextHealthSettingsUnknownSampleVisibilityIsRefused() throws Exception {
+    SettingsType type = SettingsType.CONTEXT_HEALTH_SETTINGS;
+    String path = "/v1/system/settings/" + type.value();
+    ObjectNode valid = MAPPER.createObjectNode();
+    valid.putObject("privacy").put("sampleVisibility", "NOBODY");
+    putSettings(type, valid);
+    JsonNode stored = storedConfigValue(path);
+    String unknownVisibility = "EVERYONE";
+    ObjectNode invalid = valid.deepCopy();
+    ((ObjectNode) invalid.get("privacy")).put("sampleVisibility", unknownVisibility);
+    ArrayNode patch = MAPPER.createArrayNode();
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/privacy/sampleVisibility")
+        .put("value", unknownVisibility);
+
+    assertAll(
+        () -> assertEquals(400, statusOf(() -> putSettings(type, invalid)), "PUT"),
+        () -> assertEquals(stored, storedConfigValue(path)),
+        () -> assertEquals(400, statusOf(() -> patchSettings(path, patch)), "PATCH"),
+        () -> assertEquals(stored, storedConfigValue(path)));
   }
 
   private static String otherAppMode(String appConfigurationJson) throws Exception {

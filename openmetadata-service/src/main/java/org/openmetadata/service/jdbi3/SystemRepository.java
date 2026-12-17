@@ -894,7 +894,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
     } else if (setting.getConfigType() == SettingsType.CONTEXT_HEALTH_SETTINGS) {
       try {
         JsonUtils.validateJsonSchema(setting.getConfigValue(), ContextHealthSettings.class);
-      } catch (ConstraintViolationException ex) {
+      } catch (ConstraintViolationException | IllegalArgumentException ex) {
         throw new BadRequestException(ex.getMessage(), ex);
       }
     } else if (setting.getConfigType() == SettingsType.GLOSSARY_SETTINGS) {
