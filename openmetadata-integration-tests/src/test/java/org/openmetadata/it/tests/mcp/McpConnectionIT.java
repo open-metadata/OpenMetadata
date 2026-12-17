@@ -32,8 +32,13 @@ import org.openmetadata.it.tests.CredentialFixtures;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.mcp.auth.RefreshToken;
 import org.openmetadata.mcp.server.auth.repository.OAuthTokenRepository;
+import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.auth.JWTAuthMechanism;
+import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.auth.PersonalAccessToken;
+import org.openmetadata.schema.entity.Bot;
+import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.service.Entity;
 
@@ -44,7 +49,9 @@ import org.openmetadata.service.Entity;
 class McpConnectionIT extends McpTestBase {
   private static final String OAUTH = "OAuth";
   private static final String PERSONAL_ACCESS_TOKEN = "PersonalAccessToken";
+  private static final String BOT = "Bot";
   private static final String FORWARDED_FOR = "X-Forwarded-For";
+  private static final String IMPERSONATE_USER = "X-Impersonate-User";
   private static final AtomicInteger FORWARDED_ADDRESSES = new AtomicInteger();
 
   private record Client(String id, String secret, String name) {}
@@ -175,6 +182,37 @@ class McpConnectionIT extends McpTestBase {
   }
 
   @Test
+  void listsABotsCallsAsTheUserUnderThatBot() throws Exception {
+    withFixture(
+        fixture -> {
+          final User botUser = createBotUser("mcpbot" + fixture.suffix());
+          final Bot bot =
+              SdkClients.adminClient()
+                  .bots()
+                  .create(
+                      new CreateBot()
+                          .withName(botUser.getName() + "_bot")
+                          .withBotUser(botUser.getName())
+                          .withAllowImpersonation(true));
+          try {
+            final String botToken =
+                SdkClients.adminClient()
+                    .users()
+                    .generateToken(botUser.getId(), JWTTokenExpiry.Seven)
+                    .getJWTToken();
+            callToolAs(botToken, fixture.person().getName());
+            final JsonNode asPerson =
+                find(listConnections(), fixture.person().getName(), BOT, null).orElseThrow();
+            assertThat(asPerson.get("botName").asText()).isEqualTo(bot.getName());
+            assertThat(asPerson.get("calls").asInt()).isEqualTo(1);
+          } finally {
+            SdkClients.adminClient().bots().delete(bot.getId());
+            SdkClients.adminClient().users().delete(botUser.getId());
+          }
+        });
+  }
+
+  @Test
   void onlyAnAdminCanSeeOrRevokeConnections() throws Exception {
     final String name = "mcp_conn_reader_" + UUID.randomUUID().toString().substring(0, 8);
     final User reader = createUser(name);
@@ -276,6 +314,22 @@ class McpConnectionIT extends McpTestBase {
         .create(new CreateUser().withName(name).withEmail(name + "@test.openmetadata.org"));
   }
 
+  // JwtFilter reads a bot's user name from its email local-part, so the two must match.
+  private static User createBotUser(final String name) {
+    return SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(name)
+                .withEmail(name + "@test.com")
+                .withIsBot(true)
+                .withAuthenticationMechanism(
+                    new AuthenticationMechanism()
+                        .withAuthType(AuthenticationMechanism.AuthType.JWT)
+                        .withConfig(
+                            new JWTAuthMechanism().withJWTTokenExpiry(JWTTokenExpiry.Unlimited))));
+  }
+
   private Client register(final String name) throws Exception {
     final Map<String, Object> registration =
         Map.of(
@@ -344,21 +398,34 @@ class McpConnectionIT extends McpTestBase {
         McpTestUtils.createSearchMetadataToolCall("connections", 1, "table"), "Bearer " + token);
   }
 
+  private void callToolAs(final String botToken, final String userName) throws Exception {
+    final HttpResponse<String> response =
+        postMcp(
+            McpTestUtils.createSearchMetadataToolCall("connections", 1, "table"),
+            "Authorization",
+            "Bearer " + botToken,
+            IMPERSONATE_USER,
+            userName);
+    assertThat(response.statusCode()).isEqualTo(200);
+  }
+
   private int mcpStatus(final String token) throws Exception {
-    return HTTP_CLIENT
-        .send(
-            HttpRequest.newBuilder()
-                .uri(URI.create(getMcpUrl("/mcp")))
-                .header("Content-Type", "application/json")
-                .header("Accept", "application/json, text/event-stream")
-                .header("Authorization", "Bearer " + token)
-                .POST(
-                    HttpRequest.BodyPublishers.ofString(
-                        OBJECT_MAPPER.writeValueAsString(McpTestUtils.createInitializeRequest())))
-                .timeout(Duration.ofSeconds(30))
-                .build(),
-            HttpResponse.BodyHandlers.ofString())
+    return postMcp(McpTestUtils.createInitializeRequest(), "Authorization", "Bearer " + token)
         .statusCode();
+  }
+
+  private HttpResponse<String> postMcp(final Object body, final String... headers)
+      throws Exception {
+    return HTTP_CLIENT.send(
+        HttpRequest.newBuilder()
+            .uri(URI.create(getMcpUrl("/mcp")))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .headers(headers)
+            .POST(HttpRequest.BodyPublishers.ofString(OBJECT_MAPPER.writeValueAsString(body)))
+            .timeout(Duration.ofSeconds(30))
+            .build(),
+        HttpResponse.BodyHandlers.ofString());
   }
 
   private static JsonNode listConnections() throws Exception {

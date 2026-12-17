@@ -529,7 +529,7 @@ public class McpServer implements McpServerProvider {
   private McpSchema.CallToolResult executeTool(
       McpSchema.Tool tool, McpTransportContext context, McpSchema.CallToolRequest req) {
     CatalogSecurityContext securityContext = securityContextFrom(context);
-    McpCaller caller = callerOf(context, securityContext);
+    final McpCaller caller = callerOf(context, securityContext);
     MCPConfiguration config = SecurityConfigurationManager.getCurrentMcpConfig();
     DefaultToolContext.CallToolOutcome outcome = null;
     try {
@@ -550,7 +550,7 @@ public class McpServer implements McpServerProvider {
 
   /** The bot behind an impersonated call is the one the security context names. */
   private static McpCaller callerOf(
-      McpTransportContext context, CatalogSecurityContext securityContext) {
+      final McpTransportContext context, final CatalogSecurityContext securityContext) {
     return McpCaller.of(
         securityContext.getUserPrincipal().getName(),
         (String) context.get(AuthEnrichedMcpContextExtractor.CLIENT_NAME),

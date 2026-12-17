@@ -231,37 +231,6 @@ class McpServerRequestContextTest {
   }
 
   @Test
-  void usageNamesTheBotThatCalledAsTheUser() {
-    JwtFilter jwtFilter = mock(JwtFilter.class);
-    CatalogSecurityContext viewerByBot = securityContextFor("viewer");
-    when(viewerByBot.impersonatedUser()).thenReturn("ingestion-bot");
-    when(jwtFilter.getCatalogSecurityContext("token-bot", null, "viewer")).thenReturn(viewerByBot);
-    McpServer server = serverFor(toolContextObservingAndCaching(), jwtFilter);
-
-    try (MockedStatic<McpUsageRecorder> usage = mockStatic(McpUsageRecorder.class)) {
-      callToolWith(
-          server,
-          TOOL,
-          new HashMap<>(),
-          Map.of(AuthEnrichedMcpContextExtractor.IMPERSONATE_USER_HEADER, "viewer"),
-          "token-bot");
-
-      usage.verify(
-          () ->
-              McpUsageRecorder.record(
-                  eq(TOOL),
-                  argThat(
-                      caller ->
-                          caller != null
-                              && "viewer".equals(caller.userName())
-                              && "ingestion-bot".equals(caller.actingBotUser())),
-                  eq(true),
-                  any(),
-                  any()));
-    }
-  }
-
-  @Test
   void promptCallbackStartsAndEndsClean() throws Exception {
     DefaultPromptsContext promptsContext = mock(DefaultPromptsContext.class);
     when(promptsContext.callPrompt(any(), anyString(), any()))
