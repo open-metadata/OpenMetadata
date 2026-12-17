@@ -20,6 +20,9 @@
   `DefaultRecreateHandlerTest#aRunStoppedByAWriteBlockKeepsALiveIndexItCannotCount`,
   `DefaultRecreateHandlerTest#aRunStoppedByAWriteBlockKeepsTheLiveIndexWhenItsLookupsFail`,
   `DefaultRecreateHandlerTest#aStagedIndexThatWasNeverCreatedStopsTheSetup`,
+  `DistributedIndexingStrategyTest#aRunThatFailsBeforeItsWorkersStartDiscardsItsStagedIndexes`,
+  `DistributedIndexingStrategyTest#aSetupInterruptedAfterTheStagedIndexesExistDiscardsThem`,
+  `DistributedIndexingStrategyTest#aRunThatFailsAfterItsWorkersStartedKeepsItsStagedIndexes`,
   `PrimaryShardReadinessTest`, `ReindexClusterBlockIT`
 - **Related:** [ADR:2026-11-24-bulk-items-rejected-for-capacity-are-re-sent](2026-11-24-bulk-items-rejected-for-capacity-are-re-sent.md),
   [ADR:2026-11-18-the-reindex-orphan-sweep-fails-a-job-only-under-its-lock-and-unchanged](2026-11-18-the-reindex-orphan-sweep-fails-a-job-only-under-its-lock-and-unchanged.md),
@@ -86,7 +89,10 @@ it to be yellow (`IndexManagementClient.waitForPrimaryShards`, one decision for 
 wait that timed out, or a red index. A cluster that will not answer the health call (no
 `monitor` privilege) is not a reason to refuse a reindex. When setup stops, it stops before any
 document is written, and every staged index already created for the run is deleted and unregistered, so live
-writes stop being routed to indexes nothing will promote.
+writes stop being routed to indexes nothing will promote. The same holds for any failure after the staged
+indexes exist and before workers start (recording them in the job, the routing wait, the start of
+`execute()`): the strategy discards them (`RecreateIndexHandler#discardStagedIndexes`). Once workers ran,
+entities may already be live from their staged indexes, and the finalizer decides.
 
 ## Consequences
 

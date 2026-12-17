@@ -121,6 +121,11 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
    * made are deleted and live writes stop being routed to them; left registered, those writes would
    * land in indexes nothing ever promotes.
    */
+  @Override
+  public void discardStagedIndexes(ReindexContext context) {
+    discardStagedIndexes(context, Entity.getSearchRepository());
+  }
+
   private static void discardStagedIndexes(
       ReindexContext context, SearchRepository searchRepository) {
     SearchClient searchClient = searchRepository.getSearchClient();

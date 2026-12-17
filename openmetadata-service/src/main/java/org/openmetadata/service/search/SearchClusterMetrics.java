@@ -209,12 +209,13 @@ public class SearchClusterMetrics {
       long maxContentLength = extractMaxContentLength(maxContentLengthStr);
 
       return calculateRecommendations(
-          totalNodes,
-          totalShards,
-          cpuUsagePercent,
-          memoryUsagePercent,
-          heapMaxBytes,
-          maxContentLength,
+          new ClusterReading(
+              totalNodes,
+              totalShards,
+              cpuUsagePercent,
+              memoryUsagePercent,
+              heapMaxBytes,
+              maxContentLength),
           totalEntities,
           maxDbConnections,
           HostResources.current(),
@@ -251,12 +252,13 @@ public class SearchClusterMetrics {
       long maxContentLength = extractMaxContentLength(maxContentLengthStr);
 
       return calculateRecommendations(
-          totalNodes,
-          totalShards,
-          cpuUsagePercent,
-          memoryUsagePercent,
-          heapMaxBytes,
-          maxContentLength,
+          new ClusterReading(
+              totalNodes,
+              totalShards,
+              cpuUsagePercent,
+              memoryUsagePercent,
+              heapMaxBytes,
+              maxContentLength),
           totalEntities,
           maxDbConnections,
           HostResources.current(),
@@ -281,17 +283,27 @@ public class SearchClusterMetrics {
     }
   }
 
-  static SearchClusterMetrics calculateRecommendations(
+  /** What the cluster reported about its size and load when the run was sized. */
+  record ClusterReading(
       int totalNodes,
       int totalShards,
       double cpuUsagePercent,
       double memoryUsagePercent,
       long heapMaxBytes,
-      long maxContentLength,
+      long maxContentLength) {}
+
+  static SearchClusterMetrics calculateRecommendations(
+      ClusterReading cluster,
       long totalEntities,
       int maxDbConnections,
       HostResources host,
       WriteCapacity writeCapacity) {
+    final int totalNodes = cluster.totalNodes();
+    final int totalShards = cluster.totalShards();
+    final double cpuUsagePercent = cluster.cpuUsagePercent();
+    final double memoryUsagePercent = cluster.memoryUsagePercent();
+    final long heapMaxBytes = cluster.heapMaxBytes();
+    final long maxContentLength = cluster.maxContentLength();
 
     int availableCores = host.cores();
     long jvmMaxHeap = host.maxHeapBytes();

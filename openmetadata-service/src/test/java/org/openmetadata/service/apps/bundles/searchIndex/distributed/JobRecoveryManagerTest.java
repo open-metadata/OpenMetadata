@@ -760,7 +760,7 @@ class JobRecoveryManagerTest {
   }
 
   @Test
-  void aJobThisServerCoordinatesIsFailedWithTheShutdownAsItsReason() {
+  void aJobThisServerCoordinatesIsFailedWithTheShutdownAsItsReasonAndKeepsItsLock() {
     UUID jobId = UUID.randomUUID();
     SearchIndexJobRecord jobRecord = createJobRecord(jobId, IndexJobStatus.RUNNING);
     when(jobDAO.findById(jobId.toString())).thenReturn(jobRecord);
@@ -770,7 +770,7 @@ class JobRecoveryManagerTest {
 
     verify(jobDAO)
         .failIfUnchanged(any(), any(), anyLong(), eq("Reindex interrupted: server shut down"));
-    verify(lockDAO).releaseLock("SEARCH_REINDEX_LOCK", jobId.toString());
+    verify(lockDAO, never()).releaseLock(anyString(), anyString());
   }
 
   @Test

@@ -33,6 +33,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -906,6 +907,54 @@ class DistributedIndexingStrategyTest {
     verify(run.executor()).failRun(DistributedIndexingStrategy.LOST_LOCK_FAILURE);
   }
 
+  /**
+   * A run that fails before its workers start never promotes. Its staged indexes are deleted and
+   * unregistered; this server's own routing to them never expires, so live writes kept reaching
+   * indexes nothing would promote.
+   */
+  @Test
+  void aRunThatFailsBeforeItsWorkersStartDiscardsItsStagedIndexes() {
+    FinishedRun run =
+        runWith(
+            failedTableJob("Reindex could not start on server server-1: timeout", 0),
+            mock ->
+                doThrow(new IllegalStateException("partitions could not be read"))
+                    .when(mock)
+                    .execute(any(), any(), any()));
+
+    verify(run.promotionHandler()).discardStagedIndexes(any(ReindexContext.class));
+    verify(run.promotionHandler(), never()).finalizeReindex(any(), anyBoolean());
+  }
+
+  @Test
+  void aSetupInterruptedAfterTheStagedIndexesExistDiscardsThem() {
+    FinishedRun run =
+        runWith(
+            failedTableJob("Reindex setup failed before indexing started: interrupted", 0),
+            mock ->
+                doThrow(new IllegalStateException("Interrupted before indexing started"))
+                    .when(mock)
+                    .updateStagedIndexMapping(any()));
+
+    verify(run.promotionHandler()).discardStagedIndexes(any(ReindexContext.class));
+  }
+
+  /** Workers ran, so entities may already be live from their staged indexes: none is dropped. */
+  @Test
+  void aRunThatFailsAfterItsWorkersStartedKeepsItsStagedIndexes() {
+    FinishedRun run =
+        runWith(
+            failedTableJob("boom", 0),
+            mock -> {
+              doThrow(new IllegalStateException("monitor failed"))
+                  .when(mock)
+                  .execute(any(), any(), any());
+              when(mock.indexingStarted()).thenReturn(true);
+            });
+
+    verify(run.promotionHandler(), never()).discardStagedIndexes(any(ReindexContext.class));
+  }
+
   private record FinishedRun(
       ExecutionResult result,
       RecreateIndexHandler promotionHandler,
@@ -922,8 +971,18 @@ class DistributedIndexingStrategyTest {
         .build();
   }
 
-  @SuppressWarnings({"rawtypes", "unchecked"})
   private FinishedRun runEndingWith(SearchIndexJob finalJob, boolean lostLock) {
+    return runWith(
+        finalJob,
+        mock -> {
+          when(mock.getJobWithFreshStats()).thenReturn(finalJob);
+          when(mock.lostReindexLock()).thenReturn(lostLock);
+        });
+  }
+
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  private FinishedRun runWith(
+      SearchIndexJob finalJob, Consumer<DistributedSearchIndexExecutor> stubs) {
     EntityRepository entityRepository = mock(EntityRepository.class);
     EntityDAO entityDao = mock(EntityDAO.class);
     BulkSink bulkSink = mock(BulkSink.class);
@@ -959,8 +1018,7 @@ class DistributedIndexingStrategyTest {
                   when(mock.createJob(
                           any(Set.class), any(EventPublisherJob.class), eq("admin"), any()))
                       .thenReturn(finalJob);
-                  when(mock.getJobWithFreshStats()).thenReturn(finalJob);
-                  when(mock.lostReindexLock()).thenReturn(lostLock);
+                  stubs.accept(mock);
                 })) {
       entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(entityRepository);
       entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);

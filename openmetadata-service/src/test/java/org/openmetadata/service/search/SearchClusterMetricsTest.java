@@ -482,12 +482,7 @@ public class SearchClusterMetricsTest {
 
     SearchClusterMetrics metrics =
         SearchClusterMetrics.calculateRecommendations(
-            4,
-            120,
-            30,
-            50,
-            4 * GB,
-            100 * MB,
+            new SearchClusterMetrics.ClusterReading(4, 120, 30, 50, 4 * GB, 100 * MB),
             100_000,
             100,
             new SearchClusterMetrics.HostResources(8, 4 * GB, GB, 8 * GB),
@@ -523,12 +518,7 @@ public class SearchClusterMetricsTest {
   void aTwoCorePodGetsFourWorkersAndEightBuildThreads() {
     SearchClusterMetrics metrics =
         SearchClusterMetrics.calculateRecommendations(
-            3,
-            60,
-            20,
-            40,
-            2 * GB,
-            100 * MB,
+            new SearchClusterMetrics.ClusterReading(3, 60, 20, 40, 2 * GB, 100 * MB),
             50_000,
             50,
             new SearchClusterMetrics.HostResources(2, 2 * GB, 512 * MB, 2 * GB),
@@ -543,12 +533,7 @@ public class SearchClusterMetricsTest {
   void workersAndBuildThreadsTogetherTakeAtMostHalfTheDatabasePool() {
     SearchClusterMetrics metrics =
         SearchClusterMetrics.calculateRecommendations(
-            6,
-            300,
-            20,
-            40,
-            16 * GB,
-            100 * MB,
+            new SearchClusterMetrics.ClusterReading(6, 300, 20, 40, 16 * GB, 100 * MB),
             2_000_000,
             40,
             new SearchClusterMetrics.HostResources(32, 16 * GB, 2 * GB, 16 * GB),
@@ -570,10 +555,18 @@ public class SearchClusterMetricsTest {
 
     SearchClusterMetrics first =
         SearchClusterMetrics.calculateRecommendations(
-            1, 50, 10, 30, 4 * GB, 100 * MB, 10_000, 100, host, capacity);
+            new SearchClusterMetrics.ClusterReading(1, 50, 10, 30, 4 * GB, 100 * MB),
+            10_000,
+            100,
+            host,
+            capacity);
     SearchClusterMetrics second =
         SearchClusterMetrics.calculateRecommendations(
-            1, 50, 10, 30, 4 * GB, 100 * MB, 10_000, 100, host, capacity);
+            new SearchClusterMetrics.ClusterReading(1, 50, 10, 30, 4 * GB, 100 * MB),
+            10_000,
+            100,
+            host,
+            capacity);
 
     assertEquals(
         first.getRecommendedConcurrentRequests(), second.getRecommendedConcurrentRequests());

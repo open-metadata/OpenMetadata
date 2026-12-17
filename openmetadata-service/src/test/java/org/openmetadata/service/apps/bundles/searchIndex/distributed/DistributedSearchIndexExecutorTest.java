@@ -247,6 +247,53 @@ class DistributedSearchIndexExecutorTest {
     assertTrue(exception.getMessage().contains("another operation may be in progress"));
   }
 
+  /**
+   * The orchestrator takes the reindex lock before its preflight, so a second trigger cannot run
+   * its preflight against a starting run. The job is created under that lock, not a new one.
+   */
+  @Test
+  void aJobIsCreatedUnderTheLockTakenBeforeThePreflight() {
+    UUID startLock = UUID.randomUUID();
+    UUID jobId = UUID.randomUUID();
+    SearchIndexJob created =
+        SearchIndexJob.builder().id(jobId).status(IndexJobStatus.INITIALIZING).build();
+    when(recoveryManager.checkForBlockingJob()).thenReturn(Optional.empty());
+    when(coordinator.refreshReindexLock(startLock)).thenReturn(true);
+    when(coordinator.createJob(any(), any(), anyString(), any())).thenReturn(created);
+    when(coordinator.transferReindexLock(startLock, jobId)).thenReturn(false);
+    when(partitionDAO.getAggregatedStats(jobId.toString())).thenReturn(null);
+    executor.useStartLock(startLock);
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            executor.createJob(
+                Set.of("table"),
+                new EventPublisherJob().withEntities(Set.of("table")),
+                "admin",
+                ReindexingConfiguration.builder().build()));
+
+    verify(coordinator, never()).tryAcquireReindexLock(any());
+    verify(coordinator).transferReindexLock(startLock, jobId);
+  }
+
+  /**
+   * A run stopped before it started released its lock without taking it over. Checking ownership
+   * before promotion must not take that free lock back: finishRun would never release it, and new
+   * runs would wait for it to expire.
+   */
+  @Test
+  void aRunThatNeverTookTheLockOverLeavesTheFreeLockAlone() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    setField(
+        "currentJob", SearchIndexJob.builder().id(jobId).status(IndexJobStatus.STOPPED).build());
+
+    assertFalse(executor.lostReindexLock());
+
+    verify(coordinator, never()).refreshReindexLock(any());
+    verify(coordinator, never()).tryAcquireReindexLock(any());
+  }
+
   @Test
   void createJobMarksJobFailedWhenLockTransferIsLost() {
     UUID jobId = UUID.randomUUID();
@@ -687,6 +734,7 @@ class DistributedSearchIndexExecutorTest {
     setField("indexPromotionHandler", defaultHandler);
     setField(
         "currentJob", SearchIndexJob.builder().id(jobId).status(IndexJobStatus.RUNNING).build());
+    ((AtomicBoolean) getField("runHoldsLock")).set(true);
     when(coordinator.refreshReindexLock(jobId)).thenReturn(false);
     when(coordinator.tryAcquireReindexLock(jobId)).thenReturn(false);
 

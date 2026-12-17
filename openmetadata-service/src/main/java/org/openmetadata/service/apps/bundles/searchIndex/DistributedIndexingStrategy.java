@@ -40,6 +40,8 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Slf4j
 public class DistributedIndexingStrategy {
   private static final long MONITOR_POLL_INTERVAL_MS = 2000;
+  // The reindex lock holder id the orchestrator took before its preflight, if any.
+  private UUID startLock;
   static final String LOST_LOCK_FAILURE =
       "Another reindex took the reindex lock while this one was stalled; this run left the live and"
           + " staged indexes as they were, and its staged indexes are removed by a later run's cleanup";
@@ -119,6 +121,9 @@ public class DistributedIndexingStrategy {
     distributedExecutor.performStartupRecovery();
 
     distributedExecutor.addListener(listeners);
+    if (startLock != null) {
+      distributedExecutor.useStartLock(startLock);
+    }
 
     SearchIndexJob distributedJob =
         distributedExecutor.createJob(entityTypes, jobData, createdBy, config);
@@ -143,6 +148,12 @@ public class DistributedIndexingStrategy {
     }
   }
 
+  /** Creates the job under the reindex lock the caller already holds as {@code lockHolder}. */
+  public DistributedIndexingStrategy withStartLock(UUID lockHolder) {
+    this.startLock = lockHolder;
+    return this;
+  }
+
   private ExecutionResult runAndPromote(
       SearchIndexJob distributedJob, Set<String> entityTypes, Stats stats, long startTime) {
     searchIndexSink =
@@ -156,7 +167,7 @@ public class DistributedIndexingStrategy {
       defaultHandler.withJobData(jobData);
     }
     final ReindexContext stagedIndexContext = prepareStagedIndexes(stagedIndexHandler, entityTypes);
-    runIndexing(distributedJob.getId(), stagedIndexContext);
+    runIndexingOrDiscard(distributedJob.getId(), stagedIndexHandler, stagedIndexContext);
 
     final SearchIndexJob finalJob = distributedExecutor.getJobWithFreshStats();
     final boolean stoppedByWriteBlock = ReindexWriteBlock.isWriteBlockFailure(finalJob);
@@ -203,9 +214,31 @@ public class DistributedIndexingStrategy {
       throw new IllegalStateException(
           "Staged index preparation did not produce any target indexes");
     }
-    distributedExecutor.updateStagedIndexMapping(stagedIndexContext.getStagedIndexMapping());
-    awaitClusterWideRouting();
+    try {
+      distributedExecutor.updateStagedIndexMapping(stagedIndexContext.getStagedIndexMapping());
+      awaitClusterWideRouting();
+    } catch (RuntimeException e) {
+      stagedIndexHandler.discardStagedIndexes(stagedIndexContext);
+      throw e;
+    }
     return stagedIndexContext;
+  }
+
+  /**
+   * A run that fails before its workers start never promotes, so its staged indexes are deleted
+   * and live writes stop being routed to them; this server's own routing never expires. Once
+   * workers ran, entities may already have been promoted, and what is left is the finalizer's.
+   */
+  private void runIndexingOrDiscard(
+      UUID jobId, RecreateIndexHandler stagedIndexHandler, ReindexContext stagedIndexContext) {
+    try {
+      runIndexing(jobId, stagedIndexContext);
+    } catch (RuntimeException e) {
+      if (!distributedExecutor.indexingStarted()) {
+        stagedIndexHandler.discardStagedIndexes(stagedIndexContext);
+      }
+      throw e;
+    }
   }
 
   private void runIndexing(UUID jobId, ReindexContext stagedIndexContext) {

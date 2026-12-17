@@ -24,6 +24,7 @@ import org.openmetadata.schema.system.IndexingError;
 import org.openmetadata.schema.system.Stats;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.DistributedSearchIndexCoordinator;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.JobRecoveryManager;
 import org.openmetadata.service.apps.bundles.searchIndex.listeners.LoggingProgressListener;
 import org.openmetadata.service.apps.bundles.searchIndex.listeners.SlackProgressListener;
@@ -45,6 +46,8 @@ public class ReindexingOrchestrator {
 
   @Getter private EventPublisherJob jobData;
   private volatile DistributedIndexingStrategy activeStrategy;
+  // The reindex lock holder id taken before the preflight, handed to the job this run creates.
+  private UUID startLock;
   private volatile Map<String, Object> resultMetadata = Collections.emptyMap();
 
   public ReindexingOrchestrator(
@@ -76,7 +79,7 @@ public class ReindexingOrchestrator {
 
     boolean preparedCluster = false;
     try {
-      Optional<String> activeReindex = activeReindex();
+      Optional<String> activeReindex = activeReindex().or(this::takeStartLock);
       if (activeReindex.isPresent()) {
         refuseRun(activeReindex.get());
       } else {
@@ -91,6 +94,7 @@ public class ReindexingOrchestrator {
       if (preparedCluster) {
         cleanupOrphanedIndices();
       }
+      releaseStartLock();
 
       if (metrics != null && timerSample != null) {
         EventPublisherJob.Status status = jobData != null ? jobData.getStatus() : null;
@@ -190,6 +194,42 @@ public class ReindexingOrchestrator {
     return active;
   }
 
+  /**
+   * Takes the reindex lock before the preflight marks stale app runs stopped, deletes old failure
+   * records and cleans up rebuild indexes, and hands it to the job this run creates. Two triggers on
+   * different servers could both pass the active-run check before either created a job, and the
+   * slower one's preflight then marked the faster one's app run stopped and deleted its failure
+   * records. Returns why the run is refused when another holder has the lock; when the lock cannot
+   * be asked for here, the run goes on and createJob() takes it, as before.
+   */
+  private Optional<String> takeStartLock() {
+    final UUID holder = UUID.randomUUID();
+    Optional<String> refusal = Optional.empty();
+    try {
+      if (new DistributedSearchIndexCoordinator(collectionDAO).acquireReindexLockIfFree(holder)) {
+        startLock = holder;
+      } else {
+        refusal = Optional.of("Another reindex is starting or running; this run was not started.");
+      }
+    } catch (RuntimeException e) {
+      LOG.warn("Could not take the reindex lock before the preflight; createJob() takes it", e);
+    }
+    return refusal;
+  }
+
+  /** Frees the start lock unless the job took it over, which renamed its holder. */
+  private void releaseStartLock() {
+    final UUID holder = startLock;
+    startLock = null;
+    if (holder != null) {
+      try {
+        new DistributedSearchIndexCoordinator(collectionDAO).releaseReindexLock(holder);
+      } catch (RuntimeException e) {
+        LOG.warn("Could not release the reindex start lock {}; it expires by itself", holder, e);
+      }
+    }
+  }
+
   private void refuseRun(String reason) {
     LOG.warn("Reindex not started: {}", reason);
     jobData.setStatus(EventPublisherJob.Status.FAILED);
@@ -284,6 +324,9 @@ public class ReindexingOrchestrator {
     logJobStart();
 
     DistributedIndexingStrategy strategy = createDistributedStrategy();
+    if (startLock != null) {
+      strategy.withStartLock(startLock);
+    }
     activeStrategy = strategy;
     registerProgressListeners(strategy);
 

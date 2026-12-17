@@ -9,6 +9,9 @@
   `ReindexDiskPreflightTest#aFullNodeThatTakesNoCopyDoesNotRefuseTheRun`,
   `ReindexDiskPreflightTest#aPercentageWatermarkNeverDemandsMoreFreeSpaceThanItsMaxHeadroom`,
   `ReindexingOrchestratorTest#aRunTriggeredWhileAnotherReindexIsActiveTouchesNothing`,
+  `ReindexingOrchestratorTest#aTriggerThatCannotTakeTheReindexLockTouchesNothing`,
+  `ReindexingOrchestratorTest#theReindexLockTakenBeforeThePreflightIsHandedToTheJobAndFreedAfterwards`,
+  `DistributedSearchIndexExecutorTest#aJobIsCreatedUnderTheLockTakenBeforeThePreflight`,
   `ReindexingOrchestratorTest#aRunTheClusterHasNoDiskForIsRefusedBeforeAnythingIsBuilt`,
   `OrphanedIndexCleanerTest#aStagedIndexAnUnfinishedJobIsBuildingIsNotAnOrphanHoweverOld`,
   `OrphanedIndexCleanerTest#noRebuildIndexIsDeletedWhileAJobHasNotRecordedItsStagedIndexes`,
@@ -38,7 +41,11 @@ as stopped, and deleted its failure records, before `createJob` refused to start
 `JobRecoveryManager.checkForBlockingJob` first, the same check `createJob` makes (an orphaned job it
 finds is recovered as before). If a job is initializing, ready, running, promoting or stopping, the
 run fails at once with "Another reindex is already ... (job ...)" and skips the preflight, the
-failure-record cleanup and the job-end index cleanup.
+failure-record cleanup and the job-end index cleanup. Two triggers on different servers can both
+pass that check before either creates a job, so the orchestrator then takes the reindex lock itself
+before the preflight and hands it to the job it creates (`DistributedSearchIndexExecutor#useStartLock`);
+a trigger that cannot take it is refused the same way ("Another reindex is starting or running").
+When the lock cannot be asked for, the run goes on and `createJob` takes it, as before.
 
 **The orphan cleaner never deletes what an unfinished job is building.** Built with the job DAO,
 `OrphanedIndexCleaner` reads every unfinished job's `stagedIndexMapping` and leaves those indexes

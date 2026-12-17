@@ -626,20 +626,17 @@ public class JobRecoveryManager {
 
   /**
    * Fails a job this server coordinates because the server is shutting down, with that as the
-   * reason, instead of leaving the sweep to report it as abandoned ten minutes later. Frees the
-   * lock so a new run can start at once.
+   * reason, instead of leaving the sweep to report it as abandoned ten minutes later. The lock stays
+   * with the run: its coordinator may still be swapping aliases and deleting indexes until the JVM
+   * exits, so it is freed by the run's own {@code finishRun()} or when it expires, not here, where
+   * a new run could start against indexes still being promoted.
    */
   public boolean failInterruptedJob(UUID jobId, String reason) {
-    final boolean failed =
-        coordinator
-            .getJob(jobId)
-            .filter(job -> !job.isTerminal())
-            .map(job -> failJob(job, reason))
-            .orElse(false);
-    if (failed) {
-      collectionDAO.searchReindexLockDAO().releaseLock(REINDEX_LOCK_KEY, jobId.toString());
-    }
-    return failed;
+    return coordinator
+        .getJob(jobId)
+        .filter(job -> !job.isTerminal())
+        .map(job -> failJob(job, reason))
+        .orElse(false);
   }
 
   /**

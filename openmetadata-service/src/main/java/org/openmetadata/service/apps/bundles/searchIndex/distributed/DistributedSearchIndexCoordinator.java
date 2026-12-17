@@ -1278,6 +1278,17 @@ public class DistributedSearchIndexCoordinator {
    * @param jobId The job ID requesting the lock
    * @return true if lock was acquired
    */
+  /**
+   * Takes the reindex lock for {@code holder} if no live holder has it. Unlike {@link
+   * #tryAcquireReindexLock}, a database that cannot be asked throws instead of reading as "taken".
+   */
+  public boolean acquireReindexLockIfFree(UUID holder) {
+    final long now = System.currentTimeMillis();
+    return collectionDAO
+        .searchReindexLockDAO()
+        .tryAcquireLock(REINDEX_LOCK_KEY, holder.toString(), serverId, now, now + LOCK_TIMEOUT_MS);
+  }
+
   public boolean tryAcquireReindexLock(UUID jobId) {
     SearchReindexLockDAO lockDAO = collectionDAO.searchReindexLockDAO();
 

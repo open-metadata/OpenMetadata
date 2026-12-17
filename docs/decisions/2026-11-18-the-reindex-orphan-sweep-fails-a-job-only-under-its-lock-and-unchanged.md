@@ -32,6 +32,8 @@
   `DistributedSearchIndexExecutorTest#anEntityIsNotPromotedOnceAnotherRunHoldsTheLock`,
   `DistributedIndexingStrategyTest#aRunThatLostItsLockToAnotherRunLeavesTheIndexesAlone`,
   `DistributedIndexingStrategyTest#aJobItsWorkersFailedIsReportedFailedWithTheirCause`,
+  `DistributedSearchIndexExecutorTest#aRunThatNeverTookTheLockOverLeavesTheFreeLockAlone`,
+  `JobRecoveryManagerTest#aJobThisServerCoordinatesIsFailedWithTheShutdownAsItsReasonAndKeepsItsLock`,
   `SearchReindexOrphanSweepIT`
 - **Related:** open-metadata/OpenMetadata#38016, open-metadata/OpenMetadata#29547
 
@@ -137,6 +139,11 @@ can still fail a live job from a peer's sweep.
 - A run whose job was failed (every worker failing, a write block) reports FAILED with the job's
   reason even when it recorded no failed records; an abandonment the run outlived still yields to
   the promotion outcome.
+- A run that never took the lock over (stopped before it started) leaves a free lock alone when
+  it checks ownership before promotion; `finishRun()` would not release a lock taken then.
+- On shutdown, a job this server coordinates is failed but keeps its lock: its coordinator may still
+  be promoting until the JVM exits, so the lock is freed by the run's own `finishRun()` or by
+  expiry, not by the hand-over.
 - `execute()` takes the lock over before the rest of its setup. If that setup throws (reading the
   partitions on a saturated database), `execute()` fails the job, stops what it had started and
   drops the job from this server's coordinated set; `failIfNotStarted` covers only failures before

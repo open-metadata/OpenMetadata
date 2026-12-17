@@ -145,6 +145,10 @@ public class DistributedSearchIndexExecutor {
   private volatile Thread lockRefreshThread;
   // Set when execute() takes over the job; finishRun() releases the lock exactly once.
   private final AtomicBoolean runHoldsLock = new AtomicBoolean(false);
+  // The reindex lock holder id the orchestrator took before its preflight, if any.
+  private volatile UUID preflightLockHolder;
+  // Set once execute() has started its workers; before that no entity can have been promoted.
+  private volatile boolean indexingStarted;
   // Held from the moment the job row exists, so this server's sweep spares a job it is still
   // initializing; finishRun() ends it.
   private volatile LocalReindexRegistry.Registration coordinatorRegistration;
@@ -296,9 +300,8 @@ public class DistributedSearchIndexExecutor {
                   : "not started"));
     }
 
-    // Try to acquire the global reindex lock
-    UUID tempJobId = UUID.randomUUID();
-    if (!coordinator.tryAcquireReindexLock(tempJobId)) {
+    UUID tempJobId = preflightLockHolder != null ? preflightLockHolder : UUID.randomUUID();
+    if (!holdsStartLockOrAcquires(tempJobId)) {
       // Double-check for running jobs
       List<SearchIndexJob> runningJobs =
           coordinator.getRecentJobs(List.of(IndexJobStatus.RUNNING, IndexJobStatus.READY), 1);
@@ -767,7 +770,13 @@ public class DistributedSearchIndexExecutor {
             .name("reindex-stale-reclaimer-" + jobId.toString().substring(0, 8))
             .start(() -> runStaleReclaimerLoop(jobId));
 
+    indexingStarted = true;
     return workerLatch;
+  }
+
+  /** Whether {@link #execute} started its workers; until then no staged index was promoted. */
+  public boolean indexingStarted() {
+    return indexingStarted;
   }
 
   private void abandonRunThatCouldNotStart(UUID jobId, BulkSink bulkSink, RuntimeException cause) {
@@ -811,6 +820,21 @@ public class DistributedSearchIndexExecutor {
   }
 
   /**
+   * Creates the job under the reindex lock the caller took before its preflight, instead of taking
+   * a new one. The preflight marks stale app runs stopped and deletes old failure records, so it
+   * must not run while another server's trigger is starting a reindex.
+   */
+  public void useStartLock(UUID lockHolder) {
+    this.preflightLockHolder = lockHolder;
+  }
+
+  private boolean holdsStartLockOrAcquires(UUID lockHolder) {
+    return preflightLockHolder != null
+        ? coordinator.refreshReindexLock(lockHolder)
+        : coordinator.tryAcquireReindexLock(lockHolder);
+  }
+
+  /**
    * Fails a created job whose run never took over the reindex lock, and frees the lock. The
    * strategy calls this when anything between {@link #createJob} and the point where {@link
    * #execute} owns the lock fails: preparing the staged indexes, or starting the job on a saturated
@@ -846,12 +870,14 @@ public class DistributedSearchIndexExecutor {
    * the sweep fails the job and a new run may start, building indexes under the same names; this
    * run must then not promote, which moves aliases and deletes indexes by name. Renews the lock, or
    * takes it back when nothing else holds it. A lock that cannot be read is not reported as lost,
-   * so a database blip does not leave a healthy run unpromoted.
+   * so a database blip does not leave a healthy run unpromoted. A run that never took the lock
+   * over, such as one stopped before it started, does not touch it: {@link #finishRun} would not
+   * release a lock taken here.
    */
   public boolean lostReindexLock() {
     final SearchIndexJob job = currentJob;
     boolean lost = false;
-    if (job != null) {
+    if (job != null && runHoldsLock.get()) {
       try {
         lost =
             !coordinator.refreshReindexLock(job.getId())
