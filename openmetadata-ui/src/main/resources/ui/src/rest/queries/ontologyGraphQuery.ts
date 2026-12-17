@@ -62,7 +62,8 @@ export const ontologyMetricsQuery = {
 
 export const ontologyTermPageQuery = (params: ListGlossaryTermsParams) => ({
   queryKey: [...ONTOLOGY_GRAPH_QUERY_KEY, 'terms', params],
-  queryFn: () => getGlossaryTerms(params),
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    getGlossaryTerms(params, signal),
   ...ONTOLOGY_TERMS_CACHE,
 });
 
@@ -71,15 +72,24 @@ export const ontologyTermsByIdsQuery = (
   fields: TabSpecificField[]
 ) => ({
   queryKey: [...ONTOLOGY_GRAPH_QUERY_KEY, 'termsByIds', ids, fields],
-  queryFn: () => getGlossaryTermsByIds(ids, { fields }),
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    getGlossaryTermsByIds(ids, { fields }, signal),
   ...ONTOLOGY_TERMS_CACHE,
 });
 
 export const ontologyTermSearchQuery = (params: SearchGlossaryTermsParams) => ({
   queryKey: [...ONTOLOGY_GRAPH_QUERY_KEY, 'termSearch', params],
-  queryFn: () => searchGlossaryTermsPaginated(params),
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    searchGlossaryTermsPaginated(params, signal),
   ...ONTOLOGY_TERMS_CACHE,
 });
+
+/**
+ * Cancels the graph's in-flight requests when its load is stopped (the
+ * explorer unmounts or a newer load replaces it); finished entries stay cached.
+ */
+export const cancelOntologyGraphRequests = (queryClient: QueryClient) =>
+  queryClient.cancelQueries({ queryKey: ONTOLOGY_GRAPH_QUERY_KEY });
 
 /** Call after the graph is edited, so the next load reads the saved terms. */
 export const invalidateOntologyGraph = (queryClient: QueryClient) =>

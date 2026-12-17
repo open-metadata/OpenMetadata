@@ -33,6 +33,7 @@ import {
 } from '../../../rest/glossaryAPI';
 import { listRelationshipTypes } from '../../../rest/ontologyAPI';
 import {
+  cancelOntologyGraphRequests,
   invalidateOntologyGraph,
   ontologyGlossaryPageQuery,
   ontologyMetricsQuery,
@@ -168,9 +169,9 @@ interface DataModeLoadResult {
   total: number;
 }
 
-// Cached requests are not cancelled: the one in flight when the explorer
-// unmounts finishes into the query cache for the next visit. The load itself
-// stops here, so leaving the page never starts another request.
+// A stopped load cancels its in-flight requests (cancelOntologyGraphRequests);
+// a step that was already answered from the cache stops here instead, so
+// leaving the page never starts another request.
 function stopIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new DOMException('Ontology graph load aborted', 'AbortError');
@@ -1030,6 +1031,7 @@ export function useOntologyExplorer({
       const generation = ++modelLoadGenerationRef.current;
       loadedSearchQueryRef.current = target.searchQuery ?? '';
       modelLoadAbortRef.current?.abort();
+      void cancelOntologyGraphRequests(queryClient);
       modelLoadAbortRef.current = new AbortController();
       setLoading(true);
       try {
@@ -1157,6 +1159,7 @@ export function useOntologyExplorer({
     return () => {
       modelLoadGenerationRef.current += 1;
       modelLoadAbortRef.current?.abort();
+      void cancelOntologyGraphRequests(queryClient);
       graphRef.current = null;
       assetFetchControllers.current.forEach((c) => c.abort());
       assetFetchControllers.current.clear();

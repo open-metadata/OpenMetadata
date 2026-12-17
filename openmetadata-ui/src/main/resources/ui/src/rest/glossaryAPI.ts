@@ -118,11 +118,15 @@ export const getGlossariesById = async (id: string, params?: ListParams) => {
   return response.data;
 };
 
-export const getGlossaryTerms = async (params: ListGlossaryTermsParams) => {
+export const getGlossaryTerms = async (
+  params: ListGlossaryTermsParams,
+  signal?: AbortSignal
+) => {
   const response = await APIClient.get<PagingResponse<GlossaryTerm[]>>(
     TERMS_BASE_URL,
     {
       params,
+      signal,
     }
   );
 
@@ -450,11 +454,12 @@ export const searchGlossaryTerms = async (
 };
 
 export const searchGlossaryTermsPaginated = async (
-  params: SearchGlossaryTermsParams
+  params: SearchGlossaryTermsParams,
+  signal?: AbortSignal
 ) => {
   const response = await APIClient.get<PagingResponse<GlossaryTerm[]>>(
     '/glossaryTerms/search',
-    { params }
+    { params, signal }
   );
 
   return response.data;
