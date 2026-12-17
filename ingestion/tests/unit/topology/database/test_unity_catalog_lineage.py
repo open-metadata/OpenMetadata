@@ -570,89 +570,18 @@ class TestCrossServiceLineage:
         assert "connection reset" in source.status.warnings[0]["cat.schema.src"]
 
 
-class TestSqlEnrichment:
-    """The statement that wrote an edge, joined in the same query as the edge itself."""
+class TestNoQueryText:
+    """Query text must not leave the customer's workspace, so lineage never reads it."""
 
-    def test_sql_is_attached_to_the_edge(self, lineage_source):
-        tables = {"cat.schema.src": a_table("src"), "cat.schema.tgt": a_table("tgt")}
-
-        results = run(
-            lineage_source,
-            [
-                table_row(
-                    "cat.schema.src",
-                    "cat.schema.tgt",
-                    statement_text="INSERT INTO tgt SELECT * FROM src",
-                )
-            ],
-            tables,
-        )
-
-        assert results[0].right.edge.lineageDetails.sqlQuery.root == "INSERT INTO tgt SELECT * FROM src"
-
-    def test_an_edge_without_sql_is_still_emitted(self, lineage_source):
-        tables = {"cat.schema.src": a_table("src"), "cat.schema.tgt": a_table("tgt")}
-
-        results = run(lineage_source, [table_row("cat.schema.src", "cat.schema.tgt")], tables)
-
-        assert len(results) == 1
-        assert results[0].right.edge.lineageDetails.sqlQuery is None
-        assert results[0].right.edge.lineageDetails.source == LineageSource.QueryLineage
-
-    def test_column_mappings_and_sql_ride_the_same_edge(self, lineage_source):
-        tables = {
-            "cat.schema.src": a_table("src", columns=[a_column("col_a", "svc.src.col_a")]),
-            "cat.schema.tgt": a_table("tgt", columns=[a_column("col_x", "svc.tgt.col_x")]),
-        }
-
-        results = run(
-            lineage_source,
-            [
-                table_row(
-                    "cat.schema.src",
-                    "cat.schema.tgt",
-                    column_pairs=[("col_a", "col_x")],
-                    statement_text="INSERT INTO tgt SELECT col_a FROM src",
-                )
-            ],
-            tables,
-        )
-
-        details = results[0].right.edge.lineageDetails
-        assert details.sqlQuery.root == "INSERT INTO tgt SELECT col_a FROM src"
-        assert details.columnsLineage[0].fromColumns[0].root == "svc.src.col_a"
-        assert details.columnsLineage[0].toColumn.root == "svc.tgt.col_x"
-
-    def test_unreadable_query_history_keeps_the_lineage(self, lineage_source):
-        """
-        A missing grant on system.query.history must cost the SQL text, not the edges,
-        so the statement columns and the join are left out of the query entirely.
-        """
-        tables = {"cat.schema.src": a_table("src"), "cat.schema.tgt": a_table("tgt")}
-        executed = stub_rows(
-            lineage_source,
-            [table_row("cat.schema.src", "cat.schema.tgt")],
-            probe_error=Exception("permission denied on system.query.history"),
-        )
-        resolve_tables(lineage_source, tables)
+    def test_lineage_query_never_reads_query_history(self, lineage_source):
+        executed = stub_rows(lineage_source, [table_row("cat.schema.src", "cat.schema.tgt")])
+        resolve_tables(lineage_source, {"cat.schema.src": a_table("src"), "cat.schema.tgt": a_table("tgt")})
 
         results = list(lineage_source._iter())
 
-        lineage_query = next(sql for sql in executed if "table_edges" in sql)
-        assert "system.query.history" not in lineage_query
-        assert "latest_statement" not in lineage_query
-        assert table_edges(results, tables) == [("cat.schema.src", "cat.schema.tgt")]
+        assert not any("system.query.history" in sql for sql in executed)
+        assert len(results) == 1
         assert results[0].right.edge.lineageDetails.sqlQuery is None
-
-    def test_readable_query_history_is_joined(self, lineage_source):
-        executed = stub_rows(lineage_source, [table_row("cat.schema.src", "cat.schema.tgt")])
-        resolve_tables(lineage_source, {})
-
-        list(lineage_source._iter())
-
-        lineage_query = next(sql for sql in executed if "table_edges" in sql)
-        assert "system.query.history" in lineage_query
-        assert "latest_statement" in lineage_query
 
 
 class TestColumnLineageDetails:
@@ -1110,7 +1039,6 @@ class TestPathBasedLineage:
                     target=managed_table,
                     source_path=raw_path,
                     column_pairs=[("id", "id")],
-                    statement_text=f"CREATE TABLE managed_table_ns AS SELECT id FROM delta.`{raw_path}`",
                 )
             ],
             tables=tables,
@@ -1123,7 +1051,6 @@ class TestPathBasedLineage:
         assert edge.toEntity.id == tables[managed_table].id
         assert edge.lineageDetails.columnsLineage[0].fromColumns[0].root == f"svc.{external_table}.id"
         assert edge.lineageDetails.columnsLineage[0].toColumn.root == f"svc.{managed_table}.id"
-        assert edge.lineageDetails.sqlQuery.root.startswith("CREATE TABLE managed_table_ns")
         assert_no_table_listing(lineage_source)
 
 

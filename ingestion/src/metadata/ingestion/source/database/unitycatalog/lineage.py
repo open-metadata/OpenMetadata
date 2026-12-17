@@ -71,7 +71,6 @@ from metadata.ingestion.source.database.unitycatalog.path_utils import (
 from metadata.ingestion.source.database.unitycatalog.queries import (
     UNITY_CATALOG_EXTERNAL_TABLES,
     UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH,
-    UNITY_CATALOG_QUERY_HISTORY_PROBE,
     native_lineage_target_in_catalog,
     unity_catalog_native_lineage_query,
 )
@@ -209,28 +208,6 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
 
         return set(), normalized_path
 
-    def _probe_query_history(self) -> bool:
-        """
-        Whether `system.query.history` can be joined for the statement that wrote an edge.
-
-        The join needs `statement_id` on the lineage rows and SELECT on the history
-        table, and neither is guaranteed: the column is only populated for statements
-        run on a SQL warehouse, and reading statement text is separately granted. A
-        query that names them both would fail as a whole, taking the lineage with it,
-        so it is analysed once here with nothing to scan.
-        """
-        try:
-            with self.engine.connect() as conn:
-                conn.execute(text(UNITY_CATALOG_QUERY_HISTORY_PROBE))
-        except Exception as exc:
-            logger.info(
-                "system.query.history is not readable, native lineage will be ingested "
-                "without its SQL. Grant SELECT on system.query.history to attach it: %s",
-                exc,
-            )
-            return False
-        return True
-
     @staticmethod
     def _parse_column_pairs(raw_column_pairs: str | None) -> list[tuple[str, str]]:
         """
@@ -265,7 +242,8 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
         reported as a failure instead of passing for a complete run.
         """
         query_log_duration = self.source_config.queryLogDuration or 1
-        include_query_history = self._probe_query_history()
+        # Query text must not leave the customer's workspace: edges carry no SQL.
+        include_query_history = False
         logger.info(
             "Reading native lineage from system tables (lookback: %s days, SQL text: %s)",
             query_log_duration,

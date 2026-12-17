@@ -12,42 +12,16 @@
 unity catalog usage module
 """
 
-from metadata.ingestion.source.database.unitycatalog.queries import (
-    UNITY_CATALOG_SQL_STATEMENT,
-)
+from metadata.ingestion.source.database.databricks.usage import DatabricksUsageSource
 from metadata.ingestion.source.database.unitycatalog.query_parser import (
     UnityCatalogQueryParserSource,
 )
-from metadata.ingestion.source.database.usage_source import UsageSource
 
 
-class UnitycatalogUsageSource(UnityCatalogQueryParserSource, UsageSource):
+class UnitycatalogUsageSource(UnityCatalogQueryParserSource, DatabricksUsageSource):
     """
-    UnityCatalog Usage Source
-
-    This class would be inheriting all the methods from
-    DatabricksUsageSource as both the sources would call
-    the same API for fetching Usage Queries
-    """
-
-    sql_stmt = UNITY_CATALOG_SQL_STATEMENT
-
-    filters = """
-        AND statement_type NOT IN ('SHOW', 'DESCRIBE', 'USE')
+    UnityCatalog Usage Source: Databricks usage over the Unity Catalog SQL warehouse.
     """
 
     def get_engine(self):
         yield self.sql_client
-
-    def get_sql_statement(self, start_time, end_time):
-        """
-        returns sql statement to fetch query logs.
-
-        Override if we have specific parameters
-        """
-        return self.sql_stmt.format(
-            start_time=start_time,
-            end_time=end_time,
-            filters=self.get_filters(),
-            result_limit=self.source_config.resultLimit,  # pyright: ignore[reportAttributeAccessIssue]
-        )
