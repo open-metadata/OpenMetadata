@@ -644,7 +644,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals(2, created.getParameterValues().size());
   }
 
-
   @Test
   void test_testCaseLinksToTable(TestNamespace ns) {
     Table table = createTable(ns);
@@ -831,7 +830,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         error.getMessage().contains("Invalid column name address.state"), error.getMessage());
   }
 
-
   private Table createTableWithNestedColumn(TestNamespace ns) {
     String shortId = ns.uniqueShortId();
 
@@ -918,8 +916,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     TestCase updated = patchEntity(testCase.getId().toString(), testCase);
     assertEquals("200", updated.getParameterValues().get(0).getValue());
   }
-
-
 
   @Test
   void test_testCaseSoftDeleteAndRestoreWithIncident_200_OK(TestNamespace ns) {
@@ -1008,9 +1004,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     client.testCases().delete(testCaseId, params);
   }
 
-
-
-
   @Test
   void post_testWithMissingRequiredParameter_4xx(TestNamespace ns) {
     Table table = createTable(ns);
@@ -1046,7 +1039,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertThrows(
         Exception.class, () -> createEntity(request), "Should fail with invalid parameter name");
   }
-
 
   @Test
   void post_testOnUnsupportedColumnType_4xx(TestNamespace ns) {
@@ -1617,7 +1609,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(result.getResults().isEmpty());
   }
 
-
   @Test
   void createMany_withDuplicateNamesInRequest_createsEachNameOnce(TestNamespace ns) {
     Table table = createTable(ns);
@@ -1810,9 +1801,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertNotEquals(otherTableSuite.getId(), updated.getTestSuite().getId());
   }
 
-
-
-
   @Test
   void test_testCaseComputePassedFailedRowCount(TestNamespace ns) {
     Table table = createTable(ns);
@@ -1846,8 +1834,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(updated.getComputePassedFailedRowCount());
   }
 
-
-
   @Test
   void test_testCaseEntityFQN(TestNamespace ns) {
     Table table = createTable(ns);
@@ -1864,7 +1850,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(testCase.getFullyQualifiedName().contains(testCase.getName()));
     assertTrue(testCase.getFullyQualifiedName().contains(table.getFullyQualifiedName()));
   }
-
 
   @Test
   void test_listTestCasesWithPagination(TestNamespace ns) {
@@ -2732,17 +2717,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                     RequestOptions.builder().build()));
   }
 
-
-
-
-
-
-
-
-
-
-
-
   @Test
   void test_deleteTableCascadesTestSuiteAndTestCases(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -2998,9 +2972,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertNotNull(testCase.getTestDefinition().getId());
     assertEquals("tableRowCountToEqual", testCase.getTestDefinition().getName());
   }
-
-
-
 
   // Every read path decides masking through the one resolution of the link's column; this test
   // walks the paths once, the link forms below check that resolution on a single read.
@@ -3614,12 +3585,9 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals(inspectionQuery, updated.getInspectionQuery());
   }
 
-
-
   // ===================================================================
   // MIGRATED TESTS FROM TestCaseResourceTest
   // ===================================================================
-
 
   @Test
   void test_addInspectionQueryViaAPI(TestNamespace ns) {
@@ -3695,9 +3663,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     long secondLatestTimestamp = baseTimestamp + (3 * 86400000L);
     assertEquals(secondLatestTimestamp, fetchedTestCase.getTestCaseResult().getTimestamp());
   }
-
-
-
 
   @Test
   void test_searchListFiltersByTestDefinition(TestNamespace ns) {
@@ -5296,54 +5261,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals(List.of("1", PIIMasker.MASKED_VALUE), masked.getRows().getFirst());
   }
 
-  private Table createTableWithName(TestNamespace ns, String nameSuffix) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    String shortId = ns.uniqueShortId();
-
-    // Create service using existing pattern
-    org.openmetadata.schema.services.connections.database.PostgresConnection conn =
-        org.openmetadata.sdk.fluent.DatabaseServices.postgresConnection()
-            .hostPort("localhost:5432")
-            .username("test")
-            .build();
-
-    DatabaseService service =
-        org.openmetadata.sdk.fluent.DatabaseServices.builder()
-            .name("pg2_" + shortId)
-            .connection(conn)
-            .description("Test Postgres service")
-            .create();
-
-    // Create database
-    org.openmetadata.schema.api.data.CreateDatabase dbReq =
-        new org.openmetadata.schema.api.data.CreateDatabase();
-    dbReq.setName("db2_" + shortId);
-    dbReq.setService(service.getFullyQualifiedName());
-    org.openmetadata.schema.entity.data.Database database = client.databases().create(dbReq);
-
-    // Create schema
-    org.openmetadata.schema.api.data.CreateDatabaseSchema schemaReq =
-        new org.openmetadata.schema.api.data.CreateDatabaseSchema();
-    schemaReq.setName("sc2_" + shortId);
-    schemaReq.setDatabase(database.getFullyQualifiedName());
-    DatabaseSchema schema = client.databaseSchemas().create(schemaReq);
-
-    // Create table with unique name
-    String tableName = shortId + nameSuffix;
-    CreateTable createTable =
-        new CreateTable()
-            .withName(tableName)
-            .withDatabaseSchema(schema.getFullyQualifiedName())
-            .withColumns(
-                List.of(
-                    new Column()
-                        .withName("id")
-                        .withDataType(ColumnDataType.INT)
-                        .withDescription("Primary key")));
-
-    return client.tables().create(createTable);
-  }
-
   // ===================================================================
   // TESTS USING SHARED ENTITIES
   // ===================================================================
@@ -5379,7 +5296,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals(2, updated.getTags().size());
   }
 
-
   @Test
   void test_testCaseWithSharedOwner(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -5410,8 +5326,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals(1, updated.getOwners().size());
     assertEquals(shared.USER2.getId(), updated.getOwners().get(0).getId());
   }
-
-
 
   @Test
   void test_testCaseResolutionStatusWorkflow(TestNamespace ns) {
@@ -6074,7 +5988,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     return response.getData().getFirst();
   }
 
-
   @Test
   void test_testCaseWithMultipleTags(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -6270,7 +6183,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertThrows(Exception.class, () -> createEntity(request), "Should fail when name is null");
   }
 
-
   @Test
   void post_testWithInvalidFailureThreshold_4xx(TestNamespace ns) {
     Table table = createTable(ns);
@@ -6331,7 +6243,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         "The error must name matchEnum but was: " + withoutMatchEnum.getMessage());
   }
 
-
   @Test
   void post_and_put_testWithNegativeCustomSqlComparisonBound_200(TestNamespace ns) {
     Table table = createTable(ns);
@@ -6383,8 +6294,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     request.setParameterValues(List.of(parameterValues));
     return request;
   }
-
-
 
   @Test
   void post_testCaseResultWithDurationAndErrorDetails_200(TestNamespace ns) {
@@ -6706,8 +6615,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertFalse(updated.getUseDynamicAssertion());
   }
 
-
-
   @Test
   @org.junit.jupiter.api.Disabled(
       "API returns empty data instead of throwing exception after resolution")
@@ -6755,7 +6662,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertThrows(
         Exception.class, () -> client.testCases().getFailedRowsSample(testCase.getId().toString()));
   }
-
 
   @Test
   void put_failedRowSample_with_invalid_column_4xx(TestNamespace ns) {
@@ -6852,7 +6758,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         () -> client.testCaseResults().create(testCase.getFullyQualifiedName(), result),
         "Should fail with timestamp in seconds instead of milliseconds");
   }
-
 
   // ===================================================================
   // FLUENT API TESTS - Using TestCases static fluent API
@@ -7089,7 +6994,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertNotNull(testCase);
     assertTrue(testCase.getComputePassedFailedRowCount());
   }
-
 
   @Test
   void testFluentWithOwners(TestNamespace ns) {
@@ -8539,7 +8443,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
    * op:replace. The server must handle this gracefully (converting replace→add when the path is
    * absent in the persisted entity).
    */
-
   private void addTestCasesToLogicalTestSuite(
       OpenMetadataClient client, UUID testSuiteId, List<UUID> testCaseIds) {
     Map<String, Object> request = new HashMap<>();
