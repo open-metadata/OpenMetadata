@@ -990,8 +990,9 @@ class SearchMetadataToolTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"from", "size"})
-  void nonNumericPagingStringsRetainExistingDefaults(final String parameter) throws Exception {
+  @CsvSource({"not-a-number,not-a-number,10,0", "٢,٣,2,3"})
+  void pagingStringsKeepIntegerParsingAndDefaults(
+      String size, String from, int expectedSize, int expectedFrom) throws Exception {
     try (MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
       subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
       when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
@@ -999,14 +1000,14 @@ class SearchMetadataToolTest {
           .thenAnswer(
               invocation -> {
                 final SearchRequest request = invocation.getArgument(0);
-                assertEquals(10, request.getSize());
-                assertEquals(0, request.getFrom());
+                assertEquals(expectedSize, request.getSize());
+                assertEquals(expectedFrom, request.getFrom());
                 return Response.ok("{\"hits\":{\"hits\":[],\"total\":{\"value\":0}}}").build();
               });
 
       final Map<String, Object> result =
           searchMetadataTool.execute(
-              authorizer, securityContext, Map.of(parameter, "not-a-number"));
+              authorizer, securityContext, Map.of("size", size, "from", from));
 
       assertEquals(0, result.get("totalFound"));
       assertEquals(0, result.get("returnedCount"));

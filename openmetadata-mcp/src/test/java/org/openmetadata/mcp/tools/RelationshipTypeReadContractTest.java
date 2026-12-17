@@ -50,6 +50,12 @@ class RelationshipTypeReadContractTest {
         () -> assertBadPage("cursor", cursor));
   }
 
+  @Test
+  void negativeLocalizedDigitsAreRejected() {
+    assertBadPage("size", "-٢");
+    assertBadPage("from", "-٣");
+  }
+
   private static void assertBadPage(String parameter, Object value) {
     final McpSchema.CallToolResult result =
         new DefaultToolContext()

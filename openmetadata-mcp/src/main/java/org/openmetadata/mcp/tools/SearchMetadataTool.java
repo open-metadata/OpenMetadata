@@ -522,7 +522,7 @@ public class SearchMetadataTool implements McpTool {
     try {
       if (value instanceof Number number) {
         result = new BigDecimal(number.toString()).intValueExact();
-      } else if (value instanceof String text && text.matches("[+-]?[0-9]+")) {
+      } else if (value instanceof String text && text.matches("[+-]?\\p{javaDigit}+")) {
         result = Integer.parseInt(text);
       }
     } catch (ArithmeticException | NumberFormatException ex) {
