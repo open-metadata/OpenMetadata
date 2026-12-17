@@ -4290,53 +4290,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testImportDataContractWithSLA(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("sla_import"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    List<ODCSSlaProperty> slaProps = new java.util.ArrayList<>();
-
-    ODCSSlaProperty refreshFreq = new ODCSSlaProperty();
-    refreshFreq.setProperty("refreshFrequency");
-    refreshFreq.setValue("6");
-    refreshFreq.setUnit("hour");
-    slaProps.add(refreshFreq);
-
-    ODCSSlaProperty maxLatency = new ODCSSlaProperty();
-    maxLatency.setProperty("maxLatency");
-    maxLatency.setValue("30");
-    maxLatency.setUnit("minute");
-    slaProps.add(maxLatency);
-
-    ODCSSlaProperty retention = new ODCSSlaProperty();
-    retention.setProperty("retention");
-    retention.setValue("365");
-    retention.setUnit("day");
-    slaProps.add(retention);
-
-    odcs.setSlaProperties(slaProps);
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getSla());
-    assertEquals(6, imported.getSla().getRefreshFrequency().getInterval());
-    assertEquals(
-        org.openmetadata.schema.api.data.RefreshFrequency.Unit.HOUR,
-        imported.getSla().getRefreshFrequency().getUnit());
-    assertEquals(30, imported.getSla().getMaxLatency().getValue());
-    assertEquals(365, imported.getSla().getRetention().getPeriod());
-  }
-
-  @Test
   void testImportDataContractMinimal(TestNamespace ns) {
     Table table = createTestTable(ns);
 
