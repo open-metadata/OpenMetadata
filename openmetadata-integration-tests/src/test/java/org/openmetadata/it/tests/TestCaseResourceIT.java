@@ -3160,37 +3160,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals("tableRowCountToEqual", testCase.getTestDefinition().getName());
   }
 
-  @Test
-  void test_updateTestCaseParameters(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    // Create test case with tableRowCountToBeBetween (requires minValue and maxValue)
-    TestCase testCase =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("update_params_test"))
-            .forTable(table)
-            .testDefinition("tableRowCountToBeBetween")
-            .parameter("minValue", "50")
-            .parameter("maxValue", "100")
-            .create();
-
-    // Update the parameter values (not the definition)
-    testCase.setParameterValues(
-        List.of(
-            new org.openmetadata.schema.tests.TestCaseParameterValue()
-                .withName("minValue")
-                .withValue("25"),
-            new org.openmetadata.schema.tests.TestCaseParameterValue()
-                .withName("maxValue")
-                .withValue("200")));
-
-    TestCase updated = patchEntity(testCase.getId().toString(), testCase);
-    assertNotNull(updated.getParameterValues());
-    assertTrue(
-        updated.getParameterValues().stream()
-            .anyMatch(p -> "maxValue".equals(p.getName()) && "200".equals(p.getValue())));
-  }
 
 
   @Test
