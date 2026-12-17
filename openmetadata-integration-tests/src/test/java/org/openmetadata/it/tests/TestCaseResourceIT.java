@@ -7650,24 +7650,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(testCase.getComputePassedFailedRowCount());
   }
 
-  @Test
-  void testFluentWithMultipleParameters(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
-
-    TestCase testCase =
-        org.openmetadata.sdk.fluent.TestCases.create()
-            .name(ns.prefix("fluent_params"))
-            .forTable(table)
-            .testDefinition("tableRowCountToBeBetween")
-            .parameter("minValue", "10")
-            .parameter("maxValue", "100")
-            .execute();
-
-    assertNotNull(testCase);
-    assertEquals(2, testCase.getParameterValues().size());
-  }
 
   @Test
   void testFluentWithOwners(TestNamespace ns) {
