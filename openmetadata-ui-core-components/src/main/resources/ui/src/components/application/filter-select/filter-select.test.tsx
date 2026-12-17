@@ -932,6 +932,42 @@ describe('FilterSelect', () => {
     expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 
+  it('keeps an open chips filter open when a late scroll event left its field in place', () => {
+    renderFilter({
+      isOpen: undefined,
+      'data-testid': 'chips-trigger',
+      triggerDisplay: 'chips',
+      triggerVariant: 'input',
+    });
+    fireEvent.click(screen.getByTestId('chips-trigger'));
+
+    fireEvent.scroll(document.body);
+
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+  });
+
+  it('closes an open chips filter when a scroll moves its field', () => {
+    const onOpenChange = vi.fn();
+    renderFilter({
+      isOpen: undefined,
+      'data-testid': 'chips-trigger',
+      triggerDisplay: 'chips',
+      triggerVariant: 'input',
+      onOpenChange,
+    });
+    const trigger = screen.getByTestId('chips-trigger');
+    fireEvent.click(trigger);
+    vi.spyOn(
+      trigger.parentElement as HTMLElement,
+      'getBoundingClientRect'
+    ).mockReturnValue(new DOMRect(0, -120, 256, 40));
+
+    fireEvent.scroll(document.body);
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  });
+
   it('consumes Escape so a host drawer does not also dismiss', () => {
     const hostKeyDown = vi.fn();
     const onOpenChange = vi.fn();
