@@ -496,6 +496,7 @@ describe('EditConnectionFormPage component', () => {
     afterEach(() => {
       (getAllIngestionPipelines as jest.Mock).mockResolvedValue([]);
       (getEntityName as jest.Mock).mockReset();
+      (useFqn as jest.Mock).mockImplementation(() => ({ fqn: '' }));
     });
 
     it('should not offer the option when the service has no pipeline with filters', async () => {
@@ -531,11 +532,10 @@ describe('EditConnectionFormPage component', () => {
         fireEvent.click(screen.getByTestId('next-button'));
       });
 
+      expect(screen.getByTestId('filters-save-button')).toBeInTheDocument();
       expect(
         screen.queryByTestId('apply-filters-to-pipelines')
       ).not.toBeInTheDocument();
-
-      (useFqn as jest.Mock).mockImplementation(() => ({ fqn: '' }));
     });
 
     it('should leave every pipeline alone unless the user opts in', async () => {
