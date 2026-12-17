@@ -91,6 +91,8 @@ export interface RenderedCell<RecordType> {
 
 interface ColumnSharedType<RecordType> {
   title?: ColumnTitle<RecordType>;
+  /** Plain-text title for the column customize menu when `title` is a node. */
+  titleText?: string;
   key?: React.Key;
   className?: string;
   fixed?: 'left' | 'right' | boolean;

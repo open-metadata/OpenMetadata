@@ -1000,6 +1000,7 @@ const SchemaTable = () => {
             onClick={handleDataTypeHeaderSort}
           />
         ),
+        titleText: t('label.type'),
         dataIndex: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
         key: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
         width: 150,

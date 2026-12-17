@@ -13,7 +13,7 @@
 import { Typography } from '@openmetadata/ui-core-components';
 import { isEmpty, omit } from 'lodash';
 import { EntityTags } from 'Models';
-import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   COMMON_STATIC_TABLE_VISIBLE_COLUMNS,
@@ -122,13 +122,16 @@ const ModelTab = () => {
   // Always use paginated columns, never dataModel.columns directly
   const data = paginatedColumns;
 
+  const latestFetchId = useRef(0);
+
   // Function to fetch paginated columns or search results
   const fetchPaginatedColumns = useCallback(
     async (page = 1, searchQuery?: string) => {
       if (!entityFqn) {
         return;
       }
-
+      const fetchId = ++latestFetchId.current;
+      const isStale = () => fetchId !== latestFetchId.current;
       setColumnsLoading(true);
       try {
         const offset = (page - 1) * pageSize;
@@ -149,6 +152,9 @@ const ModelTab = () => {
                 fields: TabSpecificField.TAGS,
               });
 
+        if (isStale()) {
+          return;
+        }
         const data = pruneEmptyChildren(response.data) || [];
         setPaginatedColumns(data);
         if (!hasTagFilter) {
@@ -156,14 +162,20 @@ const ModelTab = () => {
         }
         handlePagingChange(response.paging);
       } catch {
+        if (isStale()) {
+          return;
+        }
         setPaginatedColumns([]);
         handlePagingChange({
           offset: 1,
           limit: pageSize,
           total: 0,
         });
+      } finally {
+        if (!isStale()) {
+          setColumnsLoading(false);
+        }
       }
-      setColumnsLoading(false);
     },
     [entityFqn, pageSize, handlePagingChange, hasTagFilter, tagFilterParams]
   );
