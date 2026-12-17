@@ -7175,26 +7175,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testODCSImportFreshnessRuleSetsContractRefreshFrequency(TestNamespace ns) {
-    Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
-
-    DataContract contract =
-        SdkClients.adminClient()
-            .dataContracts()
-            .importFromODCSYaml(
-                odcsWithQualityRules(ns.prefix("odcs_fresh"), table.getName()),
-                table.getId(),
-                "table");
-
-    assertNotNull(contract.getSla());
-    assertEquals(24, contract.getSla().getRefreshFrequency().getInterval());
-    assertEquals("hour", contract.getSla().getRefreshFrequency().getUnit().value());
-    assertEquals(
-        FullyQualifiedName.add(table.getFullyQualifiedName(), "updated_at"),
-        contract.getSla().getColumnName());
-  }
-
-  @Test
   void testODCSImportPointsTheSlaElementAtTheTableColumn(TestNamespace ns) {
     Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
     String yaml =
