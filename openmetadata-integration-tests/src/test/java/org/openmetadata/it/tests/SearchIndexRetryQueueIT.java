@@ -569,6 +569,62 @@ class SearchIndexRetryQueueIT {
     assertTrue(updatedInProgress.stream().anyMatch(r -> r.getEntityId().equals(entityId)));
   }
 
+  /**
+   * Renewing a claim moves its claim time on, so the stale recovery leaves a claim that waits for
+   * a queued reconcile, and only the claims named are renewed.
+   */
+  @Test
+  void testRenewClaimsKeepsOnlyTheNamedClaimsFromGoingStale(TestNamespace ns) {
+    final String entityFqn = ns.prefix("rq") + ".entity";
+    final String held = UUID.randomUUID().toString();
+    final String other = UUID.randomUUID().toString();
+    final String heldToken = UUID.randomUUID().toString();
+    for (final String entityId : List.of(held, other)) {
+      retryQueueDAO.upsert(
+          entityId, entityFqn, "failure", SearchIndexRetryQueue.STATUS_PENDING, "table");
+      retryQueueDAO.claimRecord(
+          entityId,
+          entityFqn,
+          SearchIndexRetryQueue.STATUS_PENDING,
+          held.equals(entityId) ? heldToken : UUID.randomUUID().toString());
+    }
+
+    // The claim time has the column's precision, so renew until it has moved past the other's.
+    Awaitility.await("the renewed claim time moves past the other claim's")
+        .atMost(Duration.ofSeconds(10))
+        .pollInterval(Duration.ofMillis(200))
+        .untilAsserted(
+            () -> {
+              assertEquals(1, retryQueueDAO.renewClaims(List.of(heldToken)));
+              assertTrue(claimedAt(held).after(claimedAt(other)));
+            });
+    retryQueueDAO.recoverStaleInProgress(claimedAt(held));
+
+    assertEquals(SearchIndexRetryQueue.STATUS_IN_PROGRESS, statusOf(held));
+    assertEquals(SearchIndexRetryQueue.STATUS_PENDING, statusOf(other));
+    retryQueueDAO.deleteByEntity(held, entityFqn);
+    retryQueueDAO.deleteByEntity(other, entityFqn);
+  }
+
+  private Timestamp claimedAt(final String entityId) {
+    return recordOf(entityId).getClaimedAt();
+  }
+
+  private String statusOf(final String entityId) {
+    return recordOf(entityId).getStatus();
+  }
+
+  private SearchIndexRetryRecord recordOf(final String entityId) {
+    return retryQueueDAO
+        .findByStatuses(
+            List.of(SearchIndexRetryQueue.STATUS_IN_PROGRESS, SearchIndexRetryQueue.STATUS_PENDING),
+            1000)
+        .stream()
+        .filter(record -> record.getEntityId().equals(entityId))
+        .findFirst()
+        .orElseThrow();
+  }
+
   // ---------------------------------------------------------------------------
   // Retry count progression tests
   // ---------------------------------------------------------------------------
