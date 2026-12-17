@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -85,6 +86,9 @@ public class SearchLineagePermissionFilter {
    * lineage filter options: ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request.
    */
   private static final int MAX_WHOLE_LINEAGE_REFERENCES = 10000;
+
+  private static final List<LineageDirection> COUNTED_DIRECTIONS =
+      List.of(LineageDirection.UPSTREAM, LineageDirection.DOWNSTREAM);
 
   private final ViewPermissionFilter viewFilter;
   private final int maxReferences;
@@ -218,23 +222,25 @@ public class SearchLineagePermissionFilter {
       SearchLineageResult walk,
       String rootFqn,
       Set<String> pageNodes) {
-    Set<String> keep = Set.of();
-    if (!isEmpty(walk)) {
-      Set<String> candidates =
-          LineageDomainFilter.shouldApply(subjectContext)
-              ? LineageDomainFilter.visibleNodes(walk, subjectContext)
-              : walk.getNodes().keySet();
-      if (candidates.contains(rootFqn)) {
-        keep =
-            reachableThroughViewable(
+    Set<String> candidates = isEmpty(walk) ? Set.of() : graphCandidates(subjectContext, walk);
+    Set<String> keep =
+        candidates.contains(rootFqn)
+            ? reachableThroughViewable(
                 securityContext,
                 walk,
                 rootFqn,
                 candidates,
-                pageNodes == null ? Set.of() : pageNodes);
-      }
-    }
+                pageNodes == null ? Set.of() : pageNodes)
+            : Set.of();
     return LineageVisibility.forGraph(keep);
+  }
+
+  /** The nodes of a graph walk the caller's domains let them see: all of them for most callers. */
+  private static Set<String> graphCandidates(
+      SubjectContext subjectContext, SearchLineageResult walk) {
+    return LineageDomainFilter.shouldApply(subjectContext)
+        ? LineageDomainFilter.visibleNodes(walk, subjectContext)
+        : walk.getNodes().keySet();
   }
 
   public SearchLineageResult filterGraph(
@@ -271,9 +277,22 @@ public class SearchLineagePermissionFilter {
       SearchLineageResult page,
       EntityCountLineageRequest request,
       LineageVisibility visibility) {
-    if (!needsFiltering(subjectContext) || isEmpty(page)) {
-      return page;
+    if (needsFiltering(subjectContext) && !isEmpty(page)) {
+      retainOnly(
+          securityContext, page, keptOnPage(securityContext, subjectContext, request, visibility));
     }
+    return page;
+  }
+
+  /**
+   * What an entity-count page keeps: the nodes decided on the walk {@code visibility} made of its
+   * direction, or else on a walk made now, and its root.
+   */
+  private Set<String> keptOnPage(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      EntityCountLineageRequest request,
+      LineageVisibility visibility) {
     Set<String> walked = visibility.reachableIn(request.getDirection());
     Set<String> keep =
         walked != null
@@ -281,8 +300,7 @@ public class SearchLineagePermissionFilter {
             : reachableOnWalk(securityContext, subjectContext, wholeGraphRequest(request)).keep();
     // The caller was authorized to view the root before the page was read.
     keep.add(request.getFqn());
-    retainOnly(securityContext, page, keep);
-    return page;
+    return keep;
   }
 
   /**
@@ -295,77 +313,78 @@ public class SearchLineagePermissionFilter {
       SecurityContext securityContext,
       SubjectContext subjectContext,
       EntityCountLineageRequest request) {
-    if (!needsFiltering(subjectContext)) {
-      return LineageVisibility.EVERYTHING;
-    }
-    SearchLineageRequest pageWalk = wholeGraphRequest(request);
-    LineageVisibility visibility =
-        withWalk(securityContext, subjectContext, LineageVisibility.EVERYTHING, pageWalk);
-    LineageDirection other =
-        request.getDirection() == LineageDirection.UPSTREAM
-            ? LineageDirection.DOWNSTREAM
-            : LineageDirection.UPSTREAM;
-    int otherDepth = requestedDepth(request, other);
-    if (Boolean.TRUE.equals(request.getIncludePaginationInfo()) && otherDepth > 0) {
+    LineageVisibility visibility = LineageVisibility.EVERYTHING;
+    if (needsFiltering(subjectContext)) {
       visibility =
-          withWalk(
+          withOtherDirection(
               securityContext,
               subjectContext,
-              visibility,
-              inDirection(wholeGraphRequest(request), other, otherDepth));
+              withWalk(securityContext, subjectContext, visibility, wholeGraphRequest(request)),
+              request);
     }
     return visibility;
   }
 
   /**
-   * What the caller may see of the lineage that {@code GET /v1/lineage/getPaginationInfo} counts:
-   * each direction within its depth, walked from {@code root}. Admins see everything.
+   * {@code visibility} with the direction opposite an entity-count page's walked too, when its
+   * pagination info counts that direction.
+   */
+  private LineageVisibility withOtherDirection(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      LineageVisibility visibility,
+      EntityCountLineageRequest request) {
+    LineageDirection other =
+        request.getDirection() == LineageDirection.UPSTREAM
+            ? LineageDirection.DOWNSTREAM
+            : LineageDirection.UPSTREAM;
+    int otherDepth = requestedDepth(request, other);
+    return Boolean.TRUE.equals(request.getIncludePaginationInfo()) && otherDepth > 0
+        ? withWalk(
+            securityContext,
+            subjectContext,
+            visibility,
+            inDirection(wholeGraphRequest(request), other, otherDepth))
+        : visibility;
+  }
+
+  /**
+   * What the caller may see of the lineage that {@code GET /v1/lineage/getPaginationInfo} counts
+   * with {@code counted}: each direction within its depth, walked from its root on the lineage as it
+   * is, not narrowed by a node-level filter, as a page is. Admins see everything.
    */
   public LineageVisibility visibilityOf(
       SecurityContext securityContext,
       SubjectContext subjectContext,
-      String fqn,
-      EntityReference root,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean includeDeleted,
-      boolean isConnectedVia,
-      Long startTime,
-      Long endTime) {
-    if (!needsFiltering(subjectContext)) {
-      return LineageVisibility.EVERYTHING;
-    }
-    SearchLineageRequest walk =
-        new SearchLineageRequest()
-            .withFqn(fqn)
-            .withEntityType(root.getType())
-            .withRootId(root.getId())
-            // Counted on the lineage as it is, not narrowed by a node-level filter, as a page is.
-            .withQueryFilter(
-                LineageFilterClassifier.classify(queryFilter).getStructuralFilterOnly())
-            .withIncludeDeleted(includeDeleted)
-            .withIsConnectedVia(isConnectedVia)
-            .withStartTime(startTime)
-            .withEndTime(endTime);
+      SearchLineageRequest counted) {
     LineageVisibility visibility = LineageVisibility.EVERYTHING;
-    if (upstreamDepth > 0) {
-      visibility =
-          withWalk(
-              securityContext,
-              subjectContext,
-              visibility,
-              inDirection(walk, LineageDirection.UPSTREAM, upstreamDepth));
-    }
-    if (downstreamDepth > 0) {
-      visibility =
-          withWalk(
-              securityContext,
-              subjectContext,
-              visibility,
-              inDirection(walk, LineageDirection.DOWNSTREAM, downstreamDepth));
+    if (needsFiltering(subjectContext)) {
+      SearchLineageRequest walk =
+          JsonUtils.deepCopy(counted, SearchLineageRequest.class)
+              .withQueryFilter(
+                  LineageFilterClassifier.classify(counted.getQueryFilter())
+                      .getStructuralFilterOnly());
+      for (LineageDirection direction : COUNTED_DIRECTIONS) {
+        visibility = withWalkWithin(securityContext, subjectContext, visibility, walk, direction);
+      }
     }
     return visibility;
+  }
+
+  /** {@code visibility} with {@code direction} of {@code walk} walked, when it asks for any depth. */
+  private LineageVisibility withWalkWithin(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      LineageVisibility visibility,
+      SearchLineageRequest walk,
+      LineageDirection direction) {
+    int depth =
+        direction == LineageDirection.UPSTREAM
+            ? walk.getUpstreamDepth()
+            : walk.getDownstreamDepth();
+    return depth > 0
+        ? withWalk(securityContext, subjectContext, visibility, inDirection(walk, direction, depth))
+        : visibility;
   }
 
   /** The nodes {@code walk} reaches through nodes the caller can view, and whether it met others. */
@@ -391,14 +410,14 @@ public class SearchLineagePermissionFilter {
   private Walk reachableOnWalk(
       SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest walk) {
     SearchLineageResult lineage = searchLineage(walk, subjectContext);
-    if (isEmpty(lineage)) {
-      return new Walk(new HashSet<>(), LineageDomainFilter.shouldApply(subjectContext));
+    boolean narrowedByDomains = LineageDomainFilter.shouldApply(subjectContext);
+    Walk walked = new Walk(new HashSet<>(), narrowedByDomains);
+    if (!isEmpty(lineage)) {
+      Set<String> walkedNodes = Set.copyOf(lineage.getNodes().keySet());
+      Set<String> keep = reachableThroughViewable(securityContext, lineage, walk.getFqn());
+      walked = new Walk(keep, narrowedByDomains || !keep.containsAll(walkedNodes));
     }
-    Set<String> walkedNodes = Set.copyOf(lineage.getNodes().keySet());
-    Set<String> keep = reachableThroughViewable(securityContext, lineage, walk.getFqn());
-    boolean hidesNodes =
-        LineageDomainFilter.shouldApply(subjectContext) || !keep.containsAll(walkedNodes);
-    return new Walk(keep, hidesNodes);
+    return walked;
   }
 
   /** {@code walk} in {@code direction} only, within {@code depth}. */
@@ -421,9 +440,11 @@ public class SearchLineagePermissionFilter {
         direction == LineageDirection.UPSTREAM
             ? request.getUpstreamDepth()
             : request.getDownstreamDepth();
-    if (requested != null) {
-      return Math.max(requested, 0);
-    }
+    return requested != null ? Math.max(requested, 0) : pageDepthIn(request, direction);
+  }
+
+  /** The depth an entity-count page walks in {@code direction}: none in the other direction. */
+  private static int pageDepthIn(EntityCountLineageRequest request, LineageDirection direction) {
     return request.getDirection() == direction
         ? AbstractLineageGraphBuilder.traversalDepth(request.getNodeDepth(), request.getMaxDepth())
         : 0;
@@ -605,30 +626,28 @@ public class SearchLineagePermissionFilter {
       String rootFqn,
       boolean rooted,
       Set<String> pageNodes) {
-    List<String> byDistance = LineageDomainFilter.bfsOrder(lineage, nodeRefs.keySet(), rootFqn);
+    List<String> ordered = LineageDomainFilter.bfsOrder(lineage, nodeRefs.keySet(), rootFqn);
+    if (rooted) {
+      ordered.remove(rootFqn);
+    }
     Set<String> pageNeighbours =
         pageNodes.isEmpty() ? Set.of() : LineageDomainFilter.neighbours(lineage, pageNodes);
-    List<String> page = new ArrayList<>();
-    List<String> neighbours = new ArrayList<>();
-    List<String> rest = new ArrayList<>(byDistance.size());
-    for (String fqn : byDistance) {
-      if (rooted && fqn.equals(rootFqn)) {
-        continue;
-      }
-      if (pageNodes.contains(fqn)) {
-        page.add(fqn);
-      } else if (pageNeighbours.contains(fqn)) {
-        neighbours.add(fqn);
-      } else {
-        rest.add(fqn);
-      }
+    // A stable sort: each tier keeps the order of distance from the root.
+    ordered.sort(Comparator.comparingInt(fqn -> tierOf(fqn, pageNodes, pageNeighbours)));
+    int pageSize = (int) ordered.stream().filter(pageNodes::contains).count();
+    int limit = Math.min(MAX_WHOLE_LINEAGE_REFERENCES, Math.max(maxReferences, pageSize));
+    return new OrderedReferences(ordered.stream().map(nodeRefs::get).toList(), limit);
+  }
+
+  /** 0 for a page node, 1 for a neighbour of one, 2 for any other node. */
+  private static int tierOf(String fqn, Set<String> pageNodes, Set<String> pageNeighbours) {
+    int tier = 2;
+    if (pageNodes.contains(fqn)) {
+      tier = 0;
+    } else if (pageNeighbours.contains(fqn)) {
+      tier = 1;
     }
-    int limit = Math.min(MAX_WHOLE_LINEAGE_REFERENCES, Math.max(maxReferences, page.size()));
-    List<EntityReference> ordered = new ArrayList<>(byDistance.size());
-    for (List<String> tier : List.of(page, neighbours, rest)) {
-      tier.forEach(fqn -> ordered.add(nodeRefs.get(fqn)));
-    }
-    return new OrderedReferences(ordered, limit);
+    return tier;
   }
 
   private static boolean isRooted(SearchLineageResult lineage, String rootFqn) {

@@ -40,6 +40,7 @@ import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.SearchException;
@@ -605,6 +606,17 @@ class OSLineageGraphBuilderTest {
     walkDoc.put("upstreamLineage", upstreamLineage);
 
     return walkDoc;
+  }
+
+  /** What the pagination info of the root counts downstream, two deep. */
+  private static SearchLineageRequest downstreamCounted() {
+    return new SearchLineageRequest()
+        .withFqn(ROOT_FQN)
+        .withEntityType("table")
+        .withRootId(idOf(ROOT_FQN))
+        .withUpstreamDepth(0)
+        .withDownstreamDepth(2)
+        .withIncludeDeleted(false);
   }
 
   private static java.util.UUID idOf(String fqn) {
@@ -1212,28 +1224,12 @@ class OSLineageGraphBuilderTest {
               ROOT_FQN, 0, 2, null, false, "table", null, null, idOf(ROOT_FQN));
       LineagePaginationInfo everything =
           builder.getLineagePaginationInfo(
-              ROOT_FQN,
-              0,
-              2,
-              null,
-              false,
-              "table",
-              null,
-              null,
-              idOf(ROOT_FQN),
+              downstreamCounted(),
               LineageVisibility.EVERYTHING.with(
                   LineageDirection.DOWNSTREAM, Set.of(ROOT_FQN, e1, e2), false));
       LineagePaginationInfo seen =
           builder.getLineagePaginationInfo(
-              ROOT_FQN,
-              0,
-              2,
-              null,
-              false,
-              "table",
-              null,
-              null,
-              idOf(ROOT_FQN),
+              downstreamCounted(),
               LineageVisibility.EVERYTHING.with(
                   LineageDirection.DOWNSTREAM, Set.of(ROOT_FQN, e2), true));
 

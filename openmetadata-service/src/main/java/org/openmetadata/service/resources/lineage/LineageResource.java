@@ -953,32 +953,23 @@ public class LineageResource {
       throws IOException {
     EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
+    SearchLineageRequest counted =
+        new SearchLineageRequest()
+            .withFqn(fqn)
+            .withEntityType(root.getType())
+            .withRootId(root.getId())
+            .withUpstreamDepth(upstreamDepth)
+            .withDownstreamDepth(downstreamDepth)
+            .withQueryFilter(queryFilter)
+            .withIncludeDeleted(deleted)
+            .withIsConnectedVia(isConnectedVia(root.getType()))
+            .withStartTime(startTime)
+            .withEndTime(endTime);
     // The counts cover only what the caller may see.
     LineageVisibility visibility =
         searchLineagePermissionFilter.visibilityOf(
-            securityContext,
-            getSubjectContext(securityContext),
-            fqn,
-            root,
-            upstreamDepth,
-            downstreamDepth,
-            queryFilter,
-            deleted,
-            isConnectedVia(root.getType()),
-            startTime,
-            endTime);
-    return Entity.getSearchRepository()
-        .getLineagePaginationInfo(
-            fqn,
-            upstreamDepth,
-            downstreamDepth,
-            queryFilter,
-            deleted,
-            root.getType(),
-            startTime,
-            endTime,
-            root.getId(),
-            visibility);
+            securityContext, getSubjectContext(securityContext), counted);
+    return Entity.getSearchRepository().getLineagePaginationInfo(counted, visibility);
   }
 
   @GET

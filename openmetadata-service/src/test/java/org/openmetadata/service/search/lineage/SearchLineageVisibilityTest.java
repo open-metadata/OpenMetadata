@@ -160,15 +160,14 @@ class SearchLineageVisibilityTest {
             .visibilityOf(
                 SECURITY,
                 CALLER,
-                ROOT,
-                new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE),
-                2,
-                0,
-                null,
-                false,
-                false,
-                null,
-                null);
+                new SearchLineageRequest()
+                    .withFqn(ROOT)
+                    .withEntityType(Entity.TABLE)
+                    .withRootId(UUID.randomUUID())
+                    .withUpstreamDepth(2)
+                    .withDownstreamDepth(0)
+                    .withIncludeDeleted(false)
+                    .withIsConnectedVia(false));
 
     assertEquals(Set.of(ROOT, VISIBLE), visibility.countedIn(LineageDirection.UPSTREAM));
     assertNull(visibility.reachableIn(LineageDirection.DOWNSTREAM), "depth 0 is not walked");

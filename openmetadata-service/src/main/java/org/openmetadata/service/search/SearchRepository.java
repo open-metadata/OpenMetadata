@@ -5990,43 +5990,24 @@ public class SearchRepository {
   }
 
   /**
-   * The pagination info counting, in each direction, only the nodes {@code visibility} counts
-   * there: what one caller may see of the lineage.
+   * The pagination info of the lineage {@code counted} describes (its root, depths, filter and time
+   * window), counting in each direction only the nodes {@code visibility} counts there: what one
+   * caller may see of the lineage.
    */
   public LineagePaginationInfo getLineagePaginationInfo(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean includeDeleted,
-      String entityType,
-      Long startTime,
-      Long endTime,
-      UUID rootId,
-      LineageVisibility visibility)
-      throws IOException {
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException {
     return visibility.isEverything()
         ? getLineagePaginationInfo(
-            fqn,
-            upstreamDepth,
-            downstreamDepth,
-            queryFilter,
-            includeDeleted,
-            entityType,
-            startTime,
-            endTime,
-            rootId)
-        : searchClient.getLineagePaginationInfo(
-            fqn,
-            upstreamDepth,
-            downstreamDepth,
-            queryFilter,
-            includeDeleted,
-            entityType,
-            startTime,
-            endTime,
-            rootId,
-            visibility);
+            counted.getFqn(),
+            counted.getUpstreamDepth(),
+            counted.getDownstreamDepth(),
+            counted.getQueryFilter(),
+            Boolean.TRUE.equals(counted.getIncludeDeleted()),
+            counted.getEntityType(),
+            counted.getStartTime(),
+            counted.getEndTime(),
+            counted.getRootId())
+        : searchClient.getLineagePaginationInfo(counted, visibility);
   }
 
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)

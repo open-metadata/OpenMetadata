@@ -561,6 +561,9 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   /** The most documents one search returns: a walk level, or one batch of FQN hashes. */
   public static final int MAX_SEARCH_HITS = 10000;
 
+  /** What a domain-only caller's walk is narrowed by. */
+  private static final String DOMAINS_FQN_FIELD = "domains.fullyQualifiedName";
+
   protected LineageVisibility.Graph searchScopedGraph(
       SearchLineageRequest request,
       BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility,
@@ -571,20 +574,38 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     boolean filtered = pagesFromWholeLineage(request);
     SearchLineageRequest fullRequest =
         filtered ? filteredWalkRequest(request) : pagingCountWalkRequest(request);
-    fullRequest.getIncludeSourceFields().add("domains.fullyQualifiedName");
+    fullRequest.getIncludeSourceFields().add(DOMAINS_FQN_FIELD);
     SearchLineageResult walk = walkLineage.walk(fullRequest);
-    SearchLineageResult page;
-    LineageVisibility visibility;
-    if (filtered) {
-      visibility = resolveVisibility.apply(walk, Set.of());
-      page = filterColumns.apply(filteredPage(request, walk, visibility), request);
-    } else {
-      page = searchPage.walk(request);
-      Set<String> pageNodes =
-          page == null || page.getNodes() == null ? Set.of() : page.getNodes().keySet();
-      visibility = resolveVisibility.apply(walk, pageNodes);
-      countVisiblePaging(page, walk, visibility);
-    }
+    return filtered
+        ? filteredGraph(request, walk, resolveVisibility, filterColumns)
+        : pagedGraph(request, walk, resolveVisibility, searchPage);
+  }
+
+  /** A filtered page, cut from {@code walk} and decided on it. */
+  private LineageVisibility.Graph filteredGraph(
+      SearchLineageRequest request,
+      SearchLineageResult walk,
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility,
+      BiFunction<SearchLineageResult, SearchLineageRequest, SearchLineageResult> filterColumns)
+      throws IOException {
+    LineageVisibility visibility = resolveVisibility.apply(walk, Set.of());
+    SearchLineageResult page =
+        filterColumns.apply(filteredPage(request, walk, visibility), request);
+    return new LineageVisibility.Graph(page, visibility);
+  }
+
+  /** A page searched layer by layer, its nodes decided first and its counts taken on {@code walk}. */
+  private LineageVisibility.Graph pagedGraph(
+      SearchLineageRequest request,
+      SearchLineageResult walk,
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility,
+      LineageWalk searchPage)
+      throws IOException {
+    SearchLineageResult page = searchPage.walk(request);
+    Set<String> pageNodes =
+        page == null || page.getNodes() == null ? Set.of() : page.getNodes().keySet();
+    LineageVisibility visibility = resolveVisibility.apply(walk, pageNodes);
+    countVisiblePaging(page, walk, visibility);
     return new LineageVisibility.Graph(page, visibility);
   }
 
@@ -899,14 +920,15 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
    */
   protected static Map<Integer, List<String>> retainCounted(
       Map<Integer, List<String>> entitiesByDepth, Set<String> counted) {
-    if (counted == null) {
-      return entitiesByDepth;
+    Map<Integer, List<String>> retained = entitiesByDepth;
+    if (counted != null) {
+      retained = new LinkedHashMap<>();
+      for (Map.Entry<Integer, List<String>> depth : entitiesByDepth.entrySet()) {
+        retained.put(
+            depth.getKey(),
+            depth.getValue().stream().filter(counted::contains).collect(Collectors.toList()));
+      }
     }
-    Map<Integer, List<String>> retained = new LinkedHashMap<>();
-    entitiesByDepth.forEach(
-        (depth, fqns) ->
-            retained.put(
-                depth, fqns.stream().filter(counted::contains).collect(Collectors.toList())));
     return retained;
   }
 

@@ -755,34 +755,35 @@ public class ESLineageGraphBuilder
       UUID resolvedRootId)
       throws IOException {
     return getLineagePaginationInfo(
-        fqn,
-        upstreamDepth,
-        downstreamDepth,
-        queryFilter,
-        includeDeleted,
-        entityType,
-        startTime,
-        endTime,
-        resolvedRootId,
+        new SearchLineageRequest()
+            .withFqn(fqn)
+            .withUpstreamDepth(upstreamDepth)
+            .withDownstreamDepth(downstreamDepth)
+            .withQueryFilter(queryFilter)
+            .withIncludeDeleted(includeDeleted)
+            .withEntityType(entityType)
+            .withStartTime(startTime)
+            .withEndTime(endTime)
+            .withRootId(resolvedRootId),
         LineageVisibility.EVERYTHING);
   }
 
   /**
-   * {@link #getLineagePaginationInfo(String, int, int, String, boolean, String, Long, Long, UUID)}
-   * counting, in each direction, only the nodes {@code visibility} counts there.
+   * The pagination info of the lineage {@code counted} describes (its root, depths, filter and time
+   * window), counting in each direction only the nodes {@code visibility} counts there. Counts from
+   * its root id when the caller resolved it, else from the root found by FQN.
    */
   public LineagePaginationInfo getLineagePaginationInfo(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean includeDeleted,
-      String entityType,
-      Long startTime,
-      Long endTime,
-      UUID resolvedRootId,
-      LineageVisibility visibility)
-      throws IOException {
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException {
+    String fqn = counted.getFqn();
+    int upstreamDepth = counted.getUpstreamDepth();
+    int downstreamDepth = counted.getDownstreamDepth();
+    String queryFilter = counted.getQueryFilter();
+    boolean includeDeleted = Boolean.TRUE.equals(counted.getIncludeDeleted());
+    String entityType = counted.getEntityType();
+    Long startTime = counted.getStartTime();
+    Long endTime = counted.getEndTime();
+    UUID resolvedRootId = counted.getRootId();
     Set<String> countedUpstream = visibility.countedIn(LineageDirection.UPSTREAM);
     Set<String> countedDownstream = visibility.countedIn(LineageDirection.DOWNSTREAM);
 
@@ -896,27 +897,11 @@ public class ESLineageGraphBuilder
       }
     }
 
-    if (allFqnHashes.isEmpty()) {
-      return new HashMap<>();
-    }
-
-    Map<String, Object> matchingDocs = fetchMatchingEntities(allFqnHashes, queryFilter);
-
-    // Count matching entities per depth
     Map<Integer, Integer> depthCounts = new LinkedHashMap<>();
-    for (Map.Entry<Integer, List<String>> entry : entitiesByDepth.entrySet()) {
-      int depth = entry.getKey();
-      int count = 0;
-      for (String entityFqn : entry.getValue()) {
-        if (matchingDocs.containsKey(entityFqn)) {
-          count++;
-        }
-      }
-      if (count > 0) {
-        depthCounts.put(depth, count);
-      }
+    if (!allFqnHashes.isEmpty()) {
+      Map<String, Object> matchingDocs = fetchMatchingEntities(allFqnHashes, queryFilter);
+      depthCounts = countMatchingEntitiesByDepth(entitiesByDepth, matchingDocs.keySet());
     }
-
     return depthCounts;
   }
 
@@ -931,35 +916,35 @@ public class ESLineageGraphBuilder
    */
   public SearchLineageResult searchLineageByEntityCount(
       EntityCountLineageRequest request, LineageVisibility visibility) throws IOException {
-    boolean hasNodeLevelQueryFilter = hasNodeLevelFilters(request.getQueryFilter());
-    boolean hasColumnFilter = !nullOrEmpty(request.getColumnFilter());
     // The cache holds what is shown to a caller who sees every node; a page cut for one caller is
     // neither read from it nor put in it.
-    boolean cacheable = !hasNodeLevelQueryFilter && !hasColumnFilter && visibility.isEverything();
+    boolean cacheable =
+        !hasNodeLevelFilters(request.getQueryFilter())
+            && nullOrEmpty(request.getColumnFilter())
+            && visibility.isEverything();
+    Optional<SearchLineageResult> cached =
+        cacheable ? checkEntityCountCache(request) : Optional.empty();
+    cached.ifPresent(
+        hit ->
+            LOG.debug(
+                "Cache hit for entity count lineage query: {}, depth={}",
+                request.getFqn(),
+                request.getNodeDepth()));
+    return cached.isPresent()
+        ? cached.get()
+        : searchEntityCountPage(request, visibility, cacheable);
+  }
 
-    if (cacheable) {
-      java.util.Optional<SearchLineageResult> cached = checkEntityCountCache(request);
-      if (cached.isPresent()) {
-        LOG.debug(
-            "Cache hit for entity count lineage query: {}, depth={}",
-            request.getFqn(),
-            request.getNodeDepth());
-        return cached.get();
-      }
-    }
-
-    SearchLineageResult result;
-
-    result = searchLineageByEntityCountInternal(request, visibility);
-
-    if (hasColumnFilter) {
+  private SearchLineageResult searchEntityCountPage(
+      EntityCountLineageRequest request, LineageVisibility visibility, boolean cacheable)
+      throws IOException {
+    SearchLineageResult result = searchLineageByEntityCountInternal(request, visibility);
+    if (!nullOrEmpty(request.getColumnFilter())) {
       result = applyColumnFiltering(result, convertToSearchLineageRequest(request));
     }
-
     if (cacheable) {
       cacheEntityCountResult(request, result);
     }
-
     return result;
   }
 
@@ -993,24 +978,36 @@ public class ESLineageGraphBuilder
   private SearchLineageResult searchLineageByEntityCountFromRoot(
       EntityCountLineageRequest request, SearchLineageResult result, LineageVisibility visibility)
       throws IOException {
+    boolean rootOnly = request.getNodeDepth() != null && request.getNodeDepth() == 0;
+    return rootOnly
+        ? rootOnlyEntityCountPage(request, result, visibility)
+        : entityCountPageFromRoot(request, result, visibility);
+  }
+
+  /** A page at depth 0 holds only the root, with the pagination info when it is asked for. */
+  private SearchLineageResult rootOnlyEntityCountPage(
+      EntityCountLineageRequest request, SearchLineageResult result, LineageVisibility visibility)
+      throws IOException {
+    if (Boolean.TRUE.equals(request.getIncludePaginationInfo())) {
+      result.setPaginationInfo(
+          buildEntityCountPaginationInfo(
+              request,
+              hasNodeLevelFilters(request.getQueryFilter()),
+              getStructuralFilterOnly(request.getQueryFilter()),
+              new LinkedHashMap<>(),
+              visibility));
+    }
+    return result;
+  }
+
+  private SearchLineageResult entityCountPageFromRoot(
+      EntityCountLineageRequest request, SearchLineageResult result, LineageVisibility visibility)
+      throws IOException {
     Set<String> counted = visibility.countedIn(request.getDirection());
     boolean hasNodeLevelQueryFilter = hasNodeLevelFilters(request.getQueryFilter());
     String structuralQueryFilter = getStructuralFilterOnly(request.getQueryFilter());
     int traversalDepth = getTraversalDepth(request.getNodeDepth(), request.getMaxDepth());
     Map<Integer, Integer> currentDirectionDepthCounts = new LinkedHashMap<>();
-
-    if (request.getNodeDepth() != null && request.getNodeDepth() == 0) {
-      if (Boolean.TRUE.equals(request.getIncludePaginationInfo())) {
-        result.setPaginationInfo(
-            buildEntityCountPaginationInfo(
-                request,
-                hasNodeLevelQueryFilter,
-                structuralQueryFilter,
-                currentDirectionDepthCounts,
-                visibility));
-      }
-      return result;
-    }
 
     if (request.getNodeDepth() != null && !hasNodeLevelQueryFilter) {
       currentDirectionDepthCounts =
@@ -1093,11 +1090,7 @@ public class ESLineageGraphBuilder
               visibility));
     }
 
-    if (hasNodeLevelQueryFilter) {
-      return applyEntityCountPagination(result, request);
-    }
-
-    return result;
+    return hasNodeLevelQueryFilter ? applyEntityCountPagination(result, request) : result;
   }
 
   private Map<String, Object> fetchMatchingEntities(Set<String> fqnHashes, String queryFilter)
@@ -1731,31 +1724,29 @@ public class ESLineageGraphBuilder
       String structuralQueryFilter,
       Set<String> counted)
       throws IOException {
-    if (hasNodeLevelQueryFilter) {
-      return getFilteredDepthCounts(
-          request.getFqn(),
-          request.getRootId(),
-          direction,
-          depth,
-          request.getQueryFilter(),
-          structuralQueryFilter,
-          request.getIncludeDeleted(),
-          request.getStartTime(),
-          request.getEndTime(),
-          counted);
-    }
-
-    return getDepthWiseEntityCounts(
-        request.getFqn(),
-        request.getRootId(),
-        direction,
-        depth,
-        structuralQueryFilter,
-        request.getIncludeDeleted(),
-        Boolean.TRUE.equals(request.getIsConnectedVia()),
-        request.getStartTime(),
-        request.getEndTime(),
-        counted);
+    return hasNodeLevelQueryFilter
+        ? getFilteredDepthCounts(
+            request.getFqn(),
+            request.getRootId(),
+            direction,
+            depth,
+            request.getQueryFilter(),
+            structuralQueryFilter,
+            request.getIncludeDeleted(),
+            request.getStartTime(),
+            request.getEndTime(),
+            counted)
+        : getDepthWiseEntityCounts(
+            request.getFqn(),
+            request.getRootId(),
+            direction,
+            depth,
+            structuralQueryFilter,
+            request.getIncludeDeleted(),
+            Boolean.TRUE.equals(request.getIsConnectedVia()),
+            request.getStartTime(),
+            request.getEndTime(),
+            counted);
   }
 
   /**

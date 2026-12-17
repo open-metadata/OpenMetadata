@@ -462,29 +462,8 @@ public class OpenSearchClient implements SearchClient {
 
   @Override
   public LineagePaginationInfo getLineagePaginationInfo(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean includeDeleted,
-      String entityType,
-      Long startTime,
-      Long endTime,
-      UUID rootId,
-      LineageVisibility visibility)
-      throws IOException {
-    return ensureLineageBuilder()
-        .getLineagePaginationInfo(
-            fqn,
-            upstreamDepth,
-            downstreamDepth,
-            queryFilter,
-            includeDeleted,
-            entityType,
-            startTime,
-            endTime,
-            rootId,
-            visibility);
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException {
+    return ensureLineageBuilder().getLineagePaginationInfo(counted, visibility);
   }
 
   @Override

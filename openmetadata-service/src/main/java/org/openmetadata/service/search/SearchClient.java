@@ -1109,21 +1109,11 @@ public interface SearchClient
       throws IOException;
 
   /**
-   * {@link #getLineagePaginationInfo(String, int, int, String, boolean, String, Long, Long, UUID)}
-   * counting, in each direction, only the nodes {@code visibility} counts there.
+   * The pagination info of the lineage {@code counted} describes (its root, depths, filter and time
+   * window), counting in each direction only the nodes {@code visibility} counts there.
    */
   LineagePaginationInfo getLineagePaginationInfo(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean includeDeleted,
-      String entityType,
-      Long startTime,
-      Long endTime,
-      UUID rootId,
-      LineageVisibility visibility)
-      throws IOException;
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException;
 
   SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException;
