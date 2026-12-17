@@ -640,7 +640,7 @@ class SearchIndexRetryQueueIT {
         parent, addedFields(Entity.FIELD_OWNERS), "second");
 
     assertEquals(Set.of(Entity.FIELD_TAGS), queuedFields(claimed));
-    assertEquals(claimed.getClaimToken(), recordOf(id).getClaimToken());
+    assertEquals(claimed.getClaimToken(), retryQueueDAO.findByEntity(id, fqn).getClaimToken());
     assertTrue(retryQueueDAO.claimPending(1).isEmpty());
     assertEquals(1, retryQueueDAO.renewClaims(List.of(claimed.getClaimToken())));
     assertEquals(0, retryQueueDAO.deleteClaimed(id, fqn, claimed.getClaimToken()));
