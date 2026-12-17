@@ -42,16 +42,23 @@ export const AssetSelectionModal = ({
     useQueryPost,
   });
 
+  // Closing during a save would cancel the refresh it ends with.
+  const handleCancel = () => {
+    if (!state.isSaveLoading) {
+      onCancel?.();
+    }
+  };
+
   return (
     <ModalOverlay
       isOpen={open}
-      onOpenChange={(isOpen) => !isOpen && onCancel?.()}>
+      onOpenChange={(isOpen) => !isOpen && handleCancel()}>
       <Modal>
         <Dialog
           data-testid="asset-selection-modal"
           title={t('label.add-entity', { entity: t('label.asset-plural') })}
           width={675}
-          onClose={onCancel}>
+          onClose={handleCancel}>
           <Dialog.Content>
             <AssetSelectionContentBody
               aggregations={state.aggregations}
@@ -91,7 +98,7 @@ export const AssetSelectionModal = ({
               isLoading={state.isLoading || isUndefined(state.activeEntity)}
               isSaveLoading={state.isSaveLoading}
               selectedCount={state.selectedItems?.size ?? 0}
-              onCancel={onCancel}
+              onCancel={handleCancel}
               onSave={state.onSaveAction}
             />
           </Dialog.Footer>

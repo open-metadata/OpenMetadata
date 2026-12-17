@@ -122,6 +122,14 @@ describe('AssetSelectionFooter', () => {
     expect(screen.getByTestId('save-btn')).toBeDisabled();
   });
 
+  it('should disable cancel button while a save is in progress', () => {
+    render(
+      <AssetSelectionFooter {...defaultProps} isSaveLoading selectedCount={1} />
+    );
+
+    expect(screen.getByTestId('cancel-btn')).toBeDisabled();
+  });
+
   it('should disable save button when hasAssetJobResponse is true', () => {
     render(
       <AssetSelectionFooter

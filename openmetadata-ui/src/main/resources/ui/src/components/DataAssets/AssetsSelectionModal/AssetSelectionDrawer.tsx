@@ -55,13 +55,20 @@ export const AssetSelectionDrawer = ({
     onCancel,
   });
 
+  // Closing during a save would cancel the refresh it ends with.
+  const handleCancel = useCallback(() => {
+    if (!state.isSaveLoading) {
+      onCancel();
+    }
+  }, [onCancel, state.isSaveLoading]);
+
   const handleOpenChange = useCallback(
     (isOpen: boolean) => {
       if (!isOpen) {
-        onCancel();
+        handleCancel();
       }
     },
-    [onCancel]
+    [handleCancel]
   );
 
   return (
@@ -73,7 +80,7 @@ export const AssetSelectionDrawer = ({
       isOpen={open}
       width={670}
       onOpenChange={handleOpenChange}>
-      <SlideoutMenu.Header data-testid="drawer-header" onClose={onCancel}>
+      <SlideoutMenu.Header data-testid="drawer-header" onClose={handleCancel}>
         <Typography as="h4" data-testid="drawer-heading">
           {title ?? t('label.add-entity', { entity: t('label.asset-plural') })}
         </Typography>
@@ -118,7 +125,7 @@ export const AssetSelectionDrawer = ({
           isLoading={state.isLoading || isUndefined(state.activeEntity)}
           isSaveLoading={state.isSaveLoading}
           selectedCount={state.selectedItems?.size ?? 0}
-          onCancel={onCancel}
+          onCancel={handleCancel}
           onSave={state.onSaveAction}
         />
       </SlideoutMenu.Footer>

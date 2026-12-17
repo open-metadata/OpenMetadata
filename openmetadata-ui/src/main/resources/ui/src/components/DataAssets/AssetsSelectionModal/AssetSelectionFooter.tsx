@@ -75,7 +75,11 @@ const AssetSelectionFooter = ({
       </Box>
 
       <Box gap={4}>
-        <Button color="tertiary" data-testid="cancel-btn" onClick={onCancel}>
+        <Button
+          color="tertiary"
+          data-testid="cancel-btn"
+          isDisabled={isSaveLoading}
+          onClick={onCancel}>
           {t('label.cancel')}
         </Button>
         <Button
