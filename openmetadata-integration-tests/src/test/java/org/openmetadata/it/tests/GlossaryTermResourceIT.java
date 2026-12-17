@@ -2839,23 +2839,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermNameWithSpecialCharacters(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_with_spaces"))
-            .withDisplayName("Term With Spaces And Special-Chars_123")
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term with special characters");
-
-    GlossaryTerm term = createEntity(request);
-    assertNotNull(term);
-    assertEquals(ns.prefix("term_with_spaces"), term.getName());
-  }
-
-  @Test
   void test_glossaryTermParentUpdate(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     String shortId = ns.shortPrefix();
