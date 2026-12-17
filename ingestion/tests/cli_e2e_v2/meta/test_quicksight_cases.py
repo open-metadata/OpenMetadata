@@ -10,9 +10,11 @@
 #  limitations under the License.
 """Offline QuickSight scoping and cleanup: runs and teardown stay inside the run's owned names."""
 
+import os
 import re
 
 import pytest
+import yaml
 
 from metadata.generated.schema.metadataIngestion.dashboardServiceMetadataPipeline import (
     DashboardServiceMetadataPipeline,
@@ -22,6 +24,7 @@ from ..quicksight import source as source_module
 from ..quicksight.baseline import DASHBOARDS, DATASETS, TABLES
 from ..quicksight.connector import athena_tables_invocation, quicksight_invocation
 from ..quicksight.source import QuickSightAccount, fresh_quicksight_source, require_owned
+from ..runtime.cli import render_config
 from ..server import ServerConfig
 
 _SERVER = ServerConfig("http://127.0.0.1:1/api", "synthetic-token", "env")
@@ -193,6 +196,16 @@ def test_invocation_anchors_dashboards_to_the_run(quicksight_env):
         "includes": [f"^{re.escape(source.run_id)} (?:.*)"],
         "excludes": [".*Health$"],
     }
+
+
+def test_rendered_account_id_stays_a_string_after_env_expansion(quicksight_env):
+    """The CLI expands env vars before parsing YAML, so an unquoted all-digit id would load as an int."""
+    with fresh_quicksight_source(_account()) as source:
+        invocation = quicksight_invocation(
+            service_name="e2e_service", source=source, options=DashboardServiceMetadataPipeline(), server=_SERVER
+        )
+    loaded = yaml.safe_load(os.path.expandvars(render_config(invocation.config)))
+    assert loaded["source"]["serviceConnection"]["config"]["awsAccountId"] == _ACCOUNT_ID
 
 
 @pytest.mark.parametrize("pattern", [".*", "^Sales.*", f"^{_NEIGHBOUR} .*"])

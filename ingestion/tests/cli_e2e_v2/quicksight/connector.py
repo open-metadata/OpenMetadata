@@ -37,6 +37,7 @@ from ..features.dashboard.config import dashboard_invocation
 from ..features.dashboard.entities import entity_query
 from ..features.dashboard.lineage import lineage_query
 from ..features.database.config import database_invocation
+from ..runtime.cli import QuotedRef
 from ..server import Env
 from .source import ACCOUNT_ENV, REGION_ENV, STAGING_DIR_ENV, WORKGROUP_ENV
 
@@ -56,7 +57,7 @@ def _quicksight_connection() -> dict[str, Any]:
     return {
         "type": "QuickSight",
         "awsConfig": {"awsRegion": Env(REGION_ENV).ref()},
-        "awsAccountId": Env(ACCOUNT_ENV).ref(),
+        "awsAccountId": QuotedRef(Env(ACCOUNT_ENV).ref()),
         "identityType": "IAM",
     }
 
