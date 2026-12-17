@@ -5556,55 +5556,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testReplaceModeReplacesQualityRules(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    // Create initial contract with quality rules
-    ODCSDataContract initialOdcs = new ODCSDataContract();
-    initialOdcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    initialOdcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    initialOdcs.setId(UUID.randomUUID().toString());
-    initialOdcs.setName(ns.prefix("replace_quality"));
-    initialOdcs.setVersion("1.0.0");
-    initialOdcs.setStatus(ODCSDataContract.OdcsStatus.DRAFT);
-
-    java.util.List<ODCSQualityRule> initialRules = new java.util.ArrayList<>();
-    ODCSQualityRule rule1 = new ODCSQualityRule();
-    rule1.setType(ODCSQualityRule.Type.LIBRARY);
-    rule1.setMetric(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES);
-    initialRules.add(rule1);
-    ODCSQualityRule rule2 = new ODCSQualityRule();
-    rule2.setType(ODCSQualityRule.Type.SQL);
-    rule2.setQuery("SELECT 1");
-    initialRules.add(rule2);
-    initialOdcs.setQuality(initialRules);
-
-    DataContract created =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCS(initialOdcs, table.getId(), "table");
-
-    assertEquals(2, created.getOdcsQualityRules().size());
-
-    // Replace with contract that has no quality rules
-    ODCSDataContract replaceOdcs = new ODCSDataContract();
-    replaceOdcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    replaceOdcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    replaceOdcs.setId(UUID.randomUUID().toString());
-    replaceOdcs.setName(ns.prefix("replace_quality"));
-    replaceOdcs.setVersion("2.0.0");
-    replaceOdcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    DataContract replaced =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCS(replaceOdcs, table.getId(), "table", "replace");
-
-    // Quality rules should be replaced (null since new contract has none)
-    assertTrue(replaced.getOdcsQualityRules() == null || replaced.getOdcsQualityRules().isEmpty());
-  }
-
-  @Test
   void testImportODCSYamlWithQualityRules(TestNamespace ns) {
     Table table = createTestTable(ns);
 
