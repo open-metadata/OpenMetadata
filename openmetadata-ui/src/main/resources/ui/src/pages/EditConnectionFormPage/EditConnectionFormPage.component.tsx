@@ -177,7 +177,8 @@ function EditConnectionFormPage() {
 
         return isEmpty(patch)
           ? Promise.resolve(pipeline)
-          : updateIngestionPipeline(pipeline.id ?? '', patch);
+          : // eslint-disable-next-line openmetadata-imports/no-api-calls-in-iteration -- no bulk pipeline patch endpoint
+            updateIngestionPipeline(pipeline.id ?? '', patch);
       })
     );
 
@@ -257,7 +258,7 @@ function EditConnectionFormPage() {
     }
   };
 
-  const fetchServiceDetail = async () => {
+  const fetchServiceDetail = useCallback(async () => {
     setIsLoading(true);
     try {
       const response = await getServiceByFQN(serviceCategory, serviceFQN, {
@@ -288,7 +289,7 @@ function EditConnectionFormPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [serviceCategory, serviceFQN, t]);
 
   // From an effect, not inline: NavigationBlocker is a child, so its effects
   // have detached the history patches by the time this runs.
@@ -334,19 +335,14 @@ function EditConnectionFormPage() {
 
   useEffect(() => {
     fetchServiceDetail();
-  }, [serviceFQN, serviceCategory]);
+  }, [fetchServiceDetail]);
 
   const serviceType = serviceDetails?.serviceType;
 
-  // Keyed on the service: a response for a service the page has left is dropped.
-  useEffect(() => {
-    let isCurrentService = true;
-    setFilterPipelines([]);
-    setConnectionFilterFields([]);
-    setIsApplyFiltersToPipelines(false);
-    setSelectedPipelineIds([]);
-
-    const fetchFilterPipelines = async (type: string) => {
+  // The signal is aborted once the page moves to another service, so a late
+  // response for the service it left is dropped.
+  const fetchFilterPipelines = useCallback(
+    async (type: string, signal: AbortSignal) => {
       try {
         const [connectionSchema, pipelines] = await Promise.all([
           loadConnectionSchema(serviceCategory, type),
@@ -355,7 +351,7 @@ function EditConnectionFormPage() {
             serviceFilter: serviceFQN,
           }),
         ]);
-        if (!isCurrentService) {
+        if (signal.aborted) {
           return;
         }
         const fields = Object.keys(
@@ -378,16 +374,23 @@ function EditConnectionFormPage() {
         // The option is optional: without the list (e.g. no permission to
         // view pipelines) it is not offered, and the connection still saves.
       }
-    };
+    },
+    [serviceCategory, serviceFQN]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setFilterPipelines([]);
+    setConnectionFilterFields([]);
+    setIsApplyFiltersToPipelines(false);
+    setSelectedPipelineIds([]);
 
     if (!isOpenMetadataService && serviceType) {
-      fetchFilterPipelines(serviceType);
+      fetchFilterPipelines(serviceType, controller.signal);
     }
 
-    return () => {
-      isCurrentService = false;
-    };
-  }, [serviceFQN, serviceCategory, serviceType, isOpenMetadataService]);
+    return () => controller.abort();
+  }, [fetchFilterPipelines, serviceType, isOpenMetadataService]);
 
   useEffect(() => {
     serviceUtilClassBase.setEditServiceDetails(serviceDetails);
