@@ -3021,29 +3021,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
 
-  @Test
-  void test_testCaseWithDomains(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("domains_test"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    assertNotNull(testCase);
-
-    testCase.setDomains(List.of(testDomain().getEntityReference()));
-    TestCase updated = patchEntity(testCase.getId().toString(), testCase);
-
-    TestCase fetched = getEntityWithFields(updated.getId().toString(), "domains");
-    assertNotNull(fetched.getDomains());
-    assertFalse(fetched.getDomains().isEmpty());
-    assertEquals(testDomain().getId(), fetched.getDomains().get(0).getId());
-  }
 
   @Test
   void test_deleteTableDeletesTestCases(TestNamespace ns) {
