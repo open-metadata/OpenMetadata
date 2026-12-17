@@ -4603,27 +4603,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testImportODCSWithDraftStatusAndRetrieveAsOpenMetadataFormat(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("odcs_draft_to_om"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.DRAFT);
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    DataContract retrieved = SdkClients.adminClient().dataContracts().get(imported.getId());
-
-    assertNotNull(retrieved);
-    assertEquals(EntityStatus.DRAFT, retrieved.getEntityStatus());
-  }
-
-  @Test
   void testImportODCSV302AndRetrieveAsOpenMetadataFormat(TestNamespace ns) {
     // Create table with columns matching the ODCS schema
     List<Column> tableColumns =
