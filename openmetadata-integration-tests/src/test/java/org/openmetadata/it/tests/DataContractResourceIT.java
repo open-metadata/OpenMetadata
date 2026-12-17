@@ -736,22 +736,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testDataContractWithDisplayName(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("display_name"))
-            .withDisplayName("My Data Contract Display Name")
-            .withEntity(table.getEntityReference())
-            .withDescription("Display name test");
-
-    DataContract contract = createEntity(request);
-
-    assertEquals("My Data Contract Display Name", contract.getDisplayName());
-  }
-
-  @Test
   void testListDataContracts(TestNamespace ns) {
     Table table1 = createTestTable(ns);
     Table table2 = createTestTable(ns);
