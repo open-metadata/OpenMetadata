@@ -14,8 +14,10 @@
 # turn until one works. Both mirrors fail on their own: archive.mariadb.org redirects to mirrors
 # that send https to http, which apt refuses, and dlm.mariadb.com's CDN has served cached redirects
 # to signed storage URLs that had expired (400 ExpiredToken). The source is rewritten in place, so a
-# later `apt-get install` uses the mirror that worked. MARIADB_MIRRORS (space separated, {ver} for
-# the MariaDB series) overrides the list, for testing.
+# later `apt-get install` uses the mirror that worked. A mirror counts as working only when its
+# package index was downloaded: apt-get update exits 0 when a fetch fails for a DNS error or a
+# timeout, and only warns. MARIADB_MIRRORS (space separated, {ver} for the MariaDB series)
+# overrides the list, for testing.
 set -uo pipefail
 
 list=/etc/apt/sources.list.d/mariadb.list
@@ -34,7 +36,8 @@ fi
 
 for mirror in "${mirrors[@]}"; do
   sed -i -E "s#https?://[^ ]+/repo/debian/?#${mirror}#" "$list"
-  if apt-get -qq update; then
+  index_prefix=$(echo "${mirror#*://}" | tr '/' '_')
+  if apt-get -qq update && compgen -G "/var/lib/apt/lists/${index_prefix}_dists_*_Packages*" > /dev/null; then
     echo "apt-get update succeeded with MariaDB mirror ${mirror}"
     exit 0
   fi
