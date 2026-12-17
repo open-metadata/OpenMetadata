@@ -1,3 +1,5 @@
+ARG PYTHON_VERSION=3.12
+
 FROM mysql:8.4.13 AS mysql
 
 # Rebuilds the Go library bundled in adbc-driver-flightsql against patched modules;
@@ -8,7 +10,7 @@ ARG TARGETARCH
 RUN --mount=type=bind,source=ingestion/scripts/rebuild_adbc_flightsql.sh,target=/rebuild.sh \
     bash /rebuild.sh build /out
 
-FROM apache/airflow:3.4.0-python3.12
+FROM apache/airflow:3.4.0-python${PYTHON_VERSION}
 # gRPC ships a separate CA bundle that can lag behind OS distrust updates.
 ENV GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=/etc/ssl/certs/ca-certificates.crt
 USER root

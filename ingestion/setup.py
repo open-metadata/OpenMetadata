@@ -25,8 +25,7 @@ VERSIONS = {
     # revocable only by expiry, and CVE-2026-75158 the asset events API returns events for
     # every Dag with no per-Dag authorization filter (both need 3.3.2);
     # CVE-2026-101031 and CVE-2026-68982 (both need 3.4.0, which requires Python 3.11)
-    "airflow": 'apache-airflow==3.4.0; python_version >= "3.11"',
-    "airflow-py310": 'apache-airflow==3.3.2; python_version < "3.11"',
+    "airflow": "apache-airflow==3.4.0",
     "adlfs": "adlfs>=2023.1.0",
     "aiobotocore": "aiobotocore~=3.9.2",
     # authlib >=1.6.9 required for: CVE-2026-27962 (critical, JWS JWK header injection),
@@ -48,10 +47,7 @@ VERSIONS = {
     "msal": "msal~=1.2",
     "neo4j": "neo4j~=5.7",
     "pandas": "pandas>=2.2.2,<3",
-    # pyarrow 26 needs Python >=3.11, so 3.10 stays on the 23.0.1+ range. Every consumer lists
-    # both entries: their markers are mutually exclusive.
-    "pyarrow": "pyarrow>=26.0.0,<27; python_version >= '3.11'",
-    "pyarrow-py310": "pyarrow>=23.0.1,<26; python_version < '3.11'",
+    "pyarrow": "pyarrow>=26.0.0,<27",
     "pydantic": "pydantic>=2.14.2,<3",  # GHSA-qpmf-fgh3-ff25, GHSA-3r8g-cqwr-jr29 extra-data validation bypasses
     "pydantic-settings": "pydantic-settings~=2.0,>=2.14.2",  # GHSA-4xgf-cpjx-pc3j secrets_dir symlink escape
     "pydomo": "pydomo~=0.3",
@@ -116,7 +112,6 @@ COMMONS = {
     "storage-archive": {
         VERSIONS["pandas"],
         VERSIONS["pyarrow"],
-        VERSIONS["pyarrow-py310"],
         VERSIONS["rarfile"],
         VERSIONS["py7zr"],
         VERSIONS["brotli"],
@@ -129,7 +124,6 @@ COMMONS = {
         VERSIONS["ijson"],
         VERSIONS["pandas"],
         VERSIONS["pyarrow"],
-        VERSIONS["pyarrow-py310"],
         VERSIONS["numpy"],
         # python-snappy does not work well on 3.11 https://github.com/aio-libs/aiokafka/discussions/931
         # Using this as an alternative
@@ -238,7 +232,7 @@ base_requirements = {
     "setuptools>=83",  # CVE-2026-59890: MANIFEST.in exclusion bypass through Unicode normalization
     "shapely",
     # 0.11.19 moves dbt-core to an extra so dbt 2 (`dbt`/`dbt-oss`) can share the environment
-    "collate-data-diff>=0.11.19",
+    "collate-data-diff>=0.11.20",
     "jaraco.functools<4.2.0",  # above 4.2 breaks the build
     "jaraco.context>=6.1.0",
     "httpx~=0.28.0",
@@ -254,7 +248,6 @@ plugins: dict[str, set[str]] = {
         VERSIONS["opentelemetry-exporter-otlp"],
         "attrs",
         VERSIONS["airflow"],
-        VERSIONS["airflow-py310"],
         VERSIONS["pygtrie"],
         # Transitive floor pins for Airflow 3.x stack — Dependabot CVEs.
         "apache-airflow-providers-http>=6.0.0",  # CVE-2025-69219 unsafe pickle RCE
@@ -280,7 +273,6 @@ plugins: dict[str, set[str]] = {
         "google-cloud-datacatalog>=3.6.2",
         "google-cloud-logging",
         VERSIONS["pyarrow"],
-        VERSIONS["pyarrow-py310"],
         VERSIONS["numpy"],
         VERSIONS["sqlalchemy-bigquery"],
     },
@@ -392,11 +384,8 @@ plugins: dict[str, set[str]] = {
     },
     "iomete": {
         "iomete-sqlalchemy>=1.0.22",
-        # ADBC 1.13 requires Python >=3.11; retain 1.12 for Python 3.10 compatibility.
-        "adbc-driver-flightsql==1.12.0; python_version < '3.11'",
-        "adbc-driver-flightsql>=1.13.0; python_version >= '3.11'",
-        "adbc-driver-manager==1.12.0; python_version < '3.11'",
-        "adbc-driver-manager>=1.13.0; python_version >= '3.11'",
+        "adbc-driver-flightsql>=1.13.0",
+        "adbc-driver-manager>=1.13.0",
     },
     "impala": {
         "presto-types-parser>=0.0.2",
@@ -505,7 +494,7 @@ plugins: dict[str, set[str]] = {
     # SDK Data Quality: Required for DataFrame validation (DataFrameValidator)
     # Install with: pip install 'openmetadata-ingestion[pandas]'
     "pandas": {VERSIONS["pandas"], VERSIONS["numpy"]},
-    "pyarrow": {VERSIONS["pyarrow"], VERSIONS["pyarrow-py310"]},
+    "pyarrow": {VERSIONS["pyarrow"]},
     "pii-processor": {
         VERSIONS["spacy"],
         VERSIONS["preshed"],
@@ -563,7 +552,6 @@ test = {
     # Install Airflow as it's not part of `all` plugin
     VERSIONS["opentelemetry-exporter-otlp"],
     VERSIONS["airflow"],
-    VERSIONS["airflow-py310"],
     VERSIONS["pygtrie"],
     "boto3-stubs",
     "mypy-boto3-glue",
@@ -583,7 +571,6 @@ test = {
     VERSIONS["databricks-sql-connector"],
     VERSIONS["scikit-learn"],
     VERSIONS["pyarrow"],
-    VERSIONS["pyarrow-py310"],
     VERSIONS["trino"],
     VERSIONS["spacy"],
     VERSIONS["pydomo"],

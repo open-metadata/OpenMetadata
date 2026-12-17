@@ -15,11 +15,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            scripts/python_ci.py
+            scripts/prepare_classification_models.py
+            ingestion/pyproject.toml
           sparse-checkout-cone-mode: false
+      - name: Read Python versions
+        id: versions
+        run: python3 scripts/python_ci.py versions --output "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: ${{ steps.versions.outputs.lowest }}
       - run: python .github/scripts/label_connector.py
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

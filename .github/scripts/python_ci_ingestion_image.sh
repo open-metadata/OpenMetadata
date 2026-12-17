@@ -9,11 +9,15 @@ dependencies="${INGESTION_DEPENDENCY:-mysql,elasticsearch,sample-data}"
 
 case "$operation" in
   build)
+    python_version="$(python3 scripts/python_ci.py versions | jq -er .highest)"
     docker build -f ingestion/Dockerfile.ci \
+      --build-arg "PYTHON_VERSION=$python_version" \
       --build-arg "INGESTION_DEPENDENCY=$dependencies" \
       --label "org.openmetadata.ci.revision=$revision" \
       --label "org.openmetadata.ci.dependencies=$dependencies" \
       -t "$image" .
+    docker run --rm --entrypoint python "$image" \
+      -c 'import sys; assert ".".join(map(str, sys.version_info[:2])) == sys.argv[1], sys.version' "$python_version"
     docker save "$image" | zstd -T0 -3 -o "$archive"
     ;;
   load)

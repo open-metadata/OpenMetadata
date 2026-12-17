@@ -69,8 +69,13 @@ jobs:
           profile: test
 
       - name: Build Ingestion Operator & Ingest Sample Data
+        env:
+          PYTHON_VERSION: ${{ inputs.python-version }}
         run: |
-          docker build -f ingestion/operators/docker/Dockerfile.ci . -t openmetadata/ingestion-base:test
+          docker build -f ingestion/operators/docker/Dockerfile.ci \
+            --build-arg "PYTHON_VERSION=$PYTHON_VERSION" -t openmetadata/ingestion-base:test .
+          docker run --rm --entrypoint python openmetadata/ingestion-base:test \
+            -c 'import sys; assert ".".join(map(str, sys.version_info[:2])) == sys.argv[1], sys.version' "$PYTHON_VERSION"
           docker run --net=host --rm openmetadata/ingestion-base:test metadata ingest -c ./pipelines/sample_data.yaml
 
       - name: Validate ingestion

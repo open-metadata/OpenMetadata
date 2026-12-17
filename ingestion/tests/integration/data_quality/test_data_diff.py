@@ -39,9 +39,7 @@ class TestParameters(BaseModel):
 
     def __init__(self, *args, **kwargs):
         if args:
-            # Map positional arguments to fields
-            field_names = list(self.__annotations__.keys())
-            kwargs.update(dict(zip(field_names, args)))  # noqa: B905
+            kwargs.update(zip(type(self).model_fields, args, strict=False))
 
         super().__init__(**kwargs)
 

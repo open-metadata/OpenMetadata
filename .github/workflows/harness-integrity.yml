@@ -52,10 +52,14 @@ jobs:
 
         with:
           persist-credentials: false
-      - name: Setup Python
+      - name: Read Python versions
+        id: versions
+        run: python3 scripts/python_ci.py versions --output "$GITHUB_OUTPUT"
+
+      - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.10'
+          python-version: ${{ steps.versions.outputs.lowest }}
 
       # Warnings only: the script exits 0 unless --strict, so it annotates but never
       # fails the PR. To make it blocking after maintainer sign-off, add `--strict`.
