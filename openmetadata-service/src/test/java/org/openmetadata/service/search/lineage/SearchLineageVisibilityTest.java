@@ -573,6 +573,75 @@ class SearchLineageVisibilityTest {
         .withDownstreamEdges(new HashMap<>());
   }
 
+  /**
+   * The root's upstream entries name a parent the walk could not fetch: soft-deleted, or left out by
+   * the request's structural filter. Upstream counts count entries, so the walk must not be taken as
+   * the caller seeing every node, or that parent would be counted unchecked.
+   */
+  @Test
+  void anUpstreamWalkMissingASoftDeletedParentIsCountedOverItsDecidedNodes() throws Exception {
+    assertUnfetchedParentIsNotCounted("svc.db.schema.soft_deleted_parent");
+  }
+
+  @Test
+  void anUpstreamWalkMissingAParentItsStructuralFilterLeavesOutIsCountedOverItsDecidedNodes()
+      throws Exception {
+    assertUnfetchedParentIsNotCounted("svc.db.schema.view_left_out_by_the_filter");
+  }
+
+  /** A parent of the walk's deepest nodes lies past the requested depth: nothing is missing. */
+  @Test
+  void parentsPastTheRequestedDepthDoNotMakeAWalkPartial() throws Exception {
+    when(search.searchLineage(any(SearchLineageRequest.class), any()))
+        .thenAnswer(call -> upstreamWalkNaming("svc.db.schema.beyond", VISIBLE));
+
+    LineageVisibility visibility =
+        filterHiding().visibilityOf(SECURITY, CALLER, page(LineageDirection.UPSTREAM, 1));
+
+    assertTrue(visibility.isEverything());
+  }
+
+  private void assertUnfetchedParentIsNotCounted(String unfetched) throws Exception {
+    when(search.searchLineage(any(SearchLineageRequest.class), any()))
+        .thenAnswer(call -> upstreamWalkNaming(unfetched, ROOT));
+    SearchLineagePermissionFilter filter = filterHiding();
+
+    Set<String> pageCounts =
+        filter
+            .visibilityOf(SECURITY, CALLER, page(LineageDirection.UPSTREAM, 1))
+            .countedIn(LineageDirection.UPSTREAM);
+    Set<String> paginationInfoCounts =
+        filter
+            .visibilityOf(SECURITY, CALLER, countedUpstream(1))
+            .countedIn(LineageDirection.UPSTREAM);
+
+    assertEquals(Set.of(ROOT, VISIBLE), pageCounts);
+    assertEquals(Set.of(ROOT, VISIBLE), paginationInfoCounts);
+  }
+
+  /**
+   * An upstream walk of depth 1 as the search returns it: the root and {@link #VISIBLE}, its
+   * parent, are nodes, and {@code child}'s upstream entries also name {@code unfetched}, which the
+   * walk holds no node for.
+   */
+  private static SearchLineageResult upstreamWalkNaming(String unfetched, String child) {
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(ROOT, new NodeInformation().withEntity(document(ROOT)).withNodeDepth(0));
+    nodes.put(VISIBLE, new NodeInformation().withEntity(document(VISIBLE)).withNodeDepth(-1));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    edges.put("1", edge(VISIBLE, ROOT, true));
+    edges.put("2", edge(unfetched, child, true));
+    return new SearchLineageResult()
+        .withNodes(nodes)
+        .withUpstreamEdges(edges)
+        .withDownstreamEdges(new HashMap<>());
+  }
+
+  /** What {@code getPaginationInfo} counts upstream of the root, to {@code depth}. */
+  private static SearchLineageRequest countedUpstream(int depth) {
+    return countedDownstream(0).withUpstreamDepth(depth);
+  }
+
   /** {@code count} direct consumers of the root, in FQN order. */
   private static List<String> consumers(int count) {
     List<String> consumers = new ArrayList<>();

@@ -441,6 +441,7 @@ public class SearchLineagePermissionFilter {
               idsOf(keep, nodeReferences(lineage.getNodes())),
               narrowedByDomains
                   || reachedHopLimit(walk, walkedNodes)
+                  || namesUnfetchedParents(walk, lineage)
                   || !keep.containsAll(walkedNodes));
     }
     return walked;
@@ -458,6 +459,30 @@ public class SearchLineagePermissionFilter {
         .withLayerFrom(0)
         .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
         .withIncludeSourceFields(fields);
+  }
+
+  /**
+   * Whether {@code lineage}, walked upstream, names a parent within its depth that it holds no node
+   * for: an asset the walk could not fetch, such as one soft-deleted or one its structural filter
+   * leaves out. Upstream counts count a node's upstream entries, so such a parent would be counted
+   * without being decided. Parents of the deepest nodes lie past the depth and are not counted.
+   */
+  private static boolean namesUnfetchedParents(
+      SearchLineageRequest walk, SearchLineageResult lineage) {
+    int depth = walk.getUpstreamDepth() == null ? 0 : walk.getUpstreamDepth();
+    Map<String, NodeInformation> nodes = lineage.getNodes();
+    return edgesOf(lineage.getUpstreamEdges()).stream()
+        .anyMatch(
+            edge -> {
+              NodeInformation child = nodes.get(LineageDomainFilter.edgeFqn(edge.getToEntity()));
+              String parent = LineageDomainFilter.edgeFqn(edge.getFromEntity());
+              return child != null && depthOf(child) < depth && !nodes.containsKey(parent);
+            });
+  }
+
+  /** How far {@code node} lies from the root; a node with no depth is taken as the root. */
+  private static int depthOf(NodeInformation node) {
+    return node.getNodeDepth() == null ? 0 : Math.abs(node.getNodeDepth());
   }
 
   /**

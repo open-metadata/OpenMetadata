@@ -54,6 +54,7 @@ import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.TableType;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -333,6 +334,85 @@ public class LineageCountVisibilityIT {
       assertEquals(all.totalDownstream() - WIDE_HIDDEN, seen.totalDownstream(), where);
       assertEquals(all, counts(viewer, path), path);
     }
+  }
+
+  /**
+   * The root's upstream entries name a parent the lineage walk cannot fetch: one soft-deleted, or
+   * one the request's structural filter leaves out. The caller may not view that parent, and the
+   * pages never show it, so the totals must not count it either.
+   */
+  @Test
+  void counts_unfetchedUpstreamParents_matchThePages(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    OpenMetadataClient restricted =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("unfetched"),
+            Entity.TABLE,
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    UnaryOperator<CreateTable> hidden = create -> create.withTags(List.of(piiSensitive()));
+
+    Table deletedRoot = table(ns, schema, "unfetched_root_deleted", UnaryOperator.identity());
+    Table kept = table(ns, schema, "unfetched_a_kept", UnaryOperator.identity());
+    Table deleted = table(ns, schema, "unfetched_b_deleted", hidden);
+    plainEdge(kept, deletedRoot);
+    plainEdge(deleted, deletedRoot);
+    SearchDocs.awaitDoc(TABLE_INDEX, deletedRoot.getId(), doc -> upstreamCount(doc) == 2);
+    SdkClients.adminClient().tables().delete(deleted.getId());
+    SearchDocs.awaitDoc(TABLE_INDEX, deleted.getId(), doc -> doc.path("deleted").asBoolean(false));
+    assertTotalsMatchThePage(restricted, deletedRoot, kept, "");
+
+    Table filteredRoot = table(ns, schema, "unfetched_root_filtered", UnaryOperator.identity());
+    Table regular = table(ns, schema, "unfetched_c_regular", UnaryOperator.identity());
+    Table view =
+        table(
+            ns,
+            schema,
+            "unfetched_d_view",
+            create -> hidden.apply(create).withTableType(TableType.View));
+    plainEdge(regular, filteredRoot);
+    plainEdge(view, filteredRoot);
+    SearchDocs.awaitDoc(TABLE_INDEX, filteredRoot.getId(), doc -> upstreamCount(doc) == 2);
+    String noViews = "{\"query\":{\"bool\":{\"must_not\":[{\"term\":{\"tableType\":\"view\"}}]}}}";
+    assertTotalsMatchThePage(
+        restricted, filteredRoot, regular, "&query_filter=" + encodeURIComponent(noViews));
+  }
+
+  /**
+   * The caller's upstream totals of {@code root}, on {@code getPaginationInfo} and on the
+   * entity-count page, count exactly the assets the page returns: {@code only}.
+   */
+  private static void assertTotalsMatchThePage(
+      OpenMetadataClient caller, Table root, Table only, String extra) {
+    String fqn = encodeURIComponent(root.getFullyQualifiedName());
+    String paginationInfo =
+        "/v1/lineage/getPaginationInfo?fqn="
+            + fqn
+            + "&type=table&upstreamDepth=1&downstreamDepth=0"
+            + extra;
+    String entityCount =
+        "/v1/lineage/getLineageByEntityCount?fqn="
+            + fqn
+            + "&entityType=table&direction=Upstream&nodeDepth=1&maxDepth=1"
+            + "&upstreamDepth=1&downstreamDepth=0&from=0&size=50&include_pagination_info=true"
+            + extra;
+    List<String> page = neighboursOf(caller, entityCount, root);
+    Counts info = counts(caller, paginationInfo);
+    Counts pageInfo = counts(caller, entityCount);
+    String where =
+        root.getName()
+            + ": page "
+            + page
+            + ", pagination info "
+            + info
+            + ", entity-count "
+            + pageInfo
+            + ", admin pagination info "
+            + counts(SdkClients.adminClient(), paginationInfo);
+    assertEquals(List.of(only.getFullyQualifiedName()), page, where);
+    assertEquals(page.size(), info.totalUpstream(), where);
+    // The entity-count totals count the root too.
+    assertEquals(page.size() + 1, pageInfo.totalUpstream(), where);
   }
 
   /** The {@code i}th consumer of the wide root: the last {@link #WIDE_HIDDEN} are hidden. */
