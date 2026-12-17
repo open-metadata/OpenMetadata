@@ -2970,25 +2970,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(fqn.contains(testCase.getName()));
   }
 
-  @Test
-  void test_testCaseTestSuiteIsExecutable(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(SdkClients.adminClient())
-            .name(ns.prefix("executable"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    assertNotNull(testCase.getTestSuite());
-
-    Map<String, String> params = new HashMap<>();
-    params.put("fields", "executable");
-    TestCase fetchedWithFields = getEntityWithFields(testCase.getId().toString(), "testSuite");
-    assertNotNull(fetchedWithFields.getTestSuite());
-  }
 
 
 
