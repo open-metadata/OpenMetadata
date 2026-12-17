@@ -49,7 +49,13 @@ describe('uiFieldType schema contract', () => {
    * text, so advertising one of these produces a picker that offers a file the
    * form then rejects.
    */
-  const BINARY_EXTENSIONS = ['.der', '.p12', '.pfx', '.jks', '.keystore'];
+  const BINARY_EXTENSIONS = new Set([
+    '.der',
+    '.p12',
+    '.pfx',
+    '.jks',
+    '.keystore',
+  ]);
 
   /**
    * A field whose runtime contract is a filesystem path on the ingestion
@@ -152,7 +158,7 @@ describe('uiFieldType schema contract', () => {
       .filter((field) => Array.isArray(field.schema.accept))
       .filter((field) =>
         (field.schema.accept as string[]).some((extension) =>
-          BINARY_EXTENSIONS.includes(extension.toLowerCase())
+          BINARY_EXTENSIONS.has(extension.toLowerCase())
         )
       )
       .map(describeField);

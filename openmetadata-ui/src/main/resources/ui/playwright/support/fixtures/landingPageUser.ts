@@ -10,12 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  APIRequestContext,
-  Browser,
-  BrowserContext,
-  Page,
-} from '@playwright/test';
+import { APIRequestContext, BrowserContext, Page } from '@playwright/test';
 import { okJson } from '../../utils/apiResponse';
 import {
   disableEtagConditionalReads,
@@ -32,7 +27,7 @@ import { installServerLoadReducers } from './serverLoad';
  *
  * The home page renders whatever layout `currentUser.defaultPersona` resolves
  * to. Signed in as the shared admin, that is whichever persona another spec
- * (PersonaFlow, DomainWidgetFilter, CustomizeWidgets) most recently attached to
+ * (PersonaFlow, DomainWidgetFilter) most recently attached to
  * admin -- or the organisation's default persona, which those specs can also
  * set -- so a landing spec could find widgets missing, added, or moved by a
  * test it shares nothing with.
@@ -42,7 +37,7 @@ import { installServerLoadReducers } from './serverLoad';
  * `DEFAULT_LANDING_PAGE_LAYOUT`, so these specs see exactly the default layout
  * every time, and the only writer of that persona is the spec using it.
  */
-export interface LandingPageAccount {
+interface LandingPageAccount {
   user: UserClass;
   persona: PersonaClass;
 }
@@ -56,7 +51,7 @@ export interface LandingPageAccountOptions {
 
 type StorageState = Awaited<ReturnType<BrowserContext['storageState']>>;
 
-export const createLandingPageAccount = async (
+const createLandingPageAccount = async (
   apiContext: APIRequestContext,
   { isAdmin = false, roles = [] }: LandingPageAccountOptions = {}
 ): Promise<LandingPageAccount> => {
@@ -87,7 +82,7 @@ export const createLandingPageAccount = async (
   return { user, persona };
 };
 
-export const deleteLandingPageAccount = async (
+const deleteLandingPageAccount = async (
   apiContext: APIRequestContext,
   { user, persona }: LandingPageAccount
 ) => {
@@ -98,17 +93,6 @@ export const deleteLandingPageAccount = async (
 const preparePage = async (page: Page) => {
   await installServerLoadReducers(page.context());
   await disableEtagConditionalReads(page);
-
-  return page;
-};
-
-/** A fresh page signed in as `account`, for a test-scoped account. */
-export const openLandingPageAccountPage = async (
-  browser: Browser,
-  account: LandingPageAccount
-) => {
-  const page = await preparePage(await browser.newPage());
-  await account.user.signIn(page);
 
   return page;
 };
@@ -131,7 +115,7 @@ export type LandingPageWorkerFixtures = {
  * persona -- collapse and list/grid state are not persisted -- so one sign-in
  * per worker is enough, and each test still gets its own page. A spec that
  * edits the layout must not use this fixture: create a per-test account with
- * `createLandingPageAccount` instead (see CustomizeWidgets.spec.ts).
+ * `createLandingPageAccount` instead.
  */
 export const test = base.extend<
   LandingPageTestFixtures,

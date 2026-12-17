@@ -13,9 +13,10 @@
 
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
-import { FEED_COUNT_INITIAL_DATA } from '../../constants/entity.constants';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
+import { EntityType } from '../../enums/entity.enum';
 import { ResourceEntity } from '../../enums/permissions.enum';
+import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
 import {
   getDatabaseSchemaDetailsByFQN,
   updateDatabaseSchemaVotes,
@@ -25,7 +26,6 @@ import {
   renderWithQueryClient,
   runQueryNotificationsSynchronously,
 } from '../../test/unit/test-utils';
-import { fetchEntityTaskCountsInto } from '../../utils/FeedUtilsPure';
 import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../utils/PermissionsUtils';
 import DatabaseSchemaPageComponent from './DatabaseSchemaPage.component';
@@ -251,10 +251,13 @@ jest.mock('../../utils/EntityDisplayPureUtils', () => ({
   getEntityMissingError: jest.fn().mockImplementation((error) => error),
 }));
 
-jest.mock('../../utils/FeedUtilsPure', () => ({
-  fetchEntityActivityCountInto: jest.fn(),
-  fetchEntityTaskCountsInto: jest.fn(),
-  getFeedCounts: jest.fn().mockImplementation(() => FEED_COUNT_INITIAL_DATA),
+jest.mock('../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 
 jest.mock('../../utils/TagsUtils', () => ({
@@ -537,9 +540,10 @@ describe('Tests for DatabaseSchemaPage', () => {
         databaseSchema: 'sample_data.ecommerce_db.shopify',
         limit: 0,
       });
-      expect(fetchEntityTaskCountsInto).toHaveBeenCalledWith(
+      expect(useEntityFeedCounts).toHaveBeenCalledWith(
+        EntityType.DATABASE_SCHEMA,
         'sample_data.ecommerce_db.shopify',
-        expect.any(Function)
+        { enabled: true }
       );
     });
 
@@ -563,9 +567,10 @@ describe('Tests for DatabaseSchemaPage', () => {
         databaseSchema: 'Glue.default.information_schema',
         limit: 0,
       });
-      expect(fetchEntityTaskCountsInto).toHaveBeenCalledWith(
+      expect(useEntityFeedCounts).toHaveBeenCalledWith(
+        EntityType.DATABASE_SCHEMA,
         'Glue.default.information_schema',
-        expect.any(Function)
+        { enabled: true }
       );
     });
   });

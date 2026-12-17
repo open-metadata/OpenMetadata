@@ -1,5 +1,7 @@
 package org.openmetadata.mcp.tools;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.List;
@@ -11,6 +13,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.CreateEntity;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.context.ContextMemory;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
@@ -20,8 +24,11 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
 import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
+import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
+import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.resources.context.ContextMemoryDocumentAccess;
 import org.openmetadata.service.resources.context.ContextMemoryEvidenceAccess;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
@@ -32,6 +39,7 @@ import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.util.ValidatorUtil;
 
 @Slf4j
 public class CommonUtils {
@@ -92,19 +100,32 @@ public class CommonUtils {
   /**
    * Returns {@code entity} as the caller may read it: a context memory's references to Queries the
    * caller cannot view keep only their id and type, as in every REST memory response ({@link
-   * ContextMemoryEvidenceAccess}); a metric's or metric group's relations keep only the entities
-   * the caller may view ({@link MetricRelationVisibility}); every other entity type is returned as
-   * is. Applied where a tool answers with the entity, not on reads it only checks.
+   * ContextMemoryEvidenceAccess}); the operations of an ontology change set keep only the evidence
+   * about tables the caller may view, as in every REST change set response ({@link
+   * OntologyChangeEvidenceView}); a glossary term's property values keep only the references to
+   * entities the caller may view, as its REST responses do ({@link
+   * GlossaryTermPropertyVisibility}); a metric's or metric group's relations keep only the
+   * entities the caller may view ({@link MetricRelationVisibility}); every other entity type is
+   * returned as is. Applied where a tool answers with the entity, not on reads it only checks.
    */
   public static EntityInterface<?> withVisibleEvidence(
       EntityInterface<?> entity, Authorizer authorizer, SecurityContext securityContext) {
+    final EntityInterface<?> visible;
     if (entity instanceof ContextMemory memory) {
-      ContextMemory copy =
+      final ContextMemory copy =
           ContextMemoryEvidenceAccess.redactedCopy(memory, authorizer, securityContext);
       ContextMemoryDocumentAccess.redactDocuments(List.of(copy), securityContext);
-      return copy;
+      visible = copy;
+    } else if (entity instanceof OntologyChangeSet changeSet) {
+      visible =
+          OntologyChangeEvidenceView.of(authorizer, new Access(null, securityContext))
+              .apply(JsonUtils.deepCopy(changeSet, OntologyChangeSet.class));
+    } else if (entity instanceof GlossaryTerm term) {
+      visible = GlossaryTermPropertyVisibility.viewableCopy(authorizer, securityContext, term);
+    } else {
+      visible = MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
     }
-    return MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
+    return visible;
   }
 
   /**
@@ -188,6 +209,29 @@ public class CommonUtils {
     return resolved;
   }
 
+  static List<EntityReference> readUserOrTeamReferences(Object raw, String parameter) {
+    List<?> values = listOrEmpty(JsonUtils.readOrConvertValues(raw, Object.class));
+    List<EntityReference> references = new ArrayList<>();
+    for (Object value : values) {
+      if (value instanceof String name) {
+        references.addAll(requireTeamsOrUsers(List.of(name), parameter));
+      } else {
+        EntityReference reference = JsonUtils.convertValue(value, EntityReference.class);
+        if (reference == null
+            || reference.getId() == null
+            || !(Entity.USER.equals(reference.getType())
+                || Entity.TEAM.equals(reference.getType()))) {
+          throw new IllegalArgumentException(
+              "Parameter '"
+                  + parameter
+                  + "' needs user or team names or references with 'id' and 'type'.");
+        }
+        references.add(reference);
+      }
+    }
+    return references;
+  }
+
   /**
    * The current owners whose names the caller named, for removals.
    *
@@ -254,6 +298,15 @@ public class CommonUtils {
       result = s;
     }
     return result;
+  }
+
+  static void rejectUnsupportedParameters(Map<String, Object> params, Set<String> supported) {
+    List<String> unsupported =
+        params.keySet().stream().filter(key -> !supported.contains(key)).sorted().toList();
+    if (!unsupported.isEmpty()) {
+      throw new IllegalArgumentException(
+          "Unsupported parameters: " + String.join(", ", unsupported));
+    }
   }
 
   public static Boolean parseBoolean(Object raw, String name) {
@@ -385,6 +438,26 @@ public class CommonUtils {
               .withTagFQN(tagFqn)
               .withSource(TagLabel.TagSource.CLASSIFICATION)
               .withLabelType(TagLabel.LabelType.MANUAL));
+    }
+    return tags;
+  }
+
+  static List<TagLabel> readTagLabels(Object raw) {
+    List<TagLabel> tags = new ArrayList<>();
+    for (Object value : listOrEmpty(JsonUtils.readOrConvertValues(raw, Object.class))) {
+      if (value == null) {
+        throw new IllegalArgumentException(
+            "Parameter 'tags' must contain tag label objects or tag FQNs");
+      }
+      TagLabel tag =
+          value instanceof String fqn
+              ? new TagLabel().withTagFQN(fqn)
+              : JsonUtils.convertValue(value, TagLabel.class);
+      String violations = ValidatorUtil.validate(tag);
+      if (violations != null) {
+        throw new IllegalArgumentException("Invalid tag label in parameter 'tags': " + violations);
+      }
+      tags.add(tag);
     }
     return tags;
   }

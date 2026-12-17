@@ -13,6 +13,7 @@
 import { Input } from '@openmetadata/ui-core-components';
 import type { NumberWidgetProps } from '@react-awesome-query-builder/ui';
 import { useEffect, useRef, useState, type FC } from 'react';
+import { useTranslation } from 'react-i18next';
 
 const OMNumberWidget: FC<NumberWidgetProps> = ({
   value,
@@ -20,6 +21,7 @@ const OMNumberWidget: FC<NumberWidgetProps> = ({
   placeholder,
   readonly,
 }) => {
+  const { t } = useTranslation();
   const externalStr =
     value !== null && value !== undefined ? String(value) : '';
   const [localValue, setLocalValue] = useState(externalStr);
@@ -35,6 +37,7 @@ const OMNumberWidget: FC<NumberWidgetProps> = ({
   return (
     // `qb-number-input` is the id Playwright locates by exact attribute match.
     <Input
+      aria-label={t('label.value')}
       inputDataTestId="qb-number-input"
       isDisabled={readonly}
       placeholder={placeholder}

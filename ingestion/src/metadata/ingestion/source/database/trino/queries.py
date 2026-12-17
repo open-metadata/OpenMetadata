@@ -39,8 +39,8 @@ TRINO_TABLE_COMMENTS = textwrap.dedent(
         "schema_name" schema,
         "table_name"
     FROM "system"."metadata"."table_comments"
-    WHERE "catalog_name" = '{catalog_name}'
-    and "schema_name" = '{schema_name}'
+    WHERE "catalog_name" = {catalog_name}
+    and "schema_name" = {schema_name}
     and "comment" is not null
     """
 )

@@ -54,6 +54,7 @@ import org.junit.platform.launcher.LauncherSession;
 import org.junit.platform.launcher.LauncherSessionListener;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.configuration.pipelineServiceClient.Parameters;
 import org.openmetadata.schema.api.configuration.pipelineServiceClient.PipelineServiceClientConfiguration;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
@@ -139,7 +140,7 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
   private static final String DEFAULT_MYSQL_MAX_ALLOWED_PACKET = "64M";
   private static final String DEFAULT_ELASTICSEARCH_IMAGE =
       "docker.elastic.co/elasticsearch/elasticsearch:9.3.0";
-  private static final String DEFAULT_OPENSEARCH_IMAGE = "opensearchproject/opensearch:3.4.0";
+  private static final String DEFAULT_OPENSEARCH_IMAGE = "opensearchproject/opensearch:3.10.1";
 
   private static final String RDF_CONTAINER_TMPFS_SIZE_PROPERTY = "rdfContainerTmpfsSize";
   // Three TDB2 datasets and compaction generations exceed the old single-dataset 256 MiB cap.
@@ -463,6 +464,10 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       opensearch.withEnv("DISABLE_SECURITY_PLUGIN", "true");
       opensearch.withEnv("DISABLE_INSTALL_DEMO_CONFIG", "true");
       opensearch.withEnv("search.max_open_scroll_context", MAX_OPEN_SCROLL_CONTEXTS);
+      // The clause limit the shipped OpenSearch compose files set (#21301): OpenSearch keeps a
+      // fixed
+      // 1024 default, which a long free-text search exceeds; Elasticsearch sizes it from heap.
+      opensearch.withEnv("indices.query.bool.max_clause_count", "4096");
       // The search-it suite reindexes the full shared catalog on every test (beforeEach recreate),
       // and heavy-seed tests (ReindexStopUnderLoadIT seeds 10k tables) leave thousands of entities
       // in the DB that every later recreate re-indexes. With only 1g heap / 1g tmpfs the
@@ -1531,7 +1536,23 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
     configurePipelineServiceClient(config);
     configureCache(config);
     configureRdf(config);
+    configureMcp(config);
     return config;
+  }
+
+  // Parallel IT classes share one server and mostly one admin user, so the per-user tool-call
+  // limit would refuse their calls (ADR:2026-12-15-mcp-limits-tool-calls-per-user). Unit tests
+  // cover the limit itself.
+  // The OIDC sign-in client also takes its HTTP timeouts from this block
+  // (AuthenticationCodeFlowHandler). Before the block existed it ran on pac4j's defaults, 500 ms to
+  // connect and 5 s to read; the schema defaults of 30 s would let a stalled provider outlast the
+  // SSO tests' 30 s request timeout, so keep pac4j's values.
+  private static void configureMcp(OpenMetadataApplicationConfig config) {
+    if (config.getMcpConfiguration() == null) {
+      config.setMcpConfiguration(
+          new MCPConfiguration().withConnectTimeout(500).withReadTimeout(5000));
+    }
+    config.getMcpConfiguration().setToolCallsPerMinute(0);
   }
 
   private static String getProjectRoot() {

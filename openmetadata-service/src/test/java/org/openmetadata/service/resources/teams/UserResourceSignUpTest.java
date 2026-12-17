@@ -17,13 +17,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.openmetadata.service.jdbi3.UserRepository.AUTH_MECHANISM_FIELD;
 
 import jakarta.ws.rs.core.SecurityContext;
 import java.security.Principal;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.service.security.CatalogPrincipal;
 
 class UserResourceSignUpTest {
@@ -75,6 +79,23 @@ class UserResourceSignUpTest {
     assertTrue(
         UserResource.isRegistrationAllowed(
             user("jane", "jane@other.org"), new AuthorizerConfiguration()));
+  }
+
+  // A bot PUT gives a bot a token only when it had none, e.g. after a revoke
+  @Test
+  void onlyABotPutThatSetsTheAuthMechanismIssuesANewToken() {
+    assertTrue(UserResource.changedToken(change(new ChangeDescription(), true)));
+    assertTrue(UserResource.changedToken(change(new ChangeDescription(), false)));
+    assertFalse(
+        UserResource.changedToken(
+            new ChangeDescription()
+                .withFieldsUpdated(List.of(new FieldChange().withName("displayName")))));
+    assertFalse(UserResource.changedToken(null));
+  }
+
+  private static ChangeDescription change(ChangeDescription change, boolean added) {
+    List<FieldChange> fields = List.of(new FieldChange().withName(AUTH_MECHANISM_FIELD));
+    return added ? change.withFieldsAdded(fields) : change.withFieldsUpdated(fields);
   }
 
   private static SecurityContext callerWith(Principal principal) {

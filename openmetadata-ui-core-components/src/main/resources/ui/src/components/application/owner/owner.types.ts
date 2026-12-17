@@ -19,12 +19,21 @@ export type RenderOwnerContent = (
   chip: ReactNode
 ) => ReactNode;
 
+/** How much of an owner a preview lets the user reach. See `interactive`. */
+export type OwnerInteractivity = boolean | 'links';
+
 export interface OwnerChipProps {
   owner: OwnerEntityReference;
   avatarSize?: AvatarSize;
   isCompactView?: boolean;
   ownerDisplayName?: Map<string, ReactNode>;
   className?: string;
+  /**
+   * `true`: profile links, the owner hover card and the `+N` list.
+   * `'links'`: profile links only, for a preview (the entity hover card) where
+   * nothing may open another popover. `false`: none of them. @default true
+   */
+  interactive?: OwnerInteractivity;
 }
 
 export interface OwnerAvatarStackProps {
@@ -37,6 +46,12 @@ export interface OwnerAvatarStackProps {
   /** Show the "N Owners" title and per-group labels in the overflow popover
    * (default true). Set false for a bare list of avatars + names. */
   showOverflowHeadings?: boolean;
+  /**
+   * `true`: profile links, the owner hover card and the `+N` list.
+   * `'links'`: profile links only, for a preview (the entity hover card) where
+   * nothing may open another popover. `false`: none of them. @default true
+   */
+  interactive?: OwnerInteractivity;
 }
 
 export type OwnerLabelVariant = 'subtle' | 'cell' | 'header';
@@ -87,5 +102,11 @@ export interface OwnerProps {
    * Rendered as the edit/add trigger when hasPermission is true.
    */
   selectorContent?: ReactNode;
+  /**
+   * `true`: profile links, the owner hover card and the `+N` list.
+   * `'links'`: profile links only, for a preview (the entity hover card) where
+   * nothing may open another popover. `false`: none of them. @default true
+   */
+  interactive?: OwnerInteractivity;
   'data-testid'?: string;
 }

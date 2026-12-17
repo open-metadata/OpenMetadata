@@ -43,10 +43,7 @@ import Reactions from '../../../../../components/ActivityFeed/Reactions/Reaction
 import FeedFieldPath from '../../../../../components/ActivityFeed/Shared/FeedFieldPath/FeedFieldPath';
 import ProfilePicture from '../../../../../components/common/ProfilePicture/ProfilePicture';
 import RichTextEditorPreviewerV1 from '../../../../../components/common/RichTextEditor/RichTextEditorPreviewerV1';
-import {
-  ReactionOperation,
-  ReactionsVariant,
-} from '../../../../../enums/reactions.enum';
+import { ReactionOperation } from '../../../../../enums/reactions.enum';
 import {
   ActivityEvent,
   ActivityEventType,
@@ -68,6 +65,7 @@ import entityUtilClassBase from '../../../../../utils/EntityUtilClassBase';
 import { getFrontEndFormat } from '../../../../../utils/FeedUtilsPure';
 import searchClassBase from '../../../../../utils/SearchClassBase';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
+import { getReplyCountLabel } from '../../../../ActivityFeed/ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew.utils';
 import {
   ActivityBadge,
   ACTIVITY_EVENT_BADGE,
@@ -188,18 +186,10 @@ const getThreadButtonLabel = (
   count: number,
   isCountKnown: boolean,
   t: TFunction
-): string => {
-  if (isOpen && (count || !isCountKnown)) {
-    return t('label.hide-reply-plural');
-  }
-  if (!count) {
-    return t('label.reply');
-  }
-
-  return count === 1
-    ? t('label.one-reply')
-    : t('label.number-reply-plural', { number: count });
-};
+): string =>
+  isOpen && (count || !isCountKnown)
+    ? t('label.hide-reply-plural')
+    : getReplyCountLabel(count, t);
 
 // The footer's text buttons: the 18px icon frame of the reaction smiley between
 // them, and tighter padding, which alone spaces the row.
@@ -629,7 +619,6 @@ const ActivityFeedItem: React.FC<ActivityFeedItemProps> = ({
             // Like is the tray's thumbs up: picked there once liked.
             pickedReactions={reactions}
             reactions={otherReactions}
-            variant={ReactionsVariant.Pill}
             onReactionSelect={handleReactionSelect}
           />
           <ThreadButton

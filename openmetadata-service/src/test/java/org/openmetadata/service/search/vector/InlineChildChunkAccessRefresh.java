@@ -1,0 +1,42 @@
+package org.openmetadata.service.search.vector;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import org.mockito.Mockito;
+import org.openmetadata.schema.EntityInterface;
+
+/**
+ * A {@link ChildChunkAccessRefresh} for tests outside this package that runs on the caller's thread
+ * and its lanes inline, reads entities through {@code loader} and hands what it would write over
+ * the chunks to {@code written}. It lists no children.
+ */
+public final class InlineChildChunkAccessRefresh {
+  private InlineChildChunkAccessRefresh() {}
+
+  public static ChildChunkAccessRefresh recording(
+      BiFunction<String, List<UUID>, List<? extends EntityInterface<?>>> loader,
+      Consumer<List<? extends EntityInterface<?>>> written) {
+    VectorIndexService service = Mockito.mock(VectorIndexService.class);
+    Mockito.when(service.refreshChunkAccess(Mockito.anyList(), Mockito.any(Function.class)))
+        .thenAnswer(
+            call -> {
+              Function<List<UUID>, List<? extends EntityInterface<?>>> read = call.getArgument(1);
+              List<? extends EntityInterface<?>> entities = read.apply(call.getArgument(0));
+              written.accept(entities);
+              return new VectorIndexService.ChunkAccessRefresh(entities.size(), entities.size());
+            });
+    return new ChildChunkAccessRefresh(
+        () -> service,
+        (children, size, page) -> {},
+        (entities, operation, work) -> {
+          work.accept(entities);
+          return CompletableFuture.completedFuture(null);
+        },
+        loader::apply,
+        Runnable::run);
+  }
+}

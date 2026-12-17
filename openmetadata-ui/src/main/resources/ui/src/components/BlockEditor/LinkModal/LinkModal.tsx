@@ -48,6 +48,9 @@ const LinkModal: FC<LinkModalProps> = ({
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // The modal is portalled, but React bubbles its submit to the editor's
+    // own form (e.g. a notification template drawer), which would submit too.
+    e.stopPropagation();
     onSave({ href });
   };
 

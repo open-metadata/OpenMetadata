@@ -14,22 +14,27 @@
 import {
   Clock,
   ClockStopwatch,
+  Column,
   DateTimeType,
   DateType,
   EntityReferenceListType,
   EntityReferenceType,
   EnumType,
   Hourglass01,
+  IconProps,
   IntegerType,
   Link03,
   Mail01,
   MarkdownType,
   NumberType,
+  Schema,
   SqlQueryType,
   StringType,
   Table,
   TimestampType,
 } from '@openmetadata/ui-core-components/icons';
+import { ComponentType } from 'react';
+import { EntityType } from '../enums/entity.enum';
 
 export const PROPERTY_TYPES_WITH_FORMAT = ['date-cp', 'dateTime-cp', 'time-cp'];
 
@@ -123,6 +128,16 @@ export const ENTITY_REFERENCE_OPTIONS = [
     value: 'metric',
     label: 'Metric',
   },
+  {
+    key: 'domain',
+    value: 'domain',
+    label: 'Domain',
+  },
+  {
+    key: 'dataProduct',
+    value: 'dataProduct',
+    label: 'Data Product',
+  },
 ];
 
 // supported date formats on backend
@@ -183,6 +198,14 @@ export const SUPPORTED_FORMAT_MAP = {
   'date-cp': SUPPORTED_DATE_FORMATS,
   'dateTime-cp': SUPPORTED_DATE_TIME_FORMATS,
   'time-cp': SUPPORTED_TIME_FORMATS,
+};
+
+/** The kind of child field a column-level custom-property type applies to. */
+export const CHILD_FIELD_APPLIES_TO: Partial<
+  Record<EntityType, { icon: ComponentType<IconProps>; labelKey: string }>
+> = {
+  [EntityType.TABLE_COLUMN]: { icon: Column, labelKey: 'label.table-column' },
+  [EntityType.TOPIC_FIELD]: { icon: Schema, labelKey: 'label.schema-field' },
 };
 
 export const TABLE_TYPE_CUSTOM_PROPERTY = 'table-cp';

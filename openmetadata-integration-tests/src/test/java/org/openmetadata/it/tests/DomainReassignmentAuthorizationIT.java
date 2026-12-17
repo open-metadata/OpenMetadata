@@ -91,6 +91,8 @@ import org.openmetadata.service.Entity;
 @ExtendWith(TestNamespaceExtension.class)
 public class DomainReassignmentAuthorizationIT {
 
+  private static final String RENAMED = "renamed by bulk";
+
   /** A user scoped to {@code heldDomain} by a hasDomain()-conditioned grant. */
   record DomainScopedUser(
       User user,
@@ -357,6 +359,75 @@ public class DomainReassignmentAuthorizationIT {
     assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), JsonUtils.pojoToJson(result));
     assertEquals(scoped.heldSubDomain().getId(), domainOf(movable));
     assertEquals(scoped.heldDomain().getId(), domainOf(unmovable));
+  }
+
+  /** Bulk PUT authorizes an existing asset with the domain it inherits, as a single PUT does. */
+  @Test
+  void test_bulkPutCannotUpdateAnAssetThatInheritsAnUnheldDomain(TestNamespace ns)
+      throws Exception {
+    DomainScopedUser scoped = domainScopedUser(ns);
+    DatabaseSchema heldSchema = createSchema(ns);
+    patchDomainsAt(
+        SdkClients.adminClient(), "/v1/databaseSchemas/" + heldSchema.getId(), scoped.heldDomain());
+    Table held = createTableIn(ns, heldSchema, "held", null);
+    DatabaseSchema unheldSchema = createSchema(ns);
+    patchDomainsAt(
+        SdkClients.adminClient(),
+        "/v1/databaseSchemas/" + unheldSchema.getId(),
+        scoped.otherDomain());
+    Table unheld = createTableIn(ns, unheldSchema, "unheld", null);
+
+    BulkOperationResult result =
+        bulkPutAs(
+            scoped.user(),
+            tableIn(heldSchema, held, null).withDisplayName(RENAMED),
+            tableIn(unheldSchema, unheld, null).withDisplayName(RENAMED));
+
+    assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), JsonUtils.pojoToJson(result));
+    assertEquals(403, result.getFailedRequest().getFirst().getStatus());
+    assertEquals(
+        RENAMED, SdkClients.adminClient().tables().get(held.getId().toString()).getDisplayName());
+    assertEquals(
+        unheld.getDisplayName(),
+        SdkClients.adminClient().tables().get(unheld.getId().toString()).getDisplayName());
+    assertInheritsDomain(held, scoped.heldDomain());
+    assertInheritsDomain(unheld, scoped.otherDomain());
+  }
+
+  @Test
+  void test_bulkPutCannotMoveAnAssetThatInheritsAnUnheldDomainIntoAHeldOne(TestNamespace ns)
+      throws Exception {
+    DomainScopedUser scoped = domainScopedUser(ns);
+    DatabaseSchema schema = createSchema(ns);
+    patchDomainsAt(
+        SdkClients.adminClient(), "/v1/databaseSchemas/" + schema.getId(), scoped.otherDomain());
+    Table unheld = createTableIn(ns, schema, "unheld", null);
+
+    BulkOperationResult result =
+        bulkPutAs(scoped.user(), tableIn(schema, unheld, scoped.heldDomain()));
+
+    assertEquals(ApiStatus.FAILURE, result.getStatus(), JsonUtils.pojoToJson(result));
+    assertEquals(403, result.getFailedRequest().getFirst().getStatus());
+    assertInheritsDomain(unheld, scoped.otherDomain());
+  }
+
+  /** An owner of the schema owns its tables, and a bulk PUT must see that owner as a PATCH does. */
+  @Test
+  void test_inheritedOwnerCanBulkPut(TestNamespace ns) throws Exception {
+    User owner = createUser(ns, "owner", null);
+    DatabaseSchema schema = createSchema(ns);
+    addOwner("/v1/databaseSchemas/" + schema.getId(), owner);
+    Table table = createTableIn(ns, schema, "owned", null);
+
+    BulkOperationResult result =
+        bulkPutAs(owner, tableIn(schema, table, null).withDisplayName(RENAMED));
+
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), JsonUtils.pojoToJson(result));
+    Table reloaded = SdkClients.adminClient().tables().get(table.getId().toString(), "owners");
+    assertEquals(RENAMED, reloaded.getDisplayName());
+    EntityReference inheritedOwner = reloaded.getOwners().getFirst();
+    assertEquals(owner.getId(), inheritedOwner.getId());
+    assertTrue(Boolean.TRUE.equals(inheritedOwner.getInherited()), "owner must stay inherited");
   }
 
   @Test
@@ -871,6 +942,22 @@ public class DomainReassignmentAuthorizationIT {
 
   private static String tokenFor(User user) {
     return JwtAuthProvider.tokenFor(user.getEmail(), user.getEmail(), new String[] {}, 3600);
+  }
+
+  private static BulkOperationResult bulkPutAs(User user, CreateTable... tables) throws Exception {
+    return BulkApi.upsert(Entity.TABLE + "s", List.of(tables), false, tokenFor(user));
+  }
+
+  /** The table still takes {@code domain} from its schema rather than holding it directly. */
+  private static void assertInheritsDomain(Table table, Domain domain) {
+    EntityReference reference =
+        SdkClients.adminClient()
+            .tables()
+            .get(table.getId().toString(), "domains")
+            .getDomains()
+            .getFirst();
+    assertEquals(domain.getId(), reference.getId());
+    assertTrue(Boolean.TRUE.equals(reference.getInherited()), "domain must stay inherited");
   }
 
   /** A table with no domain of its own, under a schema placed in {@code schemaDomain} so it inherits it. */

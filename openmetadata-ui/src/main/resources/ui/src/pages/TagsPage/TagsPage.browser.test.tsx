@@ -332,14 +332,22 @@ describe('Classification › Create', () => {
 
     await userEvent.click(page.getByTestId('add-classification'));
     const drawer = page.getByTestId('classification-form-drawer');
-    await userEvent.fill(
-      drawer.getByTestId('name').getByRole('textbox'),
-      'PwCreated'
-    );
+    const nameInput = drawer.getByTestId('name').getByRole('textbox');
+    await userEvent.fill(nameInput, 'Pw::Created');
     await userEvent.fill(
       drawer.getByCSS('.om-block-editor[contenteditable="true"]'),
       DESCRIPTION
     );
+    await userEvent.click(drawer.getByTestId('save-button'));
+
+    await expect
+      .element(
+        drawer.getByText('Name cannot contain double colons', { exact: false })
+      )
+      .toBeVisible();
+    expect(stored).toHaveLength(1);
+
+    await userEvent.fill(nameInput, 'Pw:Created');
     await userEvent.click(drawer.getByTestId('save-button'));
 
     await expect.element(page.getByText('Add the first tag')).toBeVisible();
@@ -348,7 +356,7 @@ describe('Classification › Create', () => {
 
     await expect
       .element(page.getByTestId('entity-header-name'))
-      .toHaveTextContent('PwCreated');
+      .toHaveTextContent('Pw:Created');
     expect(tableFlashed).toBe(false);
   });
 });

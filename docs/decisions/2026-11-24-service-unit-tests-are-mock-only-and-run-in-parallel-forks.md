@@ -1,10 +1,10 @@
 # openmetadata-service unit tests are mock-only and run in parallel forks
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-12-09 (per-fork heap, ArchUnit import scope) · v3 2026-12-16 (openmetadata-mcp unit tests join the job)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `openmetadata-service/pom.xml` has no Testcontainers dependency, so a container test
-  there does not compile
+- **Guard:** `openmetadata-service/pom.xml` and `openmetadata-mcp/pom.xml` have no Testcontainers
+  dependency, so a container test there does not compile
 - **Related:** #38614
 
 ## Context
@@ -31,6 +31,14 @@ lane, one Redis per forked JVM, and runs each engine pair in its own CI lane.
 - Surefire in `openmetadata-service` runs `unitTests.forkCount` JVMs (default `1C`, one per CPU)
   with `reuseForks`. A test that fails only under forks has an ordering or shared-state bug. Fix
   it rather than running the suite serially again.
+- Each fork runs with `-Xmx${unitTests.maxHeap}` (default 1536m). On a 16 GB, 4-vCPU runner,
+  the `1C` forks plus Maven and the TLC child JVM must fit in memory; changing the fork count or
+  the heap re-checks that budget. Without a cap each fork may take a quarter of the machine, and
+  from 2026-12-06 the runner ran out of memory until GitHub lost it.
+- ArchUnit runs with `resolveMissingDependenciesFromClassPath=false`
+  (`src/test/resources/archunit.properties`). Rules assert only on types under
+  `org.openmetadata.service`, which every import already includes; a rule that needs a
+  third-party type's hierarchy or annotations imports that type explicitly, or it checks a stub.
 
 ## Consequences
 
@@ -38,3 +46,9 @@ The unit job no longer needs Docker. The moved tests run in the merge-queue IT l
 every PR, so a PR that touches their code runs them with the `java-affected-tests` skill before it
 merges. A parameterized MySQL/PostgreSQL test runs one dialect per lane, so the per-lane test count
 of those classes halves while the total coverage is unchanged.
+
+## Amendment 2026-12-16. openmetadata-mcp unit tests join the job
+
+The PR and merge-queue unit job builds `-pl openmetadata-service,openmetadata-mcp -am`, so the
+`openmetadata-mcp` unit tests run there too and follow the same rule: mock-only, no containers. Its
+pom no longer declares Testcontainers, so a container test there does not compile either.

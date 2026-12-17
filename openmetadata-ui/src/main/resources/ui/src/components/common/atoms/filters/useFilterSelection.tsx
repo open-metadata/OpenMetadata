@@ -22,7 +22,6 @@ import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExploreQuickFilterField } from '../../../Explore/ExplorePage.interface';
 import { UrlState } from '../shared/types';
-import './FilterSelection.less';
 
 interface FilterConfig {
   label: string;

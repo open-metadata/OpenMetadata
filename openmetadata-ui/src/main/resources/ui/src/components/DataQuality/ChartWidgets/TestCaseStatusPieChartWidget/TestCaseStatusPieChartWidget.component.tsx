@@ -10,7 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Card, Skeleton, Typography } from '@openmetadata/ui-core-components';
+import {
+  Card,
+  FeaturedIcon,
+  Skeleton,
+  Typography,
+} from '@openmetadata/ui-core-components';
 import { All } from '@openmetadata/ui-core-components/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
@@ -26,7 +31,6 @@ import { getPieChartLabel } from '../../../../utils/DataQuality/DataQualityUtils
 import type { CustomPieChartData } from '../../../Visualisations/Chart/Chart.interface';
 import CustomPieChart from '../../../Visualisations/Chart/CustomPieChart.component';
 import { PieChartWidgetCommonProps } from '../../DataQuality.interface';
-import '../chart-widgets.less';
 import { TEST_CASE_STATUS_PIE_SEGMENT_ORDER } from '../ChartWidgets.constants';
 const TestCaseStatusPieChartWidget = ({
   className = '',
@@ -108,9 +112,7 @@ const TestCaseStatusPieChartWidget = ({
       <Card.Content>
         <div className="d-flex flex-column items-center">
           <div className="d-flex items-center gap-2">
-            <div className="custom-chart-icon-background all-tests-icon icon-container">
-              <All />
-            </div>
+            <FeaturedIcon color="brand" icon={All} size="sm" theme="light" />
             <Typography as="span" className="font-semibold text-sm">
               {t('label.test-case-result')}
             </Typography>

@@ -10,7 +10,7 @@
 | **Component** | `@openmetadata/ui-core-components` → `Button` |
 | **Source** | [`components/base/buttons`](../../../../../../../openmetadata-ui-core-components/src/main/resources/ui/src/components/base/buttons) |
 
-> Go-forward (UntitledUI + Tailwind `tw:` only). The Ant Design / LESS `--om-*`
+> Go-forward (UntitledUI + Tailwind `tw:` only). The legacy LESS `--om-*`
 > hybrid is the [legacy Button spec](../components/button.md).
 
 ## Overview

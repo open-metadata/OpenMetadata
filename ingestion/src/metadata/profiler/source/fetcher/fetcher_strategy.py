@@ -15,6 +15,7 @@ Entity Fetcher Strategy
 import traceback
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Iterator
+from datetime import datetime, timezone
 from typing import Any, cast
 
 from pydantic import BaseModel
@@ -366,6 +367,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         """Fetch database entity"""
         table_batch_filter = self.table_batch_filter
         seed_scope_totals = self.track_progress_on_yield or self._single_database_inventory()
+        run_started_at = datetime.now(timezone.utc)
         for database in self._get_database_entities():
             db_fqn = getattr(database.fullyQualifiedName, "root", None) or str(database.name.root)
             if seed_scope_totals:
@@ -382,6 +384,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     self.metadata,
                     self.global_profiler_config,
                 )
+                profiler_source.run_started_at = run_started_at
 
                 listing_started = True
                 for discovered_batch in self._batched(self._get_table_entities(database)):

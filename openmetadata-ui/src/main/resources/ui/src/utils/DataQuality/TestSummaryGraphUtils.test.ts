@@ -597,7 +597,12 @@ describe('isTestSummaryTooltipBoundary', () => {
   it('should reject a box with a missing or non-finite coordinate', () => {
     expect(isTestSummaryTooltipBoundary({ x: 0, y: 0, width: 10 })).toBe(false);
     expect(
-      isTestSummaryTooltipBoundary({ x: 0, y: 0, width: 10, height: NaN })
+      isTestSummaryTooltipBoundary({
+        x: 0,
+        y: 0,
+        width: 10,
+        height: Number.NaN,
+      })
     ).toBe(false);
   });
 });

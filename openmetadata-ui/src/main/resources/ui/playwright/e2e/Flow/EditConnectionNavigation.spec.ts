@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { DatabaseServiceClass } from '../../support/entity/service/DatabaseServiceClass';
 import { expect, test } from '../../support/fixtures/base';
 import { createNewPage, redirectToHomePage } from '../../utils/common';
@@ -57,30 +58,36 @@ test.describe(
       await afterAction();
     });
 
-    test('discarding a back navigation leaves the form on the first attempt', async ({
-      page,
-    }) => {
-      await openEditConnection(page);
+    test(
+      'discarding a back navigation leaves the form on the first attempt',
+      migratedTo.browser(
+        'src/test/browser/service-connection/EditConnectionNavigation.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await openEditConnection(page);
 
-      await test.step('Back on the connection step prompts', async () => {
-        await page.getByTestId('previous-button').click();
+        await test.step('Back on the connection step prompts', async () => {
+          await page.getByTestId('previous-button').click();
 
-        await expect(page.getByTestId('navigation-guard-modal')).toBeVisible();
-      });
+          await expect(
+            page.getByTestId('navigation-guard-modal')
+          ).toBeVisible();
+        });
 
-      await test.step('Discard returns to the service page', async () => {
-        await page.getByTestId('navigation-guard-discard').click();
+        await test.step('Discard returns to the service page', async () => {
+          await page.getByTestId('navigation-guard-discard').click();
 
-        // Assert the edit segment is gone rather than that the service name is
-        // present — the edit route contains the name too, so a looser check
-        // passes while the form is still open.
-        await expect(page).not.toHaveURL(/edit-connection/);
-        await expect(page).toHaveURL(
-          new RegExp(
-            `/service/databaseServices/${service.entityResponseData.name}`
-          )
-        );
-      });
-    });
+          // Assert the edit segment is gone rather than that the service name is
+          // present — the edit route contains the name too, so a looser check
+          // passes while the form is still open.
+          await expect(page).not.toHaveURL(/edit-connection/);
+          await expect(page).toHaveURL(
+            new RegExp(
+              `/service/databaseServices/${service.entityResponseData.name}`
+            )
+          );
+        });
+      }
+    );
   }
 );

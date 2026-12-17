@@ -26,7 +26,7 @@ import {
   AlignLeft,
   Calendar,
   Clock,
-  Database01,
+  Database,
   InfoCircle,
   PlayFilled,
   Terminal,
@@ -128,7 +128,7 @@ const AgentIdentity: FC<AgentIdentityProps> = ({ agent, isRunning }) => {
 
 /** Queries icon for query-count agents, asset icon otherwise. */
 const getUnitIcon = (unit: string): ReactNode =>
-  unit === 'queries' ? <Terminal size={15} /> : <Database01 size={15} />;
+  unit === 'queries' ? <Terminal size={15} /> : <Database size={15} />;
 
 const getLiveMetricLabelKey = (agent: Agent): string =>
   agent.isDatabaseAutoClassification

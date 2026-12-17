@@ -218,6 +218,8 @@ export interface DatabaseConnection {
  *
  * DynamoDB Connection Config
  *
+ * DuckDB Connection Config
+ *
  * Glue Connection Config
  *
  * Hive SQL Connection Config
@@ -490,6 +492,17 @@ export interface Connection {
      */
     supportsUsageExtraction?: boolean;
     /**
+     * Additional projects to query for BigQuery DML job history when collecting profiler system
+     * metrics. The billing project, or the profiled table's project when no billing project is
+     * configured, is always included.
+     */
+    systemMetricsJobProjectIds?: string[];
+    /**
+     * Number of UTC calendar dates of BigQuery DML job history to collect for profiler system
+     * metrics, including the date the profiler run starts.
+     */
+    systemMetricsLookbackDays?: number;
+    /**
      * Regex to only include/exclude tables that matches the pattern.
      *
      * Regex to only include or exclude matching tables.
@@ -521,9 +534,8 @@ export interface Connection {
      */
     type?: ConfigType;
     /**
-     * Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can
-     * pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia
-     * multi-regions are not yet in GA.
+     * BigQuery location used for usage and profiler system metrics. Enter a multi-region such
+     * as `us` or `eu`, or the name of a single region.
      */
     usageLocation?: string;
     awsConfig?:     AWSCredentials;
@@ -538,6 +550,9 @@ export interface Connection {
      * as the database name.
      *
      * ClickZetta workspace to ingest.
+     *
+     * Optional name to give to the database in OpenMetadata. If left blank, the DuckDB catalog
+     * name (the file name without its extension) is used.
      *
      * Optional name to give to the database in OpenMetadata. If left blank, the Glue Catalog ID
      * (your AWS account ID) is used. This only names the database in OpenMetadata, it does not
@@ -835,6 +850,9 @@ export interface Connection {
      * connection. When omitted, the connection starts in the `default` database and all
      * accessible Databend databases are scanned as OpenMetadata schemas.
      *
+     * Database Schema of the data source. This is optional parameter, if you would like to
+     * restrict the metadata reading to a single schema.
+     *
      * databaseSchema of the data source. This is optional parameter, if you would like to
      * restrict the metadata reading to a single databaseSchema. When left blank, OpenMetadata
      * Ingestion attempts to scan all the databaseSchema.
@@ -895,6 +913,10 @@ export interface Connection {
      * schema_name, start_time, end_time, duration, aborted, and cost columns.
      *
      * Table name to fetch the query history.
+     *
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
      *
      * Table name to fetch the query history. When set, this overrides the default
      * 'mysql.general_log' (or 'mysql.slow_log' when 'useSlowLogs' is enabled). The custom table
@@ -964,6 +986,11 @@ export interface Connection {
      */
     sslMode?:                       SSLMode;
     supportsViewLineageExtraction?: boolean;
+    /**
+     * Path to the DuckDB database file, as seen from the machine running the ingestion.
+     * OpenMetadata opens the file in read-only mode.
+     */
+    databaseFilePath?: string;
     /**
      * Authentication mode to connect to hive.
      */
@@ -1216,6 +1243,14 @@ export interface Connection {
      * Ingest Snowflake streams as data assets.
      */
     includeStreams?: boolean;
+    /**
+     * Read QUERY_HISTORY, ACCESS_HISTORY and DESCRIBE TRANSACTION during metadata ingestion to
+     * collect verified source modification timestamps. Requires Snowflake Enterprise Edition or
+     * higher and permission to read history and describe transactions. These reads can add
+     * warehouse time and credit cost. Disabled by default; source creation timestamps are still
+     * ingested. Independent of the useAccessHistory lineage setting.
+     */
+    includeTableUpdateHistory?: boolean;
     /**
      * Ingest transient tables alongside permanent ones.
      */
@@ -2509,6 +2544,7 @@ export enum ConfigScheme {
     Druid = "druid",
     DruidHTTP = "druid+http",
     DruidHTTPS = "druid+https",
+    Duckdb = "duckdb",
     ExaWebsocket = "exa+websocket",
     Hana = "hana",
     Hive = "hive",
@@ -2591,6 +2627,7 @@ export enum ConfigType {
     Doris = "Doris",
     Dremio = "Dremio",
     Druid = "Druid",
+    DuckDB = "DuckDB",
     DynamoDB = "DynamoDB",
     Epic = "Epic",
     Exasol = "Exasol",
@@ -2772,6 +2809,7 @@ export enum DatabaseServiceType {
     Doris = "Doris",
     Dremio = "Dremio",
     Druid = "Druid",
+    DuckDB = "DuckDB",
     DynamoDB = "DynamoDB",
     Epic = "Epic",
     Exasol = "Exasol",

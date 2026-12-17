@@ -37,7 +37,11 @@ from metadata.generated.schema.metadataIngestion.workflow import (
     Sink as SinkConfig,
 )
 from metadata.generated.schema.metadataIngestion.workflow import Source as SourceConfigModel
+from metadata.generated.schema.type.classificationLanguages import (
+    ClassificationLanguage,
+)
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.api.parser import InvalidWorkflowException, ParsingConfigurationError
 from metadata.ingestion.api.steps import Sink, Source
 from metadata.pii.base_processor import AutoClassificationProcessor, UnavailableClassificationProcessor
 from metadata.pii.model_loading import ClassificationModelLoadError
@@ -689,3 +693,37 @@ def test_model_load_failure_leaves_unclassified_tables_for_same_run_retry(failur
     assert healthy.status.counts()["records"] == len(tables)
     assert not healthy.status.failures
     assert replacement._step_meets_success_threshold(healthy)
+
+
+@pytest.mark.parametrize(
+    ("service", "source_type"),
+    [("database", "postgres"), ("storage", "S3"), ("messaging", "Kafka")],
+)
+def test_auto_classification_workflow_rejects_any_language_with_spacy_model_before_init(service, source_type):
+    from metadata.generated.schema.metadataIngestion.messagingServiceAutoClassificationPipeline import (
+        MessagingServiceAutoClassificationPipeline,
+    )
+    from metadata.generated.schema.metadataIngestion.storageServiceAutoClassificationPipeline import (
+        StorageServiceAutoClassificationPipeline,
+    )
+
+    source_configs = {
+        "database": DatabaseServiceAutoClassificationPipeline,
+        "storage": StorageServiceAutoClassificationPipeline,
+        "messaging": MessagingServiceAutoClassificationPipeline,
+    }
+    workflow_config = deepcopy(config)
+    workflow_config.source.type = source_type
+    workflow_config.source.sourceConfig.config = source_configs[service](
+        classificationLanguage=ClassificationLanguage.any,
+        spacyModel="en_core_web_trf",
+    )
+
+    with patch("metadata.workflow.base.create_ometa_client") as create_client:
+        with pytest.raises(InvalidWorkflowException, match=r"spacyModel.*any"):
+            AutoClassificationWorkflow(workflow_config)
+
+        with pytest.raises(ParsingConfigurationError, match=r"spacyModel.*any"):
+            AutoClassificationWorkflow.create(workflow_config.model_dump())
+
+        create_client.assert_not_called()

@@ -136,13 +136,9 @@ def test_it_returns_the_expected_classifications(
     ]
     assert timestamp_column.tags == []
     assert version_column.tags == []
-    assert order_date_column.tags == [
-        IsInstance(TagLabel)
-        & HasAttributes(
-            tagFQN=HasAttributes(root="PII.NonSensitive"),
-            reason=Contains("Detected by `DateRecognizer`", "Patterns matched:"),
-        ),
-    ]
+    # An order date is an operational date, not a personal one, so it carries no PII evidence
+    # (ADR:2026-11-30-personal-dates-use-a-dedicated-default-recognizer).
+    assert order_date_column.tags == []
     # SpacyRecognizer's DATE_TIME entity flags 4-digit year-like integers regardless of column
     # type or semantics (#29083); date_time_patcher now drops them because a bare year names no
     # month or day.

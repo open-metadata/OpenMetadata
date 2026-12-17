@@ -31,6 +31,7 @@ import {
 import { ContractExecutionStatus } from '../../../generated/entity/data/dataContract';
 import type { Metric } from '../../../generated/entity/data/metric';
 import type { Table } from '../../../generated/entity/data/table';
+import { DashboardServiceType } from '../../../generated/entity/services/dashboardService';
 import { DatabaseServiceType } from '../../../generated/entity/services/databaseService';
 import { LabelType, State, TagSource } from '../../../generated/tests/testCase';
 import { AssetCertification } from '../../../generated/type/assetCertification';
@@ -298,11 +299,20 @@ jest.mock(
     jest
       .fn()
       .mockImplementation(
-        ({ createPermission }: { createPermission?: boolean }) => (
+        ({
+          createPermission,
+          onClose,
+        }: {
+          createPermission?: boolean;
+          onClose: () => void;
+        }) => (
           <div
             data-create-permission={String(Boolean(createPermission))}
-            data-testid="announcement-drawer"
-          />
+            data-testid="announcement-drawer">
+            <button data-testid="close-announcement-drawer" onClick={onClose}>
+              close
+            </button>
+          </div>
         )
       )
 );
@@ -944,6 +954,7 @@ describe('DataAssetsHeader component', () => {
 
     expect(getDataQualityLineage).toHaveBeenCalledWith('fullyQualifiedName', {
       upstreamDepth: 1,
+      type: EntityType.CONTAINER,
     });
 
     mockIsAlertSupported = false;
@@ -1099,6 +1110,26 @@ describe('DataAssetsHeader component', () => {
     expect(followButton).toHaveTextContent('label.follow');
 
     fireEvent.click(followButton);
+
+    expect(onFollowClick).toHaveBeenCalled();
+  });
+
+  it('should render the follow button for a non-database service', () => {
+    const onFollowClick = jest.fn();
+
+    render(
+      <DataAssetsHeader
+        {...mockProps}
+        dataAsset={{
+          ...mockProps.dataAsset,
+          serviceType: DashboardServiceType.Looker,
+        }}
+        entityType={EntityType.DASHBOARD_SERVICE}
+        onFollowClick={onFollowClick}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('entity-follow-button'));
 
     expect(onFollowClick).toHaveBeenCalled();
   });
@@ -1549,6 +1580,23 @@ describe('DataAssetsHeader component', () => {
         'true'
       );
     });
+  });
+
+  it('reloads the announcement banner when the announcement drawer closes', async () => {
+    (getActiveAnnouncements as jest.Mock)
+      .mockResolvedValueOnce({ data: [{ id: 'announcement-1' }] })
+      .mockResolvedValue({ data: [] });
+
+    render(<DataAssetsHeader {...mockProps} />);
+
+    fireEvent.click(await screen.findByTestId('announcements-widget-item'));
+    fireEvent.click(await screen.findByTestId('close-announcement-drawer'));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('announcements-widget-item')
+      ).not.toBeInTheDocument()
+    );
   });
 
   // Behavior parity with base commit 9cf866cd23: editDisplayNamePermission (ManageButton's

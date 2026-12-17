@@ -35,6 +35,9 @@ from metadata.generated.schema.api.data.createDashboard import CreateDashboardRe
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.entity.data.chart import ChartType
 from metadata.generated.schema.entity.data.dashboard import Dashboard
+from metadata.generated.schema.entity.data.dashboardDataModel import DashboardDataModel
+from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm
+from metadata.generated.schema.entity.data.metric import Metric
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.dashboardService import (
     DashboardConnection,
@@ -44,19 +47,22 @@ from metadata.generated.schema.entity.services.dashboardService import (
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
+from metadata.generated.schema.security.credentials.githubCredentials import GitHubCredentials
 from metadata.generated.schema.type.basic import FullyQualifiedEntityName
 from metadata.generated.schema.type.entityLineage import EntitiesEdge, LineageDetails
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.filterPattern import FilterPattern
+from metadata.generated.schema.type.tagLabel import LabelType, TagSource
 from metadata.generated.schema.type.usageDetails import UsageDetails, UsageStats
 from metadata.generated.schema.type.usageRequest import UsageRequest
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.lineage.models import Dialect
+from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.dashboard.dashboard_service import DashboardUsage
-from metadata.ingestion.source.dashboard.looker.metadata import LookerSource
+from metadata.ingestion.source.dashboard.looker.metadata import LookerSource, split_tier_tags
 from metadata.utils import fqn
 
 MOCK_LOOKER_CONFIG = {
@@ -462,6 +468,56 @@ class LookerUnitTest(TestCase):
             ),
             "SELECT * FROM prod_dataset.@{unknown_schema}.my_table",
         )
+
+    def test_sql_table_name_with_a_constant_rendering_empty_keeps_a_parsable_name(self):
+        """A constant whose Liquid renders empty outside Looker left `.Table`, which no FQN parser splits"""
+        self.looker._lookml_constants_map = {
+            "workspace": "{% if _user_attributes['env'] == 'prod' %}proj.analytics{% endif %}",
+        }
+
+        table_name = self.looker._resolve_sql_table_name("@{workspace}.Kim_Model_Scoring", "model", view_name="kim")
+
+        assert table_name == "Kim_Model_Scoring"
+        assert fqn.split_table_name(self.looker._clean_table_name(table_name))["table"] == "kim_model_scoring"
+
+    def test_sql_table_name_keeps_the_dot_after_a_quoted_constant(self):
+        self.looker._lookml_constants_map = {"project": "proj"}
+
+        assert self.looker._resolve_sql_table_name("`@{project}`.ds.orders", "model") == "`proj`.ds.orders"
+        assert self.looker._resolve_sql_table_name("`@{unknown}`.ds.orders", "model") == "ds.orders"
+
+    @patch("metadata.ingestion.source.dashboard.looker.metadata._clone_repo")
+    def test_a_repository_that_fails_to_clone_deletes_no_data_model(self, clone_repo):
+        """Every view of a repository that failed to clone goes unseen, so deleting the unseen
+        data models would delete all of them"""
+        clone_repo.side_effect = [True, False]
+        self.looker.service_connection.gitCredentials = GitHubCredentials(
+            repositoryOwner="org", repositoryName="core,finance", token="token"
+        )
+        self.looker.source_config.markDeletedDataModels = True
+        self.looker.datamodel_source_state.add("test_looker.model.orders_view")
+
+        self.looker.prepare()
+        with patch.object(self.looker.metadata, "delete_stale_entities") as delete_stale:
+            list(self.looker.mark_datamodels_as_deleted())
+
+        delete_stale.assert_not_called()
+        assert [failure.name for failure in self.looker.status.failures] == ["org/finance"]
+
+    @patch("metadata.ingestion.source.dashboard.looker.metadata._clone_repo")
+    def test_every_repository_cloned_deletes_the_unseen_data_models(self, clone_repo):
+        clone_repo.return_value = True
+        self.looker.service_connection.gitCredentials = GitHubCredentials(
+            repositoryOwner="org", repositoryName="core,finance", token="token"
+        )
+        self.looker.source_config.markDeletedDataModels = True
+        self.looker.datamodel_source_state.add("test_looker.model.orders_view")
+
+        self.looker.prepare()
+        with patch.object(self.looker.metadata, "delete_stale_entities") as delete_stale:
+            list(self.looker.mark_datamodels_as_deleted())
+
+        assert delete_stale.call_args.kwargs["live_fqns"] == {"test_looker.model.orders_view"}
 
     def test_get_dashboard_sources(self):
         """
@@ -1147,3 +1203,198 @@ class LookerUnitTest(TestCase):
 
         counter = self.looker.progress_tracking.registry._global["Dashboard"]
         self.assertGreaterEqual(counter.done, 1)
+
+    def _yield_explore_with_tags(self, tags, existing_tag_fqns, stored_tier=None, label_type=LabelType.Manual):
+        explore_fqn = fqn._build(MOCK_DASHBOARD_SERVICE.fullyQualifiedName.root, "model", "my_model_tiered_explore")
+        stored = {explore_fqn: (stored_tier, label_type)} if stored_tier else {}
+        explore = LookmlModelExplore(
+            name="tiered_explore",
+            model_name="my_model",
+            project_name="my_project",
+            tags=tags,
+            fields=LookmlModelExploreFieldset(dimensions=[], measures=[]),
+        )
+        with (
+            patch.object(LookerSource, "register_record_datamodel", return_value=None),
+            patch.object(LookerSource, "_build_data_model", return_value=None),
+            patch.object(LookerSource, "_get_explore_sql", return_value=None),
+            patch.object(
+                self.looker.metadata,
+                "get_by_name",
+                side_effect=lambda entity, fqn, include=None, **_: self._stored_or_tag(
+                    entity, fqn, include, existing_tag_fqns, stored
+                ),
+            ),
+        ):
+            return [result.right for result in self.looker.yield_bulk_datamodel(explore) if result.right]
+
+    @staticmethod
+    def _stored_or_tag(entity, fqn, include, existing_tag_fqns, stored, extra_labels=(), term_tiers=None):
+        """Fake OpenMetadata reads. `stored` maps an asset FQN to its (Tier, label type), and an asset is
+        only found with include="all", as a soft-deleted one would be. `term_tiers` maps a glossary term
+        FQN to the Tier it carries."""
+        if entity in (DashboardDataModel, Metric):
+            if fqn not in stored or include != "all":
+                return None
+            tier, label_type = stored[fqn]
+            labels = [_label(tier, label_type)] if tier else []
+            return SimpleNamespace(tags=[*labels, *extra_labels])
+        if entity is GlossaryTerm:
+            tier = (term_tiers or {}).get(fqn)
+            return SimpleNamespace(tags=[_label(tier, LabelType.Manual)] if tier else [])
+        return MagicMock() if fqn in existing_tag_fqns else None
+
+    def test_split_tier_tags(self):
+        assert split_tier_tags([]) == ([], [])
+        assert split_tier_tags(["finance", "Tier.Tier1"]) == (["finance"], ["Tier1"])
+        assert split_tier_tags(["Tier.Tier2", "Tier.Tier1"]) == ([], ["Tier2"])
+        assert split_tier_tags(["Tiers.x", "tier.Tier1"]) == (["Tiers.x", "tier.Tier1"], [])
+
+    def test_lookml_tier_tag_becomes_tier_not_looker_tag(self):
+        results = self._yield_explore_with_tags(
+            ["Tier.Tier1", "finance", "Tier.Tier3"], existing_tag_fqns={"Tier.Tier1", "LookerTags.finance"}
+        )
+
+        definitions = [r for r in results if isinstance(r, OMetaTagAndClassification)]
+        assert [(d.tag_request.classification.root, d.tag_request.name.root) for d in definitions] == [
+            ("LookerTags", "finance")
+        ]
+
+        data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
+        assert sorted(label.tagFQN.root for label in data_model.tags) == ["LookerTags.finance", "Tier.Tier1"]
+
+    def test_lookml_tier_tag_missing_in_openmetadata_is_dropped(self):
+        results = self._yield_explore_with_tags(["Tier.Gold", "finance"], existing_tag_fqns={"LookerTags.finance"})
+
+        definitions = [r for r in results if isinstance(r, OMetaTagAndClassification)]
+        assert [(d.tag_request.classification.root, d.tag_request.name.root) for d in definitions] == [
+            ("LookerTags", "finance")
+        ]
+        data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
+        assert [label.tagFQN.root for label in data_model.tags] == ["LookerTags.finance"]
+
+    def test_stored_different_tier_is_kept_without_override(self):
+        """Sending both Tiers would make the server reject the whole data model (mutually exclusive)."""
+        results = self._yield_explore_with_tags(
+            ["Tier.Tier1", "finance"], existing_tag_fqns={"Tier.Tier1", "LookerTags.finance"}, stored_tier="Tier.Tier2"
+        )
+
+        data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
+        assert [label.tagFQN.root for label in data_model.tags] == ["LookerTags.finance"]
+
+    def test_lookml_tier_replaces_stored_tier_with_override(self):
+        self.looker.source_config.overrideMetadata = True
+        try:
+            results = self._yield_explore_with_tags(
+                ["Tier.Tier1"], existing_tag_fqns={"Tier.Tier1"}, stored_tier="Tier.Tier2"
+            )
+        finally:
+            self.looker.source_config.overrideMetadata = False
+
+        data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
+        assert [label.tagFQN.root for label in data_model.tags] == ["Tier.Tier1"]
+
+    def test_tier_inherited_from_the_service_does_not_block_the_lookml_tier(self):
+        """The server ignores a Derived (inherited) label on PUT, so it cannot conflict."""
+        results = self._yield_explore_with_tags(
+            ["Tier.Tier1"], existing_tag_fqns={"Tier.Tier1"}, stored_tier="Tier.Tier3", label_type=LabelType.Derived
+        )
+
+        data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
+        assert [label.tagFQN.root for label in data_model.tags] == ["Tier.Tier1"]
+
+    def test_stored_same_tier_is_sent_again(self):
+        results = self._yield_explore_with_tags(
+            ["Tier.Tier1"], existing_tag_fqns={"Tier.Tier1"}, stored_tier="Tier.Tier1"
+        )
+
+        data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
+        assert [label.tagFQN.root for label in data_model.tags] == ["Tier.Tier1"]
+
+    def test_tier_is_neither_looked_up_nor_sent_when_tags_are_off(self):
+        self.looker.source_config.includeTags = False
+        try:
+            with patch.object(self.looker.metadata, "get_by_name") as get_by_name:
+                labels = self.looker._looker_tag_labels(
+                    entity_type=DashboardDataModel, entity_fqn="svc.model.m_e", tags=["Tier.Tier1"]
+                )
+        finally:
+            self.looker.source_config.includeTags = True
+
+        assert labels is None
+        get_by_name.assert_not_called()
+
+    def test_metric_keeps_stored_tier_even_with_override(self):
+        """A Metric is written by a single PUT, which merges tags whatever overrideMetadata says."""
+        self.looker.source_config.overrideMetadata = True
+        try:
+            with patch.object(
+                self.looker.metadata,
+                "get_by_name",
+                side_effect=lambda entity, fqn, include=None, **_: self._stored_or_tag(
+                    entity,
+                    fqn,
+                    include,
+                    {"Tier.Tier1", "LookerTags.reputation"},
+                    {"looker-abc": ("Tier.Tier2", LabelType.Manual)},
+                ),
+            ):
+                labels = self.looker._looker_tag_labels(
+                    entity_type=Metric, entity_fqn="looker-abc", tags=["Tier.Tier1", "reputation"]
+                )
+        finally:
+            self.looker.source_config.overrideMetadata = False
+
+        assert [label.tagFQN.root for label in labels] == ["LookerTags.reputation"]
+
+    def test_tier_is_skipped_when_the_stored_one_cannot_be_read(self):
+        def failing_read(entity, fqn, **_):
+            if entity is DashboardDataModel:
+                raise RuntimeError("server unavailable")
+            return MagicMock()
+
+        with patch.object(self.looker.metadata, "get_by_name", side_effect=failing_read):
+            labels = self.looker._looker_tag_labels(
+                entity_type=DashboardDataModel, entity_fqn="svc.model.m_e", tags=["Tier.Tier1", "finance"]
+            )
+
+        assert [label.tagFQN.root for label in labels] == ["LookerTags.finance"]
+
+    def _tier_labels_with_term(self, stored_tier, label_type, term_tier):
+        term = _label("Glossary.Revenue", LabelType.Manual, TagSource.Glossary)
+        with patch.object(
+            self.looker.metadata,
+            "get_by_name",
+            side_effect=lambda entity, fqn, include=None, **_: self._stored_or_tag(
+                entity,
+                fqn,
+                include,
+                {"Tier.Tier1"},
+                {"svc.model.m_e": (stored_tier, label_type)},
+                [term],
+                {"Glossary.Revenue": term_tier} if term_tier else None,
+            ),
+        ):
+            return self.looker._looker_tag_labels(
+                entity_type=DashboardDataModel, entity_fqn="svc.model.m_e", tags=["Tier.Tier1"]
+            )
+
+    def test_inherited_tier_is_ignored_even_when_the_asset_has_a_glossary_term(self):
+        """The server ignores every Derived label on PUT; a term without a Tier adds no conflict."""
+        labels = self._tier_labels_with_term("Tier.Tier3", LabelType.Derived, term_tier=None)
+
+        assert [label.tagFQN.root for label in labels] == ["Tier.Tier1"]
+
+    def test_a_glossary_terms_tier_blocks_the_lookml_tier_even_with_override(self):
+        """The server derives the term's tags itself and checks them as exclusive, override or not."""
+        self.looker.source_config.overrideMetadata = True
+        try:
+            labels = self._tier_labels_with_term(None, LabelType.Manual, term_tier="Tier.Tier2")
+        finally:
+            self.looker.source_config.overrideMetadata = False
+
+        assert labels is None
+
+
+def _label(tag_fqn, label_type, source=TagSource.Classification):
+    return SimpleNamespace(tagFQN=SimpleNamespace(root=tag_fqn), labelType=label_type, source=source)

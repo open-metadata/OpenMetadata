@@ -39,6 +39,10 @@
     }
   ],
   "name": "GS1 EPCIS 2.0 and CBV",
+  "namespaces": [
+    "https://ref.gs1.org/cbv/",
+    "https://ref.gs1.org/epcis/"
+  ],
   "publisher": "GS1",
   "sourceUrl": "https://ref.gs1.org/standards/epcis/",
   "standard": "GS1 EPCIS 2.0 and Core Business Vocabulary (CBV) ontologies",

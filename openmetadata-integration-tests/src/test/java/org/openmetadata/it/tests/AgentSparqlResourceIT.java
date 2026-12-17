@@ -67,6 +67,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfProjectionHealth;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.agent.AgentSparqlAudit;
 import org.slf4j.LoggerFactory;
@@ -485,6 +486,21 @@ public class AgentSparqlResourceIT {
     success(grantedToken, selectFixture());
   }
 
+  /** A graph built before the authorization projection was versioned stays closed to callers. */
+  @Test
+  void preUpgradeProjectionIsNotReady() throws Exception {
+    recordRdfIndexRun(AppRunRecord.Status.SUCCESS, false);
+    try {
+      assertError(
+          post(grantedToken, query(selectFixture())),
+          503,
+          AgentSparqlErrorCode.PROJECTION_NOT_READY);
+    } finally {
+      recordRdfIndexRun(AppRunRecord.Status.SUCCESS);
+    }
+    success(grantedToken, selectFixture());
+  }
+
   /**
    * The rule ships in the seeded Data Consumer policy, so a caller with no grant of their own only
    * exists while an admin has removed it. The class is {@code @Isolated}, so nothing else observes
@@ -619,8 +635,16 @@ public class AgentSparqlResourceIT {
         "The RDF test profile must start the server with RDF enabled");
   }
 
-  /** The projection state resolver reads the latest RdfIndexApp run, so a newer row wins. */
+  /**
+   * The projection state resolver reads the latest RdfIndexApp run, so a newer row wins. A
+   * successful run stands for a rebuilt projection, so it carries the current authorization
+   * projection version.
+   */
   private static void recordRdfIndexRun(AppRunRecord.Status status) {
+    recordRdfIndexRun(status, status == AppRunRecord.Status.SUCCESS);
+  }
+
+  private static void recordRdfIndexRun(AppRunRecord.Status status, boolean currentAuthProjection) {
     UUID appId = UUID.randomUUID();
     long now = System.currentTimeMillis() + APP_RUN_IDS.size();
     AppRunRecord run =
@@ -631,6 +655,9 @@ public class AgentSparqlResourceIT {
             .withTimestamp(now)
             .withStartTime(now)
             .withExtension(STATUS);
+    if (currentAuthProjection) {
+      run.setSuccessContext(RdfProjectionStateResolver.successContextForProjection(null, true));
+    }
     Entity.getCollectionDAO().appExtensionTimeSeriesDao().insert(JsonUtils.pojoToJson(run), STATUS);
     APP_RUN_IDS.push(appId);
   }

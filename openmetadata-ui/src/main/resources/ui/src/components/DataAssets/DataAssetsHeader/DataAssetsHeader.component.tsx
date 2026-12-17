@@ -69,15 +69,12 @@ import { EntityReference } from '../../../generated/type/entityReference';
 import { LifeCycle } from '../../../generated/type/lifeCycle';
 import { Style } from '../../../generated/type/schema';
 import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
+import { useActiveAnnouncements } from '../../../hooks/useActiveAnnouncements';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { QueryVoteType } from '../../../interface/entity/vote.interface';
-import {
-  AnnouncementEntity,
-  getActiveAnnouncements,
-} from '../../../rest/announcementsAPI';
 import { triggerOnDemandApp } from '../../../rest/applicationAPI';
 import { getDataQualityLineage } from '../../../rest/lineageAPI';
 import { getContainerAncestors } from '../../../rest/storageAPI';
@@ -145,10 +142,9 @@ const resolveEntityHeader = (
 ) => normalizeEntityHeader(isCustomizedView ? draftHeader : savedHeader);
 
 const computeCanShowFollowStat = (
-  excludeEntityService: boolean,
   deleted: boolean | undefined,
   isCustomizedView: boolean
-): boolean => !excludeEntityService && !deleted && !isCustomizedView;
+): boolean => !deleted && !isCustomizedView;
 
 export const DataAssetsHeader = ({
   allowSoftDelete = true,
@@ -262,9 +258,13 @@ export const DataAssetsHeader = ({
 
   const [isAnnouncementDrawerOpen, setIsAnnouncementDrawerOpen] =
     useState<boolean>(false);
-  const [activeAnnouncements, setActiveAnnouncements] = useState<
-    AnnouncementEntity[]
-  >([]);
+  const {
+    announcements: activeAnnouncements,
+    refetch: refetchActiveAnnouncements,
+  } = useActiveAnnouncements(
+    entityType,
+    isCustomizedView ? undefined : dataAsset.fullyQualifiedName
+  );
 
   const fetchDQFailureCount = useCallback(async () => {
     if (!tableClassBase.getAlertEnableStatus() || !isDqAlertSupported) {
@@ -279,6 +279,7 @@ export const DataAssetsHeader = ({
         dataAsset.fullyQualifiedName ?? '',
         {
           upstreamDepth: 1,
+          type: entityType,
         }
       );
 
@@ -290,7 +291,7 @@ export const DataAssetsHeader = ({
     } catch {
       setDqFailureCount(0);
     }
-  }, [isDqAlertSupported, dataAsset.fullyQualifiedName]);
+  }, [isDqAlertSupported, dataAsset.fullyQualifiedName, entityType]);
 
   const statusBadge = useMemo(() => {
     const shouldShowStatus =
@@ -344,18 +345,6 @@ export const DataAssetsHeader = ({
     );
   }, [dqFailureCount, isDqAlertSupported, dataAsset, entityType, navigate, t]);
 
-  const fetchActiveAnnouncement = useCallback(async () => {
-    try {
-      const announcements = await getActiveAnnouncements(
-        getEntityFeedLink(entityType, dataAsset.fullyQualifiedName ?? '')
-      );
-
-      setActiveAnnouncements(announcements.data ?? []);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    }
-  }, [entityType, dataAsset.fullyQualifiedName]);
-
   const fetchContainerAncestors = useCallback(
     async (fqn: string) => {
       if (isEmpty(fqn)) {
@@ -376,7 +365,6 @@ export const DataAssetsHeader = ({
 
   useEffect(() => {
     if (dataAsset.fullyQualifiedName && !isCustomizedView) {
-      void fetchActiveAnnouncement();
       void fetchDQFailureCount();
     }
     if (entityType === EntityType.CONTAINER && !isCustomizedView) {
@@ -386,7 +374,6 @@ export const DataAssetsHeader = ({
     dataAsset.fullyQualifiedName,
     entityType,
     isCustomizedView,
-    fetchActiveAnnouncement,
     fetchDQFailureCount,
     fetchContainerAncestors,
   ]);
@@ -482,10 +469,10 @@ export const DataAssetsHeader = ({
     []
   );
 
-  const handleCloseAnnouncementDrawer = useCallback(
-    () => setIsAnnouncementDrawerOpen(false),
-    []
-  );
+  const handleCloseAnnouncementDrawer = useCallback(() => {
+    setIsAnnouncementDrawerOpen(false);
+    void refetchActiveAnnouncements();
+  }, [refetchActiveAnnouncements]);
 
   const handleFollowingClick = useCallback(async () => {
     setIsFollowingLoading(true);
@@ -740,11 +727,7 @@ export const DataAssetsHeader = ({
     );
   }, [dataAsset, t]);
 
-  const canShowFollowStat = computeCanShowFollowStat(
-    excludeEntityService,
-    deleted,
-    isCustomizedView
-  );
+  const canShowFollowStat = computeCanShowFollowStat(deleted, isCustomizedView);
 
   const renderVoteStats = () => {
     if (!onUpdateVote) {

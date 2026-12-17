@@ -73,6 +73,13 @@ final class OntologyBindingFixtures {
     assertEquals(status, assertThrows(OpenMetadataException.class, request::run).getStatusCode());
   }
 
+  /** The request is refused with this status and exactly this message. */
+  static void assertRefused(final int status, final String message, final Runnable request) {
+    final OpenMetadataException refused = assertThrows(OpenMetadataException.class, request::run);
+    assertEquals(message, refused.getMessage());
+    assertEquals(status, refused.getStatusCode());
+  }
+
   static NativeOntologyDataGraph graph(
       final OpenMetadataClient client, final Ontology ontology, final String query) {
     return client

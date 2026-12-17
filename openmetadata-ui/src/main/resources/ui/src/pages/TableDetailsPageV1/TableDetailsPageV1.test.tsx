@@ -20,7 +20,7 @@ import { useTestCaseStore } from '../../components/DataQuality/IncidentManager/u
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
 import { DetailPageWidgetKeys } from '../../enums/CustomizeDetailPage.enum';
-import { EntityTabs } from '../../enums/entity.enum';
+import { EntityTabs, EntityType } from '../../enums/entity.enum';
 import { ResourceEntity } from '../../enums/permissions.enum';
 import { TableType } from '../../generated/entity/data/table';
 import {
@@ -152,10 +152,13 @@ jest.mock('../../utils/RecentActivityUtils', () => ({
   ...jest.requireActual('../../utils/RecentActivityUtils'),
   addToRecentViewed: jest.fn(),
 }));
-jest.mock('../../utils/FeedUtilsPure', () => ({
-  fetchEntityActivityCountInto: jest.fn(),
-  fetchEntityTaskCountsInto: jest.fn(),
-  getFeedCounts: jest.fn(),
+jest.mock('../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 jest.mock('../../utils/FqnUtils', () => ({
   getPartialNameFromTableFQN: jest.fn().mockImplementation(() => 'fqn'),
@@ -1143,7 +1146,12 @@ describe('TableDetailsPageV1 data quality indicator', () => {
 
     await renderPage();
 
-    await waitFor(() => expect(getDataQualityLineage).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(getDataQualityLineage).toHaveBeenCalledWith(expect.any(String), {
+        upstreamDepth: 1,
+        type: EntityType.TABLE,
+      })
+    );
 
     expect(getListTestCaseIncidentStatus).not.toHaveBeenCalled();
     expect(screen.queryByTestId('dq-indicator')).not.toBeInTheDocument();

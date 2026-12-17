@@ -23,6 +23,10 @@ import { Column } from '../../../generated/entity/data/table';
 import { SchemaValidation } from '../../../generated/entity/datacontract/dataContractResult';
 import { usePageSizeState } from '../../../hooks/paging/usePageSizeState';
 import { getContractStatusType } from '../../../utils/DataContract/DataContractUtils';
+import {
+  ContractSchemaDiffRow,
+  getContractSchemaDiffRows,
+} from '../../../utils/DataContract/DataContractVersionUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import StatusBadgeV2 from '../../common/StatusBadge/StatusBadgeV2.component';
 import {
@@ -31,15 +35,36 @@ import {
   TablePaginationConfig,
 } from '../../common/Table/Table.interface';
 import Table from '../../common/Table/TableV2';
-import './contract-schema.less';
+import ContractDiffText from '../../data-contract/ContractDiffText/ContractDiffText';
 
 const ContractSchemaTable: React.FC<{
   schemaDetail: Column[];
   contractStatus?: string;
   latestSchemaValidationResult?: SchemaValidation;
-}> = ({ schemaDetail, contractStatus, latestSchemaValidationResult }) => {
+  /**
+   * The columns of the version this one is compared with (`[]` when it had none). Set only on
+   * the version page; it marks what changed between the two.
+   */
+  previousSchema?: Column[];
+  /** Type of the contract's entity, for routes without an `entityType` param. */
+  entityType?: string;
+}> = ({
+  schemaDetail,
+  contractStatus,
+  latestSchemaValidationResult,
+  previousSchema,
+  entityType: entityTypeProp,
+}) => {
   const { t } = useTranslation();
-  const { entityType } = useRequiredParams<{ entityType: EntityType }>();
+  const { entityType: entityTypeParam } = useRequiredParams<{
+    entityType: EntityType;
+  }>();
+  const entityType = entityTypeProp ?? entityTypeParam;
+
+  const dataSource = useMemo(
+    () => getContractSchemaDiffRows(schemaDetail, previousSchema),
+    [schemaDetail, previousSchema]
+  );
   const [pageSize] = usePageSizeState();
 
   const tablePaginationProps: TablePaginationConfig = useMemo(
@@ -50,28 +75,34 @@ const ContractSchemaTable: React.FC<{
     [pageSize]
   );
 
-  const schemaColumns: ColumnsType<Column> = useMemo(
+  const schemaColumns: ColumnsType<ContractSchemaDiffRow> = useMemo(
     () => [
       {
         title: t('label.name'),
         dataIndex: 'name',
         key: 'name',
-        render: (name: string) => (
-          <Typography className="text-primary">{name}</Typography>
+        render: (name: string, record: ContractSchemaDiffRow) => (
+          <Typography className="text-primary">
+            <ContractDiffText status={record.diffStatus} value={name} />
+          </Typography>
         ),
       },
       {
         title: t('label.type'),
         dataIndex: 'dataType',
         key: 'dataType',
-        render: (type: string) => (
+        render: (type: string, record: ContractSchemaDiffRow) => (
           <Badge
             bordered={false}
             className="tw:mr-2 tw:inline-flex tw:max-w-full tw:whitespace-normal tw:font-medium"
             color="purple"
             size="sm"
             type="color">
-            {type}
+            <ContractDiffText
+              previousValue={record.previousColumn?.dataType}
+              status={record.diffStatus}
+              value={type}
+            />
           </Badge>
         ),
       },
@@ -81,21 +112,27 @@ const ContractSchemaTable: React.FC<{
               title: t('label.constraint-plural'),
               dataIndex: 'constraint',
               key: 'constraint',
-              render: (constraint: string) => (
+              render: (constraint: string, record: ContractSchemaDiffRow) => (
                 <div>
-                  {constraint ? (
+                  {constraint || record.previousColumn?.constraint ? (
                     <Badge
                       bordered={false}
                       className="tw:mr-2 tw:inline-flex tw:max-w-full tw:whitespace-normal tw:font-medium"
                       color="blue"
                       size="sm"
                       type="color">
-                      {constraint}
+                      <ContractDiffText
+                        previousValue={
+                          record.previousColumn
+                            ? record.previousColumn.constraint ?? ''
+                            : undefined
+                        }
+                        status={record.diffStatus}
+                        value={constraint ?? ''}
+                      />
                     </Badge>
                   ) : (
-                    <Typography
-                      className="tw:text-primary"
-                      data-testid="no-constraints">
+                    <Typography data-testid="no-constraints">
                       {NO_DATA_PLACEHOLDER}
                     </Typography>
                   )}
@@ -121,7 +158,7 @@ const ContractSchemaTable: React.FC<{
                 return (
                   <StatusIcon
                     className={classNames(
-                      'column-status-icon',
+                      'column-status-icon tw:text-md',
                       iconClass,
                       isColumnFailed
                         ? 'tw:text-utility-error-600'
@@ -132,7 +169,7 @@ const ContractSchemaTable: React.FC<{
                   />
                 );
               },
-            } as ColumnType<Column>,
+            } as ColumnType<ContractSchemaDiffRow>,
           ]
         : []),
     ],
@@ -146,7 +183,7 @@ const ContractSchemaTable: React.FC<{
       <Grid.Item className="layout-column" span={12}>
         <Table
           columns={schemaColumns}
-          dataSource={schemaDetail}
+          dataSource={dataSource}
           pagination={tablePaginationProps}
           rowKey="name"
           size="small"
@@ -158,12 +195,12 @@ const ContractSchemaTable: React.FC<{
             align="center"
             className="contract-status-container tw:self-start"
             gap={3}>
-            <Typography className="contract-status-label">{`${t(
-              'label.entity-status',
-              {
-                entity: t('label.schema'),
-              }
-            )} :`}</Typography>
+            <Typography
+              className="contract-status-label tw:text-secondary"
+              size="text-sm"
+              weight="medium">{`${t('label.entity-status', {
+              entity: t('label.schema'),
+            })} :`}</Typography>
             <StatusBadgeV2
               dataTestId="contract-status-card-item-schema-status"
               label={contractStatus}
