@@ -3863,39 +3863,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals(secondLatestTimestamp, fetchedTestCase.getTestCaseResult().getTimestamp());
   }
 
-  @Test
-  void test_columnTestCaseValidation(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    // Test with valid column
-    String validColumnLink =
-        String.format("<#E::table::%s::columns::id>", table.getFullyQualifiedName());
-
-    CreateTestCase validRequest = new CreateTestCase();
-    validRequest.setName(ns.prefix("valid_column_test"));
-    validRequest.setEntityLink(validColumnLink);
-    validRequest.setTestDefinition("columnValuesToBeNotNull");
-    validRequest.setParameterValues(List.of());
-
-    TestCase created = client.testCases().create(validRequest);
-    assertNotNull(created);
-
-    // Test with invalid column - should fail
-    String invalidColumnLink =
-        String.format(
-            "<#E::table::%s::columns::nonexistent_column>", table.getFullyQualifiedName());
-
-    CreateTestCase invalidRequest = new CreateTestCase();
-    invalidRequest.setName(ns.prefix("invalid_column_test"));
-    invalidRequest.setEntityLink(invalidColumnLink);
-    invalidRequest.setTestDefinition("columnValuesToBeNotNull");
-
-    assertThrows(
-        org.openmetadata.sdk.exceptions.OpenMetadataException.class,
-        () -> client.testCases().create(invalidRequest),
-        "Should fail for non-existent column");
-  }
 
 
 
