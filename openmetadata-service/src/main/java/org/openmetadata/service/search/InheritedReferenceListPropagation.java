@@ -77,6 +77,16 @@ final class InheritedReferenceListPropagation {
           Map.entry(Entity.DIRECTORY, DRIVE_DESCENDANTS),
           Map.entry(Entity.SPREADSHEET, List.of(Entity.WORKSHEET)));
 
+  // Children that a reconciled level's own index write reaches, from the level itself, with a
+  // write that retries the version conflicts a concurrent write causes rather than skipping them.
+  // A page of a level above that read the level before its change writes them too; that write then
+  // either makes the level's write retry or, landing later, finds the newer updatedAt and changes
+  // nothing. A child written by neither its level's reconcile nor such a write keeps that page's
+  // older value. A table's owner or domain change writes its column documents this way
+  // (SearchRepository#writeColumnInheritedFields).
+  private static final Map<String, Set<String>> WRITTEN_WITH_THE_PARENT =
+      Map.of(Entity.TABLE, Set.of(Entity.TABLE_COLUMN));
+
   private static final String UPDATE_REFERENCES =
       """
       def child = params.children[%s];
@@ -98,6 +108,10 @@ final class InheritedReferenceListPropagation {
 
   static boolean hasDescendants(final String parentType) {
     return DESCENDANTS.containsKey(parentType);
+  }
+
+  static boolean isWrittenWithTheParent(final String parentType, final String childAlias) {
+    return WRITTEN_WITH_THE_PARENT.getOrDefault(parentType, Set.of()).contains(childAlias);
   }
 
   static boolean replacesCascade(

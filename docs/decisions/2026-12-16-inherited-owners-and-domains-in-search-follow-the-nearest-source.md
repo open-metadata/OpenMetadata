@@ -83,14 +83,25 @@ returns before its descendants are rewritten: on a large service the rewrite tak
 catalog reads and search requests, during which the descendants still show the previous values.
 On one server an ancestor change that commits during a page queues its own reconcile behind it,
 which rewrites those descendants; across servers that window stays until the other server's
-reconcile writes; this holds at every level in the list above, so a level's change is never lost to
-a page of a higher level. A table's owner or domain reaches its test suites and test cases through
-this queue, behind any reconcile already waiting, rather than at once; its column documents are
-still written at once, with the table's own document. Documents written before this rule keep their
-old inherited values until a reindex, so a release that takes it runs a search reindex of the
-affected indices. Adding a
+reconcile writes. This holds at every level in the list above for the descendants the queue
+writes. A table's owner or domain reaches its test suites and test cases through this queue,
+behind any reconcile already waiting, rather than at once. Its column documents are still written
+at once, with the table's own document, which a database, schema or service page also writes from
+its read of the table. For an owner or domain change that write is a synchronous update-by-query
+that retries the documents a concurrent write changed, rather than a background one that skips
+them: a page that read the table before the change and writes the columns in between makes the
+table's write retry, and a page that writes after it finds the newer `updatedAt` and leaves the
+documents alone. It costs one refreshed update-by-query over one table's columns on the request
+thread. Writers that are not on the queue keep a window on one server too: a descendant's own
+index write (its create, a full rebuild on its own update, or a retry-worker reindex) that read an
+ancestor before the ancestor's change and lands after that change's reconcile keeps the older
+inherited value, and its newer `updatedAt` makes later pages leave it, until the next change of
+either or a reindex. Documents written before this rule keep their old inherited values until a
+reindex, so a release that takes it runs a search reindex of the affected indices. Adding a
 hierarchy, or a level between a service and its leaves that holds a source for its children, means
 adding it to `InheritedReferenceListPropagation.DESCENDANTS`, and its child aliases then skip the
 owners and domains of the plain update-by-query. `InheritedReferenceListPropagationTest` reads the
 child aliases of the index mapping and fails for a level that has inheriting children and is
-missing from the list.
+missing from the list, and for a child of a listed level that is neither reconciled with it nor
+named in `InheritedReferenceListPropagation.WRITTEN_WITH_THE_PARENT`, the children a level's own
+write reaches with a write that does not give up on a version conflict.

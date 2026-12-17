@@ -174,6 +174,14 @@ class SearchRepositoryBehaviorTest {
   private static final String UPDATE_CHILDREN = "updateChildren";
   private static final String UPDATE_CHILDREN_IN_BACKGROUND = "updateChildrenInBackground";
   private static final String TEST_CASE_INDEX = "cluster_test_case_search_index";
+  private static final String TABLE_ID_FIELD = "table.id";
+  private static final String UPDATED_AT = "updatedAt";
+  private static final String DATABASE_FQN = "svc.db";
+  // When the column documents were indexed, the database page read the table, and the table's
+  // own owner change committed.
+  private static final long COLUMNS_INDEXED = 1_000L;
+  private static final long TABLE_READ_BY_THE_PAGE = 2_000L;
+  private static final long TABLE_CHANGED = 3_000L;
 
   private static final String GLOBAL_ALIAS = "cluster_" + SearchClient.GLOBAL_SEARCH_ALIAS;
   private static final String DATA_ASSET_ALIAS = "cluster_" + SearchClient.DATA_ASSET_SEARCH_ALIAS;
@@ -3464,6 +3472,172 @@ class SearchRepositoryBehaviorTest {
         Entity.TABLE, id.toString(), ownersAdded(), TABLE_MAPPING, table);
 
     assertEquals(1, queued.size());
+  }
+
+  /**
+   * A table's owner change writes its column documents itself, while a database reconcile page
+   * that read the table before the change writes them too. When the page's write lands between the
+   * table write's read of the documents and its own write, the columns still end with the table's
+   * owner: the table write is not given up on the version conflict the page caused, and the page
+   * leaves a document the table wrote later alone.
+   */
+  @Test
+  void aTableOwnerChangeKeepsItsColumnsWhenAnOlderDatabasePageWritesThemInBetween()
+      throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(
+                Entity.DATABASE, DATABASE_MAPPING,
+                Entity.TABLE, TABLE_MAPPING,
+                Entity.TABLE_COLUMN, COLUMN_MAPPING),
+            "cluster");
+    final EntityReference databaseOwner = user("database-owner");
+    final EntityReference tableOwner = user("table-owner");
+    final Table readByThePage =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withFullyQualifiedName(DATABASE_FQN + ".s.orders")
+            .withUpdatedAt(TABLE_READ_BY_THE_PAGE)
+            .withOwners(List.of(databaseOwner.withInherited(true)));
+    final Table changed =
+        JsonUtils.deepCopy(readByThePage, Table.class)
+            .withUpdatedAt(TABLE_CHANGED)
+            .withOwners(List.of(tableOwner));
+    final EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    when(tables
+            .getDao()
+            .listDescendantsAfter(eq(DATABASE_FQN), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(
+            List.of(
+                new EntityDAO.EntityIdFqnPair(
+                    readByThePage.getId(), readByThePage.getFullyQualifiedName(), "h.orders")));
+    doReturn(List.of(readByThePage))
+        .when(tables)
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final ColumnDocument columns =
+        ColumnDocument.of(
+            searchClient,
+            readByThePage.getId(),
+            () ->
+                repo.reconcileInheritedReferences(
+                    new InheritedReferenceReconciler.Reconcile(
+                        Entity.DATABASE,
+                        DATABASE_FQN,
+                        Set.of(Entity.FIELD_OWNERS),
+                        Set.of(),
+                        () -> {})));
+
+    invokePrivateMethod(
+        repo,
+        "syncTableColumns",
+        new Class<?>[] {Table.class, ChangeDescription.class},
+        changed,
+        ownersAdded());
+
+    assertTrue(columns.pageWrote(), "the database page wrote the columns in between");
+    assertEquals(
+        List.of(tableOwner.getId().toString()),
+        columns.ownerIds(),
+        "the column documents after every write");
+  }
+
+  private static EntityReference user(final String name) {
+    return new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER).withName(name);
+  }
+
+  /** A write the engine applies while another is between its read and its write. */
+  @FunctionalInterface
+  private interface Interleaved {
+    void write() throws IOException;
+  }
+
+  /**
+   * The column documents of one table as the engine keeps them, with a version that every write
+   * moves. The table's own write reads them, lets the {@code interleaved} write run once, and then
+   * writes: in the background it skips them when their version moved (conflicts=proceed), as a
+   * reconciled write it retries and writes. A reconcile page writes its read unless the documents
+   * hold a newer {@code updatedAt}.
+   */
+  private static final class ColumnDocument {
+    private final String tableId;
+    private final Interleaved interleaved;
+    private List<String> ownerIds = List.of();
+    private long updatedAt = COLUMNS_INDEXED;
+    private int version;
+    private boolean interleavedRan;
+    private boolean pageWrote;
+
+    private ColumnDocument(final String tableId, final Interleaved interleaved) {
+      this.tableId = tableId;
+      this.interleaved = interleaved;
+    }
+
+    @SuppressWarnings("unchecked")
+    static ColumnDocument of(
+        final SearchClient client, final UUID tableId, final Interleaved interleaved)
+        throws IOException {
+      final ColumnDocument document = new ColumnDocument(tableId.toString(), interleaved);
+      doAnswer(
+              invocation -> {
+                document.tableWrite(invocation.getArgument(2), false);
+                return null;
+              })
+          .when(client)
+          .updateChildren(anyList(), any(Pair.class), any(Pair.class));
+      doAnswer(
+              invocation -> {
+                final Pair<String, Map<String, Object>> update = invocation.getArgument(3);
+                if (SearchClient.DEFAULT_UPDATE_SCRIPT.equals(update.getKey())) {
+                  document.tableWrite(update, true);
+                } else {
+                  document.pageWrite(update.getValue());
+                }
+                return null;
+              })
+          .when(client)
+          .updateChildren(anyList(), eq(TABLE_ID_FIELD), anyList(), any(Pair.class));
+      return document;
+    }
+
+    private void tableWrite(
+        final Pair<String, Map<String, Object>> update, final boolean retriesConflicts)
+        throws IOException {
+      final int read = version;
+      if (!interleavedRan) {
+        interleavedRan = true;
+        interleaved.write();
+      }
+      if (retriesConflicts || version == read) {
+        final JsonNode fields = JsonUtils.valueToTree(update.getValue());
+        write(fields.path(Entity.FIELD_OWNERS), fields.path(UPDATED_AT).asLong());
+      }
+    }
+
+    private void pageWrite(final Map<String, Object> params) {
+      final JsonNode child = JsonUtils.valueToTree(params.get("children")).path(tableId);
+      final long readAt = child.path(UPDATED_AT).asLong();
+      if (child.has("fields") && updatedAt <= readAt) {
+        pageWrote = true;
+        write(child.path("fields").path(Entity.FIELD_OWNERS), readAt);
+      }
+    }
+
+    private void write(final JsonNode owners, final long writtenAt) {
+      final List<String> written = new ArrayList<>();
+      owners.forEach(owner -> written.add(owner.path("id").asText()));
+      ownerIds = written;
+      updatedAt = writtenAt;
+      version++;
+    }
+
+    List<String> ownerIds() {
+      return ownerIds;
+    }
+
+    boolean pageWrote() {
+      return pageWrote;
+    }
   }
 
   /** A bulk write of many tables, each with test cases, takes one queue slot. */

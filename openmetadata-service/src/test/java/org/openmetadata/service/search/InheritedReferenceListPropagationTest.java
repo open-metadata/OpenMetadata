@@ -78,6 +78,25 @@ class InheritedReferenceListPropagationTest {
         List.of(), unreconciled, "levels whose children inherit from them, not reconciled");
   }
 
+  /**
+   * A reconcile of a level above writes the owners and domains of every child alias of a reconciled
+   * level, from a read it may have made before that level's change. The level's own write to such a
+   * child must therefore be ordered behind that page, which its own reconcile is, or must not give
+   * up on the version conflict the page causes. A child written in the background with
+   * conflicts=proceed keeps the older value.
+   */
+  @Test
+  void everyChildOfAReconciledLevelIsReconciledOrWrittenWithTheLevelWithoutGivingUpOnAConflict()
+      throws IOException {
+    final List<String> uncovered = new ArrayList<>();
+    childAliases().forEach((level, aliases) -> uncovered.addAll(uncoveredChildren(level, aliases)));
+
+    assertEquals(
+        List.of(),
+        uncovered,
+        "children of a reconciled level written by neither its reconcile nor a conflict-safe write");
+  }
+
   @Test
   void aReconciledLevelTakesOverTheOwnersAndDomainsOfItsChildren() {
     assertTrue(
@@ -89,6 +108,22 @@ class InheritedReferenceListPropagationTest {
     assertTrue(
         InheritedReferenceListPropagation.replacesCascade(
             Entity.SPREADSHEET, Entity.WORKSHEET, Entity.FIELD_OWNERS));
+  }
+
+  private static List<String> uncoveredChildren(final String level, final List<String> aliases) {
+    return InheritedReferenceListPropagation.hasDescendants(level)
+        ? aliases.stream()
+            .filter(alias -> !isCovered(level, alias))
+            .map(alias -> level + " -> " + alias)
+            .sorted()
+            .toList()
+        : List.of();
+  }
+
+  private static boolean isCovered(final String level, final String alias) {
+    return TIME_SERIES.contains(alias)
+        || InheritedReferenceListPropagation.replacesCascade(level, alias, Entity.FIELD_OWNERS)
+        || InheritedReferenceListPropagation.isWrittenWithTheParent(level, alias);
   }
 
   private static boolean hasInheritingChildren(final List<String> aliases) {

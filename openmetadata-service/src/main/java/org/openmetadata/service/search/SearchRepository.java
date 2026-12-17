@@ -1460,6 +1460,7 @@ public class SearchRepository {
   }
 
   private static final String PIPELINE_RUN_INDEX = "pipelineStatus";
+  private static final String TABLE_ID = "table.id";
 
   // A query cost record carries the query's SQL, so a deny rule on the query must reach its cost
   // records too; they are indexed separately, so search RBAC treats them as a child of the query.
@@ -1990,11 +1991,23 @@ public class SearchRepository {
       // Only inherited fields changed - use efficient update. A column cannot be followed and its
       // entry carries no followers, so a follow or unfollow leaves the column entries alone
       // (ADR:2026-12-16-column-search-documents-carry-no-followers).
-      updateTableColumnsInheritedFields(table);
+      updateTableColumnsInheritedFields(table, changesInheritedReferences(changeDescription));
     } else {
       written = false;
     }
     return written && columnIndexMappingIfEnabled() != null;
+  }
+
+  /**
+   * An owner or domain change of the table. A reconcile page of its database, schema or service
+   * writes those fields onto the same column documents, from a read of the table that may predate
+   * the change.
+   */
+  private boolean changesInheritedReferences(ChangeDescription changeDescription) {
+    return changeDescription != null
+        && !InheritedReferenceListPropagation.referenceFields(
+                Entity.TABLE, changedFieldNames(changeDescription).collect(Collectors.toSet()))
+            .isEmpty();
   }
 
   /**
@@ -2067,7 +2080,7 @@ public class SearchRepository {
         .map(FieldChange::getName);
   }
 
-  private void updateTableColumnsInheritedFields(Table table) {
+  private void updateTableColumnsInheritedFields(Table table, boolean retriesConflicts) {
     IndexMapping columnIndexMapping = columnIndexMappingIfEnabled();
     if (columnIndexMapping == null) {
       return;
@@ -2124,11 +2137,11 @@ public class SearchRepository {
               : Math.max(table.getVotes().getUpVotes() - table.getVotes().getDownVotes(), 0);
       inheritedFields.put("totalVotes", totalVotes);
 
-      // Use updateChildren to efficiently update all columns for this table
-      searchClient.updateChildren(
+      writeColumnInheritedFields(
           getWriteIndexNames(columnIndexMapping),
-          new ImmutablePair<>("table.id", table.getId().toString()),
-          new ImmutablePair<>(DEFAULT_UPDATE_SCRIPT, inheritedFields));
+          table.getId().toString(),
+          new ImmutablePair<>(DEFAULT_UPDATE_SCRIPT, inheritedFields),
+          retriesConflicts);
 
       LOG.debug(
           "Efficiently updated inherited fields for columns of table [{}]",
@@ -2147,6 +2160,27 @@ public class SearchRepository {
             table.getFullyQualifiedName(),
             fallbackEx);
       }
+    }
+  }
+
+  /**
+   * One update-by-query over the table's column documents. It runs in the background and skips a
+   * document a concurrent write changed after the task read it, unless it {@code retriesConflicts}:
+   * then it runs here and retries such documents. An owner or domain change needs the retry: a
+   * database, schema or service reconcile page that read the table before the change and writes
+   * these documents in between would otherwise keep its older value on them, and the table's own
+   * reconcile does not write them (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source).
+   */
+  private void writeColumnInheritedFields(
+      List<String> columnIndexes,
+      String tableId,
+      Pair<String, Map<String, Object>> update,
+      boolean retriesConflicts)
+      throws IOException {
+    if (retriesConflicts) {
+      searchClient.updateChildren(columnIndexes, TABLE_ID, List.of(tableId), update);
+    } else {
+      searchClient.updateChildren(columnIndexes, new ImmutablePair<>(TABLE_ID, tableId), update);
     }
   }
 
