@@ -20,9 +20,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import es.co.elastic.clients.transport.rest5_client.low_level.Request;
 import es.co.elastic.clients.transport.rest5_client.low_level.Response;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
-import io.github.resilience4j.core.IntervalFunction;
-import io.github.resilience4j.retry.Retry;
-import io.github.resilience4j.retry.RetryConfig;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -40,7 +37,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
@@ -152,8 +148,6 @@ import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.mask.PIIMasker;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Integration tests for TestCase entity operations.
@@ -166,17 +160,9 @@ import org.slf4j.LoggerFactory;
 public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   private static final String SEARCH_FILTER_TIER = "Tier.Tier2";
 
-  private static final Logger LOG = LoggerFactory.getLogger(TestCaseResourceIT.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
   // The `fields` example documented on the testCaseResults search endpoints
   private static final String TEST_CASE_RESULT_FIELDS = "testCase,testDefinition";
-  private static final RetryConfig DEADLOCK_RETRY_CONFIG =
-      RetryConfig.custom()
-          .maxAttempts(3)
-          .intervalFunction(IntervalFunction.ofExponentialBackoff(250, 2.0))
-          .retryOnException(TestCaseResourceIT::isTransientDeadlock)
-          .failAfterMaxAttempts(true)
-          .build();
 
   // Disable tests that don't apply to TestCase
   {
@@ -322,37 +308,12 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
   @Override
   protected TestCase patchEntity(String id, TestCase entity) {
-    return executeWithDeadlockRetry(
-        () -> SdkClients.adminClient().testCases().update(id, entity), "testCaseUpdate-" + id);
+    return SdkClients.adminClient().testCases().update(id, entity);
   }
 
   @Override
   protected void deleteEntity(String id) {
     SdkClients.adminClient().testCases().delete(id);
-  }
-
-  private static boolean isTransientDeadlock(Throwable throwable) {
-    for (Throwable current = throwable; current != null; current = current.getCause()) {
-      String message = current.getMessage();
-      if (message != null && message.contains("Deadlock found when trying to get lock")) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private <T> T executeWithDeadlockRetry(Supplier<T> operation, String operationName) {
-    Retry retry = Retry.of(operationName, DEADLOCK_RETRY_CONFIG);
-    retry
-        .getEventPublisher()
-        .onRetry(
-            event ->
-                LOG.warn(
-                    "Retrying {} after transient deadlock (attempt {}/{})",
-                    operationName,
-                    event.getNumberOfRetryAttempts() + 1,
-                    DEADLOCK_RETRY_CONFIG.getMaxAttempts()));
-    return Retry.decorateSupplier(retry, operation).get();
   }
 
   @Override
@@ -1039,7 +1000,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertThrows(
         Exception.class, () -> createEntity(request), "Should fail with invalid parameter name");
   }
-
 
   @Test
   void post_rejectedForConformance_leavesNoTestSuite(TestNamespace ns) {
