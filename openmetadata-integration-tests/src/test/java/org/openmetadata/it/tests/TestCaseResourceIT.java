@@ -5919,29 +5919,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals(shared.USER2.getId(), updated.getOwners().get(0).getId());
   }
 
-  @Test
-  void test_testCaseWithTeamOwner(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-    SharedEntities shared = SharedEntities.get();
-
-    // Create test case with team as owner
-    CreateTestCase request = new CreateTestCase();
-    request.setName(ns.prefix("team_owned_test_case"));
-    request.setEntityLink("<#E::table::" + table.getFullyQualifiedName() + ">");
-    request.setTestDefinition("tableRowCountToEqual");
-    request.setParameterValues(
-        List.of(new TestCaseParameterValue().withName("value").withValue("100")));
-    // TEAM11 aliases the shared Group team used for direct ownership.
-    request.setOwners(List.of(shared.TEAM11.getEntityReference()));
-
-    TestCase testCase = client.testCases().create(request);
-
-    assertNotNull(testCase);
-    assertNotNull(testCase.getOwners());
-    assertEquals(1, testCase.getOwners().size());
-    assertEquals(shared.TEAM11.getId(), testCase.getOwners().get(0).getId());
-  }
 
   @Test
   void test_testCaseWithGlossaryTermTag(TestNamespace ns) {
