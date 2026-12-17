@@ -545,6 +545,7 @@ public class SystemResourceIT {
 
   @Test
   void settingsHookRefusalStoresNothingOnPutAndPatch() throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Registers a settings hook in the embedded server");
     String path = "/v1/system/settings/" + SettingsType.LINEAGE_SETTINGS.value();
     JsonNode original = storedConfigValue(path);
     ObjectNode refused = original.deepCopy();
@@ -591,6 +592,7 @@ public class SystemResourceIT {
 
   @Test
   void settingsHookRefusalStoresNothingOnGlossaryTermRelationPatch() throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Registers a settings hook in the embedded server");
     String path = "/v1/system/settings/" + SettingsType.GLOSSARY_TERM_RELATION_SETTINGS.value();
     JsonNode original = storedConfigValue(path);
     ArrayNode unchangedPatch = MAPPER.createArrayNode();
@@ -612,6 +614,7 @@ public class SystemResourceIT {
 
   @Test
   void settingsHooksRunOnGlossaryTermRelationTypeEndpoints() throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Registers a settings hook in the embedded server");
     String settingsPath =
         "/v1/system/settings/" + SettingsType.GLOSSARY_TERM_RELATION_SETTINGS.value();
     String typesPath = settingsPath + "/relationTypes";
@@ -3019,7 +3022,7 @@ public class SystemResourceIT {
 
   /**
    * Applies {@code configure} to the security configuration for the duration of {@code body}, then
-   * restores the original. Safe for the rest of the suite: this class is @Isolated, and every
+   * restores the original. Safe for the rest of the suite: this class runs in the serial lane, and every
    * SdkClients token is OpenMetadata-issued, which validates under any provider and which login
    * exempts from domain restrictions, so authentication keeps working throughout.
    */

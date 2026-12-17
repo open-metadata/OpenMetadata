@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
@@ -29,6 +30,7 @@ import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.tests.CredentialFixtures;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.mcp.auth.RefreshToken;
 import org.openmetadata.mcp.server.auth.repository.OAuthTokenRepository;
@@ -58,6 +60,9 @@ class McpConnectionIT extends McpTestBase {
 
   @BeforeAll
   static void setup() throws Exception {
+    assumeFalse(
+        OssTestServer.isExternalMode(),
+        "Seeds and removes OAuth grants in the embedded server's database");
     initAuth();
   }
 
