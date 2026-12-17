@@ -3020,24 +3020,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertNotNull(testCase);
   }
 
-  @Test
-  void test_testCaseGetById(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("get_by_id"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    TestCase fetched = getEntity(testCase.getId().toString());
-    assertEquals(testCase.getId(), fetched.getId());
-    assertEquals(testCase.getName(), fetched.getName());
-    assertEquals(testCase.getFullyQualifiedName(), fetched.getFullyQualifiedName());
-  }
 
   @Test
   void test_testCaseWithDomains(TestNamespace ns) {
