@@ -526,6 +526,22 @@ public class DomainReassignmentAuthorizationIT {
     assertEquals(Set.of(scoped.heldDomain().getId()), domainIdsOf(table));
   }
 
+  /** A row with an empty domain column clears the table's own domain, as a PATCH clearing it does. */
+  @Test
+  void test_csvImportCannotClearADomainSoTheAssetInheritsAnUnheldOne(TestNamespace ns) {
+    DomainScopedUser scoped = domainScopedUser(ns);
+    Table table = createTableUnderSchemaIn(ns, scoped.otherDomain(), scoped.heldDomain());
+    String database = table.getDatabase().getFullyQualifiedName();
+    String exported = SdkClients.adminClient().databases().exportCsv(database, true);
+    String csv = moveRow(exported, table, scoped.heldDomain(), null);
+
+    CsvImportResult dryRun = importDatabaseCsv(scoped, database, csv, true);
+    CsvImportResult imported = importDatabaseCsv(scoped, database, csv, false);
+
+    assertEquals(scoped.heldDomain().getId(), domainOf(table), imported.getImportResultsCsv());
+    assertEquals(imported.getNumberOfRowsFailed(), dryRun.getNumberOfRowsFailed());
+  }
+
   /** The test case endpoint authorizes against the table and saves through the repository. */
   @Test
   void test_testCasePatchCannotMoveATestCaseIntoAnUnheldDomain(TestNamespace ns) throws Exception {
@@ -968,13 +984,14 @@ public class DomainReassignmentAuthorizationIT {
     return create;
   }
 
-  /** The exported CSV with {@code table}'s row moved from domain {@code from} to {@code to}. */
+  /** The exported CSV with {@code table}'s row moved from {@code from} to {@code to}, or cleared. */
   private static String moveRow(String csv, Table table, Domain from, Domain to) {
+    String target = to == null ? "" : to.getFullyQualifiedName();
     List<String> lines = new ArrayList<>();
     for (String line : csv.split("\n")) {
       lines.add(
           line.startsWith(table.getName() + ",")
-              ? line.replace(from.getFullyQualifiedName(), to.getFullyQualifiedName())
+              ? line.replace(from.getFullyQualifiedName(), target)
               : line);
     }
     return String.join("\n", lines) + "\n";
@@ -1222,6 +1239,12 @@ public class DomainReassignmentAuthorizationIT {
     return JsonUtils.readValue(
         scoped.client().databaseSchemas().importCsv(schema.getFullyQualifiedName(), csv, dryRun),
         CsvImportResult.class);
+  }
+
+  private static CsvImportResult importDatabaseCsv(
+      DomainScopedUser scoped, String database, String csv, boolean dryRun) {
+    return JsonUtils.readValue(
+        scoped.client().databases().importCsv(database, csv, dryRun, true), CsvImportResult.class);
   }
 
   private static Set<UUID> domainIdsOf(Table table) {

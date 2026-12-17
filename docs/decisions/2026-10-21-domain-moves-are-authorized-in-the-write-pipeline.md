@@ -47,4 +47,6 @@ entity rules say, and every member inherits them.
 v2 (#35856). A write that clears an entity's own domains leaves it in the domains it then inherits
 from its parent, so the clear is authorized as a move into those, each on its own. An entity whose
 parent has no domain is checked against the empty list, as before. The inherited domains are read
-only for a write that clears the entity's own, so no other write pays for the parent read.
+only for a write that clears the entity's own, so no other write pays for the parent read. A CSV
+row with an empty domain column clears the entity's own domains, so the batch checks it too: one
+query per batch finds which of those entities hold domains of their own.
