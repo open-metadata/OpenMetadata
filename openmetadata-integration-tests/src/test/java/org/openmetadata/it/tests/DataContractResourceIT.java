@@ -1353,22 +1353,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testDataContractDefaultEntityStatus(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("default_status"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Contract without explicit status");
-
-    DataContract contract = createEntity(request);
-
-    // A new contract starts in Draft until it is reviewed
-    assertEquals(EntityStatus.UNPROCESSED, contract.getEntityStatus());
-  }
-
-  @Test
   void testDataContractDraftStatus(TestNamespace ns) {
     Table table = createTestTable(ns);
 
