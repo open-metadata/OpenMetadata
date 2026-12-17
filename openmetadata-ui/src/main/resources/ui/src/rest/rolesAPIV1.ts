@@ -197,7 +197,7 @@ export const searchRolesPaged = async (
 ) => {
   const response = await APIClient.get<{ data: Role[]; paging: Paging }>(
     '/roles/search',
-    { params: { q: query, ...params } }
+    { params: { q: query || undefined, ...params } }
   );
 
   return response.data;
@@ -209,7 +209,7 @@ export const searchPolicies = async (
 ) => {
   const response = await APIClient.get<{ data: Policy[]; paging: Paging }>(
     '/policies/search',
-    { params: { q: query, ...params } }
+    { params: { q: query || undefined, ...params } }
   );
 
   return response.data;
@@ -219,16 +219,7 @@ export const searchRoles = async (
   query: string,
   limit = 25
 ): Promise<Role[]> => {
-  const response = await APIClient.get<{ data: Role[]; paging: Paging }>(
-    '/roles/search',
-    {
-      params: {
-        q: query || undefined,
-        limit,
-        offset: 0,
-      },
-    }
-  );
+  const response = await searchRolesPaged(query, { limit, offset: 0 });
 
-  return response.data.data;
+  return response.data;
 };

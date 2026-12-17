@@ -393,6 +393,31 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
           .toHaveTextContent(/^Page 2 of /);
       });
 
+      test('Previous after a reload on page 3 goes back through the before cursor', async () => {
+        spec.serve(LISTED);
+        const list = recordRequests(spec.listPath);
+        await mount(
+          '',
+          row(LISTED[2 * PAGE_SIZE]),
+          `access-control/${subPath}?page=3&cursorType=after&cursor=${encodeCursor(
+            2 * PAGE_SIZE
+          )}`
+        );
+
+        await userEvent.click(spec.container().getByTestId('previous'));
+
+        await expect.element(row(LISTED[PAGE_SIZE])).toBeVisible();
+        await expect
+          .element(row(LISTED[2 * PAGE_SIZE]))
+          .not.toBeInTheDocument();
+        expect(last(list).get('before')).toBe(encodeCursor(2 * PAGE_SIZE));
+        expect(hashParams().get('page')).toBe('2');
+        expect(hashParams().get('cursorType')).toBe('before');
+        await expect
+          .element(pageIndicator(spec.container()))
+          .toHaveTextContent(/^Page 2 of /);
+      });
+
       test('page size change refetches with the new limit', async () => {
         spec.serve(LISTED);
         const list = recordRequests(spec.listPath);

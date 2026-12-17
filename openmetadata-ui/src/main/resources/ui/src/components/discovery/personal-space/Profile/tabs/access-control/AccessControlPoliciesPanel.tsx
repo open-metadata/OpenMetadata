@@ -309,9 +309,13 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
       return;
     }
 
-    // Sequential forward navigation through uncached pages
+    // Sequential forward navigation through uncached pages; going back uses
+    // the shown page's `before` cursor (ADR:2026-10-16-cursor-paged-lists-jump-by-walking).
     if (newPage > currentPage) {
       await navigateSequentially(newPage);
+    } else if (newPage === currentPage - 1 && paging.before) {
+      setHashPage(newPage, 'before', paging.before, pageSize);
+      fetchPolicies({ before: paging.before }, newPage);
     }
   };
 
