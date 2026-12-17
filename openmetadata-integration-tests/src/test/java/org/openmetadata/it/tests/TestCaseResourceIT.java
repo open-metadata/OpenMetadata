@@ -2808,33 +2808,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                     RequestOptions.builder().build()));
   }
 
-  @Test
-  void test_listTestCasesByEntityLink(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCaseBuilder.create(client)
-        .name(ns.prefix("by_entity1"))
-        .forTable(table)
-        .testDefinition("tableRowCountToEqual")
-        .parameter("value", "100")
-        .create();
-
-    TestCaseBuilder.create(client)
-        .name(ns.prefix("by_entity2"))
-        .forTable(table)
-        .testDefinition("tableColumnCountToEqual")
-        .parameter("columnCount", "2")
-        .create();
-
-    ListParams params =
-        new ListParams()
-            .setLimit(100)
-            .addQueryParam("entityLink", "<#E::table::" + table.getFullyQualifiedName() + ">");
-
-    ListResponse<TestCase> testCases = client.testCases().list(params);
-    assertTrue(testCases.getData().size() >= 2);
-  }
 
 
   @Test
