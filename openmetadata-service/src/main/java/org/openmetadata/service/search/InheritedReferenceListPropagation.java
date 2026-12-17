@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.tuple.Pair;
 import org.openmetadata.schema.EntityInterface;
@@ -104,7 +105,18 @@ final class InheritedReferenceListPropagation {
       if (!changed) { ctx.op = 'noop'; }
       """;
 
-  private InheritedReferenceListPropagation() {}
+  private final SearchRepository search;
+  private final Function<String, EntityRepository<?>> repositories;
+
+  /**
+   * @param search the search repository whose indices the pages are written to
+   * @param repositories the catalog repository of an entity type, where the descendants are read
+   */
+  InheritedReferenceListPropagation(
+      final SearchRepository search, final Function<String, EntityRepository<?>> repositories) {
+    this.search = search;
+    this.repositories = repositories;
+  }
 
   static boolean hasDescendants(final String parentType) {
     return DESCENDANTS.containsKey(parentType);
@@ -137,75 +149,61 @@ final class InheritedReferenceListPropagation {
    * that read the parent before the commit and is not listed yet, keeps the value it read until the
    * next change of either or a reindex.
    */
-  static boolean hasDescendantsToWrite(
-      final SearchRepository search,
-      final String parentType,
-      final String fqn,
-      final Set<String> skipped) {
+  boolean hasDescendantsToWrite(
+      final String parentType, final String fqn, final Set<String> skipped) {
     return fqn != null
-        && childTypes(search, parentType, skipped).stream()
+        && childTypes(parentType, skipped).stream()
             .anyMatch(
                 childType ->
-                    !Entity.getEntityRepository(childType)
+                    !repositories
+                        .apply(childType)
                         .getDao()
                         .listDescendantsAfter(fqn, null, 1, true)
                         .isEmpty());
   }
 
-  static void reconcile(
-      final SearchRepository search,
+  void reconcile(
       final String parentType,
       final String fqn,
       final Set<String> fields,
       final Set<String> skipped)
       throws IOException {
-    reconcile(search, new Reconcile(parentType, fqn, fields, skipped, () -> {}), page -> {});
+    reconcile(new Reconcile(parentType, fqn, fields, skipped, () -> {}), page -> {});
   }
 
   /**
    * As above, for the descendants of each parent of {@code reconcile} in turn; {@code written} gets
    * each page's descendants once their documents are written.
    */
-  static void reconcile(
-      final SearchRepository search,
-      final Reconcile reconcile,
-      final Consumer<List<EntityReference>> written)
+  void reconcile(final Reconcile reconcile, final Consumer<List<EntityReference>> written)
       throws IOException {
     if (!reconcile.fields().isEmpty()) {
       for (final String fqn : reconcile.parentFqns()) {
-        reconcileParent(search, reconcile, fqn, written);
+        reconcileParent(reconcile, fqn, written);
       }
     }
   }
 
-  private static void reconcileParent(
-      final SearchRepository search,
-      final Reconcile reconcile,
-      final String fqn,
-      final Consumer<List<EntityReference>> written)
+  private void reconcileParent(
+      final Reconcile reconcile, final String fqn, final Consumer<List<EntityReference>> written)
       throws IOException {
-    for (final String childType : childTypes(search, reconcile.parentType(), reconcile.skipped())) {
-      reconcilePages(search.getSearchClient(), scopeOf(search, reconcile, fqn, childType), written);
+    for (final String childType : childTypes(reconcile.parentType(), reconcile.skipped())) {
+      reconcilePages(search.getSearchClient(), scopeOf(reconcile, fqn, childType), written);
     }
   }
 
-  private static Scope scopeOf(
-      final SearchRepository search,
-      final Reconcile reconcile,
-      final String fqn,
-      final String childType) {
+  private Scope scopeOf(final Reconcile reconcile, final String fqn, final String childType) {
     final IndexMapping mapping = search.getIndexMapping(childType);
     return new Scope(
         childType,
-        Entity.getEntityRepository(childType),
+        repositories.apply(childType),
         fqn,
         reconcile.fields(),
         search.getWriteFanoutTargets(mapping.getIndexName(search.getClusterAlias())),
-        columnIndices(search, childType, reconcile.skipped()));
+        columnIndices(childType, reconcile.skipped()));
   }
 
-  private static List<String> childTypes(
-      final SearchRepository search, final String parentType, final Set<String> skipped) {
+  private List<String> childTypes(final String parentType, final Set<String> skipped) {
     return DESCENDANTS.getOrDefault(parentType, List.of()).stream()
         .filter(
             childType ->
@@ -223,8 +221,7 @@ final class InheritedReferenceListPropagation {
       List<String> indices,
       List<String> columnIndices) {}
 
-  private static List<String> columnIndices(
-      final SearchRepository search, final String childType, final Set<String> skipped) {
+  private List<String> columnIndices(final String childType, final Set<String> skipped) {
     final IndexMapping column = search.getIndexMapping(Entity.TABLE_COLUMN);
     final boolean projectsColumns =
         Entity.TABLE.equals(childType)

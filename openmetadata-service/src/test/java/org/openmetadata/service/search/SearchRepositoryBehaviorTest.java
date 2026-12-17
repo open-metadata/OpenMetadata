@@ -3047,12 +3047,12 @@ class SearchRepositoryBehaviorTest {
         .when(tables)
         .get(isNull(), anyList(), isNull(), eq(Include.ALL));
 
-    InheritedReferenceListPropagation.reconcile(
-        repository,
-        Entity.DATABASE,
-        databaseFqn,
-        Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS),
-        Set.of());
+    new InheritedReferenceListPropagation(repository, Entity::getEntityRepository)
+        .reconcile(
+            Entity.DATABASE,
+            databaseFqn,
+            Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS),
+            Set.of());
 
     final ArgumentCaptor<List<String>> ids = ArgumentCaptor.forClass(List.class);
     final ArgumentCaptor<Pair<String, Map<String, Object>>> requests =

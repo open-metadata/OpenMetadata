@@ -244,6 +244,8 @@ public class SearchRepository {
   // thread (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source).
   private final InheritedReferenceReconciler inheritedReferences =
       InheritedReferenceReconciler.forServer(this::reconcileInheritedReferences);
+  private final InheritedReferenceListPropagation inheritedReferenceLists =
+      new InheritedReferenceListPropagation(this, Entity::getEntityRepository);
   private final Cache<String, Boolean> mappedFieldCache =
       Caffeine.newBuilder()
           .maximumSize(MAPPED_FIELD_CACHE_MAX_SIZE)
@@ -3891,8 +3893,8 @@ public class SearchRepository {
                 propagated.childAliasesWritten(),
                 requeueOf(propagated)),
             () ->
-                InheritedReferenceListPropagation.hasDescendantsToWrite(
-                    this, propagated.entityType(), fqn, propagated.childAliasesWritten()));
+                inheritedReferenceLists.hasDescendantsToWrite(
+                    propagated.entityType(), fqn, propagated.childAliasesWritten()));
       }
     }
   }
@@ -3913,7 +3915,7 @@ public class SearchRepository {
 
   void reconcileInheritedReferences(final InheritedReferenceReconciler.Reconcile reconcile)
       throws IOException {
-    InheritedReferenceListPropagation.reconcile(this, reconcile, nestedChunkRefresh(reconcile));
+    inheritedReferenceLists.reconcile(reconcile, nestedChunkRefresh(reconcile));
   }
 
   // A nested glossary term is matched by no parent field of a term above its parent, so the chunk
