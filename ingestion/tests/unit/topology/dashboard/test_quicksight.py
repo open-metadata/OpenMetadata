@@ -19,6 +19,7 @@ from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 
 from metadata.generated.schema.api.data.createChart import CreateChartRequest
 from metadata.generated.schema.api.data.createDashboard import CreateDashboardRequest
@@ -432,9 +433,36 @@ class QuickSightUnitTest(TestCase):
                 Name=dashboard_id,
                 Version={"Sheets": [{"SheetId": f"{dashboard_id}-sheet", "Name": "Hidden"}]},
             )
-            assert not [r.right for r in self.quicksight.yield_dashboard_chart(details) if r.right]
+            assert list(self.quicksight.yield_dashboard_chart(details)) == []
             dashboards = [r.right for r in self.quicksight.yield_dashboard(details) if r.right]
             assert [d.sourceUrl.root for d in dashboards] == [url.format(dashboard_id)]
+
+    def test_dashboard_deleted_after_listing_is_skipped(self):
+        """A dashboard removed between list_dashboards and describe_dashboard must not fail the read."""
+        client = MagicMock()
+        client.list_dashboards.return_value = {
+            "DashboardSummaryList": [{"DashboardId": "gone"}, {"DashboardId": "kept"}]
+        }
+        missing = ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeDashboard")
+
+        def describe(**kwargs):
+            if kwargs["DashboardId"] == "gone":
+                raise missing
+            return {"Dashboard": {"DashboardId": "kept", "Name": "Kept"}}
+
+        client.describe_dashboard.side_effect = describe
+        self.quicksight.client = client
+        assert [d.DashboardId for d in self.quicksight.get_dashboards_list()] == ["kept"]
+
+    def test_dashboard_read_still_fails_on_other_errors(self):
+        client = MagicMock()
+        client.list_dashboards.return_value = {"DashboardSummaryList": [{"DashboardId": "denied"}]}
+        client.describe_dashboard.side_effect = ClientError(
+            {"Error": {"Code": "AccessDeniedException"}}, "DescribeDashboard"
+        )
+        self.quicksight.client = client
+        with pytest.raises(ClientError):
+            self.quicksight.get_dashboards_list()
 
     def test_yield_datamodel_honours_include_data_models(self):
         """With includeDataModels off no data model is ingested, and lineage gets no stale models."""

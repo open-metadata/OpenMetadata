@@ -14,6 +14,7 @@ import traceback
 from collections import defaultdict
 from collections.abc import Iterable
 
+from botocore.exceptions import ClientError
 from pydantic import ValidationError
 
 from metadata.generated.schema.api.data.createChart import CreateChartRequest
@@ -133,13 +134,18 @@ class QuicksightSource(DashboardServiceSource):
             entity_key="DashboardSummaryList",
         )
         dashboard_set = {dashboard["DashboardId"] for dashboard in dashboard_summary_list}
-        dashboards = [
-            DashboardResp(
-                **self.client.describe_dashboard(AwsAccountId=self.aws_account_id, DashboardId=dashboard_id)
-            ).Dashboard
-            for dashboard_id in dashboard_set
-        ]
-        return dashboards  # noqa: RET504
+        dashboards = []
+        for dashboard_id in sorted(dashboard_set):
+            try:
+                response = self.client.describe_dashboard(AwsAccountId=self.aws_account_id, DashboardId=dashboard_id)
+            except ClientError as err:
+                # A dashboard deleted between the listing and this read is gone, not a failed run.
+                if err.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
+                    raise
+                logger.info(f"Skipping dashboard [{dashboard_id}]: deleted after it was listed")
+                continue
+            dashboards.append(DashboardResp(**response).Dashboard)
+        return dashboards
 
     def _dashboard_url(self, dashboard_id: str) -> str:
         """Built from the dashboard alone: a dashboard whose every sheet is filtered out still has its URL."""
