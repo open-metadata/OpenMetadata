@@ -408,7 +408,8 @@ class SparqlQueryToolPolicyPushdownTest {
   private static String queryFixtures(Model fixtures, String sparql, AccessScope scope)
       throws IOException {
     String policy =
-        ListAccess.forFuseki(scope.subjectOrNull(), List.of(MetadataOperation.VIEW_BASIC)).query();
+        ListAccess.forFuseki(scope.subjectOrNull(), List.of(MetadataOperation.VIEW_BASIC), false)
+            .query();
     Model visible = filterGraphByPolicyAst(fixtures, policy);
     Dataset dataset = DatasetFactory.create(visible);
     dataset.addNamedModel(BASE_URI + "graph/knowledge", visible);

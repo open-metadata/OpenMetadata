@@ -221,15 +221,6 @@ public class WorkflowInstanceStateRepository
                         state.getId()));
   }
 
-  /**
-   * Marks all states of a workflow instance as SUPERSEDED when a newer run replaces it. The
-   * exception field is left untouched — supersede is not a failure, so the reason lives on the
-   * WorkflowInstance's variables map, not in an exception field.
-   */
-  public void markInstanceStatesAsSuperseded(UUID workflowInstanceId, String reason) {
-    markInstanceStatesAs(workflowInstanceId, WorkflowInstance.WorkflowStatus.SUPERSEDED, reason);
-  }
-
   /** Marks all states of a workflow instance with the status its run was ended with. */
   public void markInstanceStatesAs(
       UUID workflowInstanceId, WorkflowInstance.WorkflowStatus status, String reason) {
