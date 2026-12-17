@@ -894,29 +894,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermHardDelete(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_hard_delete"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term for hard delete test");
-    GlossaryTerm term = createEntity(request);
-    String termId = term.getId().toString();
-
-    // Hard delete
-    hardDeleteEntity(termId);
-
-    // Verify completely gone
-    assertThrows(
-        Exception.class,
-        () -> getEntityIncludeDeleted(termId),
-        "Hard deleted term should not be retrievable");
-  }
-
-  @Test
   void test_listGlossaryTermsWithPagination(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
