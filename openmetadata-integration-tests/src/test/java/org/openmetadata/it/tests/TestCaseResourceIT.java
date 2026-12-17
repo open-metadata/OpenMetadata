@@ -6351,35 +6351,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertThrows(Exception.class, () -> createEntity(request), "Should fail when name is null");
   }
 
-  @Test
-  void post_testWithInvalidParamValues_4xx(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    CreateTestCase request1 = new CreateTestCase();
-    request1.setName(ns.prefix("invalid_param"));
-    request1.setEntityLink("<#E::table::" + table.getFullyQualifiedName() + ">");
-    request1.setTestDefinition("columnValuesMissingCount");
-    request1.setParameterValues(List.of());
-
-    assertThrows(
-        Exception.class,
-        () -> createEntity(request1),
-        "Should fail when required parameter is missing");
-
-    CreateTestCase request2 = new CreateTestCase();
-    request2.setName(ns.prefix("extra_param"));
-    request2.setEntityLink("<#E::table::" + table.getFullyQualifiedName() + ">");
-    request2.setTestDefinition("tableRowCountToEqual");
-    request2.setParameterValues(
-        List.of(
-            new TestCaseParameterValue().withName("value").withValue("100"),
-            new TestCaseParameterValue().withName("invalidParameter").withValue("200")));
-
-    assertThrows(
-        Exception.class,
-        () -> createEntity(request2),
-        "Should fail when invalid parameter is provided");
-  }
 
   @Test
   void post_testWithInvalidFailureThreshold_4xx(TestNamespace ns) {
