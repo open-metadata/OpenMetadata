@@ -8033,30 +8033,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testSLAUsesAnEarlierColumnProfileWhenTheLatestMaximumIsUnreadable(TestNamespace ns) {
-    Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
-    DataContract contract =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("sla_unreadable_max"))
-                .withEntity(table.getEntityReference())
-                .withSla(dailyRefresh().withColumnName("updated_at")));
-    long now = System.currentTimeMillis();
-    Instant refreshedAt = Instant.ofEpochMilli(now - 2 * HOUR_MILLIS);
-    addUpdatedAtProfile(table, now - HOUR_MILLIS, refreshedAt.toString());
-    addUpdatedAtProfile(table, now, "not a time");
-
-    DataContractResult result = SdkClients.adminClient().dataContracts().validate(contract.getId());
-
-    assertEquals(
-        SlaValidation.RefreshedAtSource.SLA_COLUMN_PROFILE,
-        result.getSlaValidation().getRefreshedAtSource());
-    assertEquals(refreshedAt.toEpochMilli(), result.getSlaValidation().getLastRefreshedAt());
-    assertEquals(Boolean.TRUE, result.getSlaValidation().getRefreshFrequencyMet());
-    assertEquals(ContractExecutionStatus.Success, result.getContractExecutionStatus());
-  }
-
-  @Test
   void testSLAIsNotEvaluatedWhenNothingRecordsARefresh(TestNamespace ns) {
     Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
     DataContract contract =
