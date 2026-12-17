@@ -4639,22 +4639,30 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
                 .withDescription("Term for bulk remove dryRun test"));
   }
 
-  private Table createBareTable(TestNamespace ns, String suffix) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    Database database =
-        Databases.create()
-            .name(ns.shortPrefix("br_db_" + suffix))
-            .in(service.getFullyQualifiedName())
-            .execute();
-    DatabaseSchema schema = DatabaseSchemaTestFactory.create(ns, database.getFullyQualifiedName());
+  // One schema per test (an instance is per method): each service is a tracked root whose
+  // recursive hard delete the test waits for after it ends, so a service per table multiplied it.
+  private DatabaseSchema bareTableSchema;
 
+  private DatabaseSchema bareTableSchema(TestNamespace ns) {
+    if (bareTableSchema == null) {
+      DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+      Database database =
+          Databases.create()
+              .name(ns.shortPrefix("br_db"))
+              .in(service.getFullyQualifiedName())
+              .execute();
+      bareTableSchema = DatabaseSchemaTestFactory.create(ns, database.getFullyQualifiedName());
+    }
+    return bareTableSchema;
+  }
+
+  private Table createBareTable(TestNamespace ns, String suffix) {
     CreateTable createTable =
         new CreateTable()
             .withName(ns.shortPrefix("br_tbl_" + suffix))
-            .withDatabaseSchema(schema.getFullyQualifiedName())
+            .withDatabaseSchema(bareTableSchema(ns).getFullyQualifiedName())
             .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)));
-    return client.tables().create(createTable);
+    return SdkClients.adminClient().tables().create(createTable);
   }
 
   private Table createTableTaggedWithTerm(TestNamespace ns, GlossaryTerm term, String suffix) {
