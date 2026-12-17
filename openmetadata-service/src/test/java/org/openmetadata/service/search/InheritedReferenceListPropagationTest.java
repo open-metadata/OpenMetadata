@@ -27,10 +27,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
 
 class InheritedReferenceListPropagationTest {
+  private static final String ALICE = "alice";
+  private static final String BLANK = "  ";
+  private static final String TEAM = "Data team";
   // Children that carry no owners or domains of their own to inherit: time-series records.
   private static final Set<String> TIME_SERIES =
       Set.of(Entity.TEST_CASE_RESULT, Entity.TEST_CASE_RESOLUTION_STATUS, Entity.MCP_EXECUTION);
@@ -43,6 +49,33 @@ class InheritedReferenceListPropagationTest {
    * A move that leaves an entity's {@code updatedAt} is queued for the entity's own document when a
    * page of a level above writes it: the children of a reconciled level, and the levels themselves.
    */
+  /**
+   * A page writes the owner and domain lists a reindex writes: a display name that is set but
+   * blank is kept, and an owner without a name adds none to {@code ownerName}.
+   */
+  @Test
+  void aPageWritesTheOwnerNamesAReindexWrites() {
+    final EntityReference blankDisplayName =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.USER)
+            .withName(ALICE)
+            .withDisplayName(BLANK);
+    final EntityReference noName =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.TEAM).withDisplayName(TEAM);
+    final Table table =
+        new Table().withId(UUID.randomUUID()).withOwners(List.of(blankDisplayName, noName));
+
+    final Map<String, List<?>> written =
+        InheritedReferenceListPropagation.references(
+            table, Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS));
+
+    assertEquals(List.of(ALICE), written.get(InheritedReferenceListPropagation.OWNER_NAME));
+    assertEquals(
+        List.of(BLANK, TEAM), written.get(InheritedReferenceListPropagation.OWNER_DISPLAY_NAME));
+    assertEquals(List.of(), written.get(Entity.FIELD_DOMAINS));
+  }
+
   @Test
   void aTypeAPageOfALevelAboveWritesIsReconciled() {
     for (final String type :

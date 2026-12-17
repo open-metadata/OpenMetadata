@@ -1,6 +1,5 @@
 package org.openmetadata.service.search;
 
-import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.Entity.FIELD_DOMAINS;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 
@@ -19,13 +18,13 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityDAO.EntityIdFqnPair;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.search.InheritedReferenceReconciler.Parent;
 import org.openmetadata.service.search.InheritedReferenceReconciler.Reconcile;
+import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.util.PerRequestContextCleaner;
 
 /**
@@ -41,6 +40,8 @@ final class InheritedReferenceListPropagation {
   // engine-side conflict retry redoes little. A judgment call, not a measured optimum.
   static final int PAGE_SIZE = 128;
   private static final Set<String> FIELDS = Set.of(FIELD_OWNERS, FIELD_DOMAINS);
+  static final String OWNER_NAME = "ownerName";
+  static final String OWNER_DISPLAY_NAME = "ownerDisplayName";
   private static final List<String> SCHEMA_DESCENDANTS =
       List.of(Entity.TABLE, Entity.STORED_PROCEDURE, Entity.TEST_SUITE, Entity.TEST_CASE);
   private static final List<String> DRIVE_DESCENDANTS =
@@ -344,29 +345,20 @@ final class InheritedReferenceListPropagation {
         Map.of("children", children, "includeOwnerNames", includeOwnerNames));
   }
 
-  private static Map<String, List<?>> references(
+  // The lists as a reindex writes them (SearchIndex#populateCommonFields), so a reconciled
+  // document and a reindexed one carry the same values.
+  static Map<String, List<?>> references(
       final EntityInterface<?> entity, final Set<String> fields) {
     final Map<String, List<?>> references = new HashMap<>();
     if (fields.contains(FIELD_OWNERS)) {
-      final List<EntityReference> owners = normalize(entity.getOwners());
+      final List<EntityReference> owners = SearchIndex.withDisplayNames(entity.getOwners());
       references.put(FIELD_OWNERS, owners);
-      references.put("ownerName", owners.stream().map(EntityReference::getName).toList());
-      references.put(
-          "ownerDisplayName", owners.stream().map(EntityReference::getDisplayName).toList());
+      references.put(OWNER_NAME, SearchIndex.namesOf(owners));
+      references.put(OWNER_DISPLAY_NAME, SearchIndex.displayNamesOf(owners));
     }
     if (fields.contains(FIELD_DOMAINS)) {
-      references.put(FIELD_DOMAINS, normalize(entity.getDomains()));
+      references.put(FIELD_DOMAINS, SearchIndex.withDisplayNames(entity.getDomains()));
     }
     return references;
-  }
-
-  private static List<EntityReference> normalize(final List<EntityReference> references) {
-    return listOrEmpty(references).stream()
-        .map(
-            ref ->
-                ref.getDisplayName() == null || ref.getDisplayName().isBlank()
-                    ? JsonUtils.deepCopy(ref, EntityReference.class).withDisplayName(ref.getName())
-                    : ref)
-        .toList();
   }
 }
