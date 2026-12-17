@@ -45,19 +45,20 @@ export const SummaryDonut = ({
   paddingAngle = 0,
   size = 120,
 }: SummaryDonutProps) => {
+  const labelFontSize = `min(${Math.round(size * 0.135)}px, ${LABEL_CQW}cqw)`;
+
   return (
     <div
       className="tw:@container"
-      style={{ width: size, minWidth: Math.min(size, MIN_WIDTH) }}>
+      style={{ width: size, minWidth: Math.min(size, MIN_WIDTH) }} // style-guard-allow: sized from the size prop
+    >
       <PieChart
         track
         ariaLabel={ariaLabel}
         centerLabel={
           <Typography
             className="tw:text-primary"
-            style={{
-              fontSize: `min(${Math.round(size * 0.135)}px, ${LABEL_CQW}cqw)`,
-            }}
+            style={{ fontSize: labelFontSize }} // style-guard-allow: scales with the size prop
             weight="semibold">
             {percentage}
           </Typography>

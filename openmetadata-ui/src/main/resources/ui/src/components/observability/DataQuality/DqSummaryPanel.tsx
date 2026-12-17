@@ -91,26 +91,28 @@ const DqSummaryPanel = ({
                 gap={3}>
                 {card.key === TestSummaryCardKey.TotalTests && (
                   <Box direction="col" gap={2}>
-                    {chartData.map((item, index) => (
-                      <Box align="center" gap={2} key={item.name}>
-                        <span
-                          className="tw:size-2 tw:shrink-0 tw:rounded-full"
-                          style={{
-                            backgroundColor: chartColor(
-                              palette,
-                              index,
-                              item.status
-                            ),
-                          }}
-                        />
-                        <Typography className="tw:text-xs tw:font-medium tw:leading-4 tw:text-tertiary">
-                          {item.name}{' '}
-                          <span className="tw:font-semibold tw:text-primary">
-                            {formatNumberWithComma(item.value)}
-                          </span>
-                        </Typography>
-                      </Box>
-                    ))}
+                    {chartData.map((item, index) => {
+                      const backgroundColor = chartColor(
+                        palette,
+                        index,
+                        item.status
+                      );
+
+                      return (
+                        <Box align="center" gap={2} key={item.name}>
+                          <span
+                            className="tw:size-2 tw:shrink-0 tw:rounded-full"
+                            style={{ backgroundColor }} // style-guard-allow: per-series chart palette colour
+                          />
+                          <Typography className="tw:text-xs tw:font-medium tw:leading-4 tw:text-tertiary">
+                            {item.name}{' '}
+                            <span className="tw:font-semibold tw:text-primary">
+                              {formatNumberWithComma(item.value)}
+                            </span>
+                          </Typography>
+                        </Box>
+                      );
+                    })}
                   </Box>
                 )}
                 <SummaryDonut
