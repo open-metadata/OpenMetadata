@@ -42,8 +42,8 @@ public final class ShapeCanary {
     final String docId = entity.getId().toString();
     // Built before the try: JsonUtils.pojoToJson reports a serialization bug as a
     // JsonParsingException caused by a JsonProcessingException, which extends IOException -- so
-    // inside the transport handling below it would read as "the engine never answered" and be
-    // retried and skipped, hiding exactly the harness bug buildDoc's contract says must surface.
+    // inside the transport handling below it would read as "the engine never answered", hiding
+    // exactly the harness bug buildDoc's contract says must surface.
     final String doc = buildDoc(entityType, entity);
     final String freshIndex = shadowIndex.create(entityType);
     ShapeResult result;
@@ -85,7 +85,7 @@ public final class ShapeCanary {
     return false;
   }
 
-  /** The engine did not answer; the case was not observed either way. */
+  /** The engine did not answer: the case observed nothing, so it errors instead of failing. */
   public static final class ShapeTransportException extends RuntimeException {
     ShapeTransportException(final String message, final Throwable cause) {
       super(message, cause);
