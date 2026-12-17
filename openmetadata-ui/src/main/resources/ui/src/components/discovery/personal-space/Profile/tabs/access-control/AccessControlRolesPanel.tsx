@@ -493,22 +493,24 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
       data-testid="roles-list-container"
       direction="col"
       gap={4}>
-      <Searchbar
-        removeMargin
-        showClearSearch
-        containerClassName="tw:w-full tw:max-w-86"
-        placeholder={t('label.search-for-type', {
-          type: t('label.role-plural'),
-        })}
-        searchBarDataTestId="roles-search"
-        searchValue={searchValue}
-        typingInterval={300}
-        onSearch={handleSearch}
-      />
       <TableCard.Root
         className="tw:flex tw:flex-col"
         size="compact"
         variant="muted">
+        <Box className="tw:p-4">
+          <Searchbar
+            removeMargin
+            showClearSearch
+            containerClassName="tw:w-full tw:max-w-80"
+            placeholder={`${t('label.search-for-type', {
+              type: t('label.role'),
+            })}...`}
+            searchBarDataTestId="roles-search"
+            searchValue={searchValue}
+            typingInterval={300}
+            onSearch={handleSearch}
+          />
+        </Box>
         <div className="tw:overflow-y-auto">
           <Table
             aria-label={t('label.role-plural')}
@@ -547,6 +549,7 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
         </div>
         {showPagination && (
           <PaginationCardWithControls
+            minimal
             page={currentPage}
             pageSize={pageSize}
             pageSizeOptions={LIST_PAGE_SIZE_OPTIONS}

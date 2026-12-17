@@ -302,7 +302,8 @@ interface AccessControlListSpec {
   container: () => Locator;
   rowTestId: (label: string) => string;
   searchTestId: string;
-  serve: (names: string[]) => void;
+  deletePopoverTestId: string;
+  serve: (names: string[]) => ReturnType<typeof serveAccessControl>;
 }
 
 const PAGE_SIZE = 15;
@@ -319,8 +320,7 @@ const BETA = Array.from(
 const LISTED = [...ALPHA, ...BETA];
 
 const hashParams = () => new URLSearchParams(location.hash.split('?')[1]);
-const currentPageInput = (list: Locator) =>
-  list.getByRole('textbox', { name: 'Current page' });
+const pageIndicator = (list: Locator) => list.getByText(/^Page \d+ of \d+$/);
 
 const stopRecorders: (() => void)[] = [];
 
@@ -389,8 +389,8 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
         await expect.element(row(LISTED[0])).not.toBeInTheDocument();
         expect(last(list).get('after')).toBe(encodeCursor(PAGE_SIZE));
         await expect
-          .element(currentPageInput(spec.container()))
-          .toHaveValue('2');
+          .element(pageIndicator(spec.container()))
+          .toHaveTextContent(/^Page 2 of /);
       });
 
       test('page size change refetches with the new limit', async () => {
@@ -417,6 +417,67 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
         await expect.element(row(LISTED[24])).toBeVisible();
       });
 
+      test('a page size change during a search keeps the term and restarts at offset 0', async () => {
+        spec.serve(LISTED);
+        const searches = recordRequests(`${spec.listPath}/search`);
+        await mount(
+          '',
+          row(BETA[PAGE_SIZE]),
+          `access-control/${subPath}?search=beta&page=2`
+        );
+
+        await userEvent.click(
+          spec.container().getByRole('button', { name: 'Records' })
+        );
+
+        await expect
+          .element(page.getByTestId('rows-per-page-option-25'))
+          .toBeInTheDocument();
+
+        // Same keyboard pick as the unfiltered page-size test.
+        await userEvent.keyboard('{ArrowDown}{Enter}');
+
+        await expect.poll(() => last(searches).get('limit')).toBe('25');
+        expect(last(searches).get('q')).toBe('beta');
+        expect(last(searches).get('offset')).toBe('0');
+        await expect.element(row(BETA[0])).toBeVisible();
+        await expect
+          .element(pageIndicator(spec.container()))
+          .toHaveTextContent(/^Page 1 of /);
+        expect(hashParams().get('search')).toBe('beta');
+        expect(hashParams().get('page')).toBe('1');
+      });
+
+      test('a delete during a search reloads page 1 of the hits with the term kept', async () => {
+        const server = spec.serve(LISTED);
+        const searches = recordRequests(`${spec.listPath}/search`);
+        await mount(
+          '',
+          row(BETA[PAGE_SIZE]),
+          `access-control/${subPath}?search=beta&page=2`
+        );
+        const before = searches.length;
+
+        await userEvent.click(
+          spec.container().getByTestId(`delete-action-${BETA[PAGE_SIZE]}`)
+        );
+        await userEvent.click(
+          page.getByTestId(`${spec.deletePopoverTestId}-confirm`)
+        );
+
+        await expect.element(row(BETA[0])).toBeVisible();
+        expect(searches.length).toBeGreaterThan(before);
+        expect(last(searches).get('q')).toBe('beta');
+        expect(last(searches).get('offset')).toBe('0');
+        expect(server.deletes).toHaveLength(1);
+        expect(server.deletes[0]).toContain(BETA[PAGE_SIZE]);
+        await expect
+          .element(pageIndicator(spec.container()))
+          .toHaveTextContent(/^Page 1 of /);
+        expect(hashParams().get('search')).toBe('beta');
+        expect(hashParams().get('page')).toBe('1');
+      });
+
       test('search restarts at page 1, pages through hits by offset and survives reload', async () => {
         spec.serve(LISTED);
         const searches = recordRequests(`${spec.listPath}/search`);
@@ -431,8 +492,8 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
         await expect.element(row(BETA[0])).toBeVisible();
         await expect.element(row(ALPHA[PAGE_SIZE])).not.toBeInTheDocument();
         await expect
-          .element(currentPageInput(spec.container()))
-          .toHaveValue('1');
+          .element(pageIndicator(spec.container()))
+          .toHaveTextContent(/^Page 1 of /);
         expect(hashParams().get('search')).toBe('beta');
         expect(hashParams().get('cursor')).toBeNull();
 
@@ -444,8 +505,8 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
         await expect.element(row(BETA[PAGE_SIZE])).toBeVisible();
         await expect.element(row(BETA[0])).not.toBeInTheDocument();
         await expect
-          .element(currentPageInput(spec.container()))
-          .toHaveValue('2');
+          .element(pageIndicator(spec.container()))
+          .toHaveTextContent(/^Page 2 of /);
 
         const reloadHash = location.hash.slice(1);
         const beforeReload = searches.length;
@@ -458,8 +519,8 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
           .element(page.getByTestId(spec.searchTestId))
           .toHaveValue('beta');
         await expect
-          .element(currentPageInput(spec.container()))
-          .toHaveValue('2');
+          .element(pageIndicator(spec.container()))
+          .toHaveTextContent(/^Page 2 of /);
       });
 
       test('clearing the search returns to the cursor-paged list', async () => {
@@ -477,8 +538,8 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
         expect(last(list).get('after')).toBeNull();
         expect(hashParams().get('search')).toBeNull();
         await expect
-          .element(currentPageInput(spec.container()))
-          .toHaveValue('1');
+          .element(pageIndicator(spec.container()))
+          .toHaveTextContent(/^Page 1 of /);
       });
 
       test('a search with no hits shows the empty state', async () => {
@@ -505,6 +566,7 @@ describeAccessControlList({
   container: () => rolesList(),
   rowTestId: (label) => `role-${label}`,
   searchTestId: 'roles-search',
+  deletePopoverTestId: 'delete-role-popover',
   serve: (names) =>
     serveAccessControl({
       roles: names.map((name, i) =>
@@ -519,6 +581,7 @@ describeAccessControlList({
   container: () => policiesList(),
   rowTestId: (label) => `policy-${label}`,
   searchTestId: 'policies-search',
+  deletePopoverTestId: 'delete-policy-popover',
   serve: (names) =>
     serveAccessControl({
       policies: names.map((name, i) => policy(name, 100 + i)),
