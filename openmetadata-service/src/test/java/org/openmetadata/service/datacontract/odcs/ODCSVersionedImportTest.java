@@ -873,6 +873,43 @@ class ODCSVersionedImportTest {
     assertThrows(IllegalArgumentException.class, () -> read(source, contract().getEntity()));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v3.0.1", "v3.0.0", "v2.2.2", "v2.2.1"})
+  void documentWithoutItsVersionIsRejectedInEveryProfile(String version) {
+    ObjectNode source =
+        (ObjectNode) exporter.export(contract(), version, ODCSExportContext.EMPTY).requireValid();
+    source.remove("version");
+
+    String error =
+        assertThrows(IllegalArgumentException.class, () -> read(source, contract().getEntity()))
+            .getMessage();
+
+    assertTrue(error.contains("version"), error);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v3.0.1", "v3.0.0"})
+  void schemaLessRuleWithAnUnknownFieldIsRejectedInEveryV3Profile(String version) {
+    ObjectNode source =
+        (ObjectNode)
+            exporter
+                .export(
+                    contract().withSchema(List.of()).withOdcsQualityRules(null),
+                    version,
+                    ODCSExportContext.EMPTY)
+                .requireValid();
+    source
+        .withArray("quality")
+        .addObject()
+        .put("type", "library")
+        .put("metric", "nullValues")
+        .put("column", "id")
+        .put("mustBe", 0)
+        .put("unexpectedField", "invalid");
+
+    assertThrows(IllegalArgumentException.class, () -> read(source, contract().getEntity()));
+  }
+
   private static DataContract read(JsonNode source, EntityReference target) {
     ODCSImportService.Document document = ODCSImportService.readOrReject(JSON, source);
     return ODCSConverter.fromODCS(
