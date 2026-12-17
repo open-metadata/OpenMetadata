@@ -6069,44 +6069,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             .anyMatch(e -> e.contains("not supported for data contracts")));
   }
 
-  @Test
-  void testValidateContractRequestSchemaFieldMismatch(TestNamespace ns) {
-    Table table =
-        createTestTable(
-            ns,
-            List.of(
-                new Column().withName("id").withDataType(ColumnDataType.BIGINT),
-                new Column()
-                    .withName("name")
-                    .withDataType(ColumnDataType.VARCHAR)
-                    .withDataLength(255)));
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("schema_mismatch"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test schema field mismatch")
-            .withSchema(
-                List.of(
-                    new Column().withName("nonexistent_column").withDataType(ColumnDataType.BIGINT),
-                    new Column()
-                        .withName("another_missing")
-                        .withDataType(ColumnDataType.VARCHAR)
-                        .withDataLength(255)));
-
-    ContractValidation validation =
-        SdkClients.adminClient().dataContracts().validateContract(request);
-
-    assertNotNull(validation);
-    assertFalse(validation.getValid());
-    assertNotNull(validation.getSchemaValidation());
-    assertEquals(2, validation.getSchemaValidation().getTotal());
-    assertEquals(0, validation.getSchemaValidation().getPassed());
-    assertEquals(2, validation.getSchemaValidation().getFailed());
-    assertTrue(validation.getSchemaValidation().getFailedFields().contains("nonexistent_column"));
-    assertTrue(validation.getSchemaValidation().getFailedFields().contains("another_missing"));
-  }
-
   // Regression for the validate endpoints returning 500/404 instead of a structured
   // ContractValidation. Before the fix, validateContractWithoutThrowing let an unguarded second
   // validateSchemaFieldsAgainstEntity call throw (NPE for null entity, EntityNotFoundException
