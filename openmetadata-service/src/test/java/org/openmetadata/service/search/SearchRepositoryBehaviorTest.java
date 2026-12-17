@@ -170,6 +170,10 @@ import os.org.opensearch.client.opensearch._types.OpenSearchException;
 
 class SearchRepositoryBehaviorTest {
   private static final String VERSION_CONFLICT = "version_conflict_engine_exception";
+  private static final String ID_FIELD = "_id";
+  private static final String UPDATE_CHILDREN = "updateChildren";
+  private static final String UPDATE_CHILDREN_IN_BACKGROUND = "updateChildrenInBackground";
+  private static final String TEST_CASE_INDEX = "cluster_test_case_search_index";
 
   private static final String GLOBAL_ALIAS = "cluster_" + SearchClient.GLOBAL_SEARCH_ALIAS;
   private static final String DATA_ASSET_ALIAS = "cluster_" + SearchClient.DATA_ASSET_SEARCH_ALIAS;
@@ -3048,7 +3052,7 @@ class SearchRepositoryBehaviorTest {
     verify(searchClient, times(3))
         .updateChildren(
             eq(List.of("cluster_table_search_index")),
-            eq("_id"),
+            eq(ID_FIELD),
             ids.capture(),
             requests.capture());
     assertEquals(
@@ -3103,12 +3107,12 @@ class SearchRepositoryBehaviorTest {
     repository.propagateInheritedFieldsToChildren(
         Entity.DATABASE, databaseId.toString(), ownerAdded, DATABASE_MAPPING, database);
 
-    verify(searchClient, never()).updateChildren(anyList(), eq("_id"), anyList(), any());
+    verify(searchClient, never()).updateChildren(anyList(), eq(ID_FIELD), anyList(), any());
     release.countDown();
     verify(searchClient, timeout(10_000))
         .updateChildren(
             eq(List.of("cluster_table_search_index")),
-            eq("_id"),
+            eq(ID_FIELD),
             eq(List.of(table.getId().toString())),
             any());
     assertNotSame(Thread.currentThread(), reconciledOn.get());
@@ -3140,7 +3144,7 @@ class SearchRepositoryBehaviorTest {
     doReturn(List.of(table)).when(tables).get(isNull(), anyList(), isNull(), eq(Include.ALL));
     doThrow(new IOException("version conflicts left after retries"))
         .when(searchClient)
-        .updateChildren(anyList(), eq("_id"), anyList(), any());
+        .updateChildren(anyList(), eq(ID_FIELD), anyList(), any());
 
     try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class);
         MockedConstruction<ElasticSearchBulkSink> ignored =
@@ -3286,13 +3290,13 @@ class SearchRepositoryBehaviorTest {
     for (final var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
       final String method = invocation.getMethod().getName();
       final Object[] args = invocation.getArguments();
-      if (method.equals("updateChildrenInBackground")) {
+      if (UPDATE_CHILDREN_IN_BACKGROUND.equals(method)) {
         final Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[2]).getRight();
         if (params.get("updatedDomains") instanceof List<?> updated) {
           domains =
               updated.stream().map(ref -> ((EntityReference) ref).getId().toString()).toList();
         }
-      } else if (method.equals("updateChildren") && args.length == 4 && "_id".equals(args[1])) {
+      } else if (UPDATE_CHILDREN.equals(method) && args.length == 4 && ID_FIELD.equals(args[1])) {
         final Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[3]).getRight();
         final JsonNode child =
             JsonUtils.valueToTree(params.get("children")).path(childId.toString());
@@ -3409,9 +3413,9 @@ class SearchRepositoryBehaviorTest {
     final Map<String, List<String>> domains = new HashMap<>();
     for (final var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
       final Object[] args = invocation.getArguments();
-      if (invocation.getMethod().getName().equals("updateChildren")
+      if (UPDATE_CHILDREN.equals(invocation.getMethod().getName())
           && args.length == 4
-          && List.of("cluster_test_case_search_index").equals(args[0])) {
+          && List.of(TEST_CASE_INDEX).equals(args[0])) {
         final Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[3]).getRight();
         final JsonNode children = JsonUtils.valueToTree(params.get("children"));
         children
