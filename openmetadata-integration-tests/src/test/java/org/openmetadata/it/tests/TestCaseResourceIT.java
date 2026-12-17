@@ -3365,6 +3365,8 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     }
     Awaitility.await("incident children reaped after ancestor deletion")
         .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
               for (UUID statusId : statusIds) {
@@ -3657,6 +3659,8 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
     Awaitility.await("all test case read paths mask PII")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
         .untilAsserted(
             () ->
                 assertAll(
