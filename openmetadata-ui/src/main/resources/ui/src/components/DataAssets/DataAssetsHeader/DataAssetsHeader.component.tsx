@@ -74,10 +74,6 @@ import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useEntityRules } from '../../../hooks/useEntityRules';
-import {
-  LifecycleRequests,
-  NO_LIFECYCLE_REQUESTS,
-} from '../../../hooks/useLifecycleRequests';
 import { QueryVoteType } from '../../../interface/entity/vote.interface';
 import { triggerOnDemandApp } from '../../../rest/applicationAPI';
 import { getDataQualityLineage } from '../../../rest/lineageAPI';
@@ -137,6 +133,11 @@ import {
   DataAssetsWithFollowersField,
   EntitiesWithDomainField,
 } from './DataAssetsHeader.interface';
+import {
+  lifecycleRequestsOrNone,
+  lifecycleStatusOf,
+  listOrEmpty,
+} from './DataAssetsHeader.utils';
 import { FollowStarIcon } from './FollowStarIcon.component';
 import { StatItem } from './StatItem.component';
 
@@ -145,14 +146,6 @@ const resolveEntityHeader = (
   draftHeader?: EntityHeader,
   savedHeader?: EntityHeader
 ) => normalizeEntityHeader(isCustomizedView ? draftHeader : savedHeader);
-
-const lifecycleStatusOf = (dataAsset: DataAssetsHeaderProps['dataAsset']) =>
-  'entityStatus' in dataAsset ? dataAsset.entityStatus : undefined;
-
-const lifecycleRequestsOrNone = (requests?: LifecycleRequests) =>
-  requests ?? NO_LIFECYCLE_REQUESTS;
-
-const listOrEmpty = <T,>(items?: ReadonlyArray<T>) => items ?? [];
 
 const computeCanShowFollowStat = (
   deleted: boolean | undefined,

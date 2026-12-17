@@ -67,6 +67,7 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityImportPath } from '../../../utils/EntityPureUtils';
 import { getEntityVoteStatus } from '../../../utils/EntityVoteUtils';
 import Fqn from '../../../utils/Fqn';
+import { getGlossaryEntityType } from '../../../utils/GlossaryPureUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { checkPermission } from '../../../utils/PermissionsUtils';
 import {
@@ -291,9 +292,6 @@ const buildManageButtonContent = ({
       ] as ManageMenuItem[])
     : []),
 ];
-
-const getGlossaryEntityType = (isGlossary: boolean) =>
-  isGlossary ? EntityType.GLOSSARY : EntityType.GLOSSARY_TERM;
 
 const getGlossaryHeaderSuffix = (isGlossary: boolean): ReactNode =>
   !isGlossary && <LearningIcon pageId={LEARNING_PAGE_IDS.GLOSSARY_TERM} />;
