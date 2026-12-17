@@ -96,7 +96,7 @@ server logs the failure and returns the row results for the edits already commit
   entity's own and no longer follows the parent.
 - **Repeated rows.** When a file holds several rows for one entity, each is compared with what the
   row before it stored, and the last one wins. The rows queued so far are written first, so a
-  repeated row ends that write batch early.
+  repeated row ends that write batch early, search updates included.
   A blank cell that keeps the stored value (a tag's style, a term's properties) keeps what the
   earlier row stored.
 
