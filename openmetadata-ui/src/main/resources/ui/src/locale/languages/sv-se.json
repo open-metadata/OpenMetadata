@@ -7270,6 +7270,7 @@
     "test-connection-view-details": "Granska kontrollerna och råloggarna för denna anslutning.",
     "test-definition-parameters-description": "Definierar konfigurerbara indataparametrar för testfall. Varje parameter inkluderar ett namn, datatyp (string, int, date, etc.), visningsnamn och valfria valideringsregler. Parametrar kan refereras i SQL-uttryck med syntaxen {{paramName}} och låter användare anpassa testbeteendet när de skapar testfall.",
     "test-definition-sql-query-help": "SQL-uttrycksmall för anpassade SQL-baserade testdefinitioner. Mallen renderas med Jinja2, så varje substitutionsvariabel måste använda dubbla klammerparenteser: {{ table_name }} och {{ column_name }} för entitetsreferenser vid körning, och {{ paramName }} för användardefinierade parametrar. Platshållare med enkla klammerparenteser ersätts inte och ger ogiltig SQL. Det här fältet gäller endast testdefinitioner där testPlatforms är inställt på '{{brandName}}' och används för att köra anpassade SQL-frågor för datakvalitetsvalidering.",
+    "test-suite-created-without-test-cases": "Testsviten \"{{name}}\" skapades utan sina testfall. Försök igen för att lägga till dem.",
     "test-your-connection-before-creating-service": "Testa dina anslutningar innan du skapar tjänsten",
     "test-your-connection-to-continue": "Testa din anslutning för att fortsätta",
     "testing-connection": "Testar anslutning",
