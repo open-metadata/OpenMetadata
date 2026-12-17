@@ -357,6 +357,96 @@ describe(
   }
 );
 
+describe(
+  'Profiler › date range change while loading',
+  suiteTimeout(150_000),
+  () => {
+    test("a slower response for the previous date range does not replace the table's profile", async () => {
+      const DAY = 86_400_000;
+      const previousStart = PROFILE_TIMESTAMP - 30 * DAY;
+      const previousEnd = PROFILE_TIMESTAMP - 10 * DAY;
+      const source = (tableName: string) => ({
+        data: [
+          {
+            timestamp: PROFILE_TIMESTAMP,
+            rowCount: 2,
+            executionSource: {
+              databaseName: 'db',
+              schemaName: 'schema',
+              tableName,
+            },
+          },
+        ],
+        paging: { total: 1 },
+      });
+      let releasePrevious: () => void = () => undefined;
+      const previousHeld = new Promise<void>((resolve) => {
+        releasePrevious = resolve;
+      });
+      const served: string[] = [];
+      const reads: URLSearchParams[] = [];
+      serveTableProfile();
+      serveDataQualityReport();
+      worker.use(
+        http.get('/api/v1/tables/:fqn/tableProfile', async ({ request }) => {
+          const params = new URL(request.url).searchParams;
+          reads.push(params);
+          const isPrevious = params.get('startTs') === String(previousStart);
+          if (isPrevious) {
+            await previousHeld;
+          }
+          served.push(isPrevious ? 'previous' : 'current');
+
+          return HttpResponse.json(
+            source(
+              isPrevious ? 'previous_range_source' : 'current_range_source'
+            )
+          );
+        })
+      );
+      await mountEntityPage(
+        {
+          ...entityConfig('Table'),
+          url: `/table/${encodeURIComponent(
+            TABLE_FQN
+          )}/profiler/table-profile?startTs=${previousStart}&endTs=${previousEnd}&key=custom`,
+        },
+        ADMIN
+      );
+
+      await expect
+        .poll(() => reads.map((params) => params.get('startTs')), {
+          timeout: scaled(30_000),
+        })
+        .toContain(String(previousStart));
+
+      await userEvent.click(byTestId('date-picker-menu'));
+      await userEvent.click(
+        page.getByRole('menuitem', { name: 'Last 7 days' })
+      );
+
+      const executionSource = byTestId('latest-profile-execution-source');
+
+      await expect
+        .element(executionSource, { timeout: scaled(30_000) })
+        .toHaveTextContent('current_range_source');
+
+      releasePrevious();
+
+      await expect.poll(() => served).toContain('previous');
+
+      await networkIdle();
+
+      await expect
+        .element(executionSource)
+        .toHaveTextContent('current_range_source');
+      await expect
+        .element(executionSource)
+        .not.toHaveTextContent('previous_range_source');
+    });
+  }
+);
+
 /**
  * GET and PUT `/tables/:id/tableProfilerConfig` as the server keeps them: the
  * PUT replaces the stored config whole and the next GET returns it.
