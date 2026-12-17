@@ -2986,6 +2986,62 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   }
 
   @Test
+  void put_tableDataModelTagsStayOnExactCaseColumns(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = client.tables().create(caseDistinctColumnRequest(ns));
+    TagLabel mixedTag = shared().PERSONAL_DATA_TAG_LABEL;
+    TagLabel upperTag = shared().PII_SENSITIVE_TAG_LABEL;
+    DataModel model =
+        new DataModel()
+            .withModelType(DataModel.ModelType.DBT)
+            .withColumns(
+                List.of(
+                    ColumnBuilder.of(UPPERCASE_COORDINATE, "BIGINT")
+                        .build()
+                        .withTags(List.of(upperTag)),
+                    ColumnBuilder.of(MIXED_CASE_COORDINATE, "STRING")
+                        .build()
+                        .withTags(List.of(mixedTag))));
+
+    client.tables().updateDataModel(table.getId(), model);
+
+    assertEquals(
+        Map.of(
+            LOWERCASE_COORDINATE, List.of(),
+            MIXED_CASE_COORDINATE, List.of(mixedTag.getTagFQN()),
+            UPPERCASE_COORDINATE, List.of(upperTag.getTagFQN())),
+        readColumnTagFqns(client, table));
+  }
+
+  @Test
+  void put_tableDataModelTagsUseOnlyUniqueCaseInsensitiveMatches(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    CreateTable request = caseDistinctColumnRequest(ns);
+    List<Column> columns = new ArrayList<>(request.getColumns());
+    String eventColumn = "event_id";
+    columns.add(ColumnBuilder.of(eventColumn, "BIGINT").build());
+    Table table = client.tables().create(request.withColumns(columns));
+    TagLabel tag = shared().PERSONAL_DATA_TAG_LABEL;
+    DataModel model =
+        new DataModel()
+            .withModelType(DataModel.ModelType.DBT)
+            .withColumns(
+                List.of(
+                    ColumnBuilder.of("XCoordinate", "BIGINT").build().withTags(List.of(tag)),
+                    ColumnBuilder.of("EVENT_ID", "BIGINT").build().withTags(List.of(tag))));
+
+    client.tables().updateDataModel(table.getId(), model);
+
+    assertEquals(
+        Map.of(
+            LOWERCASE_COORDINATE, List.of(),
+            MIXED_CASE_COORDINATE, List.of(),
+            UPPERCASE_COORDINATE, List.of(),
+            eventColumn, List.of(tag.getTagFQN())),
+        readColumnTagFqns(client, table));
+  }
+
+  @Test
   void put_tableDataModel_replacesConflictingMutuallyExclusiveTags(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 
