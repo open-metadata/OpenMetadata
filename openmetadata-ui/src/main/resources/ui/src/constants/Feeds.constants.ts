@@ -50,11 +50,6 @@ export const TOOLBAR_ITEMS = [
   ['insertMention', 'insertRef'],
 ];
 
-export enum PanelTab {
-  TASKS = 'tasks',
-  CONVERSATIONS = 'conversations',
-}
-
 export enum EntityField {
   DESCRIPTION = 'description',
   COLUMNS = 'columns',

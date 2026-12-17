@@ -55,9 +55,8 @@ const ConfirmationModal = ({
     <ModalOverlay
       // Core's overlay is z-50; antd's Drawer and Modal roots are z-1000
       // (@zindex-modal, and vite's `modifyVars` is empty so nothing lowers it).
-      // Callers still open this from inside one -- ConversationDrawer reaches
-      // it through ActivityFeedActions,
-      // and TeamDetailsV1 (antd Modal) through AssetsTabs. Without this the
+      // TeamDetailsV1 (antd Modal) still opens this from inside one, through
+      // AssetsTabs. Without this the
       // prompt renders under their mask, so the click lands on the mask and
       // dismisses the host instead of answering the prompt. Drop this once
       // those overlays are on core.

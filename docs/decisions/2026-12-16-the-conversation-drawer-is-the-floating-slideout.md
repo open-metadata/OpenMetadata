@@ -20,11 +20,11 @@ A page that mounts both providers (Glossary, Domain) could open either one.
 - **It has no tabs and never shows tasks.** A task opens in the task drawer.
 - **The body is the Replies drawer's** (`FeedItemDetail`).
 - **The shell is `SlideoutMenu variant="floating"`**, laid out like the Floating stories:
-  - the header holds a gray `FeaturedIcon`, the title "Conversation", the `FeedFieldPath` subtitle, and, in list mode, the "New conversation" action before the close button;
+  - the header holds a gray `FeaturedIcon`, the title "Conversation", the `FeedFieldPath` subtitle, and, in list mode, the "Create" action (start a new conversation) before the close button;
   - there is no footer.
-- **This amends ADR:2026-12-04 for conversations:** `default` stays the panel for previews and filters, but the conversation drawer is `floating`.
+- **This amends ADR:2026-12-04-creation-drawers-are-slideout-menu-guide-variants for conversations:** `default` stays the panel for previews and filters, but the conversation drawer is `floating`.
   - Like a form drawer, it ignores scrim clicks, so an unsent comment survives a stray click. Esc, the close button and navigation close it.
-- **The width stays `FEED_DRAWER_WIDTH`** (ADR:2026-10-24), applied by `floating` from 768px up.
+- **The width stays `FEED_DRAWER_WIDTH`** (ADR:2026-10-24-conversation-drawers-are-40vw-wide-with-a-480px-floor), applied by `floating` from 768px up.
 
 ## Consequences
 - **Removed:** the per-field task list (the old Tasks tab) and its Closed-tasks toggle. Field tasks remain reachable from the field's task icons and the entity's Activity → Tasks tab.
