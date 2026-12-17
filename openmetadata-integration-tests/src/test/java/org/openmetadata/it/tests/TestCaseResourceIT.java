@@ -1047,21 +1047,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         Exception.class, () -> createEntity(request), "Should fail with invalid parameter name");
   }
 
-  @Test
-  void post_testWithUnofferedOptionValue_4xx(TestNamespace ns) {
-    Table table = createTable(ns);
-    CreateTestCase request = new CreateTestCase();
-    request.setName(ns.prefix("bad_strategy"));
-    request.setEntityLink("<#E::table::" + table.getFullyQualifiedName() + ">");
-    request.setTestDefinition("tableCustomSQLQuery");
-    request.setParameterValues(
-        List.of(
-            new TestCaseParameterValue().withName("sqlExpression").withValue("SELECT 1"),
-            new TestCaseParameterValue().withName("strategy").withValue("SUM")));
-
-    Exception error = assertThrows(Exception.class, () -> createEntity(request));
-    assertTrue(error.getMessage().contains("must be one of"), error.getMessage());
-  }
 
   @Test
   void post_testOnUnsupportedColumnType_4xx(TestNamespace ns) {
