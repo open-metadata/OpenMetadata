@@ -1,6 +1,7 @@
 package org.openmetadata.mcp.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -9,6 +10,8 @@ import static org.mockito.Mockito.mockStatic;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.modelcontextprotocol.spec.McpSchema;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -16,7 +19,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
-import org.openmetadata.mcp.util.PageCursor;
 import org.openmetadata.schema.entity.data.RelationshipType;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -33,9 +35,22 @@ class RelationshipTypeReadContractTest {
   private static final String TYPE_NAME = "customerOf";
 
   @ParameterizedTest
-  @ValueSource(strings = {"from", "size", "cursor"})
-  void negativePagingReturns400(final String parameter) {
-    final Object value = parameter.equals("cursor") ? PageCursor.encodeOffset(-1) : -1;
+  @ValueSource(longs = {-1, -4294967296L, 4294967296L})
+  void invalidPageValuesReturn400(long value) {
+    String json = "{\"t\":\"o\",\"v\":" + value + "}";
+    String cursor =
+        Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(json.getBytes(StandardCharsets.UTF_8));
+    assertAll(
+        () -> assertBadPage("size", value),
+        () -> assertBadPage("from", value),
+        () -> assertBadPage("size", Long.toString(value)),
+        () -> assertBadPage("from", Long.toString(value)),
+        () -> assertBadPage("cursor", cursor));
+  }
+
+  private static void assertBadPage(String parameter, Object value) {
     final McpSchema.CallToolResult result =
         new DefaultToolContext()
             .callTool(
@@ -44,24 +59,6 @@ class RelationshipTypeReadContractTest {
                 "search_metadata",
                 contextFor("alice"),
                 new McpSchema.CallToolRequest("search_metadata", Map.of(parameter, value)));
-
-    assertThat(result.isError()).isTrue();
-    final JsonNode error = JsonUtils.valueToTree(result.structuredContent());
-    assertThat(error.path("statusCode").asInt()).isEqualTo(400);
-    assertThat(error.path("error").asText()).contains("non-negative");
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"from", "size"})
-  void negativeNumericStringPagingReturns400(final String parameter) {
-    final McpSchema.CallToolResult result =
-        new DefaultToolContext()
-            .callTool(
-                mock(Authorizer.class),
-                null,
-                "search_metadata",
-                contextFor("alice"),
-                new McpSchema.CallToolRequest("search_metadata", Map.of(parameter, "-1")));
 
     assertThat(result.isError()).isTrue();
     final JsonNode error = JsonUtils.valueToTree(result.structuredContent());

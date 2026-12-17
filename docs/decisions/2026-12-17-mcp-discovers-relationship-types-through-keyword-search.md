@@ -17,7 +17,9 @@ did not tell agents how to use either for this purpose.
 Advertise `relationshipType` through `search_metadata` and use the returned fully qualified
 name with `get_entity_details`. This works without the RDF graph store and keeps both
 reads subject to the caller's existing permissions. Reject negative page sizes and effective
-offsets before search, including offsets decoded from cursors. Zero remains a valid count request.
+offsets before search, including offsets decoded from cursors. Reject integers outside the
+32-bit range before conversion so they cannot wrap to zero. A valid offset cursor takes
+precedence over an explicit offset. Zero remains a valid count request.
 
 ## Consequences
 

@@ -314,6 +314,8 @@ class SearchMetadataToolTest {
       assertEquals(1, PageCursor.decode(first.path("nextCursor").asText()).orElseThrow().offset());
 
       params.put("cursor", first.path("nextCursor").asText());
+      params.put("from", "4294967296"); // The cursor supersedes the explicit offset.
+      params.put("size", "1");
       final JsonNode second =
           JsonUtils.valueToTree(searchMetadataTool.execute(authorizer, securityContext, params));
       assertEquals("newCustomerOf", second.at("/results/0/fullyQualifiedName").asText());
@@ -965,6 +967,50 @@ class SearchMetadataToolTest {
 
     assertTrue(thrown.getMessage().contains("'from'"), thrown.getMessage());
     verify(searchRepository, never()).search(any(), any(SubjectContext.class), any());
+  }
+
+  @Test
+  void aZeroSizeRequestStillCountsMatches() throws Exception {
+    try (MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
+      subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
+      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.search(any(), any(SubjectContext.class), any()))
+          .thenAnswer(
+              invocation -> {
+                assertEquals(0, invocation.getArgument(0, SearchRequest.class).getSize());
+                return Response.ok("{\"hits\":{\"hits\":[],\"total\":{\"value\":37}}}").build();
+              });
+
+      final Map<String, Object> result =
+          searchMetadataTool.execute(authorizer, securityContext, Map.of("size", 0));
+
+      assertEquals(37, result.get("totalFound"));
+      assertEquals(0, result.get("returnedCount"));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"from", "size"})
+  void nonNumericPagingStringsRetainExistingDefaults(final String parameter) throws Exception {
+    try (MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
+      subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
+      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.search(any(), any(SubjectContext.class), any()))
+          .thenAnswer(
+              invocation -> {
+                final SearchRequest request = invocation.getArgument(0);
+                assertEquals(10, request.getSize());
+                assertEquals(0, request.getFrom());
+                return Response.ok("{\"hits\":{\"hits\":[],\"total\":{\"value\":0}}}").build();
+              });
+
+      final Map<String, Object> result =
+          searchMetadataTool.execute(
+              authorizer, securityContext, Map.of(parameter, "not-a-number"));
+
+      assertEquals(0, result.get("totalFound"));
+      assertEquals(0, result.get("returnedCount"));
+    }
   }
 
   /** A size-0 count returns no hits, only the total, and must not report 0 matches. */
