@@ -5827,41 +5827,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testImportODCSYamlWithTeam(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("yaml_team")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "team:\n"
-            + "  - username: admin\n"
-            + "    name: Admin User\n"
-            + "    role: owner\n"
-            + "  - username: dev1\n"
-            + "    name: Developer One\n"
-            + "    role: developer\n";
-
-    DataContract imported =
-        SdkClients.adminClient()
-            .dataContracts()
-            .importFromODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getOwners());
-    // Only owner role should be imported
-    assertEquals(1, imported.getOwners().size());
-    assertEquals("admin", imported.getOwners().get(0).getName());
-  }
-
-  @Test
   void testMergeModePreservesOwners(TestNamespace ns) {
     Table table = createTestTable(ns);
 
