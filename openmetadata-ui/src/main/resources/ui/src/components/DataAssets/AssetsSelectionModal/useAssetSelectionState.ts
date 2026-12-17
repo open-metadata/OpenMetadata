@@ -414,10 +414,10 @@ export const useAssetSelectionState = ({
 
   const processSaveResponse = useCallback(
     async (res: unknown) => {
+      if (isUnmountedRef.current) {
+        return;
+      }
       if (isUndefined((res as CSVExportResponse).jobId)) {
-        if (isUnmountedRef.current) {
-          return;
-        }
         if ((res as BulkOperationResult).status === Status.Success) {
           setIsRefreshPending(true);
           await new Promise((resolve) => {

@@ -862,6 +862,50 @@ describe('useAssetSelectionState', () => {
       expect(mockOnCancel).not.toHaveBeenCalled();
     });
 
+    it('should not call onSave/onCancel when a job reported early answers after unmount', async () => {
+      (searchQuery as jest.Mock).mockResolvedValue(
+        buildSearchResponse([buildHit('1')], 1)
+      );
+      let answer: ((value: unknown) => void) | undefined;
+      (addAssetsToGlossaryTerm as jest.Mock).mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+      );
+
+      const { result, unmount } = renderAssetSelectionState({
+        type: AssetsOfEntity.GLOSSARY,
+      });
+
+      await selectOneItem(result);
+
+      act(() => {
+        result.current.onSaveAction();
+      });
+
+      await waitFor(() => expect(addAssetsToGlossaryTerm).toHaveBeenCalled());
+
+      const handler = mockSocket.on.mock.calls[0][1];
+      act(() => {
+        handler(
+          JSON.stringify({
+            jobId: 'job-1',
+            status: 'COMPLETED',
+            result: { status: 'success' },
+          })
+        );
+      });
+
+      unmount();
+
+      await act(async () => {
+        answer?.({ jobId: 'job-1', message: 'started' });
+      });
+
+      expect(mockOnSave).not.toHaveBeenCalled();
+      expect(mockOnCancel).not.toHaveBeenCalled();
+    });
+
     it('should save data product assets via addAssetsToDataProduct', async () => {
       (searchQuery as jest.Mock).mockResolvedValue(
         buildSearchResponse([buildHit('1')], 1)
