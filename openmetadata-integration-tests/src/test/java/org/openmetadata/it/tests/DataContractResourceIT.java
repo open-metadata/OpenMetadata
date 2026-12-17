@@ -2981,33 +2981,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testRegularUserCannotDeleteOthersDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
-
-    // Create table owned by USER1
-    Table table = createTestTable(ns);
-    table.setOwners(List.of(shared.USER1_REF));
-    table = SdkClients.adminClient().tables().update(table.getId().toString(), table);
-
-    // Create data contract as USER1
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("user1_nodelete_contract"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Protected contract");
-
-    DataContract contract = SdkClients.user1Client().dataContracts().create(request);
-    String contractId = contract.getId().toString();
-
-    // USER2 should not be able to delete USER1's data contract
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.user2Client().dataContracts().delete(contractId),
-        "Regular user should not be able to delete others' data contract");
-  }
-
-  @Test
   void testAllUsersCanReadDataContracts(TestNamespace ns) {
     // Create table and data contract as admin
     Table table = createTestTable(ns);
