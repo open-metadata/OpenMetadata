@@ -1384,40 +1384,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_deleteRecursive(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create parent term
-    CreateGlossaryTerm parentRequest =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("parent_recursive"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Parent for recursive delete test");
-    GlossaryTerm parent = createEntity(parentRequest);
-
-    // Create child terms
-    for (int i = 0; i < 3; i++) {
-      CreateGlossaryTerm childRequest =
-          new CreateGlossaryTerm()
-              .withName(ns.prefix("child_recursive_" + i))
-              .withGlossary(glossary.getFullyQualifiedName())
-              .withParent(parent.getFullyQualifiedName())
-              .withDescription("Child " + i);
-      createEntity(childRequest);
-    }
-
-    // Delete parent with recursive flag
-    java.util.Map<String, String> params = new java.util.HashMap<>();
-    params.put("recursive", "true");
-    params.put("hardDelete", "true");
-    SdkClients.adminClient().glossaryTerms().delete(parent.getId().toString(), params);
-
-    // Verify parent is deleted
-    assertThrows(Exception.class, () -> client.glossaryTerms().get(parent.getId().toString()));
-  }
-
-  @Test
   void test_glossaryTermWithMultipleRelatedTerms(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
@@ -3737,6 +3703,12 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
         .glossaryTerms()
         .delete(parent.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
 
+    OpenMetadataException gone =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> client.glossaryTerms().get(parent.getId().toString()),
+            "the parent term is gone");
+    assertEquals(404, gone.getStatusCode());
     assertFalse(tableHasTag(client, parentAsset.getId(), parent.getFullyQualifiedName()));
     assertFalse(tableHasTag(client, childAsset.getId(), child.getFullyQualifiedName()));
   }
