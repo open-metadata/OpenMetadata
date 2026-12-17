@@ -392,6 +392,19 @@ public class TagLabelUtil {
     return result;
   }
 
+  /** Like {@link #batchFetchDerivedTags}, but returns no derived tags when the fetch fails. */
+  public static Map<String, List<TagLabel>> batchFetchDerivedTagsGracefully(
+      List<TagLabel> tagLabels) {
+    try {
+      return batchFetchDerivedTags(tagLabels);
+    } catch (Exception ex) {
+      LOG.warn(
+          "Failed to batch fetch derived tags. Returning tags without derived. Error: {}",
+          ex.getMessage());
+      return Collections.emptyMap();
+    }
+  }
+
   /** Add derived tags using a pre-fetched map to avoid per-tag DB lookups. */
   public static List<TagLabel> addDerivedTagsWithPreFetched(
       List<TagLabel> tagLabels, Map<String, List<TagLabel>> derivedTagsMap) {
