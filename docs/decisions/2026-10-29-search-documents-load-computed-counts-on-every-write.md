@@ -65,7 +65,7 @@ written or reindexed.
 
 A CSV import loads only the fields it can write back, so its search documents lost the rest, such as
 `usageSummary`. `SearchRepository#updateEntitiesBulk`, which only imports call, now loads, once per
-batch and onto copies of the written entities, the fields the index reads
+batch, the fields the index reads
 (`getRequiredReindexFields()`) that those entities do not carry, plus `getFieldsLoadedOnWrite()`, and
 fills in the owners and domains they inherit (`EntityRepository#loadUnsetFieldsForSearchIndex`). What
 the import holds, such as a table's columns, is not read again, so the import keeps the narrow reads
