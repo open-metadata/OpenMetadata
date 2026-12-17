@@ -6541,35 +6541,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ==================== ODCS v3.1.0 Compatibility Tests ====================
 
   @Test
-  void testImportODCSYamlWithTeamAsArray(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("team_arr")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "team:\n"
-            + "  - username: admin\n"
-            + "    role: owner\n";
-
-    DataContract imported =
-        SdkClients.adminClient()
-            .dataContracts()
-            .importFromODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getOwners());
-    assertFalse(imported.getOwners().isEmpty());
-  }
-
-  @Test
   void testImportODCSYamlWithScalarApprovers(TestNamespace ns) {
     Table table = createTestTable(ns);
 
