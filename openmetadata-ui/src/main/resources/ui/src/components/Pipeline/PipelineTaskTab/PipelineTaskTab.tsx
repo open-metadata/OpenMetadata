@@ -52,6 +52,7 @@ import {
 } from '../../../generated/entity/data/pipeline';
 import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
 import { usePaging } from '../../../hooks/paging/usePaging';
+import { RowComparator, useClientSort } from '../../../hooks/useClientSort';
 import { useColumnSearch } from '../../../hooks/useColumnSearch';
 import { useFqn } from '../../../hooks/useFqn';
 import { useFqnDeepLink } from '../../../hooks/useFqnDeepLink';
@@ -74,7 +75,7 @@ import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import NoSearchResultsPlaceholder from '../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { EntityAttachmentProvider } from '../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.interface';
-import { ColumnsType } from '../../common/Table/Table.interface';
+import { ColumnsType, TableProps } from '../../common/Table/Table.interface';
 import Table from '../../common/Table/TableV2';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { ColumnFilter } from '../../Database/ColumnFilter/ColumnFilter.component';
@@ -97,6 +98,11 @@ const ModalWithMarkdownEditor = withSuspenseFallback(
 // the Tasks tab. Suspense fallback is `null` because the surrounding Card
 // already has its own title/skeleton; a spinner here would flash once.
 const TasksDAGView = lazy(() => import('../TasksDAGView/TasksDAGView'));
+
+const TASK_COMPARATORS: Record<string, RowComparator<Task>> = {
+  [TABLE_COLUMNS_KEYS.NAME]: getColumnSorter<Task, 'name'>('name'),
+  [TABLE_COLUMNS_KEYS.TASK_TYPE]: getColumnSorter<Task, 'taskType'>('taskType'),
+};
 
 export const PipelineTaskTab = () => {
   const {
@@ -182,11 +188,32 @@ export const PipelineTaskTab = () => {
     }
   }, [searchedData.length, pageSize]);
 
+  const { sortedRows, onSortChange, getSortOrder } = useClientSort(
+    searchedData,
+    TASK_COMPARATORS
+  );
+
   const tasksInternal = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
 
-    return searchedData.slice(start, start + pageSize);
-  }, [searchedData, currentPage, pageSize]);
+    return sortedRows.slice(start, start + pageSize);
+  }, [sortedRows, currentPage, pageSize]);
+
+  const handleTaskTableChange = useCallback<
+    NonNullable<TableProps<Task>['onChange']>
+  >(
+    (pagination, filters, sorter, extra) => {
+      handleTableChange(pagination, filters);
+      if (extra.action === 'sort') {
+        onSortChange(sorter);
+        handlePageChange(INITIAL_PAGING_VALUE, {
+          cursorType: null,
+          cursorValue: undefined,
+        });
+      }
+    },
+    [handleTableChange, onSortChange, handlePageChange]
+  );
 
   const taskSearchProps = useMemo(
     () => ({
@@ -320,7 +347,8 @@ export const PipelineTaskTab = () => {
         width: 220,
         fixed: 'left',
         className: 'cursor-pointer',
-        sorter: getColumnSorter<Task, 'name'>('name'),
+        sorter: true,
+        sortOrder: getSortOrder(TABLE_COLUMNS_KEYS.NAME),
         onCell: (record: Task) => ({
           onClick: (event) =>
             !getSafeHttpUrl(record.sourceUrl) && handleTaskClick(record, event),
@@ -357,7 +385,8 @@ export const PipelineTaskTab = () => {
       {
         key: TABLE_COLUMNS_KEYS.TASK_TYPE,
         dataIndex: TABLE_COLUMNS_KEYS.TASK_TYPE,
-        sorter: getColumnSorter<Task, 'taskType'>('taskType'),
+        sorter: true,
+        sortOrder: getSortOrder(TABLE_COLUMNS_KEYS.TASK_TYPE),
         width: 180,
         title: t('label.type'),
         render: (text) => (
@@ -443,6 +472,7 @@ export const PipelineTaskTab = () => {
       editDescriptionPermission,
       searchText,
       tagFilterState,
+      getSortOrder,
     ]
   );
 
@@ -503,7 +533,7 @@ export const PipelineTaskTab = () => {
           searchProps={taskSearchProps}
           size="small"
           staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
-          onChange={handleTableChange}
+          onChange={handleTaskTableChange}
         />
       ) : (
         tasksDAGView

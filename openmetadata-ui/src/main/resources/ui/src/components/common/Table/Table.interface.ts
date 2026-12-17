@@ -13,6 +13,7 @@
 import type { TableCardVariant } from '@openmetadata/ui-core-components';
 import type * as React from 'react';
 import type { DragAndDropHooks } from 'react-aria-components';
+import type { SortOrder } from '../../../interface/table.interface';
 import { NextPreviousProps } from '../NextPrevious/NextPrevious.interface';
 import { SearchBarProps } from '../SearchBarComponent/SearchBar.component';
 
@@ -22,7 +23,7 @@ import { SearchBarProps } from '../SearchBarComponent/SearchBar.component';
  * a column or props object assignable to AntD's `<Table>` for the call sites
  * that still render it.
  */
-export type SortOrder = 'descend' | 'ascend' | null;
+export type { SortOrder };
 
 export type CompareFn<T> = (a: T, b: T, sortOrder?: SortOrder) => number;
 
