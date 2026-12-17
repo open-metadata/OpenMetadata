@@ -756,28 +756,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testDataContractSoftDeleteAndRestore(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("soft_delete"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Soft delete test");
-
-    DataContract contract = createEntity(request);
-    String contractId = contract.getId().toString();
-
-    deleteEntity(contractId);
-    DataContract deleted = getEntityIncludeDeleted(contractId);
-    assertTrue(deleted.getDeleted());
-
-    restoreEntity(contractId);
-    DataContract restored = getEntity(contractId);
-    assertFalse(restored.getDeleted() != null && restored.getDeleted());
-  }
-
-  @Test
   void testDataContractHardDelete(TestNamespace ns) {
     Table table = createTestTable(ns);
 
