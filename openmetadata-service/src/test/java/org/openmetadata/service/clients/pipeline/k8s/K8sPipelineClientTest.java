@@ -41,6 +41,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.dropwizard.configuration.SubstitutingSourceProvider;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.ApiException;
+import io.kubernetes.client.openapi.JSON;
 import io.kubernetes.client.openapi.apis.BatchV1Api;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.apis.CustomObjectsApi;
@@ -192,6 +193,73 @@ class K8sPipelineClientTest {
 
     // Create test service
     testService = createTestService();
+  }
+
+  private K8sPipelineClient volumeClient(boolean operator) {
+    return createClientWithParams(
+        Map.of(
+            "useOMJobOperator",
+            Boolean.toString(operator),
+            "extraVolumes",
+            """
+        [{"name":"cert","secret":{"secretName":"ssl-secret","items":[{"key":"ca","path":"ca.crt"}]}}]
+        """,
+            "extraVolumeMounts",
+            """
+        [{"name":"cert","mountPath":"/opt/certs","readOnly":true}]
+        """));
+  }
+
+  @Test
+  void ingestionVolumesReachBothOperatorResources() throws Exception {
+    var configured = volumeClient(true);
+    var pipeline = createTestPipeline("volume-test", "0 * * * *");
+    OMJob job = buildVolumeTestJob(configured, "buildOMJob", pipeline);
+    var mapper = new ObjectMapper();
+    JsonNode scheduled =
+        mapper.readTree(JSON.serialize(configured.buildCronOMJob(pipeline).toMap()));
+    JsonNode immediate = mapper.readTree(JSON.serialize(job.toMap()));
+    for (var spec : List.of(immediate.path("spec"), scheduled.at("/spec/omJobSpec"))) {
+      assertVolumeFields(spec.path("mainPodSpec"), spec.path("mainPodSpec"));
+      assertFalse(spec.path("exitHandlerSpec").has("volumes"));
+      assertFalse(spec.path("exitHandlerSpec").has("volumeMounts"));
+    }
+  }
+
+  @Test
+  void ingestionVolumesReachBothBatchResources() throws Exception {
+    var configured = volumeClient(false);
+    var pipeline = createTestPipeline("volume-test", "0 * * * *");
+    V1Job job = buildVolumeTestJob(configured, "buildJob", pipeline);
+    V1CronJob cron =
+        invokePrivate(
+            configured, "buildCronJob", new Class<?>[] {IngestionPipeline.class}, pipeline);
+    for (var spec : List.of(job.getSpec(), cron.getSpec().getJobTemplate().getSpec())) {
+      JsonNode pod = new ObjectMapper().readTree(JSON.serialize(spec.getTemplate().getSpec()));
+      assertVolumeFields(pod, pod.at("/containers/0"));
+    }
+  }
+
+  private <T> T buildVolumeTestJob(
+      K8sPipelineClient configured, String builder, IngestionPipeline pipeline) throws Exception {
+    return invokePrivate(
+        configured,
+        builder,
+        new Class<?>[] {
+          IngestionPipeline.class, String.class, Map.class, ServiceEntityInterface.class
+        },
+        pipeline,
+        "12345678",
+        Map.of(),
+        testService);
+  }
+
+  private static void assertVolumeFields(JsonNode pod, JsonNode container) {
+    assertEquals("ssl-secret", pod.at("/volumes/0/secret/secretName").asText());
+    assertEquals("ca.crt", pod.at("/volumes/0/secret/items/0/path").asText());
+    assertEquals("cert", container.at("/volumeMounts/0/name").asText());
+    assertEquals("/opt/certs", container.at("/volumeMounts/0/mountPath").asText());
+    assertTrue(container.at("/volumeMounts/0/readOnly").asBoolean());
   }
 
   @Test

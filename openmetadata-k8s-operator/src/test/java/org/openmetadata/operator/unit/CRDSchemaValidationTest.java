@@ -61,6 +61,20 @@ class CRDSchemaValidationTest {
   }
 
   @Test
+  void bothCrdsPreserveIngestionVolumes() {
+    String properties = "/spec/versions/0/schema/openAPIV3Schema/properties/spec/properties";
+    var direct = yamlMapper.valueToTree(omJobCrd).at(properties);
+    var scheduled = yamlMapper.valueToTree(cronOMJobCrd).at(properties + "/omJobSpec/properties");
+    for (var spec : List.of(direct, scheduled)) {
+      for (String field : List.of("volumes", "volumeMounts")) {
+        var schema = spec.at("/mainPodSpec/properties/" + field);
+        assertEquals("array", schema.path("type").asText());
+        assertTrue(schema.at("/items/x-kubernetes-preserve-unknown-fields").asBoolean());
+      }
+    }
+  }
+
+  @Test
   void testOMJobCrdLoaded() {
     assertNotNull(omJobCrd);
     assertEquals("CustomResourceDefinition", omJobCrd.get("kind"));

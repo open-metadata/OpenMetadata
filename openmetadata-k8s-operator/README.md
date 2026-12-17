@@ -129,6 +129,45 @@ kubectl apply -f charts/openmetadata/templates/omjob-operator-rbac.yaml
 kubectl apply -f charts/openmetadata/templates/omjob-operator-deployment.yaml
 ```
 
+## Mount files in ingestion pods
+
+Set `extraVolumes` and `extraVolumeMounts` under `pipelineServiceClientConfiguration.parameters` in
+the server configuration. With Helm, use the following values on a chart that supports these settings.
+
+```yaml
+openmetadata:
+  config:
+    pipelineServiceClientConfig:
+      type: k8s
+      k8s:
+        useOMJobOperator: true
+        extraVolumes:
+          - name: cert
+            secret:
+              secretName: ssl-secret
+          - name: kerberos
+            configMap:
+              name: krb5
+        extraVolumeMounts:
+          - name: cert
+            mountPath: /opt/ingestion/certs
+            readOnly: true
+          - name: kerberos
+            mountPath: /opt/kerberos
+            readOnly: true
+```
+
+The server also accepts JSON arrays in `K8S_EXTRA_VOLUMES` and `K8S_EXTRA_VOLUME_MOUNTS`.
+Use Kubernetes Volume and VolumeMount objects with matching names. Create the Secret and ConfigMap
+in the ingestion namespace. A Secret key named `ca.crt` is available at
+`/opt/ingestion/certs/ca.crt`. A ConfigMap key named `krb5.conf` is available at
+`/opt/kerberos/krb5.conf`.
+
+These settings apply to every main ingestion container, including scheduled runs. Only mount
+credentials that all those pipelines may read. The client leaves exit handlers unchanged.
+For operator mode, upgrade the operator and both CRDs before enabling mounts, then redeploy
+existing schedules. With `useOMJobOperator: false`, the same settings apply to Jobs and CronJobs.
+
 ## Custom Resource Definition
 
 ### OMJob Specification

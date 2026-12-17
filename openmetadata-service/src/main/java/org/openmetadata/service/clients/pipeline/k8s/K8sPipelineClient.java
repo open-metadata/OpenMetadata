@@ -1469,6 +1469,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                 : k8sConfig.getPodAnnotations()))
                 .spec(
                     new V1PodSpec()
+                        .volumes(
+                            k8sConfig.getExtraVolumes().isEmpty()
+                                ? null
+                                : k8sConfig.getExtraVolumes())
                         .serviceAccountName(k8sConfig.getServiceAccountName())
                         .restartPolicy(RESTART_POLICY_NEVER)
                         .terminationGracePeriodSeconds(60L) // Give exit handler more time
@@ -1488,6 +1492,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         .containers(
                             List.of(
                                 new V1Container()
+                                    .volumeMounts(
+                                        k8sConfig.getExtraVolumeMounts().isEmpty()
+                                            ? null
+                                            : k8sConfig.getExtraVolumeMounts())
                                     .name(CONTAINER_NAME_INGESTION)
                                     .image(k8sConfig.getIngestionImage())
                                     .imagePullPolicy(k8sConfig.getImagePullPolicy())
@@ -1577,6 +1585,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
             .serviceAccountName(k8sConfig.getServiceAccountName())
             .command(List.of(PYTHON_MAIN_PY, MAIN_PY))
             .env(mainEnv)
+            .volumes(k8sConfig.getExtraVolumes())
+            .volumeMounts(k8sConfig.getExtraVolumeMounts())
             .resources(
                 new V1ResourceRequirements()
                     .requests(k8sConfig.getResourceRequests())
@@ -1656,6 +1666,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                 : k8sConfig.getPodAnnotations()))
                 .spec(
                     new V1PodSpec()
+                        .volumes(
+                            k8sConfig.getExtraVolumes().isEmpty()
+                                ? null
+                                : k8sConfig.getExtraVolumes())
                         .serviceAccountName(k8sConfig.getServiceAccountName())
                         .restartPolicy(RESTART_POLICY_NEVER)
                         .terminationGracePeriodSeconds(60L) // Give exit handler more time
@@ -1675,6 +1689,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         .containers(
                             List.of(
                                 new V1Container()
+                                    .volumeMounts(
+                                        k8sConfig.getExtraVolumeMounts().isEmpty()
+                                            ? null
+                                            : k8sConfig.getExtraVolumeMounts())
                                     .name(CONTAINER_NAME_INGESTION)
                                     .image(k8sConfig.getIngestionImage())
                                     .imagePullPolicy(k8sConfig.getImagePullPolicy())
