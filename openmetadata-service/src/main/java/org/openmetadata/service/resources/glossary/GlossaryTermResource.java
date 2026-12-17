@@ -557,7 +557,7 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     @Min(1)
     @Max(500)
     @QueryParam("edgeLimit")
-    private int edgeLimit;
+    protected int edgeLimit;
 
     @Parameter(description = "Maximum observed lineage edges to return")
     @DefaultValue("100")
@@ -1677,6 +1677,42 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
   }
 
   @GET
+  @Path("/relationsGraph")
+  @Operation(
+      operationId = "getGlossaryRelationsGraph",
+      summary = "Page readable glossary terms and their immediate neighbors",
+      description =
+          "Follow nextEdgeOffset with the same after cursor before advancing to paging.after. Edges can occur on both endpoints' pages. Merge by id.")
+  public GlossaryTermRelationGraph getGlossaryRelationsGraph(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @NotNull @QueryParam("glossary") UUID glossaryId,
+      @DefaultValue("100") @Min(1) @Max(100) @QueryParam("limit") int limit,
+      @QueryParam("after") String after,
+      @BeanParam RelationPageQuery query) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_ALL),
+        getResourceContext());
+    EntityReference glossary = repository.getGlossary(glossaryId.toString());
+    ListFilter filter =
+        new ListFilter(Include.NON_DELETED)
+            .addQueryParam("parent", glossary.getFullyQualifiedName());
+    EntityUtil.addNavbarDomainFilter(
+        securityContext, filter, GLOSSARY_TERM, () -> termListParent(null, glossaryId, null));
+    ResultList<GlossaryTerm> page =
+        readableListPage(uriInfo, securityContext, getFields(""), filter, limit, null, after);
+    return repository
+        .relationPage(
+            securityContext,
+            viewPermissionFilter,
+            page.getData(),
+            new GlossaryTermRepository.GraphLimits(query.nodeLimit, query.edgeLimit),
+            query.edgeOffset)
+        .withPaging(page.getPaging());
+  }
+
+  @GET
   @Path("/{id}/relationsGraph")
   @Operation(
       operationId = "getTermRelationGraph",
@@ -1708,10 +1744,32 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     }
     GlossaryTermRepository.GraphLimits limits =
         new GlossaryTermRepository.GraphLimits(query.nodeLimit, query.edgeLimit);
-    return repository.getTermRelationGraph(id, query.depth, types, limits);
+    GlossaryTermRelationGraph result;
+    if (query.includeHierarchy) {
+      if (query.depth != 1 || types != null) {
+        throw new IllegalArgumentException(
+            "Hierarchy pages support one hop and all relation types");
+      }
+      GlossaryTerm root =
+          repository.get(null, id, repository.getFields(""), Include.NON_DELETED, false);
+      result =
+          repository.relationPage(
+              securityContext, viewPermissionFilter, List.of(root), limits, query.edgeOffset);
+    } else {
+      if (query.edgeOffset != 0) {
+        throw new IllegalArgumentException("edgeOffset requires includeHierarchy");
+      }
+      result = repository.getTermRelationGraph(id, query.depth, types, limits);
+    }
+    return result;
   }
 
-  public static final class RelationGraphQuery {
+  public static final class RelationGraphQuery extends RelationPageQuery {
+    @Parameter(
+        description = "Page immediate parents, children and typed relations together (depth 1)")
+    @QueryParam("includeHierarchy")
+    private boolean includeHierarchy;
+
     @Parameter(description = "Depth of the graph (1-5, default = 1)")
     @DefaultValue("1")
     @Min(1)
@@ -1722,20 +1780,28 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     @Parameter(description = "Comma-separated list of relationship type keys to include")
     @QueryParam("relationTypes")
     private String relationTypes;
+  }
+
+  public static class RelationPageQuery {
+    @Min(0)
+    @Max(Integer.MAX_VALUE - 10000)
+    @DefaultValue("0")
+    @QueryParam("edgeOffset")
+    protected int edgeOffset;
 
     @Parameter(description = "Maximum nodes in the bounded graph slice")
     @DefaultValue("500")
     @Min(1)
     @Max(5000)
     @QueryParam("nodeLimit")
-    private int nodeLimit;
+    protected int nodeLimit;
 
     @Parameter(description = "Maximum edges in the bounded graph slice")
     @DefaultValue("1000")
     @Min(1)
     @Max(10000)
     @QueryParam("edgeLimit")
-    private int edgeLimit;
+    protected int edgeLimit;
   }
 
   @GET
