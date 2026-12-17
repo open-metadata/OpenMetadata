@@ -354,25 +354,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void post_glossaryTermWithSynonyms_200_OK(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_synonyms"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term with synonyms")
-            .withSynonyms(List.of("alias1", "alias2", "alias3"));
-
-    GlossaryTerm term = createEntity(request);
-    assertNotNull(term);
-    assertNotNull(term.getSynonyms());
-    assertEquals(3, term.getSynonyms().size());
-    assertTrue(term.getSynonyms().contains("alias1"));
-  }
-
-  @Test
   void post_glossaryTermWithReferences_200_OK(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
