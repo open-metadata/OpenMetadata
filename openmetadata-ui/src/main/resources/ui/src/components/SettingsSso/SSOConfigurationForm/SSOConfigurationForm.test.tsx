@@ -2690,7 +2690,7 @@ describe('SSOConfigurationForm', () => {
               sp: { entityId: 'https://app.example.com', callback: acsUrl },
             },
           },
-        } as SecurityConfiguration;
+        } as unknown as SecurityConfiguration;
 
         await renderSaved(legacySamlConfig);
         await save();
@@ -2700,12 +2700,58 @@ describe('SSOConfigurationForm', () => {
           mockPatchSecurityConfiguration.mock.calls[0][0]
         );
         const authentication = newDocument.authenticationConfiguration;
+        const sp = get(authentication, 'samlConfiguration.sp') as {
+          acs?: string;
+          callback?: string;
+        };
 
-        expect(authentication.samlConfiguration?.sp?.acs).toBe(acsUrl);
-        expect(authentication.samlConfiguration?.sp?.callback).not.toBe(acsUrl);
-        expect(authentication.callbackUrl).toBe(
-          authentication.samlConfiguration?.sp?.callback
+        expect(sp.acs).toBe(acsUrl);
+        expect(sp.callback).not.toBe(acsUrl);
+        expect(authentication.callbackUrl).toBe(sp.callback);
+      });
+
+      it('should send only the edited field of a SAML security block the stored configuration lacks', async () => {
+        const { security: _security, ...samlWithoutSecurity } =
+          samlConfig.authenticationConfiguration.samlConfiguration ?? {};
+        const { container } = await renderSaved({
+          ...samlConfig,
+          authenticationConfiguration: {
+            ...samlConfig.authenticationConfiguration,
+            samlConfiguration: samlWithoutSecurity,
+          },
+        } as SecurityConfiguration);
+
+        fireEvent.change(
+          fieldById(
+            container,
+            'authenticationConfiguration/samlConfiguration/security/tokenValidity'
+          ),
+          { target: { value: '7200' } }
         );
+        await save();
+
+        expect(mockPatchSecurityConfiguration.mock.calls[0][0]).toEqual([
+          {
+            op: 'add',
+            path: '/authenticationConfiguration/samlConfiguration/security',
+            value: { tokenValidity: 7200 },
+          },
+        ]);
+      });
+
+      it('should not store the authorizer fallbacks the stored configuration lacks', async () => {
+        const {
+          enforcePrincipalDomain: _enforce,
+          enableSecureSocketConnection: _secureSocket,
+          ...authorizerWithoutFlags
+        } = authorizerConfiguration;
+        await renderSaved({
+          ...googleConfidentialConfig,
+          authorizerConfiguration: authorizerWithoutFlags,
+        } as SecurityConfiguration);
+        await save();
+
+        expect(mockPatchSecurityConfiguration).not.toHaveBeenCalled();
       });
 
       it('should save a field the admin set back to its default', async () => {

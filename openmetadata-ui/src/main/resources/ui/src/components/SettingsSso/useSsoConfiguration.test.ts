@@ -236,6 +236,52 @@ describe('useSsoConfiguration', () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  it('keeps an edit made while a save is in flight for the next save', async () => {
+    let finishPatch!: (value: unknown) => void;
+    (patchSecurityConfiguration as jest.Mock).mockImplementationOnce(
+      () => new Promise((resolve) => (finishPatch = resolve))
+    );
+    const { result } = renderHook(() =>
+      useSsoConfiguration({ securityConfig: OKTA_CONFIG, forceEditMode: true })
+    );
+    await waitFor(() => expect(result.current.hasExistingConfig).toBe(true));
+    const setAutoRedirect = (enableAutoRedirect: boolean) =>
+      act(() => {
+        const data = result.current.internalData;
+        result.current.handleOnChange({
+          formData: {
+            ...data,
+            authenticationConfiguration: {
+              ...data?.authenticationConfiguration,
+              enableAutoRedirect,
+            },
+          },
+        } as Parameters<typeof result.current.handleOnChange>[0]);
+      });
+
+    editClientId(result, 'new-client-id');
+    let firstSave: Promise<void> = Promise.resolve();
+    act(() => {
+      firstSave = result.current.handleSave();
+    });
+    // Back to the default it displays, so only the recorded edit can carry it.
+    setAutoRedirect(true);
+    setAutoRedirect(false);
+    await act(async () => {
+      finishPatch({ data: {} });
+      await firstSave;
+    });
+    await act(() => result.current.handleSave());
+
+    expect(patchSecurityConfiguration).toHaveBeenLastCalledWith([
+      {
+        op: 'add',
+        path: '/authenticationConfiguration/enableAutoRedirect',
+        value: false,
+      },
+    ]);
+  });
+
   it.each([
     ['an OIDC public client', OKTA_CONFIG],
     ['an OIDC confidential client', OKTA_CONFIDENTIAL_CONFIG],

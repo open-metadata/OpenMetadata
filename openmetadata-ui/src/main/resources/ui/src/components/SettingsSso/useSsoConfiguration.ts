@@ -22,8 +22,8 @@ import {
 } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import { AxiosError } from 'axios';
-import { applyPatch, compare } from 'fast-json-patch';
-import { cloneDeep, isEmpty, upperFirst } from 'lodash';
+import { compare } from 'fast-json-patch';
+import { cloneDeep, isEmpty, merge, upperFirst } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -59,15 +59,16 @@ import {
 } from '../../utils/platform/settingsSource.utils';
 import {
   applySamlConfiguration,
+  AUTHORIZER_FALLBACKS,
   cleanupProviderSpecificFields,
   clearFieldError,
   createFreshFormData,
+  dropDisplayedDefaults,
   findChangedFields,
   getEditedFieldPaths,
   handleClientTypeChange,
   hasFieldValidationErrors,
   isValidNonBasicProvider,
-  keepEditedAdditions,
   parseSamlMetadataXml,
   parseValidationErrors,
   removeRequiredFields,
@@ -894,20 +895,31 @@ export const useSsoConfiguration = ({
         authorizerManagedPaths,
         'authorizerConfiguration'
       );
-      const allPatches = keepEditedAdditions(
-        compare(savedData, candidate),
-        [...editedPathsRef.current.values()],
-        normalizeFormData(savedData)
+      // Edits made while the request is out land in a fresh set, so they are not lost with it.
+      const sentEdits = editedPathsRef.current;
+      editedPathsRef.current = new Map();
+      const storedData = dropDisplayedDefaults(
+        candidate,
+        savedData,
+        [...sentEdits.values()],
+        merge(
+          { authorizerConfiguration: { ...AUTHORIZER_FALLBACKS } },
+          normalizeFormData(savedData)
+        )
       );
-      // Applied before sending, so a patch that cannot apply fails before the server stores it.
-      const storedData = applyPatch(
-        cloneDeep(savedData),
-        allPatches
-      ).newDocument;
-      if (allPatches.length > 0) {
-        await patchSecurityConfiguration(allPatches);
+      const allPatches = compare(savedData, storedData);
+      try {
+        if (allPatches.length > 0) {
+          await patchSecurityConfiguration(allPatches);
+        }
+      } catch (error) {
+        editedPathsRef.current = new Map([
+          ...sentEdits,
+          ...editedPathsRef.current,
+        ]);
+
+        throw error;
       }
-      editedPathsRef.current.clear();
 
       return storedData;
     },

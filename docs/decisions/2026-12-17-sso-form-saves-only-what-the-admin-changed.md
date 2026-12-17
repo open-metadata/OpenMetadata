@@ -18,17 +18,18 @@ and was reported as drift.
 
 ## Decision
 
-A save of an existing security configuration sends:
+A save of an existing security configuration drops a value from what it stores when the stored
+configuration lacks it, the admin edited neither it nor anything inside it, and it equals the default
+the form displays there. The displayed defaults are the schema defaults plus the authorizer
+fallbacks the clean-up fills (`AUTHORIZER_FALLBACKS`). A new object keeps only what survives inside
+it.
 
-- every replacement and removal — they come only from an edit or an intended clean-up (dropping
-  another provider's fields, the SAML callback repair);
-- an addition only when the admin edited that field (or a field inside it, or the new object that
-  holds it), or when its value is not the default the form displays there, which is what a clean-up
-  repair writes (the SAML ACS URL moved out of the browser callback).
-
-An edited field is saved even when the admin sets it back to its default. Edits are recorded from the
-form's changes with both sides normalized by `getDefaultFormState`, so RJSF filling in defaults is
-never an edit. A new configuration is still sent whole (PUT).
+So every edit goes out, including a field set back to its default; replacements and removals of
+stored values (edits and intended clean-ups) always go out; and a clean-up repair that writes a real
+value, such as the SAML ACS URL moved out of the browser callback, goes out. Edits are recorded from
+the form's changes with both sides normalized by `getDefaultFormState`, so RJSF filling in defaults
+is never an edit; an edit made while a save is in flight is kept for the next save. A new
+configuration is still sent whole (PUT).
 
 ## Consequences
 

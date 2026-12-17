@@ -25,8 +25,18 @@ import OktaIcon from '../assets/img/icon-okta.png';
 
 import { ErrorSchema } from '@rjsf/utils';
 import { AxiosError } from 'axios';
-import { compare, Operation } from 'fast-json-patch';
-import { cloneDeep, get, isEqual, isNil } from 'lodash';
+import { compare } from 'fast-json-patch';
+import {
+  cloneDeep,
+  get,
+  isEmpty,
+  isEqual,
+  isNil,
+  isPlainObject,
+  isUndefined,
+  mapValues,
+  omitBy,
+} from 'lodash';
 import {
   AuthenticationConfiguration,
   AuthorizerConfiguration,
@@ -508,6 +518,18 @@ const cleanupAuthenticationConfig = (
 };
 
 /**
+ * What the clean-up fills into an authorizer configuration that lacks it. The schema gives these
+ * no default, so the form's display has to be told about them.
+ */
+export const AUTHORIZER_FALLBACKS: Partial<AuthorizerConfiguration> = {
+  enforcePrincipalDomain: false,
+  enableSecureSocketConnection: false,
+  // A deployment may run its own authorizer; the defaults only fill a gap.
+  className: DEFAULT_AUTHORIZER_CLASS_NAME,
+  containerRequestFilter: DEFAULT_CONTAINER_REQUEST_FILTER,
+};
+
+/**
  * Cleans authorizer configuration
  */
 const cleanupAuthorizerConfig = (
@@ -518,11 +540,10 @@ const cleanupAuthorizerConfig = (
     delete authorizerConfig.botPrincipals;
   }
 
-  authorizerConfig.enforcePrincipalDomain ??= false;
-  authorizerConfig.enableSecureSocketConnection ??= false;
-  // A deployment may run its own authorizer; the defaults only fill a gap.
-  authorizerConfig.className ??= DEFAULT_AUTHORIZER_CLASS_NAME;
-  authorizerConfig.containerRequestFilter ??= DEFAULT_CONTAINER_REQUEST_FILTER;
+  Object.assign(authorizerConfig, {
+    ...AUTHORIZER_FALLBACKS,
+    ...omitBy(authorizerConfig, isNil),
+  });
 };
 
 /**
@@ -759,32 +780,52 @@ const isPathPrefix = (prefix: string[], path: string[]): boolean =>
   prefix.every((segment, index) => segment === path[index]);
 
 /**
- * Drops the displayed defaults from a save. The form holds every schema default RJSF fills in for
- * display, and the clean-up fills a few more; sending those would store values the admin never
- * set, and a stored value outranks the deployment configuration. A replacement or removal only
- * comes from an edit or an intended clean-up, so it always stays. An addition stays when it is an
- * edited field, inside one, or the new object holding one, or when its value is not the default
- * the form displays there: a clean-up repair, such as the SAML ACS URL moved out of the browser
- * callback, writes a real value the stored configuration needs.
+ * The save candidate without the defaults the form only displays. The form holds every schema
+ * default RJSF fills in for display, and the clean-up fills a few more; saving those would store
+ * values the admin never set, and a stored value outranks the deployment configuration.
+ *
+ * A value is dropped when the stored configuration lacks it, no edit touched it or anything inside
+ * it, and it equals the default displayed there. A new object keeps only what survives inside it.
+ * Values the stored configuration has are never dropped, so replacements and removals (edits and
+ * intended clean-ups) always go out, and so does a clean-up repair that writes a real value, such
+ * as the SAML ACS URL moved out of the browser callback.
  * ADR:2026-12-17-sso-form-saves-only-what-the-admin-changed
  */
-export const keepEditedAdditions = (
-  patch: Operation[],
+export const dropDisplayedDefaults = (
+  candidate: FormData,
+  saved: FormData,
   editedPaths: string[][],
   displayedDefaults: FormData | undefined
-): Operation[] =>
-  patch.filter((operation) => {
-    const segments = getPointerSegments(operation.path);
+): FormData => {
+  const trim = (value: unknown, path: string[]): unknown => {
+    const isStored = get(saved, path) !== undefined;
+    const isEdited = editedPaths.some((edited) => isPathPrefix(edited, path));
+    const holdsEdit = editedPaths.some((edited) => isPathPrefix(path, edited));
+    const isDroppable = !isStored && !holdsEdit;
 
-    return (
-      operation.op !== 'add' ||
-      !isEqual(operation.value, get(displayedDefaults, segments)) ||
-      editedPaths.some(
-        (edited) =>
-          isPathPrefix(edited, segments) || isPathPrefix(segments, edited)
-      )
+    if (isEdited) {
+      return value;
+    }
+    if (!isPlainObject(value)) {
+      return isDroppable && isEqual(value, get(displayedDefaults, path))
+        ? undefined
+        : value;
+    }
+
+    const kept = omitBy(
+      mapValues(value as Record<string, unknown>, (child, key) =>
+        trim(child, [...path, key])
+      ),
+      isUndefined
     );
-  });
+
+    return isDroppable && isEmpty(kept) ? undefined : kept;
+  };
+
+  return mapValues(candidate, (section, key) =>
+    trim(section, [key])
+  ) as unknown as FormData;
+};
 
 /**
  * Finds changed fields between two objects recursively
