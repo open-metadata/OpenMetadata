@@ -2863,31 +2863,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
 
 
-  @Test
-  void test_deleteTableDeletesTestCases(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(client)
-            .name(ns.prefix("cascade_delete_test"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    String testCaseId = testCase.getId().toString();
-
-    Map<String, String> params = new HashMap<>();
-    params.put("hardDelete", "true");
-    params.put("recursive", "true");
-    SdkClients.adminClient().tables().delete(table.getId().toString(), params);
-
-    assertThrows(
-        Exception.class,
-        () -> getEntity(testCaseId),
-        "Test case should be deleted when table is deleted");
-  }
 
   @Test
   void test_deleteTableCascadesTestSuiteAndTestCases(TestNamespace ns) {
