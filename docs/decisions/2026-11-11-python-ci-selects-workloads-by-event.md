@@ -1,9 +1,9 @@
 # Python CI selects workloads by event and shares preparation across runners
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-20 (entrypoint ownership); v3 2026-11-23 (runner consolidation); v4 2026-11-25 (single PR Python job); v5 2026-11-26 (nightly selection and reporting); v6 2026-11-26 (native PR Python check); v7 2026-11-27 (nightly alerts go to the failing job's owner); v8 2026-11-27 (shared status gate); v9 2026-11-30 (nightly v2 connector E2E); v10 2026-12-02 (Java Sonar removed); v11 2026-12-07 (v2 is the nightly connector suite)
+- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-20 (entrypoint ownership); v3 2026-11-23 (runner consolidation); v4 2026-11-25 (single PR Python job); v5 2026-11-26 (nightly selection and reporting); v6 2026-11-26 (native PR Python check); v7 2026-11-27 (nightly alerts go to the failing job's owner); v8 2026-11-27 (shared status gate); v9 2026-11-30 (nightly v2 connector E2E); v10 2026-12-02 (Java Sonar removed); v11 2026-12-07 (v2 is the nightly connector suite); v12 2026-12-17 (manual runs choose whether they alert)
 - **Deciders:** Pablo Takara
-- **Guard:** reviewer; `actionlint`; `ingestion/tests/cli_e2e_v2/meta/test_ci_workflow.py`
+- **Guard:** reviewer; `actionlint`; `ingestion/tests/cli_e2e_v2/meta/test_ci_workflow.py`; `test_slack_alerts_default_to_main_and_can_be_toggled_per_run`
 - **Related:** ADR:2026-11-09-python-classification-models-use-explicit-profiles-and-caches; https://github.com/open-metadata/OpenMetadata/issues/35889; https://github.com/open-metadata/OpenMetadata/pull/37562; https://github.com/open-metadata/OpenMetadata/pull/38105
 
 ## Context
@@ -204,3 +204,12 @@ reporting through its own workflow status without coverage. Athena, QuickSight, 
 BigQuery multiple-project have no v2 suite yet, so v1 is the only nightly coverage they have; v1
 is removed once they move to v2. Snowflake and Tableau jobs stay serialized across the two
 workflows by the shared concurrency groups.
+
+## Amendment: manual runs choose whether they alert (2026-12-17)
+
+This replaces the rule above that manual nightly failures notify Slack. Manual runs from a branch
+test connector suites, and their failures paged on-duty as if the nightly had failed. The
+`slack_notify` dispatch input of `ci-nightly.yml` now decides: `auto` (default) alerts only when the
+run is on `main`, `always` alerts from any branch, and `never` stays silent. Scheduled runs have no
+inputs and take `auto`, so they keep alerting on `main`. Guard:
+`test_slack_alerts_default_to_main_and_can_be_toggled_per_run`.
