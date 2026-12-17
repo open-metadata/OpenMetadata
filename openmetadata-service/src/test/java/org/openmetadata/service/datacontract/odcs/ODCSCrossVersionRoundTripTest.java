@@ -28,6 +28,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.entity.data.DataContract;
@@ -122,6 +123,43 @@ class ODCSCrossVersionRoundTripTest {
       String expected = delete ? nativeContract.getEntity().getDescription() : "Edited description";
       assertEquals(JSON.createArrayNode().add(expected), returned.at("/dataset/0/description"));
     }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "v2.2.2, /dataset/0/description",
+    "v3.0.0, /schema/0/description",
+    "v3.0.1, /schema/0/description",
+    "v3.0.2, /schema/0/description",
+    "v3.1.0, /schema/0/description"
+  })
+  void legacyDescriptionParagraphsAndUserPropertiesReachEveryOtherTarget(
+      String targetVersion, String descriptionPath) {
+    DataContract nativeContract = fixture();
+    ObjectNode source =
+        (ObjectNode)
+            exporter.export(nativeContract, "v2.2.1", ODCSExportContext.EMPTY).requireValid();
+    ((ObjectNode) source.at("/dataset/0"))
+        .putArray("description")
+        .add("First paragraph")
+        .add("Second paragraph");
+    source
+        .withArray("customProperties")
+        .addObject()
+        .put("property", "externalMetadata")
+        .putObject("value")
+        .put("retained", true);
+
+    JsonNode exported =
+        exporter
+            .export(
+                read(source, nativeContract.getEntity()), targetVersion, ODCSExportContext.EMPTY)
+            .requireValid();
+
+    assertEquals("First paragraph\nSecond paragraph", exported.at(descriptionPath).asText());
+    assertTrue(
+        exported.path("customProperties").toString().contains("externalMetadata"),
+        exported.path("customProperties")::toString);
   }
 
   @Test
