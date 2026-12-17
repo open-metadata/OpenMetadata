@@ -339,28 +339,45 @@ function EditConnectionFormPage() {
     [navigate, serviceCategory, serviceFQN]
   );
 
-  const fetchFilterPipelines = async () => {
-    try {
-      const pipelines = await getAllIngestionPipelines({
-        arrQueryFields: [],
-        serviceFilter: serviceFQN,
-      });
-      setFilterPipelines(
-        pipelines.filter((pipeline) =>
-          hasPipelineFilterPatterns(pipeline, serviceCategory)
-        )
-      );
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    }
-  };
-
   useEffect(() => {
     fetchServiceDetail();
+  }, [serviceFQN, serviceCategory]);
+
+  // Keyed on the service: a response for a service the page has left is dropped.
+  useEffect(() => {
+    let isCurrentService = true;
+    setFilterPipelines([]);
+    setIsApplyFiltersToPipelines(false);
+    setSelectedPipelineIds([]);
+
+    const fetchFilterPipelines = async () => {
+      try {
+        const pipelines = await getAllIngestionPipelines({
+          arrQueryFields: [],
+          serviceFilter: serviceFQN,
+        });
+        if (isCurrentService) {
+          setFilterPipelines(
+            pipelines.filter((pipeline) =>
+              hasPipelineFilterPatterns(pipeline, serviceCategory)
+            )
+          );
+        }
+      } catch (error) {
+        if (isCurrentService) {
+          showErrorToast(error as AxiosError);
+        }
+      }
+    };
+
     if (!isOpenMetadataService) {
       fetchFilterPipelines();
     }
-  }, [serviceFQN, serviceCategory]);
+
+    return () => {
+      isCurrentService = false;
+    };
+  }, [serviceFQN, serviceCategory, isOpenMetadataService]);
 
   useEffect(() => {
     serviceUtilClassBase.setEditServiceDetails(serviceDetails);

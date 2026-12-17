@@ -13,11 +13,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { act } from 'react';
 import ResizablePanels from '../../components/common/ResizablePanels/ResizablePanels';
+import { useFqn } from '../../hooks/useFqn';
 import {
   getAllIngestionPipelines,
   updateIngestionPipeline,
 } from '../../rest/ingestionPipelineAPI';
 import { getServiceByFQN, patchService } from '../../rest/serviceAPI';
+import { getEntityName } from '../../utils/EntityNameUtils';
 import EditConnectionFormPage from './EditConnectionFormPage.component';
 
 const mockServiceData = {
@@ -153,36 +155,6 @@ jest.mock(
         </button>
       </div>
     ))
-);
-
-jest.mock(
-  '../../components/Settings/Services/ServiceConfig/ApplyFiltersToPipelines',
-  () =>
-    jest.fn().mockImplementation(
-      ({
-        isEnabled,
-        pipelines,
-        onEnabledChange,
-        onSelectedPipelineIdsChange,
-      }) =>
-        pipelines.length > 0 && (
-          <div data-testid="apply-filters-to-pipelines">
-            <button
-              data-testid="opt-in-apply-filters"
-              onClick={() => onEnabledChange(!isEnabled)}>
-              opt-in
-            </button>
-            {pipelines.map(({ id, name }: { id: string; name: string }) => (
-              <button
-                data-testid={`select-${name.replaceAll('_', '-')}`}
-                key={id}
-                onClick={() => onSelectedPipelineIdsChange([id])}>
-                select
-              </button>
-            ))}
-          </div>
-        )
-    )
 );
 
 jest.mock('../../rest/ingestionPipelineAPI', () => ({
@@ -497,6 +469,16 @@ describe('EditConnectionFormPage component', () => {
       });
     };
 
+    const optIn = () =>
+      fireEvent.click(
+        screen.getByRole('checkbox', {
+          name: /label.apply-filters-to-ingestion-pipeline-plural/,
+        })
+      );
+
+    const selectPipeline = (name: string) =>
+      fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(name) }));
+
     const saveFilters = async () => {
       await act(async () => {
         fireEvent.click(screen.getByTestId('filters-save-button'));
@@ -505,11 +487,15 @@ describe('EditConnectionFormPage component', () => {
 
     beforeEach(() => {
       (getAllIngestionPipelines as jest.Mock).mockResolvedValue(mockPipelines);
+      (getEntityName as jest.Mock).mockImplementation(
+        (entity?: { name?: string }) => entity?.name ?? ''
+      );
       mockFiltersSavePayload = mockTableFilterPayload;
     });
 
     afterEach(() => {
       (getAllIngestionPipelines as jest.Mock).mockResolvedValue([]);
+      (getEntityName as jest.Mock).mockReset();
     });
 
     it('should not offer the option when the service has no pipeline with filters', async () => {
@@ -520,6 +506,36 @@ describe('EditConnectionFormPage component', () => {
       expect(
         screen.queryByTestId('apply-filters-to-pipelines')
       ).not.toBeInTheDocument();
+    });
+
+    it('should drop a pipeline list that arrives after the service changed', async () => {
+      let resolveFirstService: (pipelines: unknown[]) => void = jest.fn();
+      (getAllIngestionPipelines as jest.Mock)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirstService = resolve;
+            })
+        )
+        .mockResolvedValueOnce([]);
+
+      const { rerender } = render(<EditConnectionFormPage {...mockProps} />);
+      (useFqn as jest.Mock).mockImplementation(() => ({ fqn: 'other' }));
+      await act(async () => {
+        rerender(<EditConnectionFormPage {...mockProps} />);
+      });
+      await act(async () => {
+        resolveFirstService(mockPipelines);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('next-button'));
+      });
+
+      expect(
+        screen.queryByTestId('apply-filters-to-pipelines')
+      ).not.toBeInTheDocument();
+
+      (useFqn as jest.Mock).mockImplementation(() => ({ fqn: '' }));
     });
 
     it('should leave every pipeline alone unless the user opts in', async () => {
@@ -537,8 +553,8 @@ describe('EditConnectionFormPage component', () => {
 
     it('should replace the filters of the selected pipeline only', async () => {
       await goToFiltersStep();
-      fireEvent.click(screen.getByTestId('opt-in-apply-filters'));
-      fireEvent.click(screen.getByTestId('select-metadata-pipeline'));
+      optIn();
+      selectPipeline('^metadata_pipeline');
 
       await saveFilters();
 
@@ -571,8 +587,8 @@ describe('EditConnectionFormPage component', () => {
       });
 
       await goToFiltersStep();
-      fireEvent.click(screen.getByTestId('opt-in-apply-filters'));
-      fireEvent.click(screen.getByTestId('select-metadata-pipeline'));
+      optIn();
+      selectPipeline('^metadata_pipeline');
 
       await saveFilters();
 
@@ -587,8 +603,8 @@ describe('EditConnectionFormPage component', () => {
       );
 
       await goToFiltersStep();
-      fireEvent.click(screen.getByTestId('opt-in-apply-filters'));
-      fireEvent.click(screen.getByTestId('select-metadata-pipeline'));
+      optIn();
+      selectPipeline('^metadata_pipeline');
 
       await saveFilters();
 
