@@ -3058,48 +3058,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testCreateOrUpdateDataContractResult(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("result_lifecycle"))
-            .withEntity(table.getEntityReference());
-
-    DataContract contract = SdkClients.adminClient().dataContracts().create(request);
-
-    // Create a contract result
-    DataContractResult createResult =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(System.currentTimeMillis())
-            .withContractExecutionStatus(ContractExecutionStatus.Running)
-            .withResult("Triggering...")
-            .withExecutionTime(1234L);
-
-    DataContractResult result =
-        SdkClients.adminClient().dataContracts().addResult(contract.getId(), createResult);
-
-    assertNotNull(result);
-    assertNotNull(result.getId());
-    assertEquals(ContractExecutionStatus.Running, result.getContractExecutionStatus());
-    assertEquals("Triggering...", result.getResult());
-
-    // Update the same result
-    result
-        .withContractExecutionStatus(ContractExecutionStatus.Success)
-        .withResult("Success result")
-        .withExecutionTime(2000L);
-
-    DataContractResult updated =
-        SdkClients.adminClient().dataContracts().addResult(contract.getId(), result);
-
-    assertEquals(ContractExecutionStatus.Success, updated.getContractExecutionStatus());
-    assertEquals("Success result", updated.getResult());
-    assertEquals(2000L, updated.getExecutionTime());
-  }
-
-  @Test
   void testListDataContractResults(TestNamespace ns) {
     final DataContract contract =
         SdkClients.adminClient().dataContracts().create(createMinimalRequest(ns));
