@@ -94,7 +94,9 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GlossaryRepository;
 import org.openmetadata.service.jdbi3.GlossaryTermPendingLabels;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
+import org.openmetadata.service.jdbi3.GlossaryTermRepository.GraphLimits;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository.MovePlan;
+import org.openmetadata.service.jdbi3.GlossaryTermRepository.RelationPageRequest;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository.TermSearch;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
@@ -1686,30 +1688,48 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
   public GlossaryTermRelationGraph getGlossaryRelationsGraph(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
-      @NotNull @QueryParam("glossary") UUID glossaryId,
-      @DefaultValue("100") @Min(1) @Max(100) @QueryParam("limit") int limit,
-      @QueryParam("after") String after,
-      @BeanParam RelationPageQuery query) {
+      @Valid @BeanParam GlossaryGraphQuery query) {
     authorizer.authorize(
         securityContext,
         new OperationContext(entityType, MetadataOperation.VIEW_ALL),
         getResourceContext());
-    EntityReference glossary = repository.getGlossary(glossaryId.toString());
+    ResultList<GlossaryTerm> page = graphSeeds(uriInfo, securityContext, query);
+    return repository
+        .relationPage(
+            securityContext, viewPermissionFilter, query.toRequest(page.getData(), relationAccess(securityContext)))
+        .withPaging(page.getPaging());
+  }
+
+  // Admins read every relationship directly; other callers have each endpoint checked.
+  private boolean relationAccess(SecurityContext context) {
+    return DefaultAuthorizer.getSubjectContext(context).isAdmin();
+  }
+
+  private ResultList<GlossaryTerm> graphSeeds(
+      UriInfo uriInfo, SecurityContext context, GlossaryGraphQuery query) {
+    EntityReference glossary = repository.getGlossary(query.glossaryId.toString());
     ListFilter filter =
         new ListFilter(Include.NON_DELETED)
             .addQueryParam("parent", glossary.getFullyQualifiedName());
     EntityUtil.addNavbarDomainFilter(
-        securityContext, filter, GLOSSARY_TERM, () -> termListParent(null, glossaryId, null));
-    ResultList<GlossaryTerm> page =
-        readableListPage(uriInfo, securityContext, getFields(""), filter, limit, null, after);
-    return repository
-        .relationPage(
-            securityContext,
-            viewPermissionFilter,
-            page.getData(),
-            new GlossaryTermRepository.GraphLimits(query.nodeLimit, query.edgeLimit),
-            query.edgeOffset)
-        .withPaging(page.getPaging());
+        context, filter, GLOSSARY_TERM, () -> termListParent(null, query.glossaryId, null));
+    return readableListPage(
+        uriInfo, context, getFields(""), filter, query.limit, null, query.after);
+  }
+
+  public static final class GlossaryGraphQuery extends RelationPageQuery {
+    @NotNull
+    @QueryParam("glossary")
+    private UUID glossaryId;
+
+    @DefaultValue("100")
+    @Min(1)
+    @Max(100)
+    @QueryParam("limit")
+    private int limit;
+
+    @QueryParam("after")
+    private String after;
   }
 
   @GET
@@ -1738,28 +1758,18 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
-    List<String> types = null;
-    if (!nullOrEmpty(query.relationTypes)) {
-      types = List.of(query.relationTypes.split(","));
-    }
-    GlossaryTermRepository.GraphLimits limits =
-        new GlossaryTermRepository.GraphLimits(query.nodeLimit, query.edgeLimit);
+    query.validate();
     GlossaryTermRelationGraph result;
     if (query.includeHierarchy) {
-      if (query.depth != 1 || types != null) {
-        throw new IllegalArgumentException(
-            "Hierarchy pages support one hop and all relation types");
-      }
       GlossaryTerm root =
           repository.get(null, id, repository.getFields(""), Include.NON_DELETED, false);
       result =
           repository.relationPage(
-              securityContext, viewPermissionFilter, List.of(root), limits, query.edgeOffset);
+              securityContext,
+              viewPermissionFilter,
+              query.toRequest(List.of(root), relationAccess(securityContext)));
     } else {
-      if (query.edgeOffset != 0) {
-        throw new IllegalArgumentException("edgeOffset requires includeHierarchy");
-      }
-      result = repository.getTermRelationGraph(id, query.depth, types, limits);
+      result = repository.getTermRelationGraph(id, query.depth, query.types(), query.limits());
     }
     return result;
   }
@@ -1780,9 +1790,31 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     @Parameter(description = "Comma-separated list of relationship type keys to include")
     @QueryParam("relationTypes")
     private String relationTypes;
+
+    private List<String> types() {
+      return nullOrEmpty(relationTypes) ? null : List.of(relationTypes.split(","));
+    }
+
+    private void validate() {
+      if (includeHierarchy && (depth != 1 || !nullOrEmpty(relationTypes))) {
+        throw new IllegalArgumentException(
+            "Hierarchy pages support one hop and all relation types");
+      }
+      if (!includeHierarchy && edgeOffset != 0) {
+        throw new IllegalArgumentException("edgeOffset requires includeHierarchy");
+      }
+    }
   }
 
   public static class RelationPageQuery {
+    GraphLimits limits() {
+      return new GraphLimits(nodeLimit, edgeLimit);
+    }
+
+    RelationPageRequest toRequest(List<GlossaryTerm> seeds, boolean unrestricted) {
+      return new RelationPageRequest(seeds, limits(), edgeOffset, unrestricted);
+    }
+
     @Min(0)
     @Max(Integer.MAX_VALUE - 10000)
     @DefaultValue("0")

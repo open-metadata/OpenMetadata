@@ -23,8 +23,9 @@ paging with `includeHierarchy=true`.
 Count only relationships whose two endpoints the caller can view. Both
 `edgeOffset` and `nextEdgeOffset` index that readable sequence. Unreadable
 relationships never affect `truncated`, `truncationReason` or the continuation
-offset. For callers subject to row checks, scan in batches of 100 to bound
-permission checks while looking for one more readable relationship.
+offset. Apply the caller's access predicates to both endpoints before SQL
+pagination. When the predicates are inexact, check candidate rows in batches
+of 100 and count only authorized rows toward the offset and lookahead.
 
 Start the UI with 50 terms, a 100-node budget and a 200-edge budget. This leaves
 room for neighbors while keeping the first layout small. For expansion, allow
