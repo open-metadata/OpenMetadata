@@ -295,17 +295,46 @@ describe('TableProfilerChart component test', () => {
     }
   );
 
-  it('ignores a slower system profile response for the previous date range', async () => {
+  it('ignores slower table and system profile responses for the previous date range', async () => {
     const mockUseLocation = jest.mocked(useLocation);
     const defaultLocation = mockUseLocation();
-    let resolvePreviousRange: (value: unknown) => void = jest.fn();
+    const profileFrom = (tableName: string) => ({
+      data: [
+        {
+          timestamp: MOCK_START_TS,
+          rowCount: 2,
+          executionSource: {
+            databaseName: 'db',
+            schemaName: 'schema',
+            tableName,
+          },
+        },
+      ],
+      paging: { total: 1 },
+    });
+    let resolvePreviousTableProfile: (value: unknown) => void = jest.fn();
+    let resolvePreviousSystemProfile: (value: unknown) => void = jest.fn();
+    jest
+      .mocked(getTableProfilesList)
+      .mockImplementationOnce(
+        () =>
+          new Promise(
+            (resolve) =>
+              (resolvePreviousTableProfile = resolve as (
+                value: unknown
+              ) => void)
+          )
+      )
+      .mockResolvedValueOnce(profileFrom('current_range_source'));
     jest
       .mocked(getSystemProfileList)
       .mockImplementationOnce(
         () =>
           new Promise(
             (resolve) =>
-              (resolvePreviousRange = resolve as (value: unknown) => void)
+              (resolvePreviousSystemProfile = resolve as (
+                value: unknown
+              ) => void)
           )
       )
       .mockResolvedValueOnce({ data: [], paging: { total: 0 } });
@@ -319,13 +348,25 @@ describe('TableProfilerChart component test', () => {
     await act(async () => {
       rerender(<TableProfilerChart />);
     });
+
+    expect(
+      await screen.findByText(/db.schema.current_range_source/)
+    ).toBeInTheDocument();
+
     await act(async () => {
-      resolvePreviousRange({
+      resolvePreviousTableProfile(profileFrom('previous_range_source'));
+      resolvePreviousSystemProfile({
         data: [{ timestamp: MOCK_START_TS }],
         paging: { total: 1 },
       });
     });
 
+    expect(
+      screen.getByText(/db.schema.current_range_source/)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/db.schema.previous_range_source/)
+    ).not.toBeInTheDocument();
     expect(screen.queryByTestId('operation-metrics')).not.toBeInTheDocument();
 
     mockUseLocation.mockReturnValue(defaultLocation);
