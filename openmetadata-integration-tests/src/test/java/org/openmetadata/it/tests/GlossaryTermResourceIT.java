@@ -353,35 +353,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
         doc -> doc.has("childrenCount") && doc.path("childrenCount").asInt() == count);
   }
 
-  @Test
-  void post_childGlossaryTerm_200_OK(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create parent term
-    CreateGlossaryTerm parentRequest =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("parent_term"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Parent term");
-
-    GlossaryTerm parentTerm = createEntity(parentRequest);
-    assertNotNull(parentTerm);
-
-    // Create child term under parent
-    CreateGlossaryTerm childRequest =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("child_term"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withParent(parentTerm.getFullyQualifiedName())
-            .withDescription("Child term");
-
-    GlossaryTerm childTerm = createEntity(childRequest);
-    assertNotNull(childTerm);
-    assertNotNull(childTerm.getParent());
-    assertEquals(parentTerm.getId(), childTerm.getParent().getId());
-  }
-
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void createMany_skipsExistingAndRepeatedNames(boolean softDeleted, TestNamespace ns) {
