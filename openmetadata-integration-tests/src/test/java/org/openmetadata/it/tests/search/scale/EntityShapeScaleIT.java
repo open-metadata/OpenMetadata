@@ -42,10 +42,13 @@ import org.slf4j.LoggerFactory;
  * limit, and a keyword over {@code ignore_above}. A shape the engine refuses or degrades fails
  * unless {@link AcceptedLimits} accepts it.
  *
- * <p>A measurement, not a merge gate ({@code java-tests.md}, benchmarks): these documents are
- * tens of thousands of elements or many megabytes each, they mostly measure the engine's own
- * configuration, and the mapping behaviour the merge queue must guard is in {@code EntityShapeIT}
- * with ordinary and boundary shapes. Runs with {@code -P scale-it}.
+ * <p>Scope: the measurement half of the shape suite. It never gates a merge and runs on demand
+ * with {@code -P scale-it}. A case belongs here when it measures where the engine stops: far past
+ * any real entity (tens of thousands of elements, many megabytes), or a refusal or degradation
+ * listed in {@link AcceptedLimits}. A shape a real entity can have, or the smallest shape that
+ * crosses a limit our mappings must absorb, belongs in {@code EntityShapeIT}, which runs in the
+ * merge queue. The rule for a new case is on {@code search.shape.Rung}: {@code Rung.scale} lands
+ * here, {@code Rung.of} there.
  */
 @Tag("scale")
 class EntityShapeScaleIT {

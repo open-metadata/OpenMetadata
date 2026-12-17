@@ -40,8 +40,12 @@ import org.openmetadata.service.Entity;
  * <p>Each case builds the document with the server's own index builder and writes it to its own
  * throwaway copy of the live index, so cases share nothing and run concurrently. One index per case
  * because a dynamically mapped field cannot be removed from an index once a document added it.
- * Capacity shapes (50k elements, 16 MB, the nested-objects limit) are measured in {@code
- * EntityShapeScaleIT}.
+ *
+ * <p>Scope: the merge-queue half of the shape suite. A case belongs here when it is a shape a real
+ * entity can have, or the smallest shape that crosses a limit our mappings must absorb, and it
+ * must index OK. Capacity shapes and accepted engine limits go to {@code EntityShapeScaleIT}. The
+ * rule for a new case is on {@code search.shape.Rung}: {@code Rung.of} lands here, {@code
+ * Rung.scale} there.
  */
 class EntityShapeIT {
   private final ShapeCanary canary =
