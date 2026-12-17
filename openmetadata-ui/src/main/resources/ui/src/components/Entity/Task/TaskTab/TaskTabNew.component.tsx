@@ -717,9 +717,7 @@ export const TaskTabNew = ({
     }));
 
   const handleTaskLinkClick = useCallback(() => {
-    navigate({
-      pathname: getTaskDetailPathFromTask(task),
-    });
+    navigate(getTaskDetailPathFromTask(task));
   }, [navigate, task]);
 
   const taskLinkTitleElement = useMemo(

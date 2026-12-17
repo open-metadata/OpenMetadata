@@ -1194,6 +1194,65 @@ describe('CSV utils ClassBase', () => {
       expect(onClose).toHaveBeenCalledWith(true);
     });
 
+    it.each([
+      ['classic', DEFAULT_APP_MODE, '/settings/customProperties/metrics'],
+      ['AI', AI_APP_MODE, '#custom-properties/metric'],
+    ])(
+      'should open the custom-properties settings for the entity in %s mode when none are defined',
+      async (_mode, appMode, expectedUrl) => {
+        mockGetTypeByFQN.mockResolvedValueOnce({ customProperties: [] });
+        const openSpy = jest
+          .spyOn(globalThis, 'open')
+          .mockImplementation(() => null);
+        useAppModeStore.getState().setMode(appMode);
+        const editor = csvUtils.getEditor(
+          'extension',
+          EntityType.METRIC,
+          multipleOwner,
+          { usePlainTextEditor: true }
+        );
+
+        if (!editor) {
+          throw new Error('Expected extension editor to be defined');
+        }
+
+        try {
+          await act(async () => {
+            render(
+              <>
+                {editor({
+                  row: { extension: '' },
+                  column: { key: 'extension' },
+                  onRowChange: jest.fn(),
+                  onClose: jest.fn(),
+                } as unknown as Parameters<typeof editor>[0])}
+              </>
+            );
+          });
+
+          await waitFor(() =>
+            expect(
+              document.querySelector('.bulk-edit-custom-property-empty-action')
+            ).not.toBeNull()
+          );
+          fireEvent.click(
+            document.querySelector(
+              '.bulk-edit-custom-property-empty-action'
+            ) as HTMLElement
+          );
+
+          expect(openSpy).toHaveBeenCalledWith(
+            expectedUrl,
+            '_blank',
+            'noopener,noreferrer'
+          );
+        } finally {
+          useAppModeStore.getState().setMode(DEFAULT_APP_MODE);
+          openSpy.mockRestore();
+        }
+      }
+    );
+
     it('should edit a metric hyperlink custom property as URL|display text', async () => {
       mockGetTypeByFQN.mockResolvedValueOnce({
         customProperties: [

@@ -24,7 +24,6 @@ import { isUndefined } from 'lodash';
 import { FocusEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import { CHILD_FIELD_APPLIES_TO } from '../../../../constants/CustomProperty.constants';
 import {
   CUSTOM_PROPERTY_CATEGORY,
@@ -35,26 +34,23 @@ import { ServiceCategory } from '../../../../enums/service.enum';
 import { Category, Type } from '../../../../generated/entity/type';
 import { CustomProperty } from '../../../../generated/type/customProperty';
 import {
-  addPropertyToEntity,
   getTypeByFQN,
   getTypeListByCategory,
 } from '../../../../rest/metadataTypeAPI';
 import { showErrorToast } from '../../../../utils/ToastUtils';
-import { useRequiredParams } from '../../../../utils/useRequiredParams';
 import ServiceDocPanel from '../../../common/ServiceDocPanel/ServiceDocPanel';
 import { AddCustomPropertyFormValues } from '../../../discovery/personal-space/Profile/tabs/custom-properties/CustomPropertiesPanel.types';
 import { toCustomPropertyPayload } from '../../../discovery/personal-space/Profile/tabs/custom-properties/CustomPropertiesPanel.utils';
 import CustomPropertyFormFields from '../../../discovery/personal-space/Profile/tabs/custom-properties/CustomPropertyFormFields';
 
 interface AddCustomPropertyProps {
-  onCancel?: () => void;
-  onSubmit?: (data: CustomProperty) => void;
+  onSubmit: (data: CustomProperty) => void;
   loading?: boolean;
-  entityType?: EntityType;
+  entityType: EntityType;
   /** The entity type already loaded by the caller; skips fetching it again. */
   typeDetail?: Type;
   open: boolean;
-  onClose?: () => void;
+  onClose: () => void;
 }
 
 const DEFAULT_VALUES: AddCustomPropertyFormValues = {
@@ -68,23 +64,17 @@ const DEFAULT_VALUES: AddCustomPropertyFormValues = {
 const AddCustomProperty = ({
   onSubmit,
   loading,
-  entityType: entityTypeProp,
+  entityType,
   typeDetail: typeDetailProp,
   open,
   onClose,
-  onCancel,
 }: AddCustomPropertyProps) => {
   // Validate while typing so the drawer's Create button tracks validity.
   const form = useForm<AddCustomPropertyFormValues>({
     mode: 'onChange',
     defaultValues: DEFAULT_VALUES,
   });
-  const { entityType: entityTypeParam } = useRequiredParams<{
-    entityType: EntityType;
-  }>();
-  const entityType = entityTypeProp ?? entityTypeParam;
   const appliesTo = CHILD_FIELD_APPLIES_TO[entityType];
-  const navigate = useNavigate();
   const { t } = useTranslation();
   const [fetchedTypeDetail, setTypeDetail] = useState<Type>();
   const typeDetail = typeDetailProp ?? fetchedTypeDetail;
@@ -94,7 +84,6 @@ const AddCustomProperty = ({
   );
   const [propertyTypes, setPropertyTypes] = useState<Type[]>([]);
   const [activeField, setActiveField] = useState<string>('');
-  const [isCreating, setIsCreating] = useState<boolean>(false);
   const [showSidePanel, setShowSidePanel] = useState<boolean>(false);
   const [descriptionKey, setDescriptionKey] = useState(0);
 
@@ -115,39 +104,14 @@ const AddCustomProperty = ({
     }
   };
 
-  const handleCancel = useCallback(() => {
-    if (onCancel) {
-      onCancel();
-    } else {
-      navigate(-1);
-    }
-  }, [navigate, onCancel]);
-
   const handleFieldFocus = useCallback((event: FocusEvent<HTMLElement>) => {
     const isDescription = event.target.classList.contains('ProseMirror');
     setActiveField(isDescription ? 'root/description' : event.target.id);
   }, []);
 
-  const handleFormSubmit = async (data: AddCustomPropertyFormValues) => {
-    if (isUndefined(typeDetail)) {
-      return;
-    }
-    const payload = toCustomPropertyPayload(data, propertyTypes);
-
-    if (onSubmit) {
-      onSubmit(payload);
-
-      return;
-    }
-
-    try {
-      setIsCreating(true);
-      await addPropertyToEntity(typeDetail.id ?? '', payload);
-      navigate(-1);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    } finally {
-      setIsCreating(false);
+  const handleFormSubmit = (data: AddCustomPropertyFormValues) => {
+    if (!isUndefined(typeDetail)) {
+      onSubmit(toCustomPropertyPayload(data, propertyTypes));
     }
   };
 
@@ -207,7 +171,7 @@ const AddCustomProperty = ({
     </div>
   );
 
-  const isDrawerLoading = loading || isCreating;
+  const isDrawerLoading = Boolean(loading);
 
   return (
     <SlideoutMenu
@@ -221,7 +185,7 @@ const AddCustomProperty = ({
       width={showSidePanel ? 1200 : 700}
       onOpenChange={(isDrawerOpen) => {
         if (!isDrawerOpen) {
-          (onClose ?? handleCancel)();
+          onClose();
         }
       }}>
       {({ close }) => (

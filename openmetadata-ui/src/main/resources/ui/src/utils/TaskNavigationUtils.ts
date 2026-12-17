@@ -27,6 +27,7 @@ import {
   getTestCaseDetailPagePath,
   getUserPath,
 } from './RouterUtils';
+import { getSettingsLink } from './SettingsModalLinkUtils';
 import { getEncodedFqn } from './StringUtils';
 import { getTaskDetailPath, isOntologyReviewTask } from './TaskUtils';
 
@@ -69,10 +70,9 @@ export const getEntityTasksPath = (
   if (entityType === EntityType.TEST_CASE) {
     return getTestCaseDetailPagePath(entityFqn, TestCasePageTabs.ISSUES);
   } else if (entityType === EntityType.USER) {
-    return getUserPath(
-      entityFqn,
-      EntityTabs.ACTIVITY_FEED,
-      ActivityFeedTabs.TASKS
+    // AI mode serves no `/users/*` page; the settings modal hosts the user.
+    return getSettingsLink(
+      getUserPath(entityFqn, EntityTabs.ACTIVITY_FEED, ActivityFeedTabs.TASKS)
     );
   } else if (
     [EntityType.GLOSSARY, EntityType.GLOSSARY_TERM].includes(entityType)
