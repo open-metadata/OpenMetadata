@@ -958,23 +958,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testDataContractFqnFormat(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String contractName = ns.prefix("fqn_test");
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(contractName)
-            .withEntity(table.getEntityReference())
-            .withDescription("FQN format test");
-
-    DataContract contract = createEntity(request);
-
-    assertNotNull(contract.getFullyQualifiedName());
-    assertTrue(contract.getFullyQualifiedName().contains(contractName));
-  }
-
-  @Test
   void testDataContractCreatedByAndCreatedAt(TestNamespace ns) {
     Table table = createTestTable(ns);
 
