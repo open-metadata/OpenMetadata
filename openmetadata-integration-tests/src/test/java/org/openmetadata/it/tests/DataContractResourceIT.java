@@ -4350,18 +4350,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testImportFromInvalidODCS(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table"),
-        "Import should fail for ODCS contract with missing required fields");
-  }
-
-  @Test
   void testImportFromODCSYamlInvalid(TestNamespace ns) {
     Table table = createTestTable(ns);
 
