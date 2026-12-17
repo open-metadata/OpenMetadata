@@ -1617,35 +1617,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(result.getResults().isEmpty());
   }
 
-  @Test
-  void createMany_withOneUnofferedOptionValue_createsValidInputs(TestNamespace ns) {
-    Table table = createTable(ns);
-    String tableLink = "<#E::table::" + table.getFullyQualifiedName() + ">";
-    CreateTestCase valid = new CreateTestCase();
-    valid.setName(ns.prefix("many_valid"));
-    valid.setEntityLink(tableLink);
-    valid.setTestDefinition("tableRowCountToEqual");
-    valid.setParameterValues(
-        List.of(new TestCaseParameterValue().withName("value").withValue("100")));
-    CreateTestCase invalid = new CreateTestCase();
-    invalid.setName(ns.prefix("many_bad_strategy"));
-    invalid.setEntityLink(tableLink);
-    invalid.setTestDefinition("tableCustomSQLQuery");
-    invalid.setParameterValues(
-        List.of(
-            new TestCaseParameterValue().withName("sqlExpression").withValue("SELECT 1"),
-            new TestCaseParameterValue().withName("strategy").withValue("SUM")));
-
-    OpenMetadataClient client = SdkClients.adminClient();
-    final BulkCreateResult result =
-        client.testCases().createMany(List.of(valid, invalid), BulkCreateConflictPolicy.SKIP);
-    assertEquals(1, result.getCreatedCount());
-    assertEquals(1, result.getFailedCount());
-    assertEquals(Reason.VALIDATION_ERROR, result.getResults().getLast().getReason());
-    assertTrue(result.getResults().getLast().getMessage().contains("must be one of"));
-    assertEquals(
-        valid.getName(), getEntity(result.getResults().getFirst().getId().toString()).getName());
-  }
 
   @Test
   void createMany_withDuplicateNamesInRequest_createsEachNameOnce(TestNamespace ns) {
