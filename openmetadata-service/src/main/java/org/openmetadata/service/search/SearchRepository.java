@@ -6042,18 +6042,19 @@ public class SearchRepository {
 
   /**
    * The entity-count page with its page cut from, and its counts taken over, only the nodes {@code
-   * visibility} counts in each direction: what one caller may see of the lineage.
+   * visibility} counts in each direction: what one caller may see of the lineage. Such a page is not
+   * pruned by the caller's domains again: they narrowed the walk those nodes were decided on, and a
+   * page cut from the middle of a depth need not hold the node that links one of its nodes to the
+   * root.
    */
   public SearchLineageResult searchLineageByEntityCount(
       EntityCountLineageRequest request,
       SubjectContext subjectContext,
       LineageVisibility visibility)
       throws IOException {
-    if (visibility.isEverything()) {
-      return searchLineageByEntityCount(request, subjectContext);
-    }
-    SearchLineageResult result = searchClient.searchLineageByEntityCount(request, visibility);
-    return LineageDomainFilter.prune(result, subjectContext, request.getFqn());
+    return visibility.isEverything()
+        ? searchLineageByEntityCount(request, subjectContext)
+        : searchClient.searchLineageByEntityCount(request, visibility);
   }
 
   public Response searchEntityRelationship(

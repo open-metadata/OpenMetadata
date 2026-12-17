@@ -155,6 +155,57 @@ public class LineageCountVisibilityIT {
   }
 
   /**
+   * root → mid → leaf, all in the caller's domain. A downstream page of the second asset up to depth
+   * 2 holds leaf without mid, the asset that links leaf to the root. Leaf is still on it, so the
+   * page agrees with the counts.
+   */
+  @Test
+  void pages_domainOnlyUser_keepAnAssetWhoseLinkToTheRootIsOnAnotherPage(TestNamespace ns) {
+    Domain own = domain(ns, "chain_own");
+    UnaryOperator<CreateTable> inOwnDomain =
+        create -> create.withDomains(List.of(own.getFullyQualifiedName()));
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = table(ns, schema, "chain_a_root", inOwnDomain);
+    Table mid = table(ns, schema, "chain_b_mid", inOwnDomain);
+    Table leaf = table(ns, schema, "chain_c_leaf", inOwnDomain);
+    edge(root, mid);
+    edge(mid, leaf);
+    SearchDocs.awaitDoc(TABLE_INDEX, mid.getId(), doc -> upstreamCount(doc) == 1);
+    SearchDocs.awaitDoc(TABLE_INDEX, leaf.getId(), doc -> upstreamCount(doc) == 1);
+    OpenMetadataClient domainUser = domainOnlyUser(ns, own);
+
+    for (String depth : List.of("&nodeDepth=2&maxDepth=2", "&maxDepth=2")) {
+      String first = downstreamChainPage(root, depth, 0);
+      String second = downstreamChainPage(root, depth, 1);
+      assertEquals(List.of(mid.getFullyQualifiedName()), neighboursOf(domainUser, first, root));
+      assertEquals(List.of(leaf.getFullyQualifiedName()), neighboursOf(domainUser, second, root));
+      // The caller may view every asset of this lineage, so it is counted as an admin counts it.
+      assertEquals(
+          counts(SdkClients.adminClient(), second).totalDownstream(),
+          counts(domainUser, second).totalDownstream(),
+          second);
+    }
+  }
+
+  private static String downstreamChainPage(Table root, String depth, int from) {
+    return "/v1/lineage/getLineageByEntityCount?fqn="
+        + encodeURIComponent(root.getFullyQualifiedName())
+        + "&entityType=table&direction=Downstream"
+        + depth
+        + "&upstreamDepth=0&downstreamDepth=2&from="
+        + from
+        + "&size=1&include_pagination_info=true";
+  }
+
+  private static List<String> neighboursOf(OpenMetadataClient caller, String path, Table root) {
+    JsonNode page = JsonUtils.readTree(get(caller, path));
+    List<String> neighbours = new ArrayList<>();
+    page.path("nodes").fieldNames().forEachRemaining(neighbours::add);
+    neighbours.remove(root.getFullyQualifiedName());
+    return neighbours;
+  }
+
+  /**
    * behindHidden → hiddenUp → root ← visibleUp ← hiddenFeed, visibleFeed. What the root reaches only
    * through an asset the caller may not view is not counted at any depth, on any count path or
    * graph page shape, nor is a hidden asset deeper in the lineage.
@@ -418,10 +469,7 @@ public class LineageCountVisibilityIT {
 
   private static void assertPageNeighbours(
       OpenMetadataClient caller, String path, Fixture f, Table expectedNeighbour) {
-    JsonNode page = JsonUtils.readTree(get(caller, path));
-    List<String> neighbours = new ArrayList<>();
-    page.path("nodes").fieldNames().forEachRemaining(neighbours::add);
-    neighbours.remove(f.root().getFullyQualifiedName());
+    List<String> neighbours = neighboursOf(caller, path, f.root());
     if (expectedNeighbour == null) {
       assertTrue(neighbours.isEmpty(), path + " -> " + neighbours);
     } else {

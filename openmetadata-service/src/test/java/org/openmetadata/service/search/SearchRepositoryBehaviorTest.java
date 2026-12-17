@@ -77,7 +77,10 @@ import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
+import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
+import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.api.search.GlobalSettings;
@@ -114,6 +117,7 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.UsageDetails;
+import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.search.IndexMappingLoader;
@@ -134,6 +138,7 @@ import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.search.indexes.SearchIndex;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -4520,6 +4525,63 @@ class SearchRepositoryBehaviorTest {
 
     // Once for the request, and once more for an equal but separate request.
     verify(searchClient, times(2)).searchLineage(any(SearchLineageRequest.class));
+  }
+
+  /**
+   * root → mid → leaf, all in the caller's domains. A downstream page of the second item up to depth
+   * 2 holds leaf but not mid, which links it to the root; the page is cut from nodes already
+   * decided on the walk from the root, so leaf stays.
+   */
+  @Test
+  void aDomainOnlyPageKeepsADecidedNodeWhoseLinkToTheRootIsOnAnotherPage() throws IOException {
+    String root = "svc.db.schema.root";
+    String mid = "svc.db.schema.mid";
+    String leaf = "svc.db.schema.leaf";
+    EntityCountLineageRequest request =
+        new EntityCountLineageRequest()
+            .withFqn(root)
+            .withDirection(LineageDirection.DOWNSTREAM)
+            .withNodeDepth(2)
+            .withFrom(1)
+            .withSize(1);
+    LineageVisibility visibility =
+        LineageVisibility.EVERYTHING.with(
+            LineageDirection.DOWNSTREAM, Set.of(root, mid, leaf), true);
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(root, lineageNode(root));
+    nodes.put(leaf, lineageNode(leaf));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    edges.put("mid-leaf", lineageEdge(mid, leaf));
+    when(searchClient.searchLineageByEntityCount(request, visibility))
+        .thenReturn(new SearchLineageResult().withNodes(nodes).withDownstreamEdges(edges));
+
+    SearchLineageResult page =
+        repository.searchLineageByEntityCount(request, domainOnlySubject(), visibility);
+
+    assertEquals(Set.of(root, leaf), page.getNodes().keySet());
+    assertEquals(Set.of("mid-leaf"), page.getDownstreamEdges().keySet());
+  }
+
+  private static SubjectContext domainOnlySubject() {
+    SubjectContext subject = mock(SubjectContext.class);
+    when(subject.isAdmin()).thenReturn(false);
+    when(subject.hasDomainOnlyAccessRole()).thenReturn(true);
+    when(subject.hasDomains(anyList())).thenReturn(true);
+    return subject;
+  }
+
+  private static NodeInformation lineageNode(String fqn) {
+    Map<String, Object> entity = new HashMap<>();
+    entity.put("fullyQualifiedName", fqn);
+    entity.put("id", UUID.randomUUID().toString());
+    entity.put("entityType", Entity.TABLE);
+    return new NodeInformation().withEntity(entity);
+  }
+
+  private static EsLineageData lineageEdge(String from, String to) {
+    return new EsLineageData()
+        .withFromEntity(new RelationshipRef().withFullyQualifiedName(from))
+        .withToEntity(new RelationshipRef().withFullyQualifiedName(to));
   }
 
   @Test
