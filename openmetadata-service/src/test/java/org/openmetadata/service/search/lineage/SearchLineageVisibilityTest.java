@@ -15,6 +15,7 @@ package org.openmetadata.service.search.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -28,6 +29,7 @@ import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -64,6 +66,7 @@ class SearchLineageVisibilityTest {
   private static final String VISIBLE = "svc.db.schema.visible";
   private static final String HIDDEN = "svc.db.schema.hidden";
   private static final String BEHIND_HIDDEN = "svc.db.schema.behind_hidden";
+
   private static final SecurityContext SECURITY = mock(SecurityContext.class);
   private static final SubjectContext ADMIN =
       new SubjectContext(
@@ -441,6 +444,127 @@ class SearchLineageVisibilityTest {
 
     assertTrue(visibility.graphNodes().isEmpty());
     assertTrue(page.getNodes().isEmpty());
+  }
+
+  /**
+   * The root has 1,300 direct consumers and the caller may not view the last 300. The count
+   * traversals read up to 10,000 nodes a hop, so a walk that read fewer, all viewable, must not be
+   * taken as the caller seeing every node there.
+   */
+  @Test
+  void aWalkCutByItsPerHopLimitDoesNotCountNodesItNeverDecided() throws Exception {
+    List<String> consumers = consumers(1300);
+    List<String> hidden = consumers.subList(1000, consumers.size());
+    when(search.searchLineage(any(SearchLineageRequest.class), any()))
+        .thenAnswer(call -> walkReadingOneHop(call.getArgument(0), consumers));
+    SearchLineagePermissionFilter filter = filterHiding(hidden.toArray(String[]::new));
+
+    Set<String> pageCounts =
+        filter
+            .visibilityOf(SECURITY, CALLER, page(LineageDirection.DOWNSTREAM, 1))
+            .countedIn(LineageDirection.DOWNSTREAM);
+    Set<String> paginationInfoCounts =
+        filter
+            .visibilityOf(SECURITY, CALLER, countedDownstream(1))
+            .countedIn(LineageDirection.DOWNSTREAM);
+
+    assertNotNull(pageCounts, "an entity-count page must be counted over decided nodes only");
+    assertTrue(Collections.disjoint(pageCounts, hidden));
+    assertNotNull(paginationInfoCounts, "pagination info must be counted over decided nodes only");
+    assertTrue(Collections.disjoint(paginationInfoCounts, hidden));
+  }
+
+  /**
+   * A walk holding as many nodes past its root as it reads in one hop may have been cut there, so
+   * it is not taken as the caller seeing every node, even when the ceiling authorizes them all.
+   */
+  @Test
+  void aWalkAsLargeAsItsPerHopLimitIsCountedOverItsDecidedNodes() throws Exception {
+    when(search.searchLineage(any(SearchLineageRequest.class), any()))
+        .thenAnswer(
+            call -> {
+              SearchLineageRequest walk = call.getArgument(0);
+              return walkReadingOneHop(walk, consumers(walk.getLayerSize()));
+            });
+
+    LineageVisibility visibility =
+        SearchLineagePermissionFilter.forWholeLineage(viewingEverything())
+            .visibilityOf(SECURITY, CALLER, page(LineageDirection.DOWNSTREAM, 1));
+
+    assertNotNull(visibility.countedIn(LineageDirection.DOWNSTREAM));
+    assertFalse(visibility.isEverything());
+  }
+
+  @Test
+  void visibilityWalksReadAsManyNodesAHopAsTheCountsWithSlimDocuments() throws Exception {
+    filterHiding(HIDDEN).visibilityOf(SECURITY, CALLER, page(LineageDirection.DOWNSTREAM, 1));
+    filterHiding(HIDDEN).visibilityOf(SECURITY, CALLER, countedDownstream(1));
+
+    ArgumentCaptor<SearchLineageRequest> walks =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    verify(search, times(2)).searchLineage(walks.capture(), any());
+    for (SearchLineageRequest walk : walks.getAllValues()) {
+      assertEquals(0, walk.getLayerFrom());
+      assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, walk.getLayerSize());
+      assertTrue(
+          walk.getIncludeSourceFields().containsAll(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS));
+      assertTrue(walk.getIncludeSourceFields().contains("domains.fullyQualifiedName"));
+    }
+  }
+
+  /** {@code count} direct consumers of the root, in FQN order. */
+  private static List<String> consumers(int count) {
+    List<String> consumers = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      consumers.add(String.format("svc.db.schema.consumer_%05d", i));
+    }
+    return consumers;
+  }
+
+  /**
+   * A downstream walk of depth 1 as the search reads it: the root and the consumers its one hop
+   * returns, at most the walk's layer size of them.
+   */
+  private static SearchLineageResult walkReadingOneHop(
+      SearchLineageRequest walk, List<String> consumers) {
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    Map<String, EsLineageData> edges = new HashMap<>();
+    nodes.put(ROOT, new NodeInformation().withEntity(document(ROOT)).withNodeDepth(0));
+    int from = Math.min(walk.getLayerFrom(), consumers.size());
+    int to = Math.min(from + walk.getLayerSize(), consumers.size());
+    for (String consumer : consumers.subList(from, to)) {
+      nodes.put(consumer, new NodeInformation().withEntity(document(consumer)).withNodeDepth(1));
+      edges.put(consumer, edge(consumer, ROOT, false));
+    }
+    return new SearchLineageResult()
+        .withNodes(nodes)
+        .withUpstreamEdges(new HashMap<>())
+        .withDownstreamEdges(edges);
+  }
+
+  /** What {@code getPaginationInfo} counts downstream of the root, to {@code depth}. */
+  private static SearchLineageRequest countedDownstream(int depth) {
+    return new SearchLineageRequest()
+        .withFqn(ROOT)
+        .withEntityType(Entity.TABLE)
+        .withRootId(UUID.randomUUID())
+        .withUpstreamDepth(0)
+        .withDownstreamDepth(depth)
+        .withIncludeDeleted(false)
+        .withIsConnectedVia(false);
+  }
+
+  private static ViewPermissionFilter viewingEverything() {
+    ViewPermissionFilter decisions = mock(ViewPermissionFilter.class);
+    when(decisions.viewableIds(any(), anyList()))
+        .thenAnswer(
+            call -> {
+              List<EntityReference> refs = call.getArgument(1);
+              Set<UUID> ids = new HashSet<>();
+              refs.forEach(ref -> ids.add(ref.getId()));
+              return ids;
+            });
+    return decisions;
   }
 
   private static EntityCountLineageRequest page(LineageDirection direction, int depth) {

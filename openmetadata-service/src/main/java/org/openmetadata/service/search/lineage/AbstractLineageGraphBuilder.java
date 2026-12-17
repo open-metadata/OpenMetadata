@@ -562,7 +562,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   public static final int MAX_SEARCH_HITS = 10000;
 
   /** What a domain-only caller's walk is narrowed by. */
-  private static final String DOMAINS_FQN_FIELD = "domains.fullyQualifiedName";
+  static final String DOMAINS_FQN_FIELD = "domains.fullyQualifiedName";
 
   protected LineageVisibility.Graph searchScopedGraph(
       SearchLineageRequest request,

@@ -109,8 +109,12 @@ public class SearchLineagePermissionFilter {
 
   /** A filter for a request that covers a whole lineage within its depths, not one page of it. */
   public static SearchLineagePermissionFilter forWholeLineage(Authorizer authorizer) {
-    return new SearchLineagePermissionFilter(
-        new ViewPermissionFilter(authorizer), MAX_WHOLE_LINEAGE_REFERENCES);
+    return forWholeLineage(new ViewPermissionFilter(authorizer));
+  }
+
+  /** {@link #forWholeLineage(Authorizer)}, deciding with {@code viewFilter}. */
+  static SearchLineagePermissionFilter forWholeLineage(ViewPermissionFilter viewFilter) {
+    return new SearchLineagePermissionFilter(viewFilter, MAX_WHOLE_LINEAGE_REFERENCES);
   }
 
   /**
@@ -151,7 +155,7 @@ public class SearchLineagePermissionFilter {
   public static LineageVisibility visibilityFor(
       SubjectContext subjectContext, EntityCountLineageRequest request) {
     return needsFiltering(subjectContext)
-        ? new SearchLineagePermissionFilter(Entity.getAuthorizer())
+        ? forWholeLineage(Entity.getAuthorizer())
             .visibilityOf(securityContextOf(subjectContext), subjectContext, request)
         : LineageVisibility.EVERYTHING;
   }
@@ -166,7 +170,7 @@ public class SearchLineagePermissionFilter {
       EntityCountLineageRequest request,
       LineageVisibility visibility) {
     return needsFiltering(subjectContext)
-        ? new SearchLineagePermissionFilter(Entity.getAuthorizer())
+        ? forWholeLineage(Entity.getAuthorizer())
             .filterPage(
                 securityContextOf(subjectContext), subjectContext, page, request, visibility)
         : page;
@@ -404,21 +408,53 @@ public class SearchLineagePermissionFilter {
   }
 
   /**
-   * Walks {@code walk} as the caller's domains let the root reach it, and keeps what the root
-   * reaches there through nodes the caller can view. A caller whose domains narrow the walk is
-   * taken to meet nodes it may not see: the walk has already left them out.
+   * Walks {@code request} as the caller's domains let the root reach it, and keeps what the root
+   * reaches there through nodes the caller can view. A walk is taken to meet nodes the caller may
+   * not see when the caller's domains narrow it (it has already left them out), when it meets a
+   * node it does not keep, or when its per-hop limit may have cut it.
    */
   private Walk reachableOnWalk(
-      SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest walk) {
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      SearchLineageRequest request) {
+    SearchLineageRequest walk = asVisibilityWalk(request);
     SearchLineageResult lineage = searchLineage(walk, subjectContext);
     boolean narrowedByDomains = LineageDomainFilter.shouldApply(subjectContext);
     Walk walked = new Walk(new HashSet<>(), narrowedByDomains);
     if (!isEmpty(lineage)) {
       Set<String> walkedNodes = Set.copyOf(lineage.getNodes().keySet());
       Set<String> keep = reachableThroughViewable(securityContext, lineage, walk.getFqn());
-      walked = new Walk(keep, narrowedByDomains || !keep.containsAll(walkedNodes));
+      walked =
+          new Walk(
+              keep,
+              narrowedByDomains
+                  || reachedHopLimit(walk, walkedNodes)
+                  || !keep.containsAll(walkedNodes));
     }
     return walked;
+  }
+
+  /**
+   * {@code request} as a walk that decides counts: it reads as many nodes per hop as the count
+   * traversals do, so a hop it cuts names more nodes than one page request authorizes, and only
+   * the fields deciding needs.
+   */
+  private static SearchLineageRequest asVisibilityWalk(SearchLineageRequest request) {
+    Set<String> fields = new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS);
+    fields.add(AbstractLineageGraphBuilder.DOMAINS_FQN_FIELD);
+    return JsonUtils.deepCopy(request, SearchLineageRequest.class)
+        .withLayerFrom(0)
+        .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+        .withIncludeSourceFields(fields);
+  }
+
+  /**
+   * Whether {@code walk} holds as many nodes besides its root as it reads in one hop: a hop may
+   * have been cut there, leaving nodes the counts read undecided.
+   */
+  private static boolean reachedHopLimit(SearchLineageRequest walk, Set<String> walkedNodes) {
+    int beyondRoot = walkedNodes.size() - (walkedNodes.contains(walk.getFqn()) ? 1 : 0);
+    return beyondRoot >= walk.getLayerSize();
   }
 
   /** {@code walk} in {@code direction} only, within {@code depth}. */

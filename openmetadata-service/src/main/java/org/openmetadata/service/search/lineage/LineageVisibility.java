@@ -24,8 +24,9 @@ import org.openmetadata.schema.api.lineage.SearchLineageResult;
 /**
  * The lineage nodes one caller may see, by direction, which entity-count pages and lineage counts
  * are cut to. A direction is decided by walking it from the root: the nodes the root reaches there
- * through nodes the caller can view. A direction where the walk met no node the caller may not see
- * is counted as it is, so a caller who sees everything gets the pages and counts an admin gets.
+ * through nodes the caller can view. A direction where the walk met no node the caller may not see,
+ * and was not cut by its limits, is counted as it is, so a caller who sees everything gets the pages
+ * and counts an admin gets.
  */
 public final class LineageVisibility {
   /** For a caller who sees every node: pages and counts are taken as they are. */

@@ -965,9 +965,9 @@ public class LineageResource {
             .withIsConnectedVia(isConnectedVia(root.getType()))
             .withStartTime(startTime)
             .withEndTime(endTime);
-    // The counts cover only what the caller may see.
+    // The counts cover only what the caller may see, decided on the whole lineage they count.
     LineageVisibility visibility =
-        searchLineagePermissionFilter.visibilityOf(
+        wholeLineagePermissionFilter.visibilityOf(
             securityContext, getSubjectContext(securityContext), counted);
     return Entity.getSearchRepository().getLineagePaginationInfo(counted, visibility);
   }
@@ -1183,13 +1183,14 @@ public class LineageResource {
             .withIncludePaginationInfo(includePaginationInfo)
             .withStartTime(startTime)
             .withEndTime(endTime);
-    // The page is cut from, and its counts taken over, only what the caller may see.
+    // The page is cut from, and its counts taken over, only what the caller may see of the whole
+    // lineage the counts cover.
     LineageVisibility visibility =
-        searchLineagePermissionFilter.visibilityOf(securityContext, subjectContext, request);
+        wholeLineagePermissionFilter.visibilityOf(securityContext, subjectContext, request);
     SearchLineageResult page =
         Entity.getSearchRepository()
             .searchLineageByEntityCount(request, subjectContext, visibility);
-    return searchLineagePermissionFilter.filterPage(
+    return wholeLineagePermissionFilter.filterPage(
         securityContext, subjectContext, page, request, visibility);
   }
 
