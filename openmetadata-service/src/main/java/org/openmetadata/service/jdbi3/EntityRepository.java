@@ -95,6 +95,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.util.TokenBuffer;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
@@ -9929,15 +9930,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return loadable;
   }
 
-  // The getter of each indexed field, per entity class: a finite set, so the map stays bounded
-  private static final Map<Class<?>, Map<String, Optional<Method>>> FIELD_GETTERS =
-      new ConcurrentHashMap<>();
+  // The getter of each indexed field, keyed by entity class and field name
+  private static final Map<String, Optional<Method>> FIELD_GETTERS =
+      Caffeine.newBuilder().maximumSize(1000).<String, Optional<Method>>build().asMap();
 
   private static boolean isUnset(EntityInterface<?> entity, String field) {
     Optional<Method> getter =
-        FIELD_GETTERS
-            .computeIfAbsent(entity.getClass(), type -> new ConcurrentHashMap<>())
-            .computeIfAbsent(field, name -> getterOf(entity.getClass(), name));
+        FIELD_GETTERS.computeIfAbsent(
+            entity.getClass().getName() + "#" + field, key -> getterOf(entity.getClass(), field));
     boolean unset = true;
     if (getter.isPresent()) {
       try {
