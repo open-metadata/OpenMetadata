@@ -266,6 +266,14 @@ public class LineageRepository {
           resolveEdgePipeline(lineageDetails.getPipeline(), storedPipeline));
     }
 
+    if (lineageDetails.getColumnsLineage() == null
+        && priorDetails != null
+        && priorDetails.getColumnsLineage() != null) {
+      lineageDetails.setColumnsLineage(
+          priorDetails.getColumnsLineage().stream()
+              .map(mapping -> JsonUtils.deepCopy(mapping, ColumnLineage.class))
+              .toList());
+    }
     applyTemporalFields(lineageDetails, priorDetails, updatedBy, System.currentTimeMillis());
     preserveAssetEdges(lineageDetails, priorDetails);
 
