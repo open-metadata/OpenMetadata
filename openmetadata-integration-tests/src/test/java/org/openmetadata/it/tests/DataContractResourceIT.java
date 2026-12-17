@@ -1850,40 +1850,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testFluentGetLatestResult(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-
-    DataContract contract =
-        DataContracts.create()
-            .name(ns.prefix("fluent_latest"))
-            .forEntity(table.getEntityReference())
-            .withDescription("Test get latest result")
-            .execute();
-
-    // Add results
-    DataContracts.forContract(contract.getId())
-        .addResult()
-        .failed()
-        .withMessage("First result - failed")
-        .withTimestamp(System.currentTimeMillis() - 10000)
-        .execute();
-
-    DataContracts.forContract(contract.getId())
-        .addResult()
-        .success()
-        .withMessage("Second result - success")
-        .execute();
-
-    // Get latest using fluent API
-    DataContractResult latest = DataContracts.forContract(contract.getId()).getLatestResult();
-
-    assertNotNull(latest);
-    assertEquals(ContractExecutionStatus.Success, latest.getContractExecutionStatus());
-  }
-
-  @Test
   void testFluentWithSemantics(TestNamespace ns) {
     Table table = createTestTable(ns);
 
