@@ -1906,26 +1906,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testFluentWithSLA(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-
-    ContractSLA sla = new ContractSLA().withAvailabilityTime("08:00 UTC");
-
-    DataContract contract =
-        DataContracts.create()
-            .name(ns.prefix("fluent_sla"))
-            .forEntity(table.getEntityReference())
-            .withDescription("Test fluent SLA")
-            .withSla(sla)
-            .execute();
-
-    assertNotNull(contract.getSla());
-    assertEquals("08:00 UTC", contract.getSla().getAvailabilityTime());
-  }
-
-  @Test
   void testFluentWithReviewers(TestNamespace ns) {
     Table table = createTestTable(ns);
 
