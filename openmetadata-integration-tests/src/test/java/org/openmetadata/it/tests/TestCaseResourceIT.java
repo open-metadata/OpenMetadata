@@ -252,7 +252,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
   /** For a test that filters by service: a table in a chain of its own. */
   private Table createTableInOwnService(TestNamespace ns, List<TagLabel> tags) {
-    return createTableInSchema(ns, createSchemaInOwnService(ns.uniqueShortId()), tags);
+    return createTableInSchema(ns, createSchemaInOwnService(ns), tags);
   }
 
   // Tables only read their schema, so one service, database and schema per class run is enough.
@@ -261,8 +261,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
   @BeforeAll
   static void createSharedSchema() {
-    sharedSchema = createSchemaInOwnService(CLASS_NAMESPACE.uniqueShortId());
-    CLASS_NAMESPACE.trackRoot(Entity.DATABASE_SERVICE, sharedSchema.getService().getId());
+    sharedSchema = createSchemaInOwnService(CLASS_NAMESPACE);
   }
 
   @AfterAll
@@ -270,7 +269,8 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
   }
 
-  private static DatabaseSchema createSchemaInOwnService(String shortId) {
+  private static DatabaseSchema createSchemaInOwnService(TestNamespace ns) {
+    String shortId = ns.uniqueShortId();
     // Use short names to avoid FQN length limit (256 chars)
     PostgresConnection conn =
         DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
@@ -281,6 +281,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .connection(conn)
             .description("Test Postgres service")
             .create();
+    ns.trackRoot(Entity.DATABASE_SERVICE, service);
 
     CreateDatabase dbReq = new CreateDatabase();
     dbReq.setName("db_" + shortId);
@@ -7848,46 +7849,48 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTable(ns);
 
-    TestCaseBuilder.create(client)
-        .name(ns.prefix("search_no_match"))
-        .forColumn(table, "id")
-        .testDefinition("columnValuesToBeBetween")
-        .parameter("minValue", "1")
-        .parameter("maxValue", "1000")
-        .create();
+    TestCase testCase =
+        TestCaseBuilder.create(client)
+            .name(ns.prefix("search_no_match"))
+            .forColumn(table, "id")
+            .testDefinition("columnValuesToBeBetween")
+            .parameter("minValue", "1")
+            .parameter("maxValue", "1000")
+            .create();
 
-    Awaitility.await("no test cases of " + table.getName() + " listed for an unknown column")
+    // Listed under its own column first, so the empty answer below cannot come from a missing
+    // index.
+    Awaitility.await(testCase.getName() + " listed for column id")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
         .pollDelay(Duration.ZERO)
         .untilAsserted(
-            () -> {
-              String response =
-                  client
-                      .getHttpClient()
-                      .executeForString(
-                          HttpMethod.GET,
-                          "/v1/dataQuality/testCases/search/list",
-                          null,
-                          RequestOptions.builder()
-                              .queryParam("columnName", "nonexistent_column")
-                              .queryParam(
-                                  "entityLink",
-                                  String.format("<#E::table::%s>", table.getFullyQualifiedName()))
-                              .queryParam("limit", "100")
-                              .build());
+            () ->
+                assertEquals(
+                    List.of(testCase.getName()), searchListTestCaseNamesByColumn(table, "id")));
+    assertTrue(
+        searchListTestCaseNamesByColumn(table, "nonexistent_column").isEmpty(),
+        "Should return no results for a non-matching column");
+  }
 
-              assertNotNull(response);
-              org.openmetadata.schema.utils.ResultList<TestCase> results =
-                  JsonUtils.readValue(
-                      response,
-                      new com.fasterxml.jackson.core.type.TypeReference<
-                          org.openmetadata.schema.utils.ResultList<TestCase>>() {});
-
-              assertTrue(
-                  results.getData().isEmpty(),
-                  "Should return no results for a non-matching column");
-            });
+  private static List<String> searchListTestCaseNamesByColumn(Table table, String columnName) {
+    String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/dataQuality/testCases/search/list",
+                null,
+                RequestOptions.builder()
+                    .queryParam("columnName", columnName)
+                    .queryParam(
+                        "entityLink",
+                        String.format("<#E::table::%s>", table.getFullyQualifiedName()))
+                    .queryParam("limit", "100")
+                    .build());
+    ResultList<TestCase> results =
+        JsonUtils.readValue(response, new TypeReference<ResultList<TestCase>>() {});
+    return results.getData().stream().map(TestCase::getName).toList();
   }
 
   @Test
@@ -8404,12 +8407,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     return results.getData().stream().map(TestCase::getName).toList();
   }
 
-  /**
-   * Verifies that PATCH with op:replace on displayName succeeds even when the test case was created
-   * without a displayName. The search index sets displayName to the entity name, so the UI sends
-   * op:replace. The server must handle this gracefully (converting replace→add when the path is
-   * absent in the persisted entity).
-   */
   private void addTestCasesToLogicalTestSuite(
       OpenMetadataClient client, UUID testSuiteId, List<UUID> testCaseIds) {
     Map<String, Object> request = new HashMap<>();
