@@ -30,6 +30,7 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -538,8 +539,20 @@ public class DomainReassignmentAuthorizationIT {
     CsvImportResult dryRun = importDatabaseCsv(scoped, database, csv, true);
     CsvImportResult imported = importDatabaseCsv(scoped, database, csv, false);
 
+    assertRowRefusedNaming(dryRun, table, scoped.otherDomain());
+    assertRowRefusedNaming(imported, table, scoped.otherDomain());
     assertEquals(scoped.heldDomain().getId(), domainOf(table), imported.getImportResultsCsv());
-    assertEquals(imported.getNumberOfRowsFailed(), dryRun.getNumberOfRowsFailed());
+  }
+
+  /** The table's own result row failed, naming the domain it would have entered. */
+  private static void assertRowRefusedNaming(CsvImportResult result, Table table, Domain refused) {
+    String row = null;
+    for (String line : result.getImportResultsCsv().split("\n")) {
+      row = line.contains("," + table.getName() + ",") ? line : row;
+    }
+    String results = result.getImportResultsCsv();
+    assertTrue(row != null && row.startsWith(EntityCsv.IMPORT_FAILED), results);
+    assertTrue(row.contains(refused.getFullyQualifiedName()), results);
   }
 
   /** The test case endpoint authorizes against the table and saves through the repository. */
