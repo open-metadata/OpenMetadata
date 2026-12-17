@@ -1,0 +1,55 @@
+# Auto Classification resumes from completed table checkpoints
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-17 (initial)
+- **Deciders:** #39688 implementation owner
+- **Guard:** `IngestionPipelineCheckpointIT`, `test_classification_workflow.py`, and `MetadataAgentsView.browser.test.tsx`
+- **Related:** [#39688](https://github.com/open-metadata/OpenMetadata/issues/39688), [#39690](https://github.com/open-metadata/OpenMetadata/pull/39690)
+
+## Context
+
+A replacement classification runner can repeat expensive sampling and tag writes for tables that
+already finished. Ingestion, the server and the UI need a common meaning for saved completion and
+reported recovery. The implementation reuses entity extensions, pipeline status authorization,
+batched table discovery and the existing progress stream.
+
+## Decision
+
+Enable checkpoints for database Auto Classification with a pipeline FQN, an explicit run UUID and
+the metadata REST sink. This includes sampling-only configurations. Store one entity extension
+per pipeline UUID and table UUID, under `ingestionPipeline.checkpoint.table.<tableUUID>` with
+schema `ingestionPipelineCheckpoint`. Its payload contains `runId` and warning counts by enabled
+step. A successful write replaces that table's previous marker. Lookup returns only markers
+matching the requested run UUID. Separate pipelines have independent markers for the same table.
+Reads use pipeline `VIEW_ALL` permission and writes use `EDIT_INGESTION_PIPELINE_STATUS`.
+
+Save a marker after a table returns a result without new recorded step errors and, when enabled,
+with an available classification model. Preserve existing warning severity. A recovered table
+restores one successful record for each enabled step and its saved warning counts. Retry every
+table without a matching marker. Errors from earlier attempts do not affect the verdict after a
+successful retry. Errors that occur again contribute through the existing success thresholds.
+A marker preserves warning counts only. It cannot reconstruct individual messages or stack traces.
+
+Look up markers during discovery batches, which default to 50 tables. Limit each lookup request
+to 100 IDs and attempt one save per successful table. Checkpoint requests use a three-second
+connection timeout, a five-second read timeout and no HTTP retries. These bounds keep optional
+checkpoint traffic from delaying ordinary work for the client's usual retry budget. Log failures
+and continue processing. A failed lookup replays that batch, and a failed save leaves the table
+eligible for replay. Always attempt subsequent saves after failures.
+
+Recovery requires the replacement to receive the same pipeline identity and run UUID. Assume one
+active writer per pipeline. A fresh UUID starts a new run. These rules do not provide mutual
+exclusion or guarantee that a deployment launcher preserves the UUID across replacements.
+
+The UI shows the current attempt's classified count, including recovered tables, and a separate
+recovered count with an explanatory tooltip. Progress can fall after restart and rise as batches
+are rediscovered. The recovered count describes skipped work without declaring a recovery phase.
+
+## Consequences
+
+Storage grows with pipeline/table pairs rather than attempts. No per-run checkpoint history is
+kept. A crash after catalog writes and before the marker acknowledgment can repeat work. A lost
+acknowledgment or unavailable checkpoint service can also cause replay. Overlapping writers can
+overwrite newer markers, so concurrent-run coordination requires a separate design. Additional
+traffic is one lookup per discovery batch and one write per successful table under healthy
+conditions. Failure delays accumulate per attempted request within the configured timeout bounds.
