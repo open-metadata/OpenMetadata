@@ -1858,8 +1858,11 @@ public class SearchRepository {
       // Rebuilt from the table: the column tree, the inherited fields and the inherited terms
       deleteTableColumns(table);
       indexTableColumns(table);
-    } else if (!isTagsOnlyChange(changeDescription)) {
-      // Only inherited fields changed - use efficient update
+    } else if (!isTagsOnlyChange(changeDescription)
+        && !changesOnly(changeDescription, Entity.FIELD_FOLLOWERS)) {
+      // Only inherited fields changed - use efficient update. A column cannot be followed and its
+      // entry carries no followers, so a follow or unfollow leaves the column entries alone
+      // (ADR:2026-12-16-column-search-documents-carry-no-followers).
       updateTableColumnsInheritedFields(table);
     } else {
       written = false;
@@ -1904,10 +1907,13 @@ public class SearchRepository {
    * the next column-affecting change or reindex refreshes.
    */
   private boolean isTagsOnlyChange(ChangeDescription changeDescription) {
+    return changesOnly(changeDescription, Entity.FIELD_TAGS);
+  }
+
+  private boolean changesOnly(ChangeDescription changeDescription, String field) {
     return changeDescription != null
         && changedFieldNames(changeDescription).findAny().isPresent()
-        && changedFieldNames(changeDescription)
-            .allMatch(fieldName -> fieldName.startsWith(Entity.FIELD_TAGS));
+        && changedFieldNames(changeDescription).allMatch(fieldName -> fieldName.startsWith(field));
   }
 
   /**
@@ -1983,9 +1989,6 @@ public class SearchRepository {
       }
       if (table.getDomains() != null) {
         inheritedFields.put("domains", buildEntityRefListWithDisplayName(table.getDomains()));
-      }
-      if (table.getFollowers() != null) {
-        inheritedFields.put("followers", SearchIndexUtils.parseFollowers(table.getFollowers()));
       }
 
       int totalVotes =

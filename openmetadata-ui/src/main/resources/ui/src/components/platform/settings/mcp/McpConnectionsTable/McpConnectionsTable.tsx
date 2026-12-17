@@ -166,9 +166,9 @@ const McpConnectionsTable = ({
     );
   };
 
-  // Calls do not name their OAuth grant yet, so an OAuth row shows its last token refresh.
+  // An OAuth row with no calls in the window shows its last token refresh instead.
   const renderLastUsed = (connection: MCPConnection) =>
-    connection.kind === ConnectionKind.OAuth ? (
+    connection.kind === ConnectionKind.OAuth && connection.lastUsed == null ? (
       <Box direction="col" gap={1}>
         <span>{formatConnectionTime(connection.lastRefreshedAt)}</span>
         <Typography color="secondary" size="text-xs">
@@ -225,7 +225,10 @@ const McpConnectionsTable = ({
   const renderActions = (connection: MCPConnection) => {
     switch (connection.kind) {
       case ConnectionKind.OAuth:
-        return revokeMenu(connection, [RevokeScope.CLIENT, RevokeScope.USER]);
+        // A grant that has ended has no last refresh and nothing left to revoke.
+        return connection.lastRefreshedAt == null
+          ? NO_DATA_PLACEHOLDER
+          : revokeMenu(connection, [RevokeScope.CLIENT, RevokeScope.USER]);
       case ConnectionKind.Bot:
         return connection.botName
           ? renderBotLink(connection.botName)
