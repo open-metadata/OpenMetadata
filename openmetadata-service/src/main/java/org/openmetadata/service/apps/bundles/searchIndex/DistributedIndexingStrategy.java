@@ -173,6 +173,9 @@ public class DistributedIndexingStrategy {
     final boolean stoppedByWriteBlock = ReindexWriteBlock.isWriteBlockFailure(finalJob);
     final Map<String, Object> metadata = collectFinalStats(stats, finalJob);
     final boolean ownsIndexes = !distributedExecutor.lostReindexLock();
+    if (!ownsIndexes) {
+      stopRoutingLiveWritesTo(stagedIndexContext);
+    }
     final boolean allPromoted =
         ownsIndexes
             && promoteAll(
@@ -185,6 +188,23 @@ public class DistributedIndexingStrategy {
     failure.ifPresent(reason -> metadata.put(ExecutionResult.FAILURE_REASON_KEY, reason));
     return buildResult(
         stats, resultStatus(stats, allPromoted, failure.isPresent()), metadata, startTime);
+  }
+
+  /**
+   * Stops this server's live writes to the staged indexes of a run that lost its lock, without
+   * deleting them. Promotion was the only step that unregistered them, and this server's own
+   * routing outranks the cluster-wide one, so its edits kept going to indexes nothing will promote
+   * instead of to the new run's, until a restart.
+   */
+  private void stopRoutingLiveWritesTo(ReindexContext stagedIndexContext) {
+    stagedIndexContext
+        .getEntities()
+        .forEach(
+            entityType ->
+                stagedIndexContext
+                    .getStagedIndex(entityType)
+                    .ifPresent(
+                        staged -> searchRepository.unregisterStagedIndex(entityType, staged)));
   }
 
   /**

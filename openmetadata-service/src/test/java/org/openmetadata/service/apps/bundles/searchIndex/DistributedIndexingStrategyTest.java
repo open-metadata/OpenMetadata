@@ -891,7 +891,8 @@ class DistributedIndexingStrategyTest {
   /**
    * After a stall the lock lapsed, the sweep failed the job and another run took the lock. This
    * run's promotion would move aliases and delete indexes by name, which the new run is building,
-   * so it leaves every index alone.
+   * so it leaves every index alone, and stops routing this server's live writes to its own staged
+   * indexes, which would otherwise outrank the new run's.
    */
   @Test
   void aRunThatLostItsLockToAnotherRunLeavesTheIndexesAlone() {
@@ -904,7 +905,9 @@ class DistributedIndexingStrategyTest {
         DistributedIndexingStrategy.LOST_LOCK_FAILURE,
         run.result().metadata().get(ExecutionResult.FAILURE_REASON_KEY));
     verify(run.promotionHandler(), never()).finalizeReindex(any(), anyBoolean());
+    verify(run.promotionHandler(), never()).discardStagedIndexes(any(ReindexContext.class));
     verify(run.executor()).failRun(DistributedIndexingStrategy.LOST_LOCK_FAILURE);
+    verify(searchRepository).unregisterStagedIndex(Entity.TABLE, Entity.TABLE + "_staged");
   }
 
   /**

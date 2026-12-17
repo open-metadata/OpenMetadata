@@ -722,7 +722,8 @@ class DistributedSearchIndexExecutorTest {
 
   /**
    * After a stall the lock lapsed and another run took it: an entity finishing here must not be
-   * promoted, which would move aliases and delete indexes the new run is building.
+   * promoted, which would move aliases and delete indexes the new run is building. Its staged index
+   * stops receiving this server's live writes but is not deleted.
    */
   @Test
   void anEntityIsNotPromotedOnceAnotherRunHoldsTheLock() throws Exception {
@@ -738,12 +739,20 @@ class DistributedSearchIndexExecutorTest {
     when(coordinator.refreshReindexLock(jobId)).thenReturn(false);
     when(coordinator.tryAcquireReindexLock(jobId)).thenReturn(false);
 
-    Object promoted =
-        invokePrivate(
-            "promoteEntityIndex", new Class<?>[] {String.class, boolean.class}, "table", true);
+    SearchRepository searchRepository = mock(SearchRepository.class);
+
+    Object promoted;
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      promoted =
+          invokePrivate(
+              "promoteEntityIndex", new Class<?>[] {String.class, boolean.class}, "table", true);
+    }
 
     assertEquals(false, promoted);
     verify(defaultHandler, never()).promoteEntityIndex(any(), anyBoolean());
+    verify(searchRepository).unregisterStagedIndex("table", "staged_table");
+    verify(searchRepository, never()).getSearchClient();
   }
 
   @Test

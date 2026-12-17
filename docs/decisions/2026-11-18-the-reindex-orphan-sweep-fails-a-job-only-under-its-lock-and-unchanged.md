@@ -134,7 +134,10 @@ can still fail a live job from a peer's sweep.
 - A run whose lock lapsed may find another run holding it when it resumes. Promotion moves aliases
   and deletes indexes by name, so it then promotes nothing, mid-run or at the end: it renews its
   lock, or takes it back if nothing holds it, and otherwise fails its job ("Another reindex took
-  the reindex lock …") and leaves every index alone (`lostReindexLock`). A lock that cannot be read
+  the reindex lock …") and leaves every index alone (`lostReindexLock`). It does unregister its
+  staged indexes from this server's routing, without deleting them: promotion was the only step
+  that did, and this server's own routing outranks the cluster-wide one, so its live writes would
+  have kept going to indexes nothing promotes instead of the new run's. A lock that cannot be read
   is not taken as lost.
 - A run whose job was failed (every worker failing, a write block) reports FAILED with the job's
   reason even when it recorded no failed records; an abandonment the run outlived still yields to

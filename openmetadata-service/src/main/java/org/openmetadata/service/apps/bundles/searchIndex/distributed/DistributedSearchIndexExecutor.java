@@ -1746,6 +1746,12 @@ public class DistributedSearchIndexExecutor {
       LOG.warn(
           "Not promoting '{}': another reindex holds the reindex lock and builds the same indexes",
           entityType);
+      // Left registered, this server's routing would outrank the new run's and keep its live
+      // writes on an index nothing will promote. The index itself is left for the cleanup.
+      stagedIndexContext
+          .getStagedIndex(entityType)
+          .ifPresent(
+              staged -> Entity.getSearchRepository().unregisterStagedIndex(entityType, staged));
       return false;
     }
     EntityReindexContext entityContext =
