@@ -45,6 +45,10 @@ some(var tags, and(==(var source, "Glossary"), hasParent(var tagFQN, ["Business"
   used by both is one option, and the Source row tells them apart.
 - Offered wherever the Tags field is: workflow builder and data-asset rules (shared field config)
   and contract semantics (its own Tags field).
+- In contract semantics, Tags, Glossary Term and Tier all read `{"var":"tags"}`. A rule with no
+  stored tree (written through the API) is parsed from its JSON Logic, and the builder opens
+  `tags` in the first field that claims it, so the Tags field claims it first; otherwise a
+  Has-parent rule would open in Tier, which has no such operator, and be dropped.
 
 ## Consequences
 
@@ -52,4 +56,6 @@ some(var tags, and(==(var source, "Glossary"), hasParent(var tagFQN, ["Business"
 - The rule names the parent by FQN, so renaming a classification or glossary leaves saved rules
   pointing at the old name.
 - Only the Tags field has the operator; Column Tags does not.
+- A contract Glossary Term or Tier rule written through the API without a tree now opens as a
+  Tags row (it opened as Tier before). It saves back to the same JSON Logic either way.
 - The picker loads up to 1000 classifications and 1000 glossaries, without paging.

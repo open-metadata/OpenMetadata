@@ -3,6 +3,8 @@ package org.openmetadata.service.rules;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.jamsesso.jsonlogic.JsonLogic;
+import io.github.jamsesso.jsonlogic.JsonLogicException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -133,16 +135,29 @@ class RuleEngineTagParentRuleTest {
     assertEquals(false, apply(noneUnderPii, classificationTag("PII.Sensitive")));
   }
 
+  /**
+   * Evaluates without {@link RuleEngine#apply}, which turns every exception into {@code false}:
+   * rule validation calls the operator directly, so a throwing operator would fail entity writes.
+   */
+  private static Object applyUnguarded(String rule, TagLabel... tags) throws JsonLogicException {
+    JsonLogic jsonLogic = new JsonLogic();
+    LogicOps.addCustomOps(jsonLogic);
+    return jsonLogic.apply(rule, tableWith(tags));
+  }
+
   @Test
-  void malformedOrMissingArgumentsDoNotMatch() {
+  void malformedOrMissingArgumentsDoNotMatch() throws JsonLogicException {
     TagLabel sensitive = classificationTag("PII.Sensitive");
 
-    assertEquals(false, apply(anyTag(hasParent("\"PII")), sensitive));
-    assertEquals(false, apply(anyTag(hasParent()), sensitive));
-    assertEquals(false, apply(anyTag("{\"hasParent\":[{\"var\":\"tagFQN\"}]}"), sensitive));
-    assertEquals(false, apply(anyTag("{\"hasParent\":[{\"var\":\"tagFQN\"},\"PII\"]}"), sensitive));
+    assertEquals(false, applyUnguarded(anyTag(hasParent("\"PII")), sensitive));
+    assertEquals(false, applyUnguarded(anyTag(hasParent()), sensitive));
     assertEquals(
-        false, apply(anyTag("{\"hasParent\":[{\"var\":\"missing\"},[\"PII\"]]}"), sensitive));
+        false, applyUnguarded(anyTag("{\"hasParent\":[{\"var\":\"tagFQN\"}]}"), sensitive));
+    assertEquals(
+        false, applyUnguarded(anyTag("{\"hasParent\":[{\"var\":\"tagFQN\"},\"PII\"]}"), sensitive));
+    assertEquals(
+        false,
+        applyUnguarded(anyTag("{\"hasParent\":[{\"var\":\"missing\"},[\"PII\"]]}"), sensitive));
   }
 
   @Test

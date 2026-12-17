@@ -31,6 +31,9 @@ export const getSematicRuleFields = () => {
     label: t('label.tag-plural'),
     type: '!group',
     mode: 'some',
+    // Registered before the Glossary Term and Tier aliases, so a rule loaded from JSON Logic alone
+    // (no stored tree) opens `{"var":"tags"}` in Tags, the only field with Source and Has parent.
+    fieldName: 'tags',
     defaultField: 'tagFQN',
     subfields: {
       tagFQN: {

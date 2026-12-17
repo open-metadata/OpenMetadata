@@ -166,9 +166,11 @@ public class LogicOps {
     if (arguments.length == 2
         && arguments[0] instanceof String fqn
         && arguments[1] instanceof List<?> parents) {
+      final List<String> segments = segmentsOf(fqn);
       matches =
           parents.stream()
-              .anyMatch(parent -> parent instanceof String parentFqn && isUnder(fqn, parentFqn));
+              .anyMatch(
+                  parent -> parent instanceof String parentFqn && isUnder(segments, parentFqn));
     }
     return matches;
   }
@@ -176,18 +178,23 @@ public class LogicOps {
   // Whole segments from the quote-aware split are compared, so "pii.v2".email is under "pii.v2"
   // and PIIx.Sensitive is not under PII. Any depth counts: Business.Finance.Revenue is under
   // Business. A FQN is not under itself.
-  private static boolean isUnder(final String fqn, final String parentFqn) {
-    boolean under = false;
+  private static boolean isUnder(final List<String> segments, final String parentFqn) {
+    final List<String> parentSegments = segmentsOf(parentFqn);
+    return !parentSegments.isEmpty()
+        && segments.size() > parentSegments.size()
+        && segments.subList(0, parentSegments.size()).equals(parentSegments);
+  }
+
+  // A malformed FQN (an unbalanced quote) has no segments, so it is under nothing and nothing is
+  // under it.
+  private static List<String> segmentsOf(final String fqn) {
+    List<String> segments = List.of();
     try {
-      final List<String> segments = List.of(FullyQualifiedName.split(fqn));
-      final List<String> parentSegments = List.of(FullyQualifiedName.split(parentFqn));
-      under =
-          segments.size() > parentSegments.size()
-              && segments.subList(0, parentSegments.size()).equals(parentSegments);
+      segments = List.of(FullyQualifiedName.split(fqn));
     } catch (IllegalArgumentException e) {
-      LOG.debug("hasParent skipped malformed FQN '{}' or parent '{}'", fqn, parentFqn, e);
+      LOG.debug("hasParent skipped malformed FQN '{}'", fqn, e);
     }
-    return under;
+    return segments;
   }
 
   private static boolean isPropertySet(final Object[] arguments) {

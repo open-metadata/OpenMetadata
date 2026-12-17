@@ -794,8 +794,6 @@ class JSONLogicSearchClassBase {
     return this.filterTagOptions(resolvedTierOptions, searchOrValues);
   };
 
-  // "Classification" or "Glossary" on a tag label, so a "Has parent" rule can tell a classification from a glossary
-  // of the same name.
   // Same picker as the multiselect, fed with the parents a tag can sit under rather than the field's own options. A
   // prototype method, so the widget map can call it while the instance fields are still being set.
   private tagParentWidget(): MultiSelectWidget {
@@ -819,6 +817,8 @@ class JSONLogicSearchClassBase {
     };
   }
 
+  // "Classification" or "Glossary" on a tag label, so a "Has parent" rule can tell a classification from a glossary
+  // of the same name.
   public get tagSourceField(): FieldOrGroup {
     return {
       label: t('label.source'),

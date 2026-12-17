@@ -10,12 +10,24 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { SearchOutputType } from '../../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import { EntityReferenceFields } from '../../enums/AdvancedSearch.enum';
+import { EntityType } from '../../enums/entity.enum';
 import { searchQuery } from '../../rest/searchAPI';
+import { buildQueryBuilderConfig } from '../queryBuilder/config';
+import { formatQuery } from '../queryBuilder/formatters';
+import { loadQueryBuilderTree } from '../queryBuilder/tree';
+import { QUERY_BUILDER_GROUP_MODE } from '../queryBuilder/types';
 import { getSematicRuleFields } from './DataContractSemanticRuleUtils';
 
 jest.mock('../../rest/searchAPI', () => ({
   searchQuery: jest.fn(),
+}));
+
+jest.mock('../../rest/metadataTypeAPI', () => ({
+  getEntityLifecycleStages: jest
+    .fn()
+    .mockResolvedValue({ stages: [], entityTypes: [] }),
 }));
 
 const mockSearchQuery = searchQuery as jest.Mock;
@@ -74,4 +86,43 @@ describe('getSematicRuleFields', () => {
       'select_not_equals',
     ]);
   });
+
+  // A rule written through the API has no stored tree, so the editor parses its JSON Logic, where
+  // Tags, Glossary Term and Tier all read `{"var":"tags"}`.
+  it.each([
+    [
+      'Source and Has parent',
+      {
+        and: [
+          { '==': [{ var: 'source' }, 'Glossary'] },
+          { hasParent: [{ var: 'tagFQN' }, ['Business']] },
+        ],
+      },
+    ],
+    ['Has parent alone', { hasParent: [{ var: 'tagFQN' }, ['PII']] }],
+  ])(
+    'reopens a contract rule with %s from its JSON Logic alone',
+    (_, condition) => {
+      const rule = { and: [{ some: [{ var: 'tags' }, condition] }] };
+      const config = buildQueryBuilderConfig({
+        outputType: SearchOutputType.JSONLogic,
+        entityType: EntityType.TABLE,
+        groupMode: QUERY_BUILDER_GROUP_MODE.FLAT,
+        fields: getSematicRuleFields(),
+        showLabels: false,
+        useFriendlyOperatorLabels: true,
+      });
+      const tree = loadQueryBuilderTree({
+        config,
+        value: JSON.stringify(rule),
+        outputType: SearchOutputType.JSONLogic,
+      });
+
+      expect(
+        JSON.parse(
+          formatQuery(tree, config, SearchOutputType.JSONLogic).value as string
+        )
+      ).toEqual(rule);
+    }
+  );
 });
