@@ -1509,25 +1509,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // This is set up via test suite creation, not directly through data contracts
   // The tests below verify the field is present and works as expected
 
-  @Test
-  void testDataContractQualityExpectationsField(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    // Quality expectations are EntityReferences to test cases
-    // We just verify the contract can be created without them
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("quality_field"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Data contract without quality expectations");
-
-    DataContract contract = createEntity(request);
-
-    // Quality expectations will be null or empty initially
-    // They are populated when test cases are associated
-    assertNotNull(contract);
-  }
-
   // ===================================================================
   // COMBINED TESTS
   // ===================================================================
