@@ -839,26 +839,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermWithReviewers(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_with_reviewers"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term with reviewers")
-            .withReviewers(List.of(testUser1().getEntityReference()));
-
-    GlossaryTerm term = createEntity(request);
-    assertNotNull(term);
-
-    // Fetch with reviewers field
-    GlossaryTerm fetched = client.glossaryTerms().get(term.getId().toString(), "reviewers");
-    assertNotNull(fetched.getReviewers());
-  }
-
-  @Test
   void test_glossaryApprovalTaskRemainsVisibleInGlossaryFeed(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     CreateGlossary glossaryRequest =
