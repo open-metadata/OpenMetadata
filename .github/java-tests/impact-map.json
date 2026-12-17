@@ -1228,7 +1228,8 @@
         "*SeedData*IT",
         "*Operations*IT",
         "Ops*IT",
-        "*DbTune*IT"
+        "*DbTune*IT",
+        "*Batches*IT"
       ]
     },
     {
