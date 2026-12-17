@@ -2470,23 +2470,11 @@ public class UserRepository extends EntityRepository<User> {
       EntityReference updatedDefaultPersona = updated.getDefaultPersona();
 
       // A user without their own default reads back the fallback (team or organization persona).
-      // Sending that value back unchanged is not a choice, so it must not be stored as one;
-      // prepare() re-hydrates the reference, so compare ids rather than the inherited flag.
-      // Check the fallback of both sides' teams: a session-consolidated update compares an older
-      // version, whose teams are not the ones the value was resolved from.
+      // Sending that value back unchanged is not a choice, so it must not be stored as one.
       boolean isFallbackBeingApplied =
           updatedDefaultPersona != null
               && originalDefaultPersona == null
-              && Stream.of(original, updated)
-                  .map(
-                      user ->
-                          fallbackDefaultPersona(
-                              getInheritedPersonas(user),
-                              UserRepository.this::systemDefaultPersonaReference))
-                  .anyMatch(
-                      fallback ->
-                          fallback != null
-                              && fallback.getId().equals(updatedDefaultPersona.getId()));
+              && isFallbackDefaultPersona(updatedDefaultPersona);
 
       if (!isFallbackBeingApplied) {
         if (originalDefaultPersona != null) {
@@ -2496,6 +2484,24 @@ public class UserRepository extends EntityRepository<User> {
         assignDefaultPersona(updated, updatedDefaultPersona);
         recordChange("defaultPersona", originalDefaultPersona, updatedDefaultPersona, true);
       }
+    }
+
+    /**
+     * A request body loses the {@code inherited} mark in prepare(), so its value is compared by id
+     * with the fallback of both sides' teams: a session-consolidated update compares an older
+     * version, whose teams are not the ones the value was resolved from. The older version itself,
+     * replayed when consolidation reverts to it, never goes through prepare() and keeps the mark
+     * of a team default it was read with, even when that team's persona has changed since.
+     */
+    private boolean isFallbackDefaultPersona(EntityReference persona) {
+      return Boolean.TRUE.equals(persona.getInherited())
+          || Stream.of(original, updated)
+              .map(
+                  user ->
+                      fallbackDefaultPersona(
+                          getInheritedPersonas(user),
+                          UserRepository.this::systemDefaultPersonaReference))
+              .anyMatch(fallback -> fallback != null && fallback.getId().equals(persona.getId()));
     }
 
     /**

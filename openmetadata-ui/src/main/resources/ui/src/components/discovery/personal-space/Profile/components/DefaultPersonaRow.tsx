@@ -95,7 +95,11 @@ const DefaultPersonaRow: React.FC<DefaultPersonaRowProps> = ({
               'message.default-persona-description-of-user'
             )
       }
-      isSaveDisabled={draftDefaultId === userData.defaultPersona?.id}
+      // Clearing a team default stores nothing, so the team persona would come straight back.
+      isSaveDisabled={
+        draftDefaultId === userData.defaultPersona?.id ||
+        (!draftDefaultId && Boolean(userData.defaultPersona?.inherited))
+      }
       renderEdit={() => (
         <Autocomplete
           aria-label={t('label.default-persona')}

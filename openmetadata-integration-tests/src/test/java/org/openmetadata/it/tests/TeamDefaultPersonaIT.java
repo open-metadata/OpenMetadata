@@ -874,6 +874,28 @@ public class TeamDefaultPersonaIT {
     assertNotEquals(newPersona.getId(), afterLeaving == null ? null : afterLeaving.getId());
   }
 
+  /** A consolidated edit reverts to a version holding the team persona from before its change. */
+  @Test
+  void test_sessionEditsAcrossATeamPersonaChangeKeepFollowingTheTeam(TestNamespace ns) {
+    Persona firstPersona = createPersona(ns, "followFirstPersona");
+    Persona secondPersona = createPersona(ns, "followSecondPersona");
+    Persona thirdPersona = createPersona(ns, "followThirdPersona");
+    Team team = createGroupTeam(ns, "followTeam", firstPersona.getId());
+    User user = createTestUser(ns, "followUser", List.of(team.getId()));
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String userPath = "/v1/users/" + user.getId();
+    String teamPath = "/v1/teams/" + team.getId();
+
+    patch(admin, userPath, "[{\"op\":\"add\",\"path\":\"/displayName\",\"value\":\"First\"}]");
+    patch(admin, teamPath, setDefaultPersonaPatch(secondPersona));
+    patch(admin, userPath, "[{\"op\":\"replace\",\"path\":\"/displayName\",\"value\":\"Second\"}]");
+    patch(admin, teamPath, setDefaultPersonaPatch(thirdPersona));
+
+    EntityReference resolved = defaultPersonaOf(user);
+    assertEquals(thirdPersona.getId(), resolved.getId());
+    assertEquals(Boolean.TRUE, resolved.getInherited());
+  }
+
   @Test
   void test_sendingBackTheTeamDefaultDoesNotStoreIt(TestNamespace ns) {
     Persona teamPersona = createPersona(ns, "readBackPersona");
