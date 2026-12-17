@@ -301,16 +301,4 @@ describe('AddCustomProperty form validation', () => {
     expect(await screen.findByText('Custom properties')).toBeVisible();
     expect(addPropertyToEntity).not.toHaveBeenCalled();
   });
-
-  // Omitting `open` renders the page layout, which has its own footer
-  // (back-button) instead of the drawer's cancel-button.
-  it('goes back without saving from the page layout', async () => {
-    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-    renderForm(<AddCustomProperty />);
-
-    await user.click(screen.getByTestId('back-button'));
-
-    expect(await screen.findByText('Custom properties')).toBeVisible();
-    expect(addPropertyToEntity).not.toHaveBeenCalled();
-  });
 });

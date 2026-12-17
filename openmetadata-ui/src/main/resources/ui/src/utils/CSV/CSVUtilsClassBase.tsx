@@ -86,7 +86,6 @@ import { ENTITY_TYPE_OPTIONS } from '../../constants/BulkImport.constant';
 import {
   PAGE_SIZE_LARGE,
   PAGE_SIZE_MEDIUM,
-  PLACEHOLDER_ROUTE_ENTITY_TYPE,
   ROUTES,
 } from '../../constants/constants';
 import {
@@ -119,10 +118,14 @@ import {
 } from '../CustomProperty.utils';
 import { getEntityName } from '../EntityNameUtils';
 import Fqn from '../Fqn';
+import { getSettingOptionByEntityType } from '../GlobalSettingsUtils';
 import { t } from '../i18next/LocalUtil';
 import { getSettingPath } from '../RouterUtils';
 import { getTermQuery } from '../SearchPureUtils';
-import { getSettingsHashForHref } from '../SettingsModalLinkUtils';
+import {
+  getSettingsHashForHref,
+  getSettingsLink,
+} from '../SettingsModalLinkUtils';
 import {
   escapeESReservedCharacters,
   getEncodedFqn,
@@ -1516,9 +1519,11 @@ const InlineCustomPropertiesEditor = ({
 
   const handleOpenCustomPropertySettings = () => {
     window.open(
-      ROUTES.ADD_CUSTOM_PROPERTY.replace(
-        PLACEHOLDER_ROUTE_ENTITY_TYPE,
-        entityType
+      getSettingsLink(
+        getSettingPath(
+          GlobalSettingsMenuCategory.CUSTOM_PROPERTIES,
+          getSettingOptionByEntityType(entityType)
+        )
       ),
       '_blank',
       'noopener,noreferrer'
