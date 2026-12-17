@@ -1447,9 +1447,12 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     GlossaryTerm term = createEntity(createTerm);
     assertNotNull(term);
 
-    // Fetch with domains field to verify inheritance
     GlossaryTerm fetchedTerm = client.glossaryTerms().get(term.getId().toString(), "domains");
-    assertNotNull(fetchedTerm);
+    assertEquals(
+        List.of(domain.getId()),
+        fetchedTerm.getDomains().stream().map(EntityReference::getId).toList(),
+        "domains");
+    assertEquals(Boolean.TRUE, fetchedTerm.getDomains().getFirst().getInherited(), "inherited");
   }
 
   @Test
@@ -2032,9 +2035,15 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     GlossaryTerm term = createEntity(termRequest);
 
     GlossaryTerm fetched = client.glossaryTerms().get(term.getId().toString(), "reviewers,owners");
-    assertNotNull(fetched);
-    assertNotNull(fetched.getReviewers());
-    assertNotNull(fetched.getOwners());
+    assertEquals(
+        List.of(testUser1().getId()),
+        fetched.getReviewers().stream().map(EntityReference::getId).toList(),
+        "reviewers");
+    assertEquals(
+        List.of(testUser2().getId()),
+        fetched.getOwners().stream().map(EntityReference::getId).toList(),
+        "owners");
+    assertEquals(Boolean.TRUE, fetched.getOwners().getFirst().getInherited(), "owner inherited");
   }
 
   @Test
