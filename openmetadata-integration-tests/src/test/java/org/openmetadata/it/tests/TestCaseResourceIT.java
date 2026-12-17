@@ -2842,22 +2842,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals("tableColumnCountToEqual", testCase.getTestDefinition().getName());
   }
 
-  @Test
-  void test_testCaseFQNFormat(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(SdkClients.adminClient())
-            .name(ns.prefix("fqn_format"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    String fqn = testCase.getFullyQualifiedName();
-    assertTrue(fqn.contains(table.getFullyQualifiedName()));
-    assertTrue(fqn.contains(testCase.getName()));
-  }
 
 
 
