@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-16T03:06:43Z",
+  "generatedAt": "2026-12-17T03:22:29Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "47468443497",
-      "sourceSha": "602880642f9f02561052a7f7acb0dfa837678529",
-      "recordedAt": "2026-12-05T03:22:09Z"
-    },
     {
       "runId": "47599086011",
       "sourceSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
@@ -53,6 +48,11 @@
       "runId": "49702785335",
       "sourceSha": "e4b5d9ab65f3ce01f8925add64736b3d60719d7a",
       "recordedAt": "2026-12-16T03:06:43Z"
+    },
+    {
+      "runId": "49960493957",
+      "sourceSha": "3c3778d2633aec82c56c40b5f5c0d26895ef1fae",
+      "recordedAt": "2026-12-17T03:22:29Z"
     }
   ],
   "entries": {
@@ -66,19 +66,18 @@
       "lastSeenSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
       "hardFailure": false
     },
-    "Basic :: Pages/UserCreationWithPersona.spec.ts :: Create user with persona \u203a Create user with persona and verify on profile": {
+    "Basic :: Pages/Lineage/LineageLargeResponse.spec.ts :: Lineage tab with a very large lineage response \u203a keeps the page responsive while it processes 52,550 edges": {
       "observations": [
-        "47468443497"
+        "49960493957"
       ],
       "project": "Basic",
-      "file": "Pages/UserCreationWithPersona.spec.ts",
-      "title": "Create user with persona \u203a Create user with persona and verify on profile",
-      "lastSeenSha": "602880642f9f02561052a7f7acb0dfa837678529",
-      "hardFailure": false
+      "file": "Pages/Lineage/LineageLargeResponse.spec.ts",
+      "title": "Lineage tab with a very large lineage response \u203a keeps the page responsive while it processes 52,550 edges",
+      "lastSeenSha": "3c3778d2633aec82c56c40b5f5c0d26895ef1fae",
+      "hardFailure": true
     },
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case": {
       "observations": [
-        "47468443497",
         "47599086011",
         "48458604872"
       ],
@@ -90,7 +89,6 @@
     },
     "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly": {
       "observations": [
-        "47468443497",
         "47599086011",
         "48458604872"
       ],
@@ -98,6 +96,16 @@
       "file": "Flow/ServiceForm.spec.ts",
       "title": "Service form functionality \u203a Superset \u203a Verify form selects are working properly",
       "lastSeenSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
+      "hardFailure": false
+    },
+    "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it": {
+      "observations": [
+        "49960493957"
+      ],
+      "project": "Knowledge Graph",
+      "file": "Features/KnowledgeGraph.spec.ts",
+      "title": "Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it",
+      "lastSeenSha": "3c3778d2633aec82c56c40b5f5c0d26895ef1fae",
       "hardFailure": false
     },
     "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved": {
