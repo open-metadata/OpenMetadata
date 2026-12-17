@@ -796,6 +796,72 @@ describe('useAssetSelectionState', () => {
       });
     });
 
+    it('should not call onSave/onCancel when unmounted during the index wait', async () => {
+      (searchQuery as jest.Mock).mockResolvedValue(
+        buildSearchResponse([buildHit('1')], 1)
+      );
+      (addAssetsToGlossaryTerm as jest.Mock).mockResolvedValue({
+        status: Status.Success,
+      });
+
+      const { result, unmount } = renderAssetSelectionState({
+        type: AssetsOfEntity.GLOSSARY,
+      });
+
+      await selectOneItem(result);
+
+      await act(async () => {
+        result.current.onSaveAction();
+      });
+
+      expect(result.current.isRefreshPending).toBe(true);
+
+      unmount();
+
+      await act(async () => {
+        jest.advanceTimersByTime(500);
+      });
+
+      expect(mockOnSave).not.toHaveBeenCalled();
+      expect(mockOnCancel).not.toHaveBeenCalled();
+    });
+
+    it('should not call onSave/onCancel when the save answers after unmount', async () => {
+      (searchQuery as jest.Mock).mockResolvedValue(
+        buildSearchResponse([buildHit('1')], 1)
+      );
+      let answer: ((value: unknown) => void) | undefined;
+      (addAssetsToGlossaryTerm as jest.Mock).mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+      );
+
+      const { result, unmount } = renderAssetSelectionState({
+        type: AssetsOfEntity.GLOSSARY,
+      });
+
+      await selectOneItem(result);
+
+      act(() => {
+        result.current.onSaveAction();
+      });
+
+      await waitFor(() => expect(addAssetsToGlossaryTerm).toHaveBeenCalled());
+
+      unmount();
+
+      await act(async () => {
+        answer?.({ status: Status.Success });
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(500);
+      });
+
+      expect(mockOnSave).not.toHaveBeenCalled();
+      expect(mockOnCancel).not.toHaveBeenCalled();
+    });
+
     it('should save data product assets via addAssetsToDataProduct', async () => {
       (searchQuery as jest.Mock).mockResolvedValue(
         buildSearchResponse([buildHit('1')], 1)

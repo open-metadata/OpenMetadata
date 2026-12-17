@@ -198,6 +198,8 @@ export const useAssetSelectionState = ({
   // The wait for search to index a save; cleared on unmount so a closed page
   // does not refetch its assets.
   const saveDelayRef = useRef<ReturnType<typeof setTimeout>>();
+  // A save can answer after the picker closed; its page callbacks must not run.
+  const isUnmountedRef = useRef(false);
 
   const { socket } = useWebSocketConnector();
 
@@ -317,7 +319,14 @@ export const useAssetSelectionState = ({
     setActiveEntity(data);
   }, [type, entityFqn]);
 
-  useEffect(() => () => clearTimeout(saveDelayRef.current), []);
+  useEffect(() => {
+    isUnmountedRef.current = false;
+
+    return () => {
+      isUnmountedRef.current = true;
+      clearTimeout(saveDelayRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const dropdownItems = getAssetsPageQuickFilters(type);
@@ -406,6 +415,9 @@ export const useAssetSelectionState = ({
   const processSaveResponse = useCallback(
     async (res: unknown) => {
       if (isUndefined((res as CSVExportResponse).jobId)) {
+        if (isUnmountedRef.current) {
+          return;
+        }
         if ((res as BulkOperationResult).status === Status.Success) {
           setIsRefreshPending(true);
           await new Promise((resolve) => {
