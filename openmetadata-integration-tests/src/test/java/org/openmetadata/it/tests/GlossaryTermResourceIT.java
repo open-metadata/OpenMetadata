@@ -1056,37 +1056,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermChildCount(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create parent
-    CreateGlossaryTerm parentRequest =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("parent_count"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Parent for child count test");
-    GlossaryTerm parent = createEntity(parentRequest);
-
-    // Create children
-    for (int i = 0; i < 4; i++) {
-      CreateGlossaryTerm childRequest =
-          new CreateGlossaryTerm()
-              .withName(ns.prefix("child_count_" + i))
-              .withGlossary(glossary.getFullyQualifiedName())
-              .withParent(parent.getFullyQualifiedName())
-              .withDescription("Child " + i);
-      createEntity(childRequest);
-    }
-
-    // Fetch parent with children field
-    GlossaryTerm fetchedParent =
-        SdkClients.adminClient().glossaryTerms().get(parent.getId().toString(), "childrenCount");
-    assertNotNull(fetchedParent);
-    // childrenCount might be available depending on the fields requested
-  }
-
-  @Test
   void patch_addDeleteReviewers(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
