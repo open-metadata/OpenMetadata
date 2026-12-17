@@ -74,7 +74,7 @@ URLs alive as a second way in, and the redirect needed its own permission rules.
   classic page inside the AI shell. No redirect, for the same reasons as settings. Classic mode keeps the pages.
   Task paths stay pure too: `getEntityTasksPath(USER)` returns `/users/<n>/activity_feed/tasks`, and the call sites
   AI mode reaches resolve it with `resolveTaskLink` (`getSettingsLink` without the unmapped-path warning) at click or
-  render time. A home widget whose Classic branch opens a `/users/*` tab gates on `useIsAiShell` (the stored mode is
+  render time. A home widget whose Classic branch opens a `/users/*` tab gates on `isAiShell()` (the stored mode is
   AI, or an app-mode session holds the shell), never `useIsAiMode` alone, so a session over a Classic stored mode
   does not reach that not-found page.
   The standalone `/custom-properties/<entityType>/add-field` page is gone in both modes: classic adds a property in

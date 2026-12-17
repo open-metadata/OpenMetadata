@@ -19,9 +19,14 @@ import {
   within,
 } from '@testing-library/react';
 import {
+  AI_APP_MODE,
+  DEFAULT_APP_MODE,
+} from '../../../../constants/appMode.constants';
+import {
   ActivityEvent,
   ActivityEventType,
 } from '../../../../generated/entity/activity/activityEvent';
+import { useAppModeStore } from '../../../../hooks/useAppMode';
 import { queryClient } from '../../../../queryClient';
 import { getMyActivityFeed } from '../../../../rest/activityAPI';
 import { registerAppModeSessionPredicate } from '../../../../utils/appModeSession';
@@ -38,14 +43,9 @@ jest.mock('react-i18next', () => ({
 }));
 
 const mockNavigate = jest.fn();
-let mockIsAiMode = false;
 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
-}));
-
-jest.mock('../../../../hooks/useAppMode', () => ({
-  useIsAiMode: () => mockIsAiMode,
 }));
 
 jest.mock('../Common/TopicWidget/TopicCard', () => ({
@@ -136,11 +136,11 @@ describe('TeamActivityWidget', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     queryClient.clear();
-    mockIsAiMode = false;
+    useAppModeStore.getState().setMode(DEFAULT_APP_MODE);
   });
 
   it('opens the inbox on My Assets in AI mode, the feed this card reads', async () => {
-    mockIsAiMode = true;
+    useAppModeStore.getState().setMode(AI_APP_MODE);
     mockFeed.mockResolvedValue({ data: events(3) } as never);
     renderWidget();
 
