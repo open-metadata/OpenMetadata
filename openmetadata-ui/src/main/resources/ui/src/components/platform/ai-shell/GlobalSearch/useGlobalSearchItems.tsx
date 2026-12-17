@@ -67,6 +67,8 @@ export interface GlobalSearchItemsParams {
   onPreview: (id: string) => void;
   onSearchTerm: (term: string) => void;
   onShowType: (key: GlobalSearchCategory) => void;
+  /** Natural-language search lists its own suggestions, so no rows to navigate. */
+  isNlq?: boolean;
 }
 
 /** The ordered sections and rows the result list renders for the current state. */
@@ -85,6 +87,7 @@ export const useGlobalSearchItems = ({
   onPreview,
   onSearchTerm,
   onShowType,
+  isNlq,
 }: GlobalSearchItemsParams): GlobalSearchListItem[] => {
   const { t } = useTranslation();
 
@@ -106,6 +109,9 @@ export const useGlobalSearchItems = ({
         })
       );
 
+    if (isNlq) {
+      return items;
+    }
     if (!query) {
       if (scopedCategory) {
         sourceRecents
@@ -216,6 +222,7 @@ export const useGlobalSearchItems = ({
     onPreview,
     onSearchTerm,
     onShowType,
+    isNlq,
     t,
   ]);
 };

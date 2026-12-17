@@ -171,7 +171,9 @@ public class ESLineageGraphBuilder
                   fqn, getNodeInformation(esDoc, null, upStreamEntities.size(), -1 * currentDepth));
           List<EsLineageData> paginatedUpstreamEntities =
               paginateList(
-                  upStreamEntities, lineageRequest.getLayerFrom(), lineageRequest.getLayerSize());
+                  sortUpstreamByName(upStreamEntities),
+                  lineageRequest.getLayerFrom(),
+                  lineageRequest.getLayerSize());
           for (EsLineageData data : paginatedUpstreamEntities) {
             result.getUpstreamEdges().putIfAbsent(data.getDocId(), data.withToEntity(toEntity));
             String fromFqn = data.getFromEntity().getFullyQualifiedName();

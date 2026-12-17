@@ -19,6 +19,7 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
+import org.openmetadata.service.migration.utils.v220.McpServerConnectionMaskMigration;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
@@ -53,5 +54,10 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         RbacPreferencesMigration.STEP_NAME,
         () -> RbacPreferencesMigration.migrate(handle, MYSQL));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        McpServerConnectionMaskMigration.STEP_NAME,
+        () -> McpServerConnectionMaskMigration.migrate(handle, MYSQL));
   }
 }

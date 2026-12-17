@@ -302,6 +302,54 @@ class AbstractLineageGraphBuilderTest {
   // --- paginateList tests ---
 
   @Test
+  void sortUpstreamByNamePagesByEntityName() {
+    List<EsLineageData> upstream =
+        List.of(
+            edge("svc.db.sales.zeta", ROOT_FQN),
+            edge("svc.db.raw.Beta", ROOT_FQN),
+            edge("svc.db.\"a.b\".gamma", ROOT_FQN),
+            edge("svc.db.\"stage.1\".alpha", ROOT_FQN),
+            edge("svc.db.archive.delta", ROOT_FQN));
+
+    List<String> pageOne =
+        builder.paginateList(builder.sortUpstreamByName(upstream), 0, 3).stream()
+            .map(data -> data.getFromEntity().getFullyQualifiedName())
+            .toList();
+    List<String> pageTwo =
+        builder.paginateList(builder.sortUpstreamByName(upstream), 3, 3).stream()
+            .map(data -> data.getFromEntity().getFullyQualifiedName())
+            .toList();
+
+    assertEquals(
+        List.of("svc.db.\"stage.1\".alpha", "svc.db.raw.Beta", "svc.db.archive.delta"), pageOne);
+    assertEquals(List.of("svc.db.\"a.b\".gamma", "svc.db.sales.zeta"), pageTwo);
+  }
+
+  @Test
+  void sortUpstreamByNameBreaksNameTiesByFqnHashLikeTheDownstreamSearch() {
+    // Hex hashes sort after "0" and before "g", whatever the MD5 of the unhashed FQN is.
+    EsLineageData raw = edge("svc.db.raw.orders", ROOT_FQN);
+    raw.getFromEntity().setFqnHash("0");
+    EsLineageData staging = edge("svc.db.staging.orders", ROOT_FQN);
+    staging.getFromEntity().setFqnHash("g");
+    EsLineageData unhashed = edge("svc.db.mart.orders", ROOT_FQN);
+
+    List<String> sorted =
+        builder.sortUpstreamByName(List.of(staging, unhashed, raw)).stream()
+            .map(data -> data.getFromEntity().getFullyQualifiedName())
+            .toList();
+
+    assertEquals(
+        List.of("svc.db.raw.orders", "svc.db.mart.orders", "svc.db.staging.orders"), sorted);
+  }
+
+  @Test
+  void entityNameOfUnquotesTheLastSegment() {
+    assertEquals("orders.v2", AbstractLineageGraphBuilder.entityNameOf("svc.db.s.\"Orders.v2\""));
+    assertEquals("", AbstractLineageGraphBuilder.entityNameOf(null));
+  }
+
+  @Test
   void paginateListReturnsEmptyForNullList() {
     assertEquals(new ArrayList<>(), builder.paginateList(null, 0, 10));
   }
