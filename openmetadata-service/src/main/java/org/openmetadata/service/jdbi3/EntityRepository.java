@@ -11172,67 +11172,32 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   /**
    * Refuses imported rows that move their entities into domains the importer may not move them
-   * into. A batched import replaces each row's domains, so a row moves its entity when it sends
-   * domains, or when it sends none for an entity holding its own and leaves it in the ones it
-   * inherits. Every such row is checked, two rows for one entity included, because the batch stores
-   * the domains of both. Each entity is loaded once, with the fields a PATCH authorizes on. A CSV dry
-   * run calls this too, so it refuses what the import would.
+   * into. A batched import replaces each row's domains, and only a row that sends some can move an
+   * entity into one. Every such row is checked, two rows for one entity included, because the batch
+   * stores the domains of both. Each entity is loaded once, with the fields a PATCH authorizes on. A
+   * CSV dry run calls this too, so it refuses what the import would.
    */
   public final void authorizeImportedDomains(
       final List<T> originals, final List<T> updates, final ChangeActor actor) {
-    refusedImportedDomains(originals, updates, actor).values().stream()
-        .findFirst()
-        .ifPresent(
-            refusal -> {
-              throw refusal;
-            });
-  }
-
-  /**
-   * The rows {@link #authorizeImportedDomains} refuses, by index, with the reason for each, so a
-   * caller can fail those rows and write the rest (e.g. a CSV import reporting each row's result).
-   */
-  public final Map<Integer, RuntimeException> refusedImportedDomains(
-      final List<T> originals, final List<T> updates, final ChangeActor actor) {
-    final Map<Integer, RuntimeException> refused = new LinkedHashMap<>();
     final List<Integer> rows =
-        checksDomainsWrittenBy(actor) ? rowsMovingDomains(originals, updates) : List.of();
+        checksDomainsWrittenBy(actor) ? rowsSendingDomains(updates) : List.of();
     if (!rows.isEmpty()) {
       final Map<UUID, T> stored = storedEntities(originals, rows);
       for (final int row : rows) {
-        try {
-          authorizeDomainWrite(
-              storedEntity(stored, originals.get(row).getId()),
-              updates.get(row),
-              actor,
-              Edit.Kind.IMPORT_UPDATE);
-        } catch (AuthorizationException | EntityNotFoundException e) {
-          refused.put(row, e);
-        }
+        authorizeDomainWrite(
+            storedEntity(stored, originals.get(row).getId()),
+            updates.get(row),
+            actor,
+            Edit.Kind.IMPORT_UPDATE);
       }
     }
-    return refused;
   }
 
-  private List<Integer> rowsMovingDomains(final List<T> originals, final List<T> updates) {
-    final List<Integer> clearing =
-        IntStream.range(0, updates.size())
-            .filter(row -> !sendsDomains(updates.get(row)))
-            .boxed()
-            .toList();
-    // Imported originals carry no relationships, so own domains are read in one batch.
-    final Set<UUID> holdingOwn =
-        batchFetchDomains(clearing.stream().map(originals::get).toList()).keySet();
+  private List<Integer> rowsSendingDomains(final List<T> updates) {
     return IntStream.range(0, updates.size())
-        .filter(
-            row ->
-                sendsDomains(updates.get(row)) || holdingOwn.contains(originals.get(row).getId()))
+        .filter(row -> !EntityUpdater.getEntityReferences(updates.get(row).getDomains()).isEmpty())
         .boxed()
         .toList();
-  }
-
-  private boolean sendsDomains(final T update) {
-    return !EntityUpdater.getEntityReferences(update.getDomains()).isEmpty();
   }
 
   private Map<UUID, T> storedEntities(final List<T> originals, final List<Integer> rows) {

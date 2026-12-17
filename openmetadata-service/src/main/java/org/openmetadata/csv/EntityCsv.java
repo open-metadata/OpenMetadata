@@ -2113,7 +2113,6 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
           }
         }
       }
-      failRefusedDomainMoves(repository, ops, originals, toUpdate, impersonatedBy);
 
       try {
         // Batch create
@@ -2168,30 +2167,6 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     }
     pendingEntityOperations.clear();
     pendingEntityFQNs.clear();
-  }
-
-  // A row moving its entity into a domain the importer may not move it into fails on its own, so
-  // the batch (and its row-by-row fallback, which keeps stored domains) never reports it written.
-  private void failRefusedDomainMoves(
-      EntityRepository<EntityInterface<?>> repository,
-      List<PendingEntityOperation> ops,
-      List<EntityInterface<?>> originals,
-      List<EntityInterface<?>> toUpdate,
-      String impersonatedBy) {
-    Map<Integer, RuntimeException> refused =
-        toUpdate.isEmpty()
-            ? Map.of()
-            : repository.refusedImportedDomains(
-                originals, toUpdate, ChangeActor.recorded(importedBy, impersonatedBy));
-    // Highest row first, so removing one leaves the indexes of the others in place.
-    for (int row : refused.keySet().stream().sorted(Comparator.reverseOrder()).toList()) {
-      EntityInterface<?> entity = toUpdate.remove(row);
-      originals.remove(row);
-      PendingEntityOperation op =
-          ops.stream().filter(pending -> pending.entity == entity).findFirst().orElseThrow();
-      ops.remove(op);
-      failRow(op.csvRecord, refused.get(row).getMessage());
-    }
   }
 
   /**

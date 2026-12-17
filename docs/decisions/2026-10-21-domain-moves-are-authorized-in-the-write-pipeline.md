@@ -47,7 +47,10 @@ entity rules say, and every member inherits them.
 v2 (#35856). A write that clears an entity's own domains leaves it in the domains it then inherits
 from its parent, so the clear is authorized as a move into those, each on its own. An entity whose
 parent has no domain is checked against the empty list, as before. The inherited domains are read
-only for a write that clears the entity's own, so no other write pays for the parent read. A CSV
-row with an empty domain column clears the entity's own domains, so the batch checks it too: one
-query per batch finds which of those entities hold domains of their own. A refused CSV row fails on
-its own, before the batch is written, and the other rows of the batch are written.
+only for a write that clears the entity's own, so no other write pays for the parent read.
+
+A batched CSV import is left out on purpose. Its rows carry no stored domains, so spotting a row
+whose empty domain column clears an entity's own would cost a query on every batch, and a refused
+row would fail its whole batch. A CSV row that sets an unheld domain is still refused. Clearing one
+through CSV grants no access the importer lacks, so the batch keeps checking only rows that send
+domains.

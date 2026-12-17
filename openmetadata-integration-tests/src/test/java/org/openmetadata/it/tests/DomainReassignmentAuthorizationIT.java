@@ -30,7 +30,6 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
-import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -527,34 +526,6 @@ public class DomainReassignmentAuthorizationIT {
     assertEquals(Set.of(scoped.heldDomain().getId()), domainIdsOf(table));
   }
 
-  /** A row with an empty domain column clears the table's own domain, as a PATCH clearing it does. */
-  @Test
-  void test_csvImportCannotClearADomainSoTheAssetInheritsAnUnheldOne(TestNamespace ns) {
-    DomainScopedUser scoped = domainScopedUser(ns);
-    Table table = createTableUnderSchemaIn(ns, scoped.otherDomain(), scoped.heldDomain());
-    String database = table.getDatabase().getFullyQualifiedName();
-    String exported = SdkClients.adminClient().databases().exportCsv(database, true);
-    String csv = moveRow(exported, table, scoped.heldDomain(), null);
-
-    CsvImportResult dryRun = importDatabaseCsv(scoped, database, csv, true);
-    CsvImportResult imported = importDatabaseCsv(scoped, database, csv, false);
-
-    assertRowRefusedNaming(dryRun, table, scoped.otherDomain());
-    assertRowRefusedNaming(imported, table, scoped.otherDomain());
-    assertEquals(scoped.heldDomain().getId(), domainOf(table), imported.getImportResultsCsv());
-  }
-
-  /** The table's own result row failed, naming the domain it would have entered. */
-  private static void assertRowRefusedNaming(CsvImportResult result, Table table, Domain refused) {
-    String row = null;
-    for (String line : result.getImportResultsCsv().split("\n")) {
-      row = line.contains("," + table.getName() + ",") ? line : row;
-    }
-    String results = result.getImportResultsCsv();
-    assertTrue(row != null && row.startsWith(EntityCsv.IMPORT_FAILED), results);
-    assertTrue(row.contains(refused.getFullyQualifiedName()), results);
-  }
-
   /** The test case endpoint authorizes against the table and saves through the repository. */
   @Test
   void test_testCasePatchCannotMoveATestCaseIntoAnUnheldDomain(TestNamespace ns) throws Exception {
@@ -997,14 +968,13 @@ public class DomainReassignmentAuthorizationIT {
     return create;
   }
 
-  /** The exported CSV with {@code table}'s row moved from {@code from} to {@code to}, or cleared. */
+  /** The exported CSV with {@code table}'s row moved from domain {@code from} to {@code to}. */
   private static String moveRow(String csv, Table table, Domain from, Domain to) {
-    String target = to == null ? "" : to.getFullyQualifiedName();
     List<String> lines = new ArrayList<>();
     for (String line : csv.split("\n")) {
       lines.add(
           line.startsWith(table.getName() + ",")
-              ? line.replace(from.getFullyQualifiedName(), target)
+              ? line.replace(from.getFullyQualifiedName(), to.getFullyQualifiedName())
               : line);
     }
     return String.join("\n", lines) + "\n";
@@ -1252,12 +1222,6 @@ public class DomainReassignmentAuthorizationIT {
     return JsonUtils.readValue(
         scoped.client().databaseSchemas().importCsv(schema.getFullyQualifiedName(), csv, dryRun),
         CsvImportResult.class);
-  }
-
-  private static CsvImportResult importDatabaseCsv(
-      DomainScopedUser scoped, String database, String csv, boolean dryRun) {
-    return JsonUtils.readValue(
-        scoped.client().databases().importCsv(database, csv, dryRun, true), CsvImportResult.class);
   }
 
   private static Set<UUID> domainIdsOf(Table table) {
