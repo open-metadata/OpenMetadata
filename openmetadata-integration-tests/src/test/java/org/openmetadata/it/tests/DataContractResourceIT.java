@@ -5105,53 +5105,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testExportODCSWithOwners(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    // Create contract with owners
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("export_owners"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Contract with owners for export test");
-
-    DataContract contract = createEntity(request);
-
-    // Update contract to add owner
-    ODCSDataContract odcsWithOwner = new ODCSDataContract();
-    odcsWithOwner.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcsWithOwner.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcsWithOwner.setId(UUID.randomUUID().toString());
-    odcsWithOwner.setName(ns.prefix("export_owners"));
-    odcsWithOwner.setVersion("1.0.0");
-    odcsWithOwner.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    java.util.List<ODCSTeamMember> team = new java.util.ArrayList<>();
-    ODCSTeamMember owner = new ODCSTeamMember();
-    owner.setUsername("admin");
-    owner.setRole("owner");
-    team.add(owner);
-    odcsWithOwner.setTeam(new ODCSTeam().withMembers(team));
-
-    DataContract updated =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCS(odcsWithOwner, table.getId(), "table", "replace");
-
-    // Export and verify team is present
-    ODCSDataContract exported =
-        SdkClients.adminClient().dataContracts().exportToODCS(updated.getId());
-
-    assertNotNull(exported);
-    assertNotNull(exported.getTeam());
-    assertFalse(exported.getTeam().getMembers().isEmpty());
-
-    ODCSTeamMember exportedOwner = exported.getTeam().getMembers().get(0);
-    assertEquals("admin", exportedOwner.getUsername());
-    assertEquals("owner", exportedOwner.getRole());
-  }
-
-  @Test
   void testTeamOwnerRoundTrip(TestNamespace ns) {
     Table table = createTestTable(ns);
 
