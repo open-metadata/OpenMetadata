@@ -1702,6 +1702,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
       throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTestTable(ns);
+    String columnRuleName = ns.prefix("not_null");
     String content =
         """
         version: "0.1"
@@ -1753,7 +1754,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 UUID.randomUUID(),
                 ns.prefix("odcs_import"),
                 table.getName(),
-                ns.prefix("not_null"),
+                columnRuleName,
                 ns.prefix("row_count"));
 
     JsonNode parsed =
@@ -1770,15 +1771,20 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     ContractValidation preview =
         client.dataContracts().validateODCSYaml(content, table.getId(), "table");
     assertTrue(preview.getValid(), () -> preview.getOdcsImportReport().getIssues().toString());
-    ODCSQualityRuleOutcome firstRule = preview.getOdcsImportReport().getQualityRules().getFirst();
-    assertEquals(ODCSQualityRuleOutcome.Outcome.TEST_CASE, firstRule.getOutcome());
+    ODCSQualityRuleOutcome columnRule =
+        preview.getOdcsImportReport().getQualityRules().stream()
+            .filter(rule -> columnRuleName.equals(rule.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(ODCSQualityRuleOutcome.Outcome.TEST_CASE, columnRule.getOutcome());
+    assertEquals("id", columnRule.getColumn());
     assertEquals(
         404,
         assertThrows(
                 OpenMetadataException.class,
                 () -> client.dataContracts().getByEntityId(table.getId(), "table"))
             .getStatusCode());
-    String testCaseFqn = table.getFullyQualifiedName() + ".id." + firstRule.getTestCaseName();
+    String testCaseFqn = table.getFullyQualifiedName() + ".id." + columnRule.getTestCaseName();
     assertEquals(
         404,
         assertThrows(OpenMetadataException.class, () -> client.testCases().getByName(testCaseFqn))
