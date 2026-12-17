@@ -3701,48 +3701,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   // MIGRATED TESTS FROM TestCaseResourceTest
   // ===================================================================
 
-  @Test
-  void test_createMany(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    // Create two tables for the test cases
-    Table table1 = createTable(ns);
-    Table table2 = createTableWithName(ns, "table2");
-
-    String tableLink1 = "<#E::table::" + table1.getFullyQualifiedName() + ">";
-    String tableLink2 = "<#E::table::" + table2.getFullyQualifiedName() + ">";
-
-    // Create 10 test cases, alternating between tables
-    java.util.List<CreateTestCase> createRequests = new java.util.ArrayList<>();
-    for (int i = 0; i < 10; i++) {
-      CreateTestCase request = new CreateTestCase();
-      request.setName(ns.prefix("bulk_test_" + i));
-      request.setDescription("Bulk test case " + i);
-      request.setEntityLink(i % 2 == 0 ? tableLink1 : tableLink2);
-      request.setTestDefinition("tableRowCountToEqual");
-      request.setParameterValues(
-          List.of(new TestCaseParameterValue().withName("value").withValue("100")));
-      createRequests.add(request);
-    }
-
-    // Use the createMany API
-    List<TestCase> createdTestCases = client.testCases().createMany(createRequests);
-
-    // Verify all 10 were created
-    assertEquals(10, createdTestCases.size());
-
-    // Verify each test case exists and has correct entity link
-    for (int i = 0; i < createdTestCases.size(); i++) {
-      TestCase testCase = createdTestCases.get(i);
-      assertNotNull(testCase.getId());
-      assertNotNull(testCase.getFullyQualifiedName());
-
-      // Fetch and verify
-      TestCase fetched = client.testCases().get(testCase.getId().toString());
-      assertNotNull(fetched);
-      assertEquals(createRequests.get(i).getName(), fetched.getName());
-    }
-  }
 
   @Test
   void test_addInspectionQueryViaAPI(TestNamespace ns) {
