@@ -108,7 +108,10 @@ final class AIGovernanceWorkflowService {
     AIAssetApprovalWorkflow.requireReviewRoute(
         entityType, proposal, JsonUtils.extractPatchedFields(patch));
     PatchResponse<?> response =
-        RegistryReviewNotes.submit(repository, asset, actor, patch, ifMatch, comment);
+        RegistryReviewNotes.submit(
+            repository,
+            asset,
+            new RegistryReviewNotes.SubmissionRequest(actor, patch, ifMatch, comment));
     if (response.entity() instanceof AISkill skill) {
       response =
           new PatchResponse<>(

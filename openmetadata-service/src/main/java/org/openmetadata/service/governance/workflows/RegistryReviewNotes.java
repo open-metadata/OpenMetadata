@@ -34,15 +34,17 @@ public final class RegistryReviewNotes {
 
   private RegistryReviewNotes() {}
 
+  public record SubmissionRequest(
+      ChangeActor actor, JsonPatch patch, String ifMatch, String message) {
+    private boolean hasMessage() {
+      return message != null && !message.isBlank();
+    }
+  }
+
   private record Submission(double version, Integer revision, TaskComment note) {}
 
   public static PatchResponse<?> submit(
-      EntityRepository<?> repository,
-      EntityInterface<?> asset,
-      ChangeActor actor,
-      JsonPatch patch,
-      String ifMatch,
-      String message) {
+      EntityRepository<?> repository, EntityInterface<?> asset, SubmissionRequest request) {
     return repository.executeInTransaction(
         () -> {
           final var dao = repository.getDao();
@@ -53,21 +55,16 @@ public final class RegistryReviewNotes {
           if (!Objects.equals(asset.getUpdatedAt(), locked.getUpdatedAt())) {
             throw new PreconditionFailedException();
           }
-          return submitLocked(repository, asset, actor, patch, ifMatch, message);
+          return submitLocked(repository, asset, request);
         });
   }
 
   private static PatchResponse<?> submitLocked(
-      EntityRepository<?> repository,
-      EntityInterface<?> asset,
-      ChangeActor actor,
-      JsonPatch patch,
-      String ifMatch,
-      String message) {
+      EntityRepository<?> repository, EntityInterface<?> asset, SubmissionRequest request) {
     final UUID id = asset.getId();
     PatchResponse<?> result;
     if (asset.getEntityStatus() == EntityStatus.IN_REVIEW) {
-      if (message != null && !message.isBlank() && read(id) == null) {
+      if (request.hasMessage() && read(id) == null) {
         throw new ClientErrorException(
             "This asset already has a review in progress. The new intake note was not submitted.",
             Status.CONFLICT);
@@ -78,24 +75,24 @@ public final class RegistryReviewNotes {
           Entity.getCollectionDAO()
               .changeRequestDAO()
               .findByActiveInterceptKeyForUpdate(
-                  ChangeRequestKeys.activeInterceptKey(id, actor.userName()));
+                  ChangeRequestKeys.activeInterceptKey(id, request.actor().userName()));
       if (held != null && read(held.getId()) != null) {
         result = new PatchResponse<>(Status.ACCEPTED, asset, ENTITY_NO_CHANGE, held.getId());
       } else {
-        EntityETag.validateETag(ifMatch, asset, ifMatch != null);
+        EntityETag.validateETag(request.ifMatch(), asset, request.ifMatch() != null);
         final var admitted =
             repository.submitForRegistryReview(
-                id, actor, patch, EntityETag.generateWeakETag(asset));
+                id, request.actor(), request.patch(), EntityETag.generateWeakETag(asset));
         final TaskComment note =
-            message == null || message.isBlank()
-                ? null
-                : new TaskComment()
+            request.hasMessage()
+                ? new TaskComment()
                     .withId(UUID.randomUUID())
                     .withAuthor(
                         Entity.getEntityReferenceByName(
-                            Entity.USER, actor.userName(), Include.NON_DELETED))
+                            Entity.USER, request.actor().userName(), Include.NON_DELETED))
                     .withCreatedAt(System.currentTimeMillis())
-                    .withMessage(message);
+                    .withMessage(request.message())
+                : null;
         final UUID requestId = admitted.pendingChangeRequestId();
         final Integer revision =
             requestId == null
