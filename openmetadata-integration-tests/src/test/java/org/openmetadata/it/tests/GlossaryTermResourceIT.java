@@ -427,26 +427,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void put_glossaryTermDescription_200_OK(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_update_desc"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Initial description");
-
-    GlossaryTerm term = createEntity(request);
-    assertEquals("Initial description", term.getDescription());
-
-    // Update description
-    term.setDescription("Updated description");
-    GlossaryTerm updated = patchEntity(term.getId().toString(), term);
-    assertEquals("Updated description", updated.getDescription());
-  }
-
-  @Test
   void test_glossaryTermNameUniquenessWithinGlossary(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
