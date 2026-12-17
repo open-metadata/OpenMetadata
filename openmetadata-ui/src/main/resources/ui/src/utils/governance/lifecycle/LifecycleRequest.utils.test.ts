@@ -11,11 +11,20 @@
  *  limitations under the License.
  */
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
-import { stageKey } from './LifecycleRequest.utils';
+import { stageKey, toStatusRequest } from './LifecycleRequest.utils';
 
 describe('LifecycleRequest utils', () => {
   it('keys a stage by its lower-case, hyphenated name', () => {
     expect(stageKey(EntityStatus.Deprecated)).toBe('deprecated');
     expect(stageKey(EntityStatus.InReview)).toBe('in-review');
+  });
+
+  it('raises the picked stage with the reason trimmed', () => {
+    expect(
+      toStatusRequest({
+        stage: EntityStatus.Archived,
+        reason: '  No longer used \n',
+      })
+    ).toEqual({ stage: EntityStatus.Archived, reason: 'No longer used' });
   });
 });

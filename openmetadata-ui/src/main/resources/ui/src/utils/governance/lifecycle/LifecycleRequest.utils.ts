@@ -15,3 +15,15 @@ import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 /** Test id and menu key suffix for a stage, such as `deprecated` or `in-review`. */
 export const stageKey = (stage: EntityStatus) =>
   stage.toLowerCase().replace(/\s+/g, '-');
+
+/** What the status request dialog collects. */
+export interface StatusRequestValues {
+  stage: EntityStatus;
+  reason: string;
+}
+
+/** The request the dialog raises: the picked stage and the reason without surrounding spaces. */
+export const toStatusRequest = ({ stage, reason }: StatusRequestValues) => ({
+  stage,
+  reason: reason.trim(),
+});

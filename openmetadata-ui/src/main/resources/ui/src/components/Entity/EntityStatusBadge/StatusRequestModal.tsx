@@ -16,17 +16,26 @@ import {
   Dialog,
   Dropdown,
   FeaturedIcon,
+  FieldProp,
+  FieldTypes,
+  FormField,
+  getField,
+  HookForm,
   Modal,
   ModalOverlay,
-  TextArea,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { ArrowRight } from '@openmetadata/ui-core-components/icons';
-import { useId, useState } from 'react';
+import { useId } from 'react';
+import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 import { getEntityStatusClass } from '../../../utils/EntityStatusUtils';
-import { stageKey } from '../../../utils/governance/lifecycle/LifecycleRequest.utils';
+import {
+  stageKey,
+  StatusRequestValues,
+  toStatusRequest,
+} from '../../../utils/governance/lifecycle/LifecycleRequest.utils';
 import StatusBadge from '../../common/StatusBadge/StatusBadge.component';
 import {
   DEFAULT_STAGE_REQUEST_ICON,
@@ -61,9 +70,12 @@ export const StatusRequestModal = ({
   onSubmit,
 }: StatusRequestModalProps) => {
   const { t } = useTranslation();
-  const [stage, setStage] = useState<EntityStatus>(initialStage);
-  const [reason, setReason] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const form = useForm<StatusRequestValues>({
+    defaultValues: { stage: initialStage, reason: '' },
+  });
+  const stage = form.watch('stage');
+  const reason = form.watch('reason');
+  const { isSubmitting } = form.formState;
   const titleId = useId();
   const entity = entityName || t('label.this-asset');
   const titleKey = STAGE_REQUEST_TITLE[stage];
@@ -71,10 +83,21 @@ export const StatusRequestModal = ({
     ? t(titleKey, { entity })
     : t('message.request-to-move-entity-to-stage', { entity, stage });
 
-  const submit = async () => {
-    setIsSubmitting(true);
-    const raised = await onSubmit(stage, reason.trim());
-    setIsSubmitting(false);
+  const reasonField: FieldProp = {
+    name: 'reason',
+    label: t('label.reason'),
+    type: FieldTypes.TEXTAREA,
+    required: true,
+    rules: {
+      required: t('label.field-required', { field: t('label.reason') }),
+    },
+    placeholder: t('message.status-request-reason-placeholder'),
+    props: { 'data-testid': 'status-request-reason' },
+  };
+
+  const submit = async (values: StatusRequestValues) => {
+    const request = toStatusRequest(values);
+    const raised = await onSubmit(request.stage, request.reason);
     if (raised) {
       onCancel();
     }
@@ -123,66 +146,73 @@ export const StatusRequestModal = ({
             </Box>
           </Dialog.Header>
           <Dialog.Content>
-            <Box align="center" gap={3}>
-              <StatusBadge
-                dataTestId="status-request-current-stage"
-                label={currentStage}
-                status={getEntityStatusClass(currentStage)}
-              />
-              <ArrowRight
-                aria-hidden="true"
-                className="tw:size-4 tw:shrink-0 tw:text-quaternary"
-              />
-              <Dropdown.Root>
-                <Button
-                  noTextPadding
-                  aria-label={t('label.new-entity', {
-                    entity: t('label.status'),
-                  })}
-                  className={STAGE_TRIGGER_CLASS}
-                  color="tertiary"
-                  data-testid="status-request-stage"
-                  size="sm">
-                  <StagePill
-                    icon={
-                      STAGE_REQUEST_ICON[stage] ?? DEFAULT_STAGE_REQUEST_ICON
-                    }
-                    status={getEntityStatusClass(stage)}>
-                    {stage}
-                  </StagePill>
-                </Button>
-                <Dropdown.Popover
-                  className={STAGE_MENU_CLASS}
-                  placement="bottom start">
-                  <Dropdown.Menu
-                    data-testid="status-request-stage-menu"
-                    selectedKeys={[stage]}
-                    onAction={(key) => setStage(key as EntityStatus)}>
-                    {stages.map((option) => (
-                      <Dropdown.Item
-                        data-testid={`status-request-stage-${stageKey(option)}`}
-                        icon={
-                          STAGE_REQUEST_ICON[option] ??
-                          DEFAULT_STAGE_REQUEST_ICON
-                        }
-                        id={option}
-                        key={option}
-                        label={option}
-                      />
-                    ))}
-                  </Dropdown.Menu>
-                </Dropdown.Popover>
-              </Dropdown.Root>
-            </Box>
-            <TextArea
-              isRequired
-              data-testid="status-request-reason"
-              label={t('label.reason')}
-              placeholder={t('message.status-request-reason-placeholder')}
-              rows={4}
-              value={reason}
-              onChange={setReason}
-            />
+            <HookForm
+              className="tw:flex tw:flex-col tw:gap-4"
+              data-testid="status-request-form"
+              form={form}
+              onSubmit={form.handleSubmit(submit)}>
+              <Box align="center" gap={3}>
+                <StatusBadge
+                  dataTestId="status-request-current-stage"
+                  label={currentStage}
+                  status={getEntityStatusClass(currentStage)}
+                />
+                <ArrowRight
+                  aria-hidden="true"
+                  className="tw:size-4 tw:shrink-0 tw:text-quaternary"
+                />
+                <FormField control={form.control} name="stage">
+                  {({ field }) => (
+                    <Dropdown.Root>
+                      <Button
+                        noTextPadding
+                        aria-label={t('label.new-entity', {
+                          entity: t('label.status'),
+                        })}
+                        className={STAGE_TRIGGER_CLASS}
+                        color="tertiary"
+                        data-testid="status-request-stage"
+                        size="sm">
+                        <StagePill
+                          icon={
+                            STAGE_REQUEST_ICON[stage] ??
+                            DEFAULT_STAGE_REQUEST_ICON
+                          }
+                          status={getEntityStatusClass(stage)}>
+                          {stage}
+                        </StagePill>
+                      </Button>
+                      <Dropdown.Popover
+                        className={STAGE_MENU_CLASS}
+                        placement="bottom start">
+                        <Dropdown.Menu
+                          data-testid="status-request-stage-menu"
+                          selectedKeys={[field.value]}
+                          onAction={(key) =>
+                            field.onChange(key as EntityStatus)
+                          }>
+                          {stages.map((option) => (
+                            <Dropdown.Item
+                              data-testid={`status-request-stage-${stageKey(
+                                option
+                              )}`}
+                              icon={
+                                STAGE_REQUEST_ICON[option] ??
+                                DEFAULT_STAGE_REQUEST_ICON
+                              }
+                              id={option}
+                              key={option}
+                              label={option}
+                            />
+                          ))}
+                        </Dropdown.Menu>
+                      </Dropdown.Popover>
+                    </Dropdown.Root>
+                  )}
+                </FormField>
+              </Box>
+              {getField(reasonField)}
+            </HookForm>
           </Dialog.Content>
           <Dialog.Footer>
             <Button
@@ -199,7 +229,9 @@ export const StatusRequestModal = ({
               isDisabled={reason.trim() === ''}
               isLoading={isSubmitting}
               size="md"
-              onPress={submit}>
+              onPress={() => {
+                void form.handleSubmit(submit)();
+              }}>
               {t('label.submit')}
             </Button>
           </Dialog.Footer>
