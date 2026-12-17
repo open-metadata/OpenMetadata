@@ -36,6 +36,7 @@ import {
 } from '../../../../utils/PersonaAIContextUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import Loader from '../../../common/Loader/Loader';
+import { VERSION_PANEL_CLASS } from '../../../Entity/EntityVersionTimeLine/EntityVersionTimeLine.constants';
 import { VersionButton } from '../../../Entity/EntityVersionTimeLine/VersionButton';
 
 interface VersionHistoryPanelProps {
@@ -213,8 +214,7 @@ export const VersionHistoryPanel = ({
     <>
       <section
         aria-label={t('label.version-history')}
-        // Same overlay as EntityVersionTimeLine: fixed to the viewport edge, full height.
-        className="versions-list-container"
+        className={VERSION_PANEL_CLASS}
         data-testid="persona-context-version-history"
         ref={panelRef}
         tabIndex={-1}>
