@@ -254,6 +254,42 @@ public class GlossaryTermApprovedTaggingIT {
   }
 
   @Test
+  void putTableApplyingDeprecatedTermToCaseDistinctSibling_holdsIt(TestNamespace ns) {
+    assertCaseDistinctSiblingHoldsDeprecatedTerm(ns, true);
+  }
+
+  @Test
+  void putTableApplyingDeprecatedTermToNewCaseDistinctSibling_holdsIt(TestNamespace ns) {
+    assertCaseDistinctSiblingHoldsDeprecatedTerm(ns, false);
+  }
+
+  private static void assertCaseDistinctSiblingHoldsDeprecatedTerm(
+      final TestNamespace ns, final boolean siblingAlreadyExists) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final GlossaryTerm term = approvedTerm(client, ns);
+    final CreateTable request = tableRequest(ns, schema(ns), "case_distinct_term");
+    final Column original = request.getColumns().getFirst().withTags(List.of(label(term)));
+    final Column sibling = new Column().withName(UPPERCASE_ID).withDataType(ColumnDataType.BIGINT);
+    if (siblingAlreadyExists) {
+      request.setColumns(List.of(original, sibling));
+    }
+    final Table table = client.tables().create(request);
+    deprecate(client, term);
+
+    sibling.setTags(List.of(label(term)));
+    client.tables().createOrUpdate(request.withColumns(List.of(original, sibling)));
+
+    final Table stored = reread(client, table);
+    assertEquals(
+        List.of(original.getName(), UPPERCASE_ID),
+        stored.getColumns().stream().map(Column::getName).toList());
+    assertTrue(hasTerm(stored.getColumns().getFirst().getTags(), term));
+    assertFalse(hasTerm(stored.getColumns().getLast().getTags(), term));
+    final String siblingFqn = FullyQualifiedName.add(table.getFullyQualifiedName(), UPPERCASE_ID);
+    assertEquals(List.of(FullyQualifiedName.buildHash(siblingFqn)), pendingTargets(term));
+  }
+
+  @Test
   void columnApiAddingDeprecatedTerm_holdsIt(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     GlossaryTerm term = deprecatedTerm(client, ns);

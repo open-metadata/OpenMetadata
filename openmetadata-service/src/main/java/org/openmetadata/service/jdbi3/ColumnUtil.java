@@ -31,6 +31,21 @@ public final class ColumnUtil {
       final List<Column> original,
       final List<Column> updated,
       final BiPredicate<Column, Column> columnMatch) {
+    final ColumnNameMatches names = matchColumnNames(original, updated, columnMatch);
+    // Repeated exact names (such as worksheet headers) share an FQN and keep legacy matching.
+    return (first, second) ->
+        (first.getName().equals(second.getName())
+                || second.getName().equals(names.caseOnlyMatches().get(first.getName()))
+                || names.repeatedNames().contains(first.getName()))
+            && columnMatch.test(first, second);
+  }
+
+  record ColumnNameMatches(Set<String> repeatedNames, Map<String, String> caseOnlyMatches) {}
+
+  static ColumnNameMatches matchColumnNames(
+      final List<Column> original,
+      final List<Column> updated,
+      final BiPredicate<Column, Column> columnMatch) {
     final Set<String> repeatedNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     final Set<String> originalNames = indexColumnNames(original, repeatedNames);
     final Set<String> updatedNames = indexColumnNames(updated, repeatedNames);
@@ -38,14 +53,8 @@ public final class ColumnUtil {
         groupUnmatchedColumns(original, updatedNames);
     final Map<String, List<Column>> unmatchedUpdated =
         groupUnmatchedColumns(updated, originalNames);
-    final Map<String, String> caseOnlyMatches =
-        findCaseOnlyMatches(unmatchedOriginal, unmatchedUpdated, columnMatch);
-    // Repeated exact names (such as worksheet headers) share an FQN and keep legacy matching.
-    return (first, second) ->
-        (first.getName().equals(second.getName())
-                || second.getName().equals(caseOnlyMatches.get(first.getName()))
-                || repeatedNames.contains(first.getName()))
-            && columnMatch.test(first, second);
+    return new ColumnNameMatches(
+        repeatedNames, findCaseOnlyMatches(unmatchedOriginal, unmatchedUpdated, columnMatch));
   }
 
   private static Set<String> indexColumnNames(

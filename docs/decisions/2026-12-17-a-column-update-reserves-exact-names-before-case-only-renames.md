@@ -1,13 +1,16 @@
 # A column update reserves exact names before matching case-only renames
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-17 (initial)
+- **Revisions:** v1 2026-12-17 (initial), v2 2026-12-17 (glossary approval and nested tags)
 - **Deciders:** harshsoni2024
 - **Guard:** `ColumnUtilTest`, `TableResourceIT#put_tableTagsStayOnCaseDistinctColumns`,
+  `TableResourceIT#put_tableTagsPersistOnNewCaseDistinctStructChildren`,
   `TableResourceIT#put_columnTagUsesTheExactColumnFqn`,
   `TableResourceIT#test_renamedColumnLineagePropagatesInSearch`,
   `TableResourceIT#put_tableDataModelTagsStayOnExactCaseColumns`,
   `TableResourceIT#put_tableDataModelTagsUseOnlyUniqueCaseInsensitiveMatches`,
+  `GlossaryTermApprovedTaggingIT#putTableApplyingDeprecatedTermToCaseDistinctSibling_holdsIt`,
+  `GlossaryTermApprovedTaggingIT#putTableApplyingDeprecatedTermToNewCaseDistinctSibling_holdsIt`,
   `GlossaryTermApprovedTaggingIT#dataModelHoldsGlossaryTermOnExactCaseColumn`,
   `GlossaryTermApprovedTaggingIT#dataModelDiscardsUnapprovedGlossaryTermOnAmbiguousColumn`
 - **Related:** #40849, #40851
@@ -34,6 +37,11 @@ nested lists. A match requires equal data types and array element types.
   side repeats an exact spelling in that group.
 
 Use the same matches to classify additions and deletions and to update existing metadata.
+Persist tags on newly added columns and all of their descendants.
+
+Use the exact name or an unambiguous case-only rename when checking whether a column already
+holds a glossary term that has left Approved. A separate case-distinct sibling needs its own
+approval check.
 
 For dbt annotations, resolve the model column against the stored columns by exact name first.
 The case-insensitive fallback requires exactly one stored candidate. Resolve names independently
