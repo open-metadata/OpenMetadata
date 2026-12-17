@@ -294,6 +294,8 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   protected void validateCreatedEntity(DataContract entity, CreateDataContract createRequest) {
     assertEquals(createRequest.getName(), entity.getName());
     assertNotNull(entity.getEntity(), "DataContract must have an entity reference");
+    assertEquals(createRequest.getEntity().getId(), entity.getEntity().getId());
+    assertEquals(createRequest.getEntity().getType(), entity.getEntity().getType());
 
     if (createRequest.getDescription() != null) {
       assertEquals(createRequest.getDescription(), entity.getDescription());
@@ -345,7 +347,9 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
     assertNotNull(created.getId());
     assertEquals(nameWithDots, created.getName());
-    assertNotNull(created.getFullyQualifiedName());
+    assertEquals(
+        createRequest.getEntity().getFullyQualifiedName() + ".dataContract_" + nameWithDots,
+        created.getFullyQualifiedName());
   }
 
   // ===================================================================
@@ -416,7 +420,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   @Test
   void testTableKeepsSchemaContractStatusAfterValidationGivesItAnEmptyContract(TestNamespace ns) {
     Table table = createTestTable(ns);
-    createApprovedSchemaContract(ns, table);
+    DataContract schemaContract = createApprovedSchemaContract(ns, table);
 
     validateByEntity(table);
     DataContract effective =
@@ -424,6 +428,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
     assertNotEquals(Boolean.TRUE, effective.getInherited(), "validation stores an own contract");
     assertEquals(EntityStatus.APPROVED, effective.getEntityStatus());
+    assertEquals(schemaContract.getDescription(), effective.getDescription());
   }
 
   @Test
@@ -1741,7 +1746,11 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             new SemanticsRule()
                 .withName("Description Required")
                 .withDescription("Must have description")
-                .withRule("{ \"!!\": { \"var\": \"description\" } }"));
+                .withRule("{ \"!!\": { \"var\": \"description\" } }"),
+            new SemanticsRule()
+                .withName("Has an owner")
+                .withDescription("Must have an owner")
+                .withRule("{ \"!!\": { \"var\": \"owners\" } }"));
 
     // Schema columns must match table columns (id, name, email)
     List<Column> schemaColumns =
@@ -1771,13 +1780,17 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
     DataContract contract = createEntity(request);
 
-    assertNotNull(contract);
     assertEquals("Complete Data Contract", contract.getDisplayName());
     assertEquals(EntityStatus.APPROVED, contract.getEntityStatus());
-    assertNotNull(contract.getSemantics());
-    assertNotNull(contract.getSchema());
-    assertNotNull(contract.getSla());
-    assertNotNull(contract.getReviewers());
+    assertEquals(
+        List.of("Description Required", "Has an owner"),
+        contract.getSemantics().stream().map(SemanticsRule::getName).toList());
+    assertEquals(
+        List.of("id", "name"), contract.getSchema().stream().map(Column::getName).toList());
+    assertEquals("09:00 UTC", contract.getSla().getAvailabilityTime());
+    assertEquals(
+        List.of(shared.USER1_REF.getId()),
+        contract.getReviewers().stream().map(EntityReference::getId).toList());
   }
 
   @Test
@@ -4197,6 +4210,13 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 member ->
                     user2.getName().equals(member.getUsername())
                         && "reviewer".equals(member.getRole())));
+    assertTrue(
+        exported.getTeam().getMembers().stream()
+            .anyMatch(
+                member ->
+                    user1.getName().equals(member.getUsername())
+                        && "owner".equals(member.getRole())),
+        () -> exported.getTeam().getMembers().toString());
   }
 
   @Test
@@ -6615,9 +6635,10 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             .dataContracts()
             .createOrUpdateFromODCSYaml(updateYaml, table.getId(), "table", "merge");
 
-    // Verify ID and name preserved
+    // Verify ID, name and FQN preserved
     assertEquals(originalId, merged.getId());
     assertEquals(originalName, merged.getName());
+    assertEquals(created.getFullyQualifiedName(), merged.getFullyQualifiedName());
 
     // Verify description updated
     assertTrue(merged.getDescription().contains("Updated via merge mode"));
@@ -6729,6 +6750,9 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             .createOrUpdateFromODCSYaml(withoutSla, table.getId(), "table", "replace");
 
     assertEquals(created.getId(), replaced.getId());
+    assertEquals(created.getName(), replaced.getName());
+    assertEquals(created.getFullyQualifiedName(), replaced.getFullyQualifiedName());
+    assertTrue(replaced.getDescription().contains("Completely replaced via replace mode"));
     assertNull(
         SdkClients.adminClient().dataContracts().get(created.getId().toString(), "sla").getSla());
   }
@@ -7072,6 +7096,14 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertNotNull(validation.getSchemaValidation().getFailedFields());
     assertEquals(1, validation.getSchemaValidation().getFailedFields().size());
     assertTrue(validation.getSchemaValidation().getFailedFields().contains("nonexistent_field"));
+    assertFalse(validation.getOdcsImportReport().getCanImport());
+    assertTrue(
+        validation.getOdcsImportReport().getIssues().stream()
+            .anyMatch(
+                issue ->
+                    issue.getSeverity() == ODCSImportIssueSeverity.BLOCKING
+                        && issue.getMessage().contains("nonexistent_field")),
+        () -> validation.getOdcsImportReport().getIssues().toString());
   }
 
   @Test
@@ -8565,6 +8597,14 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertTrue(
         validation.getConstraintErrors() == null || validation.getConstraintErrors().isEmpty(),
         "Expected constraintErrors to be null or empty");
+    assertEquals(
+        404,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table"))
+            .getStatusCode(),
+        "Validation must not create a contract");
   }
 
   @Test
@@ -10282,6 +10322,8 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 "table");
 
     TestCase reimported = testCaseNamed(second, "odcs_row_count_range");
+    assertEquals(
+        sortedIds(first.getQualityExpectations()), sortedIds(second.getQualityExpectations()));
     assertEquals("5000", parameter(reimported, "maxValue"));
     assertEquals(EntityStatus.APPROVED, reimported.getEntityStatus());
   }

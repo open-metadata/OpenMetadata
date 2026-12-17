@@ -102,6 +102,10 @@ public class DataContractPermissionIT {
     assertNotNull(retrieved);
     assertEquals(created.getId(), retrieved.getId());
     assertEquals(created.getName(), retrieved.getName());
+
+    DataContract retrievedByUser2 =
+        SdkClients.user2Client().dataContracts().get(created.getId().toString());
+    assertEquals(created.getId(), retrievedByUser2.getId());
   }
 
   @Test
