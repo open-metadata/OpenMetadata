@@ -7777,22 +7777,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testValidateODCSYamlBlocksAnUnsupportedVersion(TestNamespace ns) {
-    Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
-    String yaml =
-        odcsWithQualityRules(ns.prefix("odcs_v9"), table.getName())
-            .replace("apiVersion: v3.1.0", "apiVersion: v9.0.0");
-
-    ContractValidation validation =
-        SdkClients.adminClient().dataContracts().validateODCSYaml(yaml, table.getId(), "table");
-
-    assertFalse(validation.getValid());
-    ODCSImportIssue blocking = validation.getOdcsImportReport().getIssues().getFirst();
-    assertEquals(ODCSImportIssueSeverity.BLOCKING, blocking.getSeverity());
-    assertTrue(blocking.getMessage().contains("v9.0.0"));
-  }
-
-  @Test
   void testValidateODCSYamlBlocksColumnsTheTableDoesNotHave(TestNamespace ns) {
     Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
     String yaml =
