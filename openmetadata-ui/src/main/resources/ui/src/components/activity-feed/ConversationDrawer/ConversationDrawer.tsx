@@ -85,7 +85,7 @@ const ConversationDrawerView = ({
   );
   const conversationList = useFeedConversations(conversationParams, {
     enabled: isListMode,
-    entityLabel: t('label.conversation-plural-lowercase'),
+    entityLabel: t('label.conversation-plural'),
   });
   const conversations = conversationList.items;
   const isListLoading = conversationList.isBusy;
