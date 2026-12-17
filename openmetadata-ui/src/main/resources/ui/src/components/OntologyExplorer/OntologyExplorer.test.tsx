@@ -165,6 +165,24 @@ function createExplorerState(
   const graphData = { edges: [], nodes: [termNode] };
 
   return {
+    relationPages: {
+      graph: null,
+      busy: false,
+      failed: undefined,
+      capped: false,
+      rootId: undefined,
+      focus: undefined,
+      total: undefined,
+      hasMore: false,
+      more: jest.fn(),
+      retry: jest.fn(),
+      expand: jest.fn(),
+      expanded: jest.fn(),
+      canExpand: jest.fn(),
+      collapse: jest.fn(),
+      recenter: jest.fn(),
+      refresh: jest.fn(),
+    },
     combinedGraphData: graphData,
     expandedTermIds: new Set<string>(),
     explorationMode: 'model',

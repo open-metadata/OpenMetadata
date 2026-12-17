@@ -38,6 +38,7 @@ import React, {
 } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useTranslation } from 'react-i18next';
+import { searchGlossaryTermsPaginated } from '../../rest/glossaryAPI';
 import { ROUTES } from '../../constants/constants';
 import { GlossaryTerm } from '../../generated/entity/data/glossaryTerm';
 import FeaturesPlaceholder from '../common/EmptyPlaceholder/FeaturesPlaceholder';
@@ -68,6 +69,7 @@ import {
   ASSET_NODE_TYPE,
   ASSET_RELATION_TYPE,
   isDataAssetLikeNode,
+  isTermNode,
   METRIC_NODE_TYPE,
 } from './utils/graphBuilders';
 
@@ -320,6 +322,7 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
     scope === 'term' ? contextData?.data?.glossary?.id : undefined;
 
   const {
+    relationPages,
     graphRef,
     loading,
     fetchError,
@@ -370,6 +373,43 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
   });
 
   const [searchInput, setSearchInput] = useState(filters.searchQuery);
+  const [matches, setMatches] = useState<GlossaryTerm[]>([]);
+  const searchGlossary = glossaryId ?? termGlossaryId;
+  const searchText = filters.searchQuery.trim();
+  useEffect(() => {
+    setMatches([]);
+    if (
+      scope === 'global' ||
+      !searchText ||
+      !searchGlossary ||
+      explorationMode !== 'model'
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    searchGlossaryTermsPaginated(
+      { glossary: searchGlossary, q: searchText, limit: 10, offset: 0 },
+      controller.signal
+    )
+      .then((page) => {
+        if (!controller.signal.aborted) {
+          setMatches(page.data);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setMatches([]);
+        }
+      });
+
+    return () => controller.abort();
+  }, [scope, searchGlossary, searchText, explorationMode]);
+
+  const focusTerm = (id?: string) => {
+    setSearchInput('');
+    setSelectedNode(null);
+    relationPages.recenter(id);
+  };
   const [selectedEdge, setSelectedEdge] = useState<MergedEdge | null>(null);
   const lastSelectedNodeRef = useRef(selectedNode);
   if (selectedNode) {
@@ -573,7 +613,9 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
     // renderGraphCanvas below.
     const computeGraphViewProps = () => ({
       focusNodeId:
-        explorationMode === 'data' ? selectedNode?.id ?? entityId : entityId,
+        explorationMode === 'data'
+          ? selectedNode?.id ?? relationPages.rootId
+          : relationPages.rootId,
       hierarchyCombos:
         isHierarchyView && hierarchyGraphData
           ? hierarchyGraphData.combos.map((c) => ({
@@ -644,6 +686,9 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                 glossaryColorMap={glossaryColorMap}
                 graphSearchHighlight={graphSearchHighlight}
                 hierarchyCombos={graphView.hierarchyCombos}
+                keepCanvasOnAdd={
+                  scope !== 'global' && explorationMode === 'model'
+                }
                 nodePositions={hierarchyBakedPositions}
                 nodes={graphData.nodes}
                 ref={graphRef}
@@ -792,7 +837,7 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
       <>
         <Card
           className={classNames(
-            'tw:absolute tw:bottom-4 tw:left-1/2 tw:flex tw:-translate-x-1/2 tw:items-center tw:gap-2 tw:px-3 tw:py-1.5',
+            'tw:absolute tw:bottom-4 tw:left-1/2 tw:overflow-visible! tw:flex tw:-translate-x-1/2 tw:items-center tw:gap-2 tw:px-3 tw:py-1.5',
             ONTOLOGY_TOOLBAR_CARD_CLASS
           )}>
           <Tabs
@@ -827,6 +872,21 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
               value={searchInput}
               onChange={setSearchInput}
             />
+            {matches.length > 0 && searchInput.trim() === searchText && (
+              <Card className="tw:absolute tw:bottom-full tw:mb-2 tw:flex tw:max-h-64 tw:w-72 tw:flex-col tw:overflow-auto tw:p-1">
+                {matches.map((term) => (
+                  <Button
+                    color="tertiary"
+                    key={term.id}
+                    size="sm"
+                    onPress={() => focusTerm(term.id)}>
+                    <span className="tw:truncate">
+                      {term.fullyQualifiedName ?? term.name}
+                    </span>
+                  </Button>
+                ))}
+              </Card>
+            )}
           </div>
           <ExportGraphPanel
             onExportJsonLd={rdfExportEnabled ? handleExportJsonLd : undefined}
@@ -887,6 +947,111 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
     </Card>
   );
 
+  const renderBranchControls = (node: OntologyNode) => {
+    if (
+      scope === 'global' ||
+      explorationMode !== 'model' ||
+      !isTermNode(node) ||
+      node.id === relationPages.rootId
+    ) {
+      return null;
+    }
+    const selected = node.id;
+    const { busy } = relationPages;
+    const expanded = relationPages.expanded(selected);
+    const canExpand = relationPages.canExpand(selected);
+
+    return (
+      <div className="tw:flex tw:flex-wrap tw:gap-2 tw:p-3">
+        {canExpand && (
+          <Button
+            color="secondary"
+            data-testid="relations-expand"
+            isDisabled={busy}
+            size="sm"
+            onPress={() => void relationPages.expand(selected)}>
+            {expanded ? t('label.load-more') : t('label.expand')}
+          </Button>
+        )}
+        {expanded && (
+          <Button
+            color="secondary"
+            isDisabled={busy}
+            size="sm"
+            onPress={() => relationPages.collapse(selected)}>
+            {t('label.collapse')}
+          </Button>
+        )}
+        <Button color="secondary" size="sm" onPress={() => focusTerm(selected)}>
+          {t('label.focus-on-node')}
+        </Button>
+      </div>
+    );
+  };
+
+  const renderRelationControls = () => {
+    const { busy, failed, capped, total, graph } = relationPages;
+    const hidden = [
+      total,
+      failed,
+      capped,
+      relationPages.hasMore,
+      relationPages.focus,
+    ].every((value) => !value);
+    if (hidden) {
+      return null;
+    }
+    const shown =
+      graph?.nodes.filter((node) => node.glossaryId === glossaryId).length ?? 0;
+
+    return (
+      <Card
+        className={classNames(
+          'tw:absolute tw:top-4 tw:left-4 tw:flex tw:max-w-full tw:flex-wrap tw:items-center tw:gap-2 tw:p-2',
+          ONTOLOGY_TOOLBAR_CARD_CLASS
+        )}>
+        {total !== undefined && (
+          <Typography size="text-sm">
+            {t('label.showing-count-of-total-entity', {
+              count: shown,
+              total,
+              entity: t('label.term-plural'),
+            })}
+          </Typography>
+        )}
+        {failed && (
+          <Button
+            color="secondary"
+            isDisabled={busy}
+            size="sm"
+            onPress={() => void relationPages.retry()}>
+            {t('label.retry')}
+          </Button>
+        )}
+        {capped && (
+          <Typography size="text-sm">
+            {t('server.entity-limit-reached', { entity: t('label.graph') })}
+          </Typography>
+        )}
+        {relationPages.hasMore && !capped && (
+          <Button
+            color="secondary"
+            data-testid="relations-load-more"
+            isLoading={busy}
+            size="sm"
+            onPress={() => void relationPages.more()}>
+            {t('label.load-more')}
+          </Button>
+        )}
+        {relationPages.focus && (
+          <Button color="secondary" size="sm" onPress={() => focusTerm()}>
+            {t('label.reset-view')}
+          </Button>
+        )}
+      </Card>
+    );
+  };
+
   const renderGraphToolbar = () => (
     <Fragment>
       {explorationMode === 'data' && scope !== 'global'
@@ -897,6 +1062,9 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
         : renderTermScopeToolbar()}
       {scope !== 'global' || explorationMode !== 'data'
         ? renderGraphControls()
+        : null}
+      {scope !== 'global' && explorationMode === 'model'
+        ? renderRelationControls()
         : null}
       {scope !== 'global' && pageableTermNodes.length > 0
         ? renderDataPagination()
@@ -942,6 +1110,7 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                 handleNodeDataUpdate(selectedNode.id, updatedData)
             : undefined
         }
+        branchControls={renderBranchControls(selectedNode)}
         entityDetails={
           activeNode
             ? buildOntologySlideoutEntityDetails(activeNode)
