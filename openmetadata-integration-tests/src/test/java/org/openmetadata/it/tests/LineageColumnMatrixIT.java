@@ -1,8 +1,5 @@
 package org.openmetadata.it.tests;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.time.Duration;
@@ -12,7 +9,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
-import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.TestInstance;
@@ -29,7 +25,6 @@ import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.SearchServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
-import org.openmetadata.it.util.LineageCsvExport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
@@ -64,7 +59,6 @@ import org.openmetadata.schema.type.ColumnLineage;
 import org.openmetadata.schema.type.ContainerDataModel;
 import org.openmetadata.schema.type.DataModelType;
 import org.openmetadata.schema.type.EntitiesEdge;
-import org.openmetadata.schema.type.EntityLineage;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.FieldDataType;
@@ -91,8 +85,10 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
  * lineage edge); every other pair crosses services.
  *
  * <p>Each pair runs what the lineage page runs: add the edge with one column mapping, read it back
- * from {@code /getLineage}, export it as CSV, remove the column mapping by re-saving the edge
- * without it, then delete the edge.
+ * from {@code /getLineage}, then remove the column mapping by re-saving the edge without it. The CSV
+ * export of column rows and the edge delete do not depend on the entity types:
+ * {@code LineageImpactAnalysisIT} exports column rows and every entity IT with lineage exports and
+ * deletes an edge of its own type ({@code BaseEntityIT#testLineagePipelineExportAndRemoval}).
  */
 @Execution(ExecutionMode.CONCURRENT)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -149,20 +145,16 @@ public class LineageColumnMatrixIT {
 
   @ParameterizedTest(name = "{0} -> {1}")
   @MethodSource("eachTypeOnceOnEachSide")
-  void columnLineage_eachTypeOnceOnEachSide(String fromType, String toType) throws Exception {
+  void columnLineage_eachTypeOnceOnEachSide(String fromType, String toType) {
     ColumnEndpoint from = createEndpoint(fromType);
     ColumnEndpoint to = createEndpoint(toType);
     String pair = from.column() + "->" + to.column();
 
     saveEdge(from, to, List.of(columnLineage(from, to)));
     awaitCanvasColumnPairs(from, to, Set.of(pair));
-    assertExportedColumnPair(from, to);
 
     saveEdge(from, to, List.of());
     awaitCanvasColumnPairs(from, to, Set.of());
-
-    deleteEdge(from, to);
-    assertFalse(storedEdgeExists(from, to), "Deleted edge " + pair + " is still stored");
   }
 
   private ColumnEndpoint createEndpoint(String type) {
@@ -384,41 +376,5 @@ public class LineageColumnMatrixIT {
           .forEach(fromColumn -> pairs.add(fromColumn.asText() + "->" + toColumn));
     }
     return pairs;
-  }
-
-  private void assertExportedColumnPair(ColumnEndpoint from, ColumnEndpoint to) throws Exception {
-    List<CSVRecord> rows =
-        LineageCsvExport.edgeRows(
-            from.entity().getType(),
-            from.entity().getFullyQualifiedName(),
-            to.entity().getFullyQualifiedName());
-    assertTrue(
-        rows.stream()
-            .anyMatch(
-                row ->
-                    from.column().equals(row.get("fromChildEntityFQN"))
-                        && to.column().equals(row.get("toChildEntityFQN"))),
-        "Exported CSV has no row mapping " + from.column() + " -> " + to.column() + ": " + rows);
-  }
-
-  private void deleteEdge(ColumnEndpoint from, ColumnEndpoint to) {
-    client.lineage().deleteLineage(typedId(from.entity()), typedId(to.entity()));
-  }
-
-  private static String typedId(EntityReference entity) {
-    return entity.getType() + ":" + entity.getId();
-  }
-
-  private boolean storedEdgeExists(ColumnEndpoint from, ColumnEndpoint to) {
-    EntityReference root = from.entity();
-    EntityLineage lineage =
-        JsonUtils.readValue(
-            client.lineage().getEntityLineage(root.getType(), root.getId().toString(), "0", "1"),
-            EntityLineage.class);
-    return lineage.getDownstreamEdges().stream()
-        .anyMatch(
-            edge ->
-                root.getId().equals(edge.getFromEntity())
-                    && to.entity().getId().equals(edge.getToEntity()));
   }
 }
