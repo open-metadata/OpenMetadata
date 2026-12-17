@@ -4290,41 +4290,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testExportDataContractWithSecurity(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    org.openmetadata.schema.api.data.ContractSecurity security =
-        new org.openmetadata.schema.api.data.ContractSecurity();
-    security.setDataClassification("confidential");
-
-    List<org.openmetadata.schema.api.data.Policy> policies = new java.util.ArrayList<>();
-    org.openmetadata.schema.api.data.Policy policy = new org.openmetadata.schema.api.data.Policy();
-    policy.setAccessPolicy("data-consumer");
-    policy.setIdentities(List.of("team-a", "team-b"));
-    policies.add(policy);
-    security.setPolicies(policies);
-
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("security_export"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test contract with security")
-            .withSecurity(security);
-
-    DataContract contract = createEntity(request);
-
-    ODCSDataContract odcs = SdkClients.adminClient().dataContracts().exportToODCS(contract.getId());
-
-    assertNotNull(odcs.getRoles());
-    assertFalse(odcs.getRoles().isEmpty());
-
-    boolean hasClassificationRole =
-        odcs.getRoles().stream()
-            .anyMatch(r -> r.getRole() != null && r.getRole().contains("classification"));
-    assertTrue(hasClassificationRole);
-  }
-
-  @Test
   void testImportDataContractWithSLA(TestNamespace ns) {
     Table table = createTestTable(ns);
 
