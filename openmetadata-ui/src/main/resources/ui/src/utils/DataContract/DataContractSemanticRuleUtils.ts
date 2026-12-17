@@ -15,7 +15,9 @@ import { SEMANTIC_TAG_OPERATORS } from '../../constants/DataContract.constants';
 import { EntityReferenceFields } from '../../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../../enums/search.enum';
 import { t } from '../i18next/LocalUtil';
-import jsonLogicSearchClassBase from '../JSONLogicSearchClassBase';
+import jsonLogicSearchClassBase, {
+  HAS_PARENT_OPERATOR,
+} from '../JSONLogicSearchClassBase';
 import { withGlossaryTermField } from '../queryBuilderWidgets/glossaryTermQueryField';
 import { getTermQuery } from '../SearchPureUtils';
 
@@ -36,7 +38,7 @@ export const getSematicRuleFields = () => {
         type: 'multiselect',
         defaultOperator: 'array_contains',
         mainWidgetProps: jsonLogicSearchClassBase.mainWidgetProps,
-        operators: SEMANTIC_TAG_OPERATORS,
+        operators: [...SEMANTIC_TAG_OPERATORS, HAS_PARENT_OPERATOR],
         fieldSettings: {
           asyncFetch: jsonLogicSearchClassBase.searchAutocomplete({
             searchIndex: SearchIndex.TAG,
@@ -51,6 +53,7 @@ export const getSematicRuleFields = () => {
           useAsyncSearch: true,
         },
       },
+      source: jsonLogicSearchClassBase.tagSourceField,
     },
   };
 

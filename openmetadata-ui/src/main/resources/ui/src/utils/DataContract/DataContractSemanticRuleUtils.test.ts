@@ -63,10 +63,15 @@ describe('getSematicRuleFields', () => {
     ]);
   });
 
-  it('offers Classification and Glossary conditions on contract semantics', () => {
-    const keys = Object.keys(getSematicRuleFields());
+  it('offers "Has parent" and a Source row on contract tags', () => {
+    const tags = getSematicRuleFields()[EntityReferenceFields.TAG] as {
+      subfields: Record<string, { operators?: string[]; label?: string }>;
+    };
 
-    expect(keys).toContain(EntityReferenceFields.TAG_CLASSIFICATION);
-    expect(keys).toContain(EntityReferenceFields.TERM_GLOSSARY);
+    expect(tags.subfields.tagFQN.operators).toContain('hasParent');
+    expect(tags.subfields.source.operators).toEqual([
+      'select_equals',
+      'select_not_equals',
+    ]);
   });
 });

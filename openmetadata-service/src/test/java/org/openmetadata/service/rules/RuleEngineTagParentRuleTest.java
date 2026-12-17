@@ -1,44 +1,33 @@
 package org.openmetadata.service.rules;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TagLabel.TagSource;
 import org.openmetadata.schema.utils.JsonUtils;
 
-/**
- * Evaluates the plain JSON Logic the workflow builder saves for "Classification Any in X" and
- * "Glossary Any in X" (utils/queryBuilder/jsonLogicTagParentVar.ts) against the raw
- * serialized entity, the context {@link RuleEngine#apply(String, Map)} receives from {@code
- * CheckEntityAttributesImpl} and {@code TriggerEntityFilter}. No custom operation is involved: the
- * shape must hold on stock json-logic-java.
- */
+/** Rules as the query builder saves "Tags → Has parent", alone or with a "Source" row. */
 class RuleEngineTagParentRuleTest {
 
-  private static String prefixCondition(String parent) {
-    String prefix = "%s.".formatted(parent);
-    return "{\"==\":[{\"substr\":[{\"var\":\"tagFQN\"},0,%d]},%s]}"
-        .formatted(prefix.length(), JsonUtils.pojoToJson(prefix));
+  private static String hasParent(String... parents) {
+    return "{\"hasParent\":[{\"var\":\"tagFQN\"},%s]}"
+        .formatted(JsonUtils.pojoToJson(List.of(parents)));
   }
 
-  private static String fromParents(TagSource source, String... parents) {
-    String anyPrefix =
-        Arrays.stream(parents)
-            .map(RuleEngineTagParentRuleTest::prefixCondition)
-            .collect(Collectors.joining(","));
-    return "{\"some\":[{\"var\":\"tags\"},{\"and\":[{\"==\":[{\"var\":\"source\"},\"%s\"]},{\"or\":[%s]}]}]}"
-        .formatted(source.value(), anyPrefix);
+  private static String anyTag(String condition) {
+    return "{\"some\":[{\"var\":\"tags\"},%s]}".formatted(condition);
   }
 
-  private static String notFromParents(TagSource source, String... parents) {
-    return "{\"!\":%s}".formatted(fromParents(source, parents));
+  private static String anyTagFrom(TagSource source, String... parents) {
+    return anyTag(
+        "{\"and\":[{\"==\":[{\"var\":\"source\"},\"%s\"]},%s]}"
+            .formatted(source.value(), hasParent(parents)));
   }
 
   private static TagLabel tag(String tagFqn, TagSource source) {
@@ -57,14 +46,18 @@ class RuleEngineTagParentRuleTest {
     return tag(termFqn, TagSource.GLOSSARY);
   }
 
-  private static Object apply(String rule, TagLabel... tags) {
+  private static Map<String, Object> tableWith(TagLabel... tags) {
     Table table = new Table().withId(UUID.randomUUID()).withName("orders").withTags(List.of(tags));
-    return RuleEngine.getInstance().apply(rule, JsonUtils.getMap(table));
+    return JsonUtils.getMap(table);
+  }
+
+  private static Object apply(String rule, TagLabel... tags) {
+    return RuleEngine.getInstance().apply(rule, tableWith(tags));
   }
 
   @Test
-  void matchesAnyTagOfTheClassification() {
-    String rule = fromParents(TagSource.CLASSIFICATION, "PII");
+  void matchesATagOfTheClassification() {
+    String rule = anyTag(hasParent("PII"));
 
     assertEquals(true, apply(rule, classificationTag("PII.Sensitive")));
     assertEquals(true, apply(rule, classificationTag("Tier.Tier1"), classificationTag("PII.None")));
@@ -73,117 +66,87 @@ class RuleEngineTagParentRuleTest {
   @Test
   void doesNotMatchTagsOfAnotherClassification() {
     assertEquals(
-        false,
-        apply(
-            fromParents(TagSource.CLASSIFICATION, "PII"),
-            classificationTag("PersonalData.Personal")));
+        false, apply(anyTag(hasParent("PII")), classificationTag("PersonalData.Personal")));
   }
 
   @Test
   void doesNotMatchAnEntityWithoutTags() {
-    assertEquals(false, apply(fromParents(TagSource.CLASSIFICATION, "PII")));
+    assertEquals(false, apply(anyTag(hasParent("PII"))));
   }
 
   @Test
   void matchesWhenAnyOfSeveralParentsIsPresent() {
-    String rule = fromParents(TagSource.CLASSIFICATION, "PII", "Tier");
+    String rule = anyTag(hasParent("PII", "Tier"));
 
     assertEquals(true, apply(rule, classificationTag("Tier.Tier1")));
-    assertEquals(false, apply(rule, classificationTag("PersonalData.SpecialCategory")));
-  }
-
-  @Test
-  void keepsAClassificationAndAGlossaryOfTheSameNameApart() {
-    String classificationRule = fromParents(TagSource.CLASSIFICATION, "PII");
-    String glossaryRule = fromParents(TagSource.GLOSSARY, "PII");
-
-    assertEquals(false, apply(classificationRule, glossaryTerm("PII.Customer")));
-    assertEquals(true, apply(glossaryRule, glossaryTerm("PII.Customer")));
-    assertEquals(false, apply(glossaryRule, classificationTag("PII.Sensitive")));
-  }
-
-  @Test
-  void matchesNestedTagsAndTerms() {
-    assertEquals(
-        true,
-        apply(
-            fromParents(TagSource.CLASSIFICATION, "PII"),
-            classificationTag("PII.Sensitive.Email")));
-    assertEquals(
-        true,
-        apply(
-            fromParents(TagSource.GLOSSARY, "Business"),
-            glossaryTerm("Business.Customer.Address")));
-  }
-
-  @Test
-  void doesNotMatchAParentThatOnlySharesANamePrefix() {
-    assertEquals(
-        false,
-        apply(
-            fromParents(TagSource.CLASSIFICATION, "PII"),
-            classificationTag("PIIExtended.Sensitive")));
-  }
-
-  @Test
-  void doesNotFailOnATagShorterThanThePrefix() {
-    assertEquals(
-        false,
-        apply(
-            fromParents(TagSource.CLASSIFICATION, "LongClassificationName"),
-            classificationTag("A.B")));
-  }
-
-  @Test
-  void matchesQuotedDottedAndNonAsciiNames() {
-    assertEquals(
-        true,
-        apply(
-            fromParents(TagSource.CLASSIFICATION, "\"pii.v2\""),
-            classificationTag("\"pii.v2\".Sensitive")));
-    assertEquals(
-        false,
-        apply(
-            fromParents(TagSource.CLASSIFICATION, "pii"),
-            classificationTag("\"pii.v2\".Sensitive")));
-    assertEquals(true, apply(fromParents(TagSource.GLOSSARY, "个人信息"), glossaryTerm("个人信息.邮箱")));
-  }
-
-  /** FQNs as the server builds them for dotted names: each dotted segment is wrapped in quotes. */
-  @Test
-  void matchesDottedTagsAndTermsUnderQuotedParents() {
-    String dottedClassification = fromParents(TagSource.CLASSIFICATION, "\"pii.v2\"");
-    String dottedGlossary = fromParents(TagSource.GLOSSARY, "\"biz.gl\"");
-
-    assertEquals(
-        true, apply(dottedClassification, classificationTag("\"pii.v2\".\"a.b\".\"c.d\"")));
-    assertEquals(true, apply(dottedGlossary, glossaryTerm("\"biz.gl\".\"x.y\".\"c.d\"")));
-    assertEquals(false, apply(dottedGlossary, classificationTag("\"biz.gl\".\"x.y\"")));
-    assertEquals(
-        true,
-        apply(fromParents(TagSource.CLASSIFICATION, "PII"), classificationTag("PII.\"a.b\"")));
-  }
-
-  @Test
-  void doesNotConfuseAPlainParentWithADottedOneStartingWithItsName() {
-    assertEquals(
-        false,
-        apply(fromParents(TagSource.CLASSIFICATION, "PII"), classificationTag("\"PII.x\".t")));
-    assertEquals(
-        false,
-        apply(
-            fromParents(TagSource.CLASSIFICATION, "\"PII.x\""),
-            classificationTag("PII.Sensitive")));
-  }
-
-  @Test
-  void negatedRuleMatchesOnlyWhenNoTagOfTheParentsIsPresent() {
-    String rule = notFromParents(TagSource.CLASSIFICATION, "PII", "PersonalData");
-
-    assertEquals(false, apply(rule, classificationTag("PII.Sensitive")));
     assertEquals(false, apply(rule, classificationTag("PersonalData.Personal")));
-    assertEquals(true, apply(rule, classificationTag("Tier.Tier1")));
-    assertEquals(true, apply(rule, glossaryTerm("PII.Customer")));
-    assertEquals(true, apply(rule));
+  }
+
+  @Test
+  void comparesWholeSegmentsNotTextPrefixes() {
+    String rule = anyTag(hasParent("PII"));
+
+    assertEquals(false, apply(rule, classificationTag("PIIx.Sensitive")));
+    assertEquals(false, apply(rule, classificationTag("\"PII.v2\".Email")));
+  }
+
+  @Test
+  void aTagIsNotItsOwnParent() {
+    assertEquals(
+        false, apply(anyTag(hasParent("Business.Revenue")), glossaryTerm("Business.Revenue")));
+  }
+
+  @Test
+  void matchesQuotedDottedNames() {
+    TagLabel email = classificationTag("\"pii.v2\".\"email.address\"");
+
+    assertEquals(true, apply(anyTag(hasParent("\"pii.v2\"")), email));
+    assertEquals(false, apply(anyTag(hasParent("pii")), email));
+  }
+
+  @Test
+  void matchesNestedGlossaryTermsAtAnyDepth() {
+    TagLabel revenue = glossaryTerm("Business.Finance.Revenue");
+
+    assertEquals(true, apply(anyTag(hasParent("Business")), revenue));
+    assertEquals(true, apply(anyTag(hasParent("Business.Finance")), revenue));
+    assertEquals(false, apply(anyTag(hasParent("Business.Sales")), revenue));
+  }
+
+  @Test
+  void sourceTellsAClassificationFromAGlossaryOfTheSameName() {
+    TagLabel classified = classificationTag("PII.Sensitive");
+    TagLabel term = glossaryTerm("PII.Customer");
+
+    assertEquals(true, apply(anyTagFrom(TagSource.CLASSIFICATION, "PII"), classified));
+    assertEquals(false, apply(anyTagFrom(TagSource.GLOSSARY, "PII"), classified));
+    assertEquals(true, apply(anyTagFrom(TagSource.GLOSSARY, "PII"), term));
+    assertEquals(false, apply(anyTagFrom(TagSource.CLASSIFICATION, "PII"), term));
+  }
+
+  @Test
+  void negatedRuleMatchesOnlyWhenNoTagHasTheParent() {
+    String noneUnderPii = "{\"!\":%s}".formatted(anyTag(hasParent("PII")));
+
+    assertEquals(true, apply(noneUnderPii, classificationTag("Tier.Tier1")));
+    assertEquals(true, apply(noneUnderPii));
+    assertEquals(false, apply(noneUnderPii, classificationTag("PII.Sensitive")));
+  }
+
+  @Test
+  void malformedOrMissingArgumentsDoNotMatch() {
+    TagLabel sensitive = classificationTag("PII.Sensitive");
+
+    assertEquals(false, apply(anyTag(hasParent("\"PII")), sensitive));
+    assertEquals(false, apply(anyTag(hasParent()), sensitive));
+    assertEquals(false, apply(anyTag("{\"hasParent\":[{\"var\":\"tagFQN\"}]}"), sensitive));
+    assertEquals(false, apply(anyTag("{\"hasParent\":[{\"var\":\"tagFQN\"},\"PII\"]}"), sensitive));
+    assertEquals(
+        false, apply(anyTag("{\"hasParent\":[{\"var\":\"missing\"},[\"PII\"]]}"), sensitive));
+  }
+
+  @Test
+  void isListedForTheUi() {
+    assertTrue(LogicOps.getCustomOpsKeys().contains("hasParent"));
   }
 }

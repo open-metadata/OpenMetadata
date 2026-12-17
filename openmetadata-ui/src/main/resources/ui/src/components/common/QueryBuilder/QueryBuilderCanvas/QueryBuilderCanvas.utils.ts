@@ -168,6 +168,44 @@ export const getGroupDrillFields = (
   return fieldConfig?.defaultField ? undefined : subfields;
 };
 
+/**
+ * The subfields of a `!group` that names a default one but has others too. Such a group (Tags: the tag and its Source)
+ * shows as one row on its default subfield, so a row on another subfield has to name it, and the row needs a way to
+ * gain a sibling.
+ */
+export const getGroupSubfieldChoices = (
+  config: unknown,
+  field: string | null | undefined
+): Record<string, unknown> | undefined => {
+  const fieldConfig = field
+    ? configUtils.getFieldConfig(config, field)
+    : undefined;
+  const subfields = fieldConfig?.subfields;
+  const hasOtherSubfields =
+    Boolean(fieldConfig?.defaultField) &&
+    Object.keys(subfields ?? {}).length > 1;
+
+  return hasOtherSubfields ? subfields : undefined;
+};
+
+// The fields a group's rows choose from: the level the user drills into, or else the subfields of a group that names a
+// default one among others (Tags with a Source row), so each row names its own subfield.
+export const getGroupRowFields = (
+  config: unknown,
+  field: string | null | undefined
+): Record<string, unknown> | undefined =>
+  getGroupDrillFields(config, field ?? undefined) ??
+  getGroupSubfieldChoices(config, field);
+
+// A lone rule under such a group (a plain Tags rule) shows as one row, so the row is where its sibling is added.
+export const isLoneSubfieldGroupRow = (
+  config: unknown,
+  node: QueryBuilderNode
+): boolean =>
+  node.type === 'rule_group' &&
+  node.children1?.length === 1 &&
+  Boolean(getGroupSubfieldChoices(config, node.properties?.field));
+
 // The field a node filters on, if it has one.
 const fieldOf = (node: QueryBuilderNode): string | undefined =>
   node.properties?.field ?? undefined;

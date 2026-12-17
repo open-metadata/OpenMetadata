@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -26,7 +27,9 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.DomainRepository;
+import org.openmetadata.service.util.FullyQualifiedName;
 
+@Slf4j
 public class LogicOps {
 
   public enum CustomLogicOps {
@@ -36,7 +39,8 @@ public class LogicOps {
     IS_REVIEWER("isReviewer"),
     IS_OWNER("isOwner"),
     IS_UPDATED_BEFORE("isUpdatedBefore"),
-    IS_UPDATED_AFTER("isUpdatedAfter");
+    IS_UPDATED_AFTER("isUpdatedAfter"),
+    HAS_PARENT("hasParent");
 
     public final String key;
 
@@ -54,6 +58,8 @@ public class LogicOps {
 
   private static void addCustomPublicOps(JsonLogic jsonLogic) {
     jsonLogic.addOperation(CustomLogicOps.IS_PROPERTY_SET.key, LogicOps::isPropertySet);
+    // {"hasParent": [{"var": "tagFQN"}, ["PII", "Business.Finance"]]}
+    jsonLogic.addOperation(CustomLogicOps.HAS_PARENT.key, LogicOps::hasParent);
     jsonLogic.addOperation(
         CustomLogicOps.LENGTH.key,
         (args) -> {
@@ -151,6 +157,37 @@ public class LogicOps {
             return JsonLogicUtils.evaluateIsUpdatedAfter(evaluator, arguments, data, jsonPath);
           }
         });
+  }
+
+  // json-logic hands an operation its evaluated arguments as an untyped Object[]: the FQN is a
+  // String and the parents a List only when the rule is well formed, so anything else is no match.
+  private static boolean hasParent(final Object[] arguments) {
+    boolean matches = false;
+    if (arguments.length == 2
+        && arguments[0] instanceof String fqn
+        && arguments[1] instanceof List<?> parents) {
+      matches =
+          parents.stream()
+              .anyMatch(parent -> parent instanceof String parentFqn && isUnder(fqn, parentFqn));
+    }
+    return matches;
+  }
+
+  // Whole segments from the quote-aware split are compared, so "pii.v2".email is under "pii.v2"
+  // and PIIx.Sensitive is not under PII. Any depth counts: Business.Finance.Revenue is under
+  // Business. A FQN is not under itself.
+  private static boolean isUnder(final String fqn, final String parentFqn) {
+    boolean under = false;
+    try {
+      final List<String> segments = List.of(FullyQualifiedName.split(fqn));
+      final List<String> parentSegments = List.of(FullyQualifiedName.split(parentFqn));
+      under =
+          segments.size() > parentSegments.size()
+              && segments.subList(0, parentSegments.size()).equals(parentSegments);
+    } catch (IllegalArgumentException e) {
+      LOG.debug("hasParent skipped malformed FQN '{}' or parent '{}'", fqn, parentFqn, e);
+    }
+    return under;
   }
 
   private static boolean isPropertySet(final Object[] arguments) {

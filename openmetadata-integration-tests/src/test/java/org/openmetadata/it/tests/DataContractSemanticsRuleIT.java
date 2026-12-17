@@ -670,24 +670,23 @@ class DataContractSemanticsRuleIT {
     return "{\"and\":[" + String.join(",", clauses) + "]}";
   }
 
-  /** What the editor saves for "Classification Any in" the shared PII classification. */
+  /** What the editor saves for Tags with "Source = Classification" and "Has parent" shared PII. */
   private static String fromSharedPii() {
     return fromParent(
         "Classification", SharedEntities.get().PII_CLASSIFICATION.getFullyQualifiedName());
   }
 
-  /** What the editor saves for "Glossary Any in" the shared glossary. */
+  /** What the editor saves for Tags with "Source = Glossary" and "Has parent" the shared glossary. */
   private static String fromSharedGlossary() {
     return fromParent("Glossary", SharedEntities.get().GLOSSARY1.getFullyQualifiedName());
   }
 
-  /** Plain JSON Logic: some tag label of `source` whose FQN starts with `parent.`. */
+  /** Some tag label of `source` that has `parentFqn` as a parent, through the hasParent operator. */
   private static String fromParent(String source, String parentFqn) {
-    String prefix = "%s.".formatted(parentFqn);
     return """
         {"some":[{"var":"tags"},{"and":[{"==":[{"var":"source"},"%s"]},\
-        {"or":[{"==":[{"substr":[{"var":"tagFQN"},0,%d]},%s]}]}]}]}"""
-        .formatted(source, prefix.length(), MAPPER.getNodeFactory().textNode(prefix));
+        {"hasParent":[{"var":"tagFQN"},[%s]]}]}]}"""
+        .formatted(source, MAPPER.getNodeFactory().textNode(parentFqn));
   }
 
   private static JsonNode tier1Label() {

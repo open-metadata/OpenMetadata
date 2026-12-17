@@ -34,7 +34,6 @@ import {
 import { generateUUID } from '../StringUtils';
 import { collapseColumnTagsVar } from './jsonLogicColumnTags';
 import { fromEngineJsonLogic } from './jsonLogicNegation';
-import { routeTagsToTagParents } from './jsonLogicTagParentVar';
 import { routeTagsGroupToTier } from './jsonLogicTierVar';
 import type { GroupMode } from './types';
 import { QUERY_BUILDER_CONJUNCTION, QUERY_BUILDER_GROUP_MODE } from './types';
@@ -268,9 +267,7 @@ export const loadQueryBuilderTree = ({
     // field is renamed or an entity type narrows its allow-list.
     const loaded = QbUtils.loadFromJsonLogic(
       routeTagsGroupToTier(
-        fromEngineJsonLogic(
-          routeTagsToTagParents(collapseColumnTagsVar(migrateJsonLogic(parsed)))
-        )
+        fromEngineJsonLogic(collapseColumnTagsVar(migrateJsonLogic(parsed)))
       ) as JsonLogicTree,
       config
     );

@@ -22,7 +22,6 @@ import {
 } from '../QueryBuilderElasticsearchFormatUtils';
 import { expandColumnTagsVar } from './jsonLogicColumnTags';
 import { toEngineJsonLogic } from './jsonLogicNegation';
-import { rewriteTagParentVarsToTags } from './jsonLogicTagParentVar';
 import { rewriteTierVarToTags } from './jsonLogicTierVar';
 
 // What a formatted tree produces, for both output types.
@@ -62,9 +61,7 @@ export const toJsonLogicQuery = (
       value: JSON.stringify(
         jsonLogic.logic
           ? expandColumnTagsVar(
-              rewriteTagParentVarsToTags(
-                rewriteTierVarToTags(toEngineJsonLogic(jsonLogic.logic))
-              )
+              rewriteTierVarToTags(toEngineJsonLogic(jsonLogic.logic))
             )
           : ''
       ),

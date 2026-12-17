@@ -16,10 +16,11 @@ import {
   FieldOrGroup,
   Fields,
   ListItem,
+  MultiSelectWidget,
   Operators,
   SelectFieldSettings,
 } from '@react-awesome-query-builder/ui';
-import { get, sortBy } from 'lodash';
+import { get, groupBy, sortBy } from 'lodash';
 import {
   LIST_VALUE_OPERATORS,
   MULTISELECT_FIELD_OPERATORS,
@@ -43,6 +44,7 @@ import {
 } from '../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { ProviderType } from '../generated/entity/data/glossaryTerm';
+import { TagSource } from '../generated/type/tagLabel';
 import { getGlossariesList } from '../rest/glossaryAPI';
 import { searchQuery } from '../rest/searchAPI';
 import { getAllClassifications, getTags } from '../rest/tagAPI';
@@ -57,7 +59,16 @@ import { matchesTagSelectOption, toTagSelectOptions } from './SearchPureUtils';
 import { escapeESReservedCharacters, getEncodedFqn } from './StringUtils';
 
 const TAG_PARENT_FETCH_LIMIT = 1000;
-const TAG_PARENT_OPERATORS = ['select_any_in', 'select_not_any_in'];
+
+// Custom op evaluated by the server's LogicOps: the tag's FQN sits under a picked classification or glossary.
+export const HAS_PARENT_OPERATOR = 'hasParent';
+// The value widget of "Has parent": lists classifications and glossaries instead of tags.
+const TAG_PARENT_WIDGET = 'tagParent';
+
+const tagSourceListValues = (): Record<TagSource, string> => ({
+  [TagSource.Classification]: t('label.classification'),
+  [TagSource.Glossary]: t('label.glossary'),
+});
 
 // The value format RAQB's `date` widget stores and the native `<input type="date">` renders.
 const DATE_WIDGET_VALUE_FORMAT = 'YYYY-MM-DD';
@@ -88,6 +99,9 @@ class JSONLogicSearchClassBase {
             'array_not_contains',
           ],
         },
+        [TAG_PARENT_WIDGET]: {
+          operators: [HAS_PARENT_OPERATOR],
+        },
       },
       // Limits source to user input values, not other fields
       valueSources: ['value'],
@@ -105,6 +119,9 @@ class JSONLogicSearchClassBase {
             'array_contains',
             'array_not_contains',
           ],
+        },
+        [TAG_PARENT_WIDGET]: {
+          operators: [HAS_PARENT_OPERATOR],
         },
       },
       valueSources: ['value'],
@@ -130,6 +147,7 @@ class JSONLogicSearchClassBase {
         popupClassName: 'w-max-600',
       },
     },
+    [TAG_PARENT_WIDGET]: this.tagParentWidget(),
     select: {
       ...this.baseConfig.widgets.select,
       showSearch: true,
@@ -206,6 +224,14 @@ class JSONLogicSearchClassBase {
       cardinality: 0,
       jsonLogic: 'isOwner',
       sqlOp: 'IS OWNER',
+    },
+    [HAS_PARENT_OPERATOR]: {
+      label: t('label.has-parent'),
+      labelForFormat: t('label.has-parent'),
+      cardinality: 1,
+      valueTypes: ['multiselect'],
+      valueSources: ['value'],
+      jsonLogic: HAS_PARENT_OPERATOR,
     },
     array_contains: {
       label: t('label.contain-plural'),
@@ -329,7 +355,7 @@ class JSONLogicSearchClassBase {
             label: 'Tags',
             type: 'select',
             mainWidgetProps: this.mainWidgetProps,
-            operators: this.defaultSelectOperators,
+            operators: [...this.defaultSelectOperators, HAS_PARENT_OPERATOR],
             fieldSettings: {
               asyncFetch: this.searchAutocomplete({
                 searchIndex: SearchIndex.TAG,
@@ -341,6 +367,7 @@ class JSONLogicSearchClassBase {
               useAsyncSearch: true,
             },
           },
+          source: this.tagSourceField,
         },
       },
       [EntityReferenceFields.COLUMN_TAG]: {
@@ -392,30 +419,6 @@ class JSONLogicSearchClassBase {
               useAsyncSearch: true,
             },
           },
-        },
-      },
-      // Neither field is an entity property: utils/queryBuilder/jsonLogicTagParentVar saves the rule as a
-      // condition on the asset's tag labels, so "Classification Any in PII" means "has a tag from PII".
-      [EntityReferenceFields.TAG_CLASSIFICATION]: {
-        label: t('label.classification'),
-        type: 'select',
-        defaultOperator: TAG_PARENT_OPERATORS[0],
-        mainWidgetProps: this.mainWidgetProps,
-        operators: TAG_PARENT_OPERATORS,
-        fieldSettings: {
-          asyncFetch: this.autoCompleteClassification,
-          useAsyncSearch: true,
-        },
-      },
-      [EntityReferenceFields.TERM_GLOSSARY]: {
-        label: t('label.glossary'),
-        type: 'select',
-        defaultOperator: TAG_PARENT_OPERATORS[0],
-        mainWidgetProps: this.mainWidgetProps,
-        operators: TAG_PARENT_OPERATORS,
-        fieldSettings: {
-          asyncFetch: this.autoCompleteGlossary,
-          useAsyncSearch: true,
         },
       },
       [EntityReferenceFields.DOMAIN]: {
@@ -751,7 +754,7 @@ class JSONLogicSearchClassBase {
     valueLabel: t('label.value'),
   };
 
-  // Tier and Classification options are short, complete lists, so they are fetched whole and
+  // Tier, Source and tag-parent options are short, complete lists, so they are fetched whole and
   // filtered here: the title and the FQN value are both things a user types.
   private filterTagOptions = (
     options: ListItem[],
@@ -791,48 +794,93 @@ class JSONLogicSearchClassBase {
     return this.filterTagOptions(resolvedTierOptions, searchOrValues);
   };
 
-  public autoCompleteClassification: SelectFieldSettings['asyncFetch'] = async (
+  // "Classification" or "Glossary" on a tag label, so a "Has parent" rule can tell a classification from a glossary
+  // of the same name.
+  // Same picker as the multiselect, fed with the parents a tag can sit under rather than the field's own options. A
+  // prototype method, so the widget map can call it while the instance fields are still being set.
+  private tagParentWidget(): MultiSelectWidget {
+    const multiselect = this.baseConfig.widgets
+      .multiselect as MultiSelectWidget;
+
+    return {
+      ...multiselect,
+      showSearch: true,
+      showCheckboxes: true,
+      useAsyncSearch: true,
+      useLoadMore: false,
+      customProps: {
+        popupClassName: 'w-max-600',
+      },
+      factory: (props, ctx) =>
+        multiselect.factory(
+          { ...props, asyncFetch: this.autoCompleteTagParent },
+          ctx
+        ),
+    };
+  }
+
+  public get tagSourceField(): FieldOrGroup {
+    return {
+      label: t('label.source'),
+      type: 'select',
+      operators: LIST_VALUE_OPERATORS,
+      mainWidgetProps: this.mainWidgetProps,
+      valueSources: ['value'],
+      fieldSettings: {
+        listValues: tagSourceListValues(),
+        asyncFetch: async (search) =>
+          this.filterTagOptions(
+            Object.entries(tagSourceListValues()).map(([value, title]) => ({
+              value,
+              title,
+            })),
+            search
+          ),
+        useAsyncSearch: true,
+      },
+    };
+  }
+
+  // The parents a tag can sit under: every classification (but Certification) and every glossary. Both lists are
+  // short and complete, so they are fetched whole and filtered here; a name used by both is one option.
+  public autoCompleteTagParent: SelectFieldSettings['asyncFetch'] = async (
     searchOrValues: string | (string | number)[] | null
   ) => {
-    let options: ListItem[] = [];
+    const [classifications, glossaries] = await Promise.allSettled([
+      getAllClassifications({ limit: TAG_PARENT_FETCH_LIMIT }),
+      getGlossariesList({ limit: TAG_PARENT_FETCH_LIMIT }),
+    ]);
 
-    try {
-      const { data: classifications } = await getAllClassifications({
-        limit: TAG_PARENT_FETCH_LIMIT,
-      });
+    // Certification tags are served in the asset's `certification`, never in its `tags`, so no tag sits under it.
+    const sources = [
+      {
+        source: TagSource.Classification,
+        parents:
+          classifications.status === 'fulfilled'
+            ? classifications.value.data.filter(
+                (classification) =>
+                  classification.name !== CERTIFICATION_CATEGORY
+              )
+            : [],
+      },
+      {
+        source: TagSource.Glossary,
+        parents: glossaries.status === 'fulfilled' ? glossaries.value.data : [],
+      },
+    ];
 
-      // Certification tags are served in the asset's `certification`, never in its `tags`, so a rule on that
-      // classification could never match.
-      options = toTagSelectOptions(
-        classifications.filter(
-          (classification) => classification.name !== CERTIFICATION_CATEGORY
-        )
-      ) as ListItem[];
-    } catch {
-      // A failed fetch leaves the picker empty rather than breaking the whole rule editor.
-      options = [];
-    }
+    const options = sources.flatMap(({ source, parents }) =>
+      toTagSelectOptions(parents).map((option) => ({ ...option, source }))
+    );
 
-    return this.filterTagOptions(options, searchOrValues);
-  };
+    const merged = Object.values(groupBy(options, 'value')).map((same) => ({
+      value: same[0].value,
+      title: `${same[0].title} (${same
+        .map(({ source }) => tagSourceListValues()[source])
+        .join(', ')})`,
+    }));
 
-  public autoCompleteGlossary: SelectFieldSettings['asyncFetch'] = async (
-    searchOrValues: string | (string | number)[] | null
-  ) => {
-    let options: ListItem[] = [];
-
-    try {
-      const { data: glossaries } = await getGlossariesList({
-        limit: TAG_PARENT_FETCH_LIMIT,
-      });
-
-      options = toTagSelectOptions(glossaries) as ListItem[];
-    } catch {
-      // A failed fetch leaves the picker empty rather than breaking the whole rule editor.
-      options = [];
-    }
-
-    return this.filterTagOptions(options, searchOrValues);
+    return this.filterTagOptions(merged as ListItem[], searchOrValues);
   };
 
   public getCommonConfig = (

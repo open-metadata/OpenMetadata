@@ -105,8 +105,6 @@ export enum EntityReferenceFields {
   COLUMN_TAG = 'columns.tags',
   GLOSSARY_TERM = 'glossaryTerm',
   TIER = 'tier',
-  TAG_CLASSIFICATION = 'tagClassification',
-  TERM_GLOSSARY = 'termGlossary',
   DOMAIN = 'domains',
   DATA_PRODUCTS = 'dataProducts',
   TABLE_TYPE = 'tableType',

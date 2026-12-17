@@ -18,9 +18,10 @@ import { useTranslation } from 'react-i18next';
 import { QUERY_BUILDER_SURFACE_CLASS } from '../../../../utils/queryBuilder/types';
 import type { QueryBuilderGroupCardProps } from './QueryBuilderCanvas.types';
 import {
-  getGroupDrillFields,
+  getGroupRowFields,
   getRuleRowModel,
   getSurfaceForDepth,
+  isLoneSubfieldGroupRow,
 } from './QueryBuilderCanvas.utils';
 import QueryBuilderGroupHeader from './QueryBuilderGroupHeader';
 import QueryBuilderRuleRow from './QueryBuilderRuleRow';
@@ -38,18 +39,13 @@ const QueryBuilderGroupCard: FC<QueryBuilderGroupCardProps> = ({
   const children = group.children1 ?? [];
   // A `rule_group` owns the field its children filter subfields of.
   const ownField = group.properties?.field;
-  const drillFields = getGroupDrillFields(
-    context.config,
-    ownField ?? undefined
-  );
+  const rowFields = getGroupRowFields(context.config, ownField);
   const drilledLevel =
-    drillFields && ownField ? { field: ownField, path } : undefined;
+    rowFields && ownField ? { field: ownField, path } : undefined;
   // A `rule_group` owning a single subfield offers nothing to choose below it, so its rows edit the group's own field —
   // a control over the subfield could not change anything.
   const groupOwnedCell =
-    ownField && !drillFields
-      ? { field: ownField, path, prefix: '' }
-      : undefined;
+    ownField && !rowFields ? { field: ownField, path, prefix: '' } : undefined;
 
   const surfaceClass =
     QUERY_BUILDER_SURFACE_CLASS[getSurfaceForDepth(surface, depth)];
@@ -83,18 +79,32 @@ const QueryBuilderGroupCard: FC<QueryBuilderGroupCardProps> = ({
             context.config,
             child,
             childPath,
-            drillFields,
+            rowFields,
             ownField ?? ''
           );
+          const canAddSubfieldRule =
+            !readonly && isLoneSubfieldGroupRow(context.config, child);
 
           return row ? (
-            <QueryBuilderRuleRow
-              cells={groupOwnedCell ? [groupOwnedCell] : row.cells}
-              context={context}
-              key={child.id ?? index}
-              path={row.path}
-              rule={row.rule}
-            />
+            <Box direction="col" gap={2} key={child.id ?? index}>
+              <QueryBuilderRuleRow
+                cells={groupOwnedCell ? [groupOwnedCell] : row.cells}
+                context={context}
+                path={row.path}
+                rule={row.rule}
+              />
+              {canAddSubfieldRule && (
+                <Button
+                  className="tw:self-start"
+                  color="link-color"
+                  data-testid="query-builder-add-subfield-rule"
+                  iconLeading={Plus}
+                  size="sm"
+                  onClick={() => actions.addRule(childPath)}>
+                  {t('label.add-condition-button')}
+                </Button>
+              )}
+            </Box>
           ) : (
             <QueryBuilderGroupCard
               canRemove

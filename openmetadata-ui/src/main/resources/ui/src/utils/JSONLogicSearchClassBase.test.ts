@@ -452,8 +452,6 @@ describe('JSONLogicSearchClassBase', () => {
           EntityReferenceFields.DESCRIPTION,
           EntityReferenceFields.TAG,
           EntityReferenceFields.TIER,
-          EntityReferenceFields.TAG_CLASSIFICATION,
-          EntityReferenceFields.TERM_GLOSSARY,
           EntityReferenceFields.DOMAIN,
           EntityReferenceFields.DATA_PRODUCTS,
           EntityReferenceFields.EXTENSION,
@@ -492,8 +490,6 @@ describe('JSONLogicSearchClassBase', () => {
           EntityReferenceFields.DESCRIPTION,
           EntityReferenceFields.TAG,
           EntityReferenceFields.TIER,
-          EntityReferenceFields.TAG_CLASSIFICATION,
-          EntityReferenceFields.TERM_GLOSSARY,
           EntityReferenceFields.DOMAIN,
           EntityReferenceFields.DATA_PRODUCTS,
           EntityReferenceFields.EXTENSION,
@@ -504,25 +500,6 @@ describe('JSONLogicSearchClassBase', () => {
           EntityReferenceFields.COLUMN_TAG,
         ].sort()
       );
-    });
-  });
-
-  describe('Classification and Glossary fields on every entity type', () => {
-    it.each([
-      [SearchIndex.TABLE],
-      [SearchIndex.DASHBOARD],
-      [SearchIndex.GLOSSARY],
-      [SearchIndex.GLOSSARY_TERM],
-      [SearchIndex.TAG],
-    ])('offers both on %s', (index) => {
-      const keys = Object.keys(
-        jsonLogicSearchClassBase.getQueryBuilderFields({
-          entitySearchIndex: [index],
-        })
-      );
-
-      expect(keys).toContain(EntityReferenceFields.TAG_CLASSIFICATION);
-      expect(keys).toContain(EntityReferenceFields.TERM_GLOSSARY);
     });
   });
 

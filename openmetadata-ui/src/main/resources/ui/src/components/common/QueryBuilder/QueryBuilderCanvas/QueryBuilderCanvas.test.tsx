@@ -465,6 +465,123 @@ describe('QueryBuilderCanvas – component contracts', () => {
     expect(actions.setField).toHaveBeenCalledWith(['root', 'g1'], 'picked');
   });
 
+  describe('a group with a default subfield and others (Tags and its Source)', () => {
+    const tagsWithSource = {
+      ...config,
+      fields: {
+        ...config.fields,
+        tags: {
+          defaultField: 'tagFQN',
+          label: 'Tags',
+          subfields: {
+            tagFQN: { label: 'Tag' },
+            source: { label: 'Source' },
+          },
+        },
+      },
+    } as unknown as Config;
+
+    const loneTagsRow = {
+      children1: [
+        {
+          children1: [
+            { id: 'r1', properties: { field: 'tags.tagFQN' }, type: 'rule' },
+          ],
+          id: 'g1',
+          properties: { field: 'tags' },
+          type: 'rule_group',
+        },
+      ],
+      id: 'root',
+      type: 'group',
+    };
+
+    it('should name each row of the group by its own subfield', () => {
+      offeredItems.length = 0;
+      render(
+        <QueryBuilderGroupCard
+          canRemove
+          context={{ ...context, config: tagsWithSource }}
+          depth={0}
+          group={{
+            children1: [
+              { id: 'r1', properties: { field: 'tags.source' }, type: 'rule' },
+              { id: 'r2', properties: { field: 'tags.tagFQN' }, type: 'rule' },
+            ],
+            properties: { field: 'tags' },
+            type: 'rule_group',
+          }}
+          path={['root', 'g1']}
+        />
+      );
+
+      // The header names the group; each row names the subfield it filters.
+      expect(
+        screen.getByTestId('advanced-search-group-field-select')
+      ).toHaveTextContent('tags');
+      expect(
+        screen
+          .getAllByTestId('advanced-search-field-select')
+          .map((control) => control.textContent)
+      ).toEqual(['tags.source', 'tags.tagFQN']);
+      expect(offeredItems).toContainEqual(['Tag', 'Source']);
+
+      fireEvent.click(screen.getAllByTestId('advanced-search-field-select')[0]);
+
+      expect(actions.setField).toHaveBeenCalledWith(
+        ['root', 'g1', 'r1'],
+        'picked'
+      );
+    });
+
+    it('should let a lone row add its sibling inside the group', () => {
+      render(
+        <QueryBuilderGroupCard
+          canRemove
+          context={{ ...context, config: tagsWithSource }}
+          depth={0}
+          group={loneTagsRow}
+          path={['root']}
+        />
+      );
+
+      fireEvent.click(screen.getByTestId('query-builder-add-subfield-rule'));
+
+      expect(actions.addRule).toHaveBeenCalledWith(['root', 'g1']);
+    });
+
+    it('should offer no sibling when read-only, or when the group has one subfield', () => {
+      const { unmount } = render(
+        <QueryBuilderGroupCard
+          canRemove
+          context={{ ...context, config: tagsWithSource, readonly: true }}
+          depth={0}
+          group={loneTagsRow}
+          path={['root']}
+        />
+      );
+
+      expect(
+        screen.queryByTestId('query-builder-add-subfield-rule')
+      ).not.toBeInTheDocument();
+
+      unmount();
+      render(
+        <QueryBuilderGroupCard
+          canRemove
+          context={context}
+          depth={0}
+          group={loneTagsRow}
+          path={['root']}
+        />
+      );
+
+      expect(
+        screen.queryByTestId('query-builder-add-subfield-rule')
+      ).not.toBeInTheDocument();
+    });
+  });
+
   it('should give a drill level a Field control beside the one above it', () => {
     // Picking a field with subfields makes RAQB wrap the rule in a group. The
     // user is still naming one field, so the levels sit side by side in the
