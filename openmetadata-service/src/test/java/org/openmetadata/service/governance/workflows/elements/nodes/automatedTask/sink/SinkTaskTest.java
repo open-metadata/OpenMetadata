@@ -26,6 +26,7 @@ import org.flowable.bpmn.model.FieldExtension;
 import org.flowable.bpmn.model.FlowElement;
 import org.flowable.bpmn.model.IntermediateCatchEvent;
 import org.flowable.bpmn.model.Process;
+import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.bpmn.model.SubProcess;
 import org.flowable.bpmn.model.TimerEventDefinition;
@@ -81,8 +82,14 @@ class SinkTaskTest {
             "${variables:get('testSink_retryDelay')}",
             ((TimerEventDefinition) wait.getEventDefinitions().get(0)).getTimeDuration(),
             "A retry waits on a timer as long as the delegate asks");
-        assertNotNull(
-            subProcess.getFlowElement("testSink.executeSinkAgain"), "Should retry after the timer");
+        assertEquals(
+            "testSink.executeSink",
+            subProcess.getFlowElements().stream()
+                .filter(e -> e instanceof SequenceFlow f && f.getSourceRef().equals(wait.getId()))
+                .map(e -> ((SequenceFlow) e).getTargetRef())
+                .findFirst()
+                .orElse(null),
+            "The timer leads back to the sink");
         break;
       }
     }

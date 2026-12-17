@@ -75,12 +75,14 @@ public class SinkTaskDelegate implements JavaDelegate {
   /** Why the sub-batches left are not written once an administrator asked the run to stop. */
   static final String STOP_REQUESTED_REASON = "the workflow instance was terminated by an admin";
 
-  /** Node variables carried from one pass to the next. */
+  /** Node-run variables a pass leaves to the next. */
   static final String RETRY_ATTEMPT_VARIABLE = "retryAttempt";
 
   static final String RETRY_ENTITIES_VARIABLE = "retryEntities";
   public static final String RETRY_DELAY_VARIABLE = "retryDelay";
-  static final String SYNC_RESULT_VARIABLE = "syncResult";
+
+  /** What earlier passes synced, skipped or committed, as a {@link SinkResultSummary}. */
+  static final String SETTLED_VARIABLE = "settled";
 
   /** Loads one entity of a batch from its entity link, on the prefetch thread; replaced in tests. */
   Function<String, EntityInterface<?>> entityLoader = SinkTaskDelegate::loadEntity;
@@ -124,7 +126,7 @@ public class SinkTaskDelegate implements JavaDelegate {
 
       InputNamespaces inputNamespaces = InputNamespaces.from(inputNamespaceMapExpr, execution);
       int attempt =
-          Optional.ofNullable((Integer) varHandler.getNodeVariable(RETRY_ATTEMPT_VARIABLE))
+          Optional.ofNullable((Integer) varHandler.getNodeRunVariable(RETRY_ATTEMPT_VARIABLE))
               .orElse(0);
 
       // Check if we have an entity list for batch processing
@@ -172,7 +174,7 @@ public class SinkTaskDelegate implements JavaDelegate {
         String businessKey = execution.getProcessInstanceBusinessKey();
         List<String> entityLinks =
             attempt > 0
-                ? (List<String>) varHandler.getNodeVariable(RETRY_ENTITIES_VARIABLE)
+                ? (List<String>) varHandler.getNodeRunVariable(RETRY_ENTITIES_VARIABLE)
                 : entityList;
         run =
             executeBatchMode(
@@ -185,16 +187,15 @@ public class SinkTaskDelegate implements JavaDelegate {
       boolean retry = shouldRetry(run, attempt, retryPolicy);
       SinkResult result =
           total(
-              varHandler,
-              attempt,
+              (String) varHandler.getNodeRunVariable(SETTLED_VARIABLE),
               retry ? SinkResultSummary.from(run.result()).settled() : run.result());
-      varHandler.setNodeVariable(RunWait.WAITING_VARIABLE, retry);
-      varHandler.setNodeVariable(RETRY_ATTEMPT_VARIABLE, retry ? attempt + 1 : 0);
-      varHandler.setNodeVariable(RETRY_ENTITIES_VARIABLE, retry ? run.failedLinks() : null);
-      varHandler.setNodeVariable(RETRY_DELAY_VARIABLE, retryPolicy.delayBefore(attempt));
-      varHandler.setNodeVariable(
-          SYNC_RESULT_VARIABLE, JsonUtils.pojoToJson(SinkResultSummary.from(result)));
+      varHandler.setNodeRunVariable(RunWait.WAITING_VARIABLE, retry);
       if (retry) {
+        varHandler.setNodeRunVariable(RETRY_ATTEMPT_VARIABLE, attempt + 1);
+        varHandler.setNodeRunVariable(RETRY_ENTITIES_VARIABLE, run.failedLinks());
+        varHandler.setNodeRunVariable(RETRY_DELAY_VARIABLE, retryPolicy.delayBefore(attempt));
+        varHandler.setNodeRunVariable(
+            SETTLED_VARIABLE, JsonUtils.pojoToJson(SinkResultSummary.from(result)));
         LOG.info(
             "[{}] Sink writes {} failed entities again after {}",
             getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
@@ -204,6 +205,8 @@ public class SinkTaskDelegate implements JavaDelegate {
       }
 
       // Set output variables
+      varHandler.setNodeVariable(
+          "syncResult", JsonUtils.pojoToJson(SinkResultSummary.from(result)));
       varHandler.setNodeVariable("syncedCount", result.getSyncedCount());
       varHandler.setNodeVariable("failedCount", result.getFailedCount());
       varHandler.setNodeVariable("skippedCount", result.getSkippedCount());
@@ -262,17 +265,13 @@ public class SinkTaskDelegate implements JavaDelegate {
         && run.failedLinks().size() == run.result().getFailedCount();
   }
 
-  /** The node's result so far: what earlier passes settled, plus this pass. */
-  private static SinkResult total(
-      WorkflowVariableHandler varHandler, int attempt, SinkResult pass) {
-    if (attempt == 0) {
+  /** The node's result so far: what earlier passes settled, if any, plus this pass. */
+  private static SinkResult total(String settled, SinkResult pass) {
+    if (settled == null) {
       return pass;
     }
     SinkResultTotals totals = new SinkResultTotals();
-    totals.add(
-        JsonUtils.readValue(
-                (String) varHandler.getNodeVariable(SYNC_RESULT_VARIABLE), SinkResultSummary.class)
-            .settled());
+    totals.add(JsonUtils.readValue(settled, SinkResultSummary.class).settled());
     totals.add(pass);
     return totals.toResult();
   }
@@ -359,14 +358,11 @@ public class SinkTaskDelegate implements JavaDelegate {
 
   /** Links of the sub-batch's entities that failed to load, or that the provider failed. */
   private static List<String> failedLinks(FetchedSubBatch subBatch, SinkResult written) {
-    Set<String> notLoaded = namedIn(subBatch.fetchErrors()); // a fetch error names the link
+    List<String> failed = new ArrayList<>(namedIn(subBatch.fetchErrors())); // named by link
     Set<String> notWritten = namedIn(written.getErrors());
-    List<String> loadedLinks =
-        subBatch.entityLinks().stream().filter(link -> !notLoaded.contains(link)).toList();
-    List<String> failed = new ArrayList<>(notLoaded);
-    for (int i = 0; i < loadedLinks.size(); i++) {
+    for (int i = 0; i < subBatch.entities().size(); i++) {
       if (notWritten.contains(subBatch.entities().get(i).getFullyQualifiedName())) {
-        failed.add(loadedLinks.get(i));
+        failed.add(subBatch.loadedLinks().get(i));
       }
     }
     return failed;

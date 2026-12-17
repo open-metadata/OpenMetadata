@@ -32,9 +32,9 @@ import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 /**
  * Lets a node's step wait without holding its job: for an ingestion or app run to end, or before
  * it tries again. While the step leaves {@link #WAITING_VARIABLE} set, the node waits on a timer and
- * then runs the step again, in the timer's job. Each pass is a short job that commits, so a wait
- * holds no thread, connection, transaction or row
- * (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction).
+ * then runs the step again. Each pass is a short job that commits, so a wait holds no thread,
+ * connection, transaction or row (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction).
+ * The wait's state is a node-run variable, so it ends with the node.
  */
 public final class RunWait {
   public static final String WAITING_VARIABLE = "waiting";
@@ -58,9 +58,8 @@ public final class RunWait {
   private RunWait() {}
 
   /**
-   * Adds the wait after {@code step}, which the node reaches first, and before {@code end}: a timer
-   * of {@code interval} (an ISO-8601 duration, or an expression for one), then a copy of the step
-   * that runs in the timer's job.
+   * Adds the wait between {@code step} and {@code end}: while the step is waiting, a timer of
+   * {@code interval} (an ISO-8601 duration, or an expression for one) leads back to the step.
    */
   public static void add(SubProcess subProcess, ServiceTask step, FlowNode end, String interval) {
     String isWaiting =
@@ -69,17 +68,10 @@ public final class RunWait {
         "variables:get('" + getNamespacedVariableName(subProcess.getId(), WAITING_VARIABLE) + "')";
     IntermediateCatchEvent timer =
         timer(getFlowableElementId(subProcess.getId(), "wait"), interval);
-    ServiceTask again = step.clone();
-    again.setId(step.getId() + "Again");
-    again.setName(again.getId());
-    again.setAsynchronous(false);
     subProcess.addFlowElement(timer);
-    subProcess.addFlowElement(again);
-    subProcess.addFlowElement(new SequenceFlow(timer.getId(), again.getId()));
-    for (FlowNode pass : new FlowNode[] {step, again}) {
-      subProcess.addFlowElement(flow(pass, timer, "${" + isWaiting + "}"));
-      subProcess.addFlowElement(flow(pass, end, "${!" + isWaiting + "}"));
-    }
+    subProcess.addFlowElement(flow(step, timer, "${" + isWaiting + "}"));
+    subProcess.addFlowElement(flow(step, end, "${!" + isWaiting + "}"));
+    subProcess.addFlowElement(new SequenceFlow(timer.getId(), step.getId()));
   }
 
   /**
@@ -94,12 +86,12 @@ public final class RunWait {
       Supplier<Start> start,
       LongFunction<Optional<Boolean>> outcomeSince) {
     long now = System.currentTimeMillis();
-    Long deadline = (Long) variables.getNodeVariable(DEADLINE_VARIABLE);
+    Long deadline = (Long) variables.getNodeRunVariable(DEADLINE_VARIABLE);
     if (deadline == null) {
       deadline = now + timeoutMillis;
-      variables.setNodeVariable(DEADLINE_VARIABLE, deadline);
+      variables.setNodeRunVariable(DEADLINE_VARIABLE, deadline);
     }
-    Long startedAt = (Long) variables.getNodeVariable(STARTED_AT_VARIABLE);
+    Long startedAt = (Long) variables.getNodeRunVariable(STARTED_AT_VARIABLE);
     Optional<Boolean> outcome =
         startedAt == null
             ? afterStart(variables, now, start.get(), waitForCompletion)
@@ -108,16 +100,11 @@ public final class RunWait {
     return outcome.or(() -> now < due ? Optional.empty() : Optional.of(false));
   }
 
-  /**
-   * Records a step's outcome: empty keeps the node waiting, a value ends it with that result and
-   * clears the wait, so a workflow that comes back to the node starts it afresh.
-   */
+  /** Records a step's outcome: empty keeps the node waiting, a value ends it with that result. */
   public static void record(WorkflowVariableHandler variables, Optional<Boolean> succeeded) {
-    variables.setNodeVariable(WAITING_VARIABLE, succeeded.isEmpty());
+    variables.setNodeRunVariable(WAITING_VARIABLE, succeeded.isEmpty());
     succeeded.ifPresent(
         success -> {
-          variables.setNodeVariable(DEADLINE_VARIABLE, null);
-          variables.setNodeVariable(STARTED_AT_VARIABLE, null);
           variables.setNodeVariable(RESULT_VARIABLE, getResultFromBoolean(success));
           variables.setFailure(!success);
         });
@@ -126,7 +113,7 @@ public final class RunWait {
   private static Optional<Boolean> afterStart(
       WorkflowVariableHandler variables, long now, Start start, boolean waitForCompletion) {
     if (start == Start.STARTED) {
-      variables.setNodeVariable(STARTED_AT_VARIABLE, now);
+      variables.setNodeRunVariable(STARTED_AT_VARIABLE, now);
     }
     return switch (start) {
       case STARTED -> waitForCompletion ? Optional.empty() : Optional.of(true);

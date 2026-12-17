@@ -1013,7 +1013,8 @@ class SinkTaskDelegateTest {
     assertEquals(true, variables.get("process_waiting"));
     assertEquals(List.of("<#E::table::svc.db.sch.t1>"), variables.get("process_retryEntities"));
     assertEquals("PT5S", variables.get("process_retryDelay"));
-    assertFalse(variables.containsKey("process_result"), "only the last pass sets the result");
+    assertFalse(variables.containsKey("process_result"), "only the last pass sets the outputs");
+    assertFalse(variables.containsKey("process_syncResult"), "only the last pass sets the outputs");
 
     delegate.execute(execution);
 
@@ -1022,8 +1023,6 @@ class SinkTaskDelegateTest {
     assertEquals("success", variables.get("process_result"));
     assertEquals(3, variables.get("process_syncedCount"));
     assertEquals(0, variables.get("process_failedCount"));
-    assertEquals(0, variables.get("process_retryAttempt"));
-    assertEquals(null, variables.get("process_retryEntities"));
   }
 
   @Test
@@ -1055,9 +1054,14 @@ class SinkTaskDelegateTest {
         "global_entityList",
         IntStream.range(0, 3).mapToObj("<#E::table::svc.db.sch.t%d>"::formatted).toList());
     when(execution.getVariable(anyString())).thenAnswer(get -> variables.get(get.getArgument(0)));
+    when(execution.getVariableLocal(anyString()))
+        .thenAnswer(get -> variables.get(get.getArgument(0)));
     doAnswer(set -> variables.put(set.getArgument(0), set.getArgument(1)))
         .when(execution)
         .setVariable(anyString(), any());
+    doAnswer(set -> variables.put(set.getArgument(0), set.getArgument(1)))
+        .when(execution)
+        .setVariableLocal(anyString(), any());
     SinkProviderRegistry.getInstance().register(TEST_SINK_TYPE, config -> provider);
     setupCommonExpressions(true);
     when(inputNamespaceMapExpr.getValue(execution))

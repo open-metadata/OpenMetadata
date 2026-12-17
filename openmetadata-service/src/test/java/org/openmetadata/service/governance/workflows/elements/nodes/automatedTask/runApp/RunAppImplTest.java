@@ -69,11 +69,11 @@ class RunAppImplTest {
     applicationHandler = mockStatic(ApplicationHandler.class);
     applicationHandler.when(ApplicationHandler::getInstance).thenReturn(handler);
     when(repository.getByName(any(), eq(APP_NAME), any())).thenReturn(app);
-    when(variables.getNodeVariable(anyString()))
+    when(variables.getNodeRunVariable(anyString()))
         .thenAnswer(read -> nodeVariables.get(read.getArgument(0)));
     doAnswer(write -> nodeVariables.put(write.getArgument(0), write.getArgument(1)))
         .when(variables)
-        .setNodeVariable(anyString(), any());
+        .setNodeRunVariable(anyString(), any());
   }
 
   @AfterEach

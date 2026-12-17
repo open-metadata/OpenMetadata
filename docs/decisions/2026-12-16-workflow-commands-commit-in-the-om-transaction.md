@@ -69,7 +69,7 @@ transaction-pooling proxies.
 - **Side effects leave after the commit:** WebSocket notifications and the end of a superseded run
   go through `PostCommitActionQueue`, as does the approval close an entity's status change makes.
 - **No job sleeps: a node that waits does so on a BPMN timer** (`RunWait`). Its step runs once,
-  and while the step asks to wait, a timer fires a copy of the step in a job of its own. A node
+  and while the step asks to wait, a timer leads back to it, each pass a job of its own. A node
   that runs an ingestion pipeline or an app tries to start the run on each pass until it starts
   (an app still running for someone else, a pipeline service out of reach), then checks it on each
   pass until it ends, all within the node's timeout. A sink writes the entities a pass failed again
@@ -77,7 +77,8 @@ transaction-pooling proxies.
   Between passes the node holds no thread, connection, transaction or row, so engine jobs stay short
   and share the OpenMetadata pool with requests. Sleeping inside a job would hold all of them for
   the whole wait: on Postgres an open transaction also stops vacuum everywhere. A node's wait state
-  is cleared when it ends, so a workflow that comes back to it starts afresh. Network-calling nodes
+  lives on its subprocess, so it ends with the node however the node ends, and a workflow that
+  comes back to the node starts it afresh. Network-calling nodes
   are async subprocesses, so
   their transaction starts at the node. Batch nodes over
   many entities keep one transaction per entity on their pool threads; the parent locks no batch

@@ -210,6 +210,25 @@ public class WorkflowVariableHandler {
     return namespace;
   }
 
+  /**
+   * A variable of the node's current run, such as a wait's deadline: kept on the node's subprocess,
+   * so it ends with the node however the node ends, and a workflow that comes back to the node
+   * starts it afresh. A flow condition or timer inside the subprocess still reads it by name.
+   */
+  public Object getNodeRunVariable(String varName) {
+    return nodeScope().getVariableLocal(getNamespacedVariableName(getNodeNamespace(), varName));
+  }
+
+  public void setNodeRunVariable(String varName, Object varValue) {
+    nodeScope().setVariableLocal(getNamespacedVariableName(getNodeNamespace(), varName), varValue);
+  }
+
+  private VariableScope nodeScope() {
+    return varScope instanceof DelegateExecution execution && execution.getParent() != null
+        ? execution.getParent()
+        : varScope;
+  }
+
   public void setNodeVariable(String varName, Object varValue) {
     String namespace = getNodeNamespace();
     LOG.debug(

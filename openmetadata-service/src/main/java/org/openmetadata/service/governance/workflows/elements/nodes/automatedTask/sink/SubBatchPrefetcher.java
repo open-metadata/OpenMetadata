@@ -93,13 +93,15 @@ final class SubBatchPrefetcher implements AutoCloseable {
     pendingSlices = null;
     pendingLinks = null;
     List<EntityInterface<?>> entities = new ArrayList<>();
+    List<String> loadedLinks = new ArrayList<>();
     List<SinkResult.SinkError> fetchErrors = new ArrayList<>();
     for (Future<FetchedSubBatch> slice : slices) {
       FetchedSubBatch fetched = await(slice);
       entities.addAll(fetched.entities());
+      loadedLinks.addAll(fetched.loadedLinks());
       fetchErrors.addAll(fetched.fetchErrors());
     }
-    return new FetchedSubBatch(links, entities, fetchErrors);
+    return new FetchedSubBatch(links, entities, loadedLinks, fetchErrors);
   }
 
   private static FetchedSubBatch await(Future<FetchedSubBatch> slice) {
@@ -116,10 +118,12 @@ final class SubBatchPrefetcher implements AutoCloseable {
 
   private FetchedSubBatch fetch(List<String> entityLinks) {
     List<EntityInterface<?>> entities = new ArrayList<>();
+    List<String> loadedLinks = new ArrayList<>();
     List<SinkResult.SinkError> fetchErrors = new ArrayList<>();
     for (String entityLink : entityLinks) {
       try {
         entities.add(entityLoader.apply(entityLink));
+        loadedLinks.add(entityLink);
       } catch (RuntimeException e) {
         LOG.error("Failed to fetch entity: {}", entityLink, e);
         fetchErrors.add(
@@ -129,7 +133,7 @@ final class SubBatchPrefetcher implements AutoCloseable {
                 .build());
       }
     }
-    return new FetchedSubBatch(entityLinks, entities, fetchErrors);
+    return new FetchedSubBatch(entityLinks, entities, loadedLinks, fetchErrors);
   }
 
   /**
@@ -147,9 +151,13 @@ final class SubBatchPrefetcher implements AutoCloseable {
     executor.shutdown();
   }
 
-  /** The entities loaded for one sub-batch and the links that could not be loaded. */
+  /**
+   * The entities loaded for one sub-batch, each with its link at the same index of {@code
+   * loadedLinks}, and the links that could not be loaded.
+   */
   record FetchedSubBatch(
       List<String> entityLinks,
       List<EntityInterface<?>> entities,
+      List<String> loadedLinks,
       List<SinkResult.SinkError> fetchErrors) {}
 }

@@ -14,9 +14,7 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -57,7 +55,7 @@ class RunWaitTest {
   void aRunStillGoingKeepsTheNodeWaitingWithNoResult() {
     RunWait.record(variables, Optional.empty());
 
-    verify(variables).setNodeVariable(WAITING_VARIABLE, true);
+    verify(variables).setNodeRunVariable(WAITING_VARIABLE, true);
     verify(variables, never()).setNodeVariable(RESULT_VARIABLE, "success");
     verify(variables, never()).setNodeVariable(RESULT_VARIABLE, "failure");
     verify(variables, never()).setFailure(anyBoolean());
@@ -67,7 +65,7 @@ class RunWaitTest {
   void aRunThatEndedEndsTheWaitWithItsResult() {
     RunWait.record(variables, Optional.of(false));
 
-    verify(variables).setNodeVariable(WAITING_VARIABLE, false);
+    verify(variables).setNodeRunVariable(WAITING_VARIABLE, false);
     verify(variables).setNodeVariable(RESULT_VARIABLE, "failure");
     verify(variables).setFailure(true);
   }
@@ -99,10 +97,6 @@ class RunWaitTest {
     assertTrue(starts.isEmpty());
     assertEquals(
         List.of(store.get(STARTED_AT_VARIABLE), store.get(STARTED_AT_VARIABLE)), readSince);
-
-    RunWait.record(variables, passes.getLast());
-    assertNull(store.get(STARTED_AT_VARIABLE), "a workflow back at the node starts a new run");
-    assertNull(store.get(DEADLINE_VARIABLE), "with a new deadline");
   }
 
   @Test
@@ -128,7 +122,7 @@ class RunWaitTest {
   }
 
   @Test
-  void theStepAndItsCopyAfterTheTimerGoToTheTimerWhileWaitingAndToTheEndOnceNot() {
+  void theStepGoesToTheTimerWhileWaitingAndToTheEndOnceNotAndTheTimerLeadsBackToIt() {
     SubProcess node = new SubProcess();
     node.setId("Run-Metadata");
     ServiceTask run = task("Run-Metadata.run");
@@ -146,18 +140,12 @@ class RunWaitTest {
     TimerEventDefinition interval =
         assertInstanceOf(TimerEventDefinition.class, timer.getEventDefinitions().getFirst());
     assertEquals("PT30S", interval.getTimeDuration());
-    ServiceTask again =
-        assertInstanceOf(ServiceTask.class, node.getFlowElement("Run-Metadata.runAgain"));
-    assertEquals("RunDelegate", again.getImplementation());
-    assertFalse(again.isAsynchronous());
     String waiting = "variables:get('Run-Metadata_waiting')";
     assertEquals(
         Map.of(
             "Run-Metadata.run->Run-Metadata.wait", "${" + waiting + "}",
             "Run-Metadata.run->Run-Metadata.end", "${!" + waiting + "}",
-            "Run-Metadata.wait->Run-Metadata.runAgain", "",
-            "Run-Metadata.runAgain->Run-Metadata.wait", "${" + waiting + "}",
-            "Run-Metadata.runAgain->Run-Metadata.end", "${!" + waiting + "}"),
+            "Run-Metadata.wait->Run-Metadata.run", ""),
         flows(node));
   }
 
@@ -167,12 +155,13 @@ class RunWaitTest {
         variables, 60_000, waitForCompletion, () -> start, since -> Optional.empty());
   }
 
-  /** Backs the node variables of {@link #variables} with {@code store}. */
+  /** Backs the node-run variables of {@link #variables} with {@code store}. */
   private Map<String, Object> variablesIn(Map<String, Object> store) {
-    when(variables.getNodeVariable(anyString())).thenAnswer(read -> store.get(read.getArgument(0)));
+    when(variables.getNodeRunVariable(anyString()))
+        .thenAnswer(read -> store.get(read.getArgument(0)));
     doAnswer(write -> store.put(write.getArgument(0), write.getArgument(1)))
         .when(variables)
-        .setNodeVariable(anyString(), any());
+        .setNodeRunVariable(anyString(), any());
     return store;
   }
 
