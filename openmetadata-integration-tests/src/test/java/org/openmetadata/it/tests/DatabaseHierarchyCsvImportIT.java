@@ -270,6 +270,56 @@ public class DatabaseHierarchyCsvImportIT {
     assertEquals("first", stored.getDescription());
   }
 
+  /** A column row between two rows of its table is kept by the second table row. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void test_repeatedTableRowKeepsTheColumnRowBetween(
+      final boolean fromDatabase, final TestNamespace ns) throws IOException {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Database database = createDatabase(client, ns);
+    final DatabaseSchema schema = createSchema(client, database, ns);
+    final Table table = createTable(client, schema.getFullyQualifiedName(), ORDERS);
+    final EntityServiceBase<?> importer =
+        fromDatabase ? client.databases() : client.databaseSchemas();
+    final String fqn =
+        fromDatabase ? database.getFullyQualifiedName() : schema.getFullyQualifiedName();
+
+    final String exported = importer.exportCsv(fqn, true);
+    final List<String> header = headerOf(exported);
+    final List<List<String>> records = recordsOf(exported);
+    final int type = header.indexOf(ENTITY_TYPE);
+    final int description = header.indexOf(DESCRIPTION_COLUMN);
+    final List<String> tableRow =
+        records.stream().filter(row -> "table".equals(row.get(type))).findFirst().orElseThrow();
+    final List<String> columnRow =
+        records.stream()
+            .filter(row -> "column".equals(row.get(type)))
+            .filter(row -> row.get(header.indexOf(FQN)).endsWith(".status"))
+            .findFirst()
+            .orElseThrow();
+    final List<String> first = new ArrayList<>(tableRow);
+    first.set(description, "first");
+    final List<String> column = new ArrayList<>(columnRow);
+    column.set(description, "column edit");
+    final List<String> second = new ArrayList<>(tableRow);
+    second.set(description, "second");
+    final CsvImportResult result =
+        JsonUtils.readValue(
+            importer.importCsv(fqn, csvOf(header, List.of(first, column, second)), false, true),
+            CsvImportResult.class);
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+
+    final Table stored = client.tables().getByName(table.getFullyQualifiedName(), "columns");
+    assertEquals("second", stored.getDescription());
+    assertEquals(
+        "column edit",
+        stored.getColumns().stream()
+            .filter(c -> "status".equals(c.getName()))
+            .findFirst()
+            .orElseThrow()
+            .getDescription());
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void test_importKeepsUsageInSearch(final boolean recursive, final TestNamespace ns)
