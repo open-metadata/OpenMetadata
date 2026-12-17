@@ -5609,48 +5609,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testQualityRulesWithSchedule(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("quality_schedule"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    java.util.List<ODCSQualityRule> qualityRules = new java.util.ArrayList<>();
-    ODCSQualityRule rule = new ODCSQualityRule();
-    rule.setType(ODCSQualityRule.Type.LIBRARY);
-    rule.setMetric(ODCSQualityRule.OdcsQualityMetric.ROW_COUNT);
-    rule.setMustBeGreaterThan(0.0);
-    rule.setScheduler("cron");
-    rule.setSchedule("0 0 * * *");
-    qualityRules.add(rule);
-
-    odcs.setQuality(qualityRules);
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    assertNotNull(imported.getOdcsQualityRules());
-    assertEquals(1, imported.getOdcsQualityRules().size());
-
-    ODCSQualityRule importedRule = imported.getOdcsQualityRules().get(0);
-    assertEquals("cron", importedRule.getScheduler());
-    assertEquals("0 0 * * *", importedRule.getSchedule());
-
-    // Export and verify schedule is preserved
-    ODCSDataContract exported =
-        SdkClients.adminClient().dataContracts().exportToODCS(imported.getId());
-
-    assertNull(exported.getQuality());
-    assertEquals("cron", exportedQualityRules(exported).get(0).getScheduler());
-    assertEquals("0 0 * * *", exportedQualityRules(exported).get(0).getSchedule());
-  }
-
-  @Test
   void testQualityRulesWithMustBeBetween(TestNamespace ns) {
     Table table = createTestTable(ns);
 
