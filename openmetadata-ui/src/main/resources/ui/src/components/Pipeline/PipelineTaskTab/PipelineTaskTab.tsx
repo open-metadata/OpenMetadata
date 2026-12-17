@@ -175,11 +175,6 @@ export const PipelineTaskTab = () => {
   const { searchText, searchedData, searchProps } =
     useColumnSearch(filteredData);
 
-  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
-  useEffect(() => {
-    setDisplayedColumns(searchedData);
-  }, [searchedData, setDisplayedColumns]);
-
   useEffect(() => {
     handlePagingChange({ total: searchedData.length });
     const maxPage = Math.max(1, Math.ceil(searchedData.length / pageSize));
@@ -192,6 +187,11 @@ export const PipelineTaskTab = () => {
     searchedData,
     TASK_COMPARATORS
   );
+
+  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
+  useEffect(() => {
+    setDisplayedColumns(sortedRows);
+  }, [sortedRows, setDisplayedColumns]);
 
   const tasksInternal = useMemo(() => {
     const start = (currentPage - 1) * pageSize;

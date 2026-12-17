@@ -477,4 +477,18 @@ describe('PipelineTaskTab sorting', () => {
     expect(rowNames().slice(0, 2)).toEqual(['task_11', 'task_12']);
     expect(columnSortOrder('taskType')).toBe('ascend');
   });
+
+  it('keeps the panel navigation in the sorted order', () => {
+    renderPipelineTaskTab({ tasks: manyTasks });
+
+    reportSort('name', 'descend');
+
+    const navigation = (
+      mockUseGenericContextResult.setDisplayedColumns as jest.Mock
+    ).mock.calls.at(-1)[0];
+
+    expect(navigation.map((task: Task) => task.name)).toEqual(
+      manyTasks.map((task) => task.name).reverse()
+    );
+  });
 });

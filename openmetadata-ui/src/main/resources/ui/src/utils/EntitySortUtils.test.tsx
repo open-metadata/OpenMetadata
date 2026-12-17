@@ -65,6 +65,17 @@ describe('EntitySortUtils unit tests', () => {
 
       expect(sorter(item2, item1)).toBe(1);
     });
+
+    it('orders a missing value before every string', () => {
+      const sorter = getColumnSorter<{ type?: string }, 'type'>('type');
+      const rows = [{ type: 'Line' }, {}, { type: 'Bar' }];
+
+      expect([...rows].sort(sorter)).toEqual([
+        {},
+        { type: 'Bar' },
+        { type: 'Line' },
+      ]);
+    });
   });
 
   describe('dataTypeSorter', () => {
