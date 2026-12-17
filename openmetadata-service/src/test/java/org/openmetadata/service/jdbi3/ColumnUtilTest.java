@@ -17,11 +17,15 @@ import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 class ColumnUtilTest {
+  private static final String LOWERCASE_COORDINATE = "coord";
+  private static final String UPPERCASE_COORDINATE = "COORD";
+  private static final String MIXED_CASE_COORDINATE = "Coord";
+  private static final String UPPERCASE_HEADING = "HEADING";
 
   @Test
   void columnUpdateDistinguishesCaseVariantsThatAreAddedOrRemoved() {
-    Column lower = column("coord", ColumnDataType.NUMERIC);
-    Column upper = column("COORD", ColumnDataType.NUMERIC);
+    Column lower = column(LOWERCASE_COORDINATE, ColumnDataType.NUMERIC);
+    Column upper = column(UPPERCASE_COORDINATE, ColumnDataType.NUMERIC);
     List<Column> single = List.of(lower);
     List<Column> siblings = List.of(upper, lower);
     BiPredicate<Column, Column> addition =
@@ -37,9 +41,9 @@ class ColumnUtilTest {
 
   @Test
   void columnUpdatePairsCaseRenamesByCompatibleType() {
-    Column original = column("coord", ColumnDataType.NUMERIC);
-    Column renamed = column("COORD", ColumnDataType.NUMERIC);
-    Column sibling = column("Coord", ColumnDataType.STRING);
+    Column original = column(LOWERCASE_COORDINATE, ColumnDataType.NUMERIC);
+    Column renamed = column(UPPERCASE_COORDINATE, ColumnDataType.NUMERIC);
+    Column sibling = column(MIXED_CASE_COORDINATE, ColumnDataType.STRING);
     Column renamedSibling = column("cOoRd", ColumnDataType.STRING);
     BiPredicate<Column, Column> match =
         ColumnUtil.disambiguateColumnMatch(
@@ -53,10 +57,10 @@ class ColumnUtilTest {
 
   @Test
   void columnUpdateDoesNotRenameColumnsThatChangeTypesAtTheSameName() {
-    Column lowerNumber = column("coord", ColumnDataType.NUMERIC);
-    Column upperString = column("COORD", ColumnDataType.STRING);
-    Column lowerString = column("coord", ColumnDataType.STRING);
-    Column upperNumber = column("COORD", ColumnDataType.NUMERIC);
+    Column lowerNumber = column(LOWERCASE_COORDINATE, ColumnDataType.NUMERIC);
+    Column upperString = column(UPPERCASE_COORDINATE, ColumnDataType.STRING);
+    Column lowerString = column(LOWERCASE_COORDINATE, ColumnDataType.STRING);
+    Column upperNumber = column(UPPERCASE_COORDINATE, ColumnDataType.NUMERIC);
     BiPredicate<Column, Column> match =
         ColumnUtil.disambiguateColumnMatch(
             List.of(lowerNumber, upperString),
@@ -70,9 +74,9 @@ class ColumnUtilTest {
 
   @Test
   void columnUpdateRequiresTheCaseRenameToBeUniqueInBothDirections() {
-    Column lower = column("coord", ColumnDataType.NUMERIC);
-    Column upper = column("COORD", ColumnDataType.NUMERIC);
-    Column mixed = column("Coord", ColumnDataType.NUMERIC);
+    Column lower = column(LOWERCASE_COORDINATE, ColumnDataType.NUMERIC);
+    Column upper = column(UPPERCASE_COORDINATE, ColumnDataType.NUMERIC);
+    Column mixed = column(MIXED_CASE_COORDINATE, ColumnDataType.NUMERIC);
     BiPredicate<Column, Column> split =
         ColumnUtil.disambiguateColumnMatch(
             List.of(lower), List.of(mixed, upper), EntityUtil.columnMatch);
@@ -87,10 +91,10 @@ class ColumnUtilTest {
   @Test
   void columnUpdateRetainsMatchingForRepeatedExactHeaders() {
     Column originalHeader = column("heading", ColumnDataType.STRING);
-    Column firstHeader = column("HEADING", ColumnDataType.STRING);
-    Column secondHeader = column("HEADING", ColumnDataType.STRING);
-    Column lower = column("coord", ColumnDataType.NUMERIC);
-    Column upper = column("COORD", ColumnDataType.NUMERIC);
+    Column firstHeader = column(UPPERCASE_HEADING, ColumnDataType.STRING);
+    Column secondHeader = column(UPPERCASE_HEADING, ColumnDataType.STRING);
+    Column lower = column(LOWERCASE_COORDINATE, ColumnDataType.NUMERIC);
+    Column upper = column(UPPERCASE_COORDINATE, ColumnDataType.NUMERIC);
     BiPredicate<Column, Column> match =
         ColumnUtil.disambiguateColumnMatch(
             List.of(originalHeader, lower, upper),

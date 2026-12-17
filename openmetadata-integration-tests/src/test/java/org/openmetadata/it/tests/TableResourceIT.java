@@ -125,6 +125,7 @@ import org.openmetadata.sdk.models.TableColumnList;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -4280,6 +4281,57 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
           Map.of(LOWERCASE_COORDINATE, List.of(lowerTag), MIXED_CASE_COORDINATE, List.of(mixedTag)),
           readColumnTagFqns(client, table));
     }
+  }
+
+  @Test
+  void put_tableTagsPersistOnNewCaseDistinctStructChildren(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final TagLabel existingTag = shared().PERSONAL_DATA_TAG_LABEL;
+    final TagLabel addedTag = shared().PII_SENSITIVE_TAG_LABEL;
+    final String cityName = "city";
+    final Column existingAddress =
+        ColumnBuilder.of("address", ColumnDataType.STRUCT.value())
+            .build()
+            .withChildren(
+                List.of(
+                    ColumnBuilder.of(cityName, ColumnDataType.STRING.value())
+                        .build()
+                        .withTags(List.of(existingTag))));
+    final Column coordinates =
+        ColumnBuilder.of("coordinates", ColumnDataType.STRUCT.value())
+            .build()
+            .withChildren(
+                List.of(
+                    ColumnBuilder.of("latitude", "DOUBLE").build().withTags(List.of(addedTag))));
+    final Column addedAddress =
+        ColumnBuilder.of("Address", ColumnDataType.STRUCT.value())
+            .build()
+            .withChildren(
+                List.of(
+                    ColumnBuilder.of(cityName, ColumnDataType.STRING.value())
+                        .build()
+                        .withTags(List.of(addedTag)),
+                    coordinates));
+
+    final CreateTable request = caseDistinctColumnRequest(ns).withColumns(List.of(existingAddress));
+    final Table table = client.tables().create(request);
+    client.tables().createOrUpdate(request.withColumns(List.of(addedAddress, existingAddress)));
+
+    final Table stored = client.tables().get(table.getId().toString(), "columns,tags");
+    final Map<String, List<String>> tagsByColumnFqn =
+        EntityUtil.getFlattenedEntityField(stored.getColumns()).stream()
+            .filter(column -> !listOrEmpty(column.getTags()).isEmpty())
+            .collect(
+                Collectors.toMap(
+                    Column::getFullyQualifiedName,
+                    column -> column.getTags().stream().map(TagLabel::getTagFQN).toList()));
+    final String tableFqn = table.getFullyQualifiedName();
+    assertEquals(
+        Map.of(
+            tableFqn + ".address.city", List.of(existingTag.getTagFQN()),
+            tableFqn + ".Address.city", List.of(addedTag.getTagFQN()),
+            tableFqn + ".Address.coordinates.latitude", List.of(addedTag.getTagFQN())),
+        tagsByColumnFqn);
   }
 
   @Test
