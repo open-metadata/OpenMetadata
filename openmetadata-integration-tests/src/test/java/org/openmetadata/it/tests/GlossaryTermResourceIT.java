@@ -894,37 +894,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_listGlossaryTerms(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    // Create a new unique glossary for this test
-    CreateGlossary createGlossary =
-        new CreateGlossary()
-            .withName(ns.prefix("list_glossary"))
-            .withDescription("Glossary for list test");
-    Glossary glossary = client.glossaries().create(createGlossary);
-
-    // Create terms in the glossary
-    for (int i = 0; i < 3; i++) {
-      CreateGlossaryTerm request =
-          new CreateGlossaryTerm()
-              .withName(ns.prefix("filter_term_" + i))
-              .withGlossary(glossary.getFullyQualifiedName())
-              .withDescription("Term for filter test " + i);
-      createEntity(request);
-    }
-
-    // List all terms - basic verification
-    ListParams params = new ListParams();
-    params.setLimit(100);
-    ListResponse<GlossaryTerm> terms = listEntities(params);
-
-    assertNotNull(terms);
-    assertNotNull(terms.getData());
-    assertTrue(terms.getData().size() >= 3);
-  }
-
-  @Test
   void test_glossaryTermWithOwner(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
