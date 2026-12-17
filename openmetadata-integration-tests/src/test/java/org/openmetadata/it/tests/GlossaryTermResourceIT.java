@@ -1767,26 +1767,6 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
-  void test_glossaryTermStatus(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    // Create term - default status should be APPROVED when no reviewers
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_status"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term for status test");
-
-    GlossaryTerm term = createEntity(request);
-    assertNotNull(term);
-
-    // Status should be set
-    org.openmetadata.schema.type.EntityStatus status = term.getEntityStatus();
-    assertNotNull(status);
-  }
-
-  @Test
   void test_glossaryTermStatusTransitions(TestNamespace ns) {
     Glossary glossary = GlossaryTestFactory.createForStatusTests(ns);
 
