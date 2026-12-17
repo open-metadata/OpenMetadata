@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** UI team, in review of #32971
-- **Guard:** `EditConnectionFormPage.test.tsx` ("should leave every pipeline alone unless the user opts in") and `ApplyFiltersToPipelines.test.tsx`
+- **Guard:** `EditConnectionFormPage.test.tsx` ("should leave every pipeline alone unless the user opts in"), `IngestionConfigUtils.test.ts` ("should keep a pipeline filter the connection does not set") and `ApplyFiltersToPipelines.test.tsx`
 - **Related:** #32971, open-metadata/openmetadata-collate#6460
 
 ## Context
@@ -15,10 +15,12 @@ nothing that ran, while the page reported the save as successful.
 ## Decision
 Saving filters on Edit Connection still writes them to the connection. The page also offers
 "Apply Filters to Ingestion Pipelines", **off by default with no pipeline preselected**. Only the
-pipelines the user picks are patched, and in them only the filter fields that both the connection
-form and the pipeline's schema carry are **replaced** (a filter cleared on the connection is
-removed from the pipeline; a pipeline filter the connection form does not offer keeps its value).
-Nothing on the server copies connection filters to pipelines.
+pipelines the user picks are patched. In them, each filter field the connection sets, and both the
+connection form and the pipeline's schema carry, is **replaced whole** (one JSON Patch `add` per
+field, so a stale copy never edits single array entries). A filter the connection does not set, or
+one its form does not offer, keeps the pipeline's value: nothing is removed. A picked pipeline that
+was deployed is redeployed, because it runs the config it was deployed with. Nothing on the server
+copies connection filters to pipelines.
 
 ## Consequences
 A user editing a connection cannot silently overwrite filters someone tuned on one pipeline, and

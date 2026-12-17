@@ -18,7 +18,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Alert } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
+import { compare, type Operation } from 'fast-json-patch';
 import { isEmpty, isUndefined } from 'lodash';
 import { LoadingState, ServicesUpdateRequest } from 'Models';
 import React, {
@@ -56,6 +56,7 @@ import { useFieldFocusManagement } from '../../hooks/useFieldFocusManagement';
 import { useFqn } from '../../hooks/useFqn';
 import { ConfigData, ServicesType } from '../../interface/service.interface';
 import {
+  deployIngestionPipelineById,
   getAllIngestionPipelines,
   updateIngestionPipeline,
 } from '../../rest/ingestionPipelineAPI';
@@ -155,6 +156,32 @@ function EditConnectionFormPage() {
     setActiveServiceStep(2);
   };
 
+  // A deployed pipeline runs the config it was deployed with, so a patched one
+  // is redeployed; a failed deploy is reported apart from a failed patch.
+  const applyFiltersToPipeline = async (
+    pipeline: IngestionPipeline,
+    patch: Operation[]
+  ) => {
+    if (isEmpty(patch)) {
+      return;
+    }
+    await updateIngestionPipeline(pipeline.id ?? '', patch);
+    if (!pipeline.deployed) {
+      return;
+    }
+    try {
+      await deployIngestionPipelineById(pipeline.id ?? '');
+    } catch (error) {
+      showErrorToast(
+        error as AxiosError,
+        t('server.ingestion-workflow-operation-error', {
+          operation: t('label.deploying-lowercase'),
+          displayName: getEntityName(pipeline),
+        })
+      );
+    }
+  };
+
   const applyFiltersToSelectedPipelines = async (
     connectionConfig: Record<string, unknown>
   ) => {
@@ -171,20 +198,19 @@ function EditConnectionFormPage() {
     const selectedPipelines = filterPipelines.filter((pipeline) =>
       selectedPipelineIds.includes(pipeline.id ?? '')
     );
-    // No bulk endpoint patches pipelines; the user picks a handful at most.
+    // No bulk endpoint patches pipelines, so each selected one gets its own call.
     const results = await Promise.allSettled(
-      selectedPipelines.map((pipeline) => {
-        const patch = getPipelineFilterPatternPatch({
+      selectedPipelines.map((pipeline) =>
+        applyFiltersToPipeline(
           pipeline,
-          connectionConfig,
-          connectionFilterFields,
-          serviceCategory,
-        });
-
-        return isEmpty(patch)
-          ? Promise.resolve(pipeline)
-          : updateIngestionPipeline(pipeline.id ?? '', patch);
-      })
+          getPipelineFilterPatternPatch({
+            pipeline,
+            connectionConfig,
+            connectionFilterFields,
+            serviceCategory,
+          })
+        )
+      )
     );
 
     results.forEach((result, index) => {

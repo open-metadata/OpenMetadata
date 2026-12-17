@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { compare, type Operation } from 'fast-json-patch';
-import { isEmpty, isUndefined, omit, pick, startCase, uniq } from 'lodash';
+import type { Operation } from 'fast-json-patch';
+import { isEmpty, isEqual, isNil, isUndefined, startCase, uniq } from 'lodash';
 import type { ServicesUpdateRequest } from 'Models';
 import { DATA_INSIGHTS_APP_NAME } from '../constants/Applications.constant';
 import { SEARCH_INDEXING_APPLICATION } from '../constants/explore.constants';
@@ -299,11 +299,11 @@ export const hasPipelineFilterPatterns = (
 ) => !isEmpty(getPipelineFilterFields(pipeline, serviceCategory));
 
 /**
- * The JSON patch that replaces a pipeline's filter patterns with the ones saved
- * on its service connection. Only the fields both sides carry are touched: one
- * the connection form offers but the pipeline lacks is skipped, and one the
- * pipeline has but the connection form never offered keeps its value. A field
- * cleared on the connection is removed from the pipeline.
+ * The JSON patch that copies a service connection's filter patterns onto a
+ * pipeline. Each field the connection sets, and both the connection form and
+ * the pipeline's schema carry, is written whole with an `add`, which replaces
+ * the pipeline's value or creates it. Fields the connection does not set, and
+ * pipeline fields the connection form never offers, keep their value.
  */
 export const getPipelineFilterPatternPatch = ({
   pipeline,
@@ -316,25 +316,23 @@ export const getPipelineFilterPatternPatch = ({
   connectionFilterFields: string[];
   serviceCategory: ServiceCategory;
 }): Operation[] => {
-  const pipelineFilterFields = getPipelineFilterFields(
-    pipeline,
-    serviceCategory
-  );
-  const syncedFields = pipelineFilterFields.filter((field) =>
-    connectionFilterFields.includes(field)
-  );
-  const updatedPipeline = {
-    ...pipeline,
-    sourceConfig: {
-      ...pipeline.sourceConfig,
-      config: {
-        ...omit(pipeline.sourceConfig.config, syncedFields),
-        ...pick(connectionConfig, syncedFields),
-      },
-    },
-  };
+  const pipelineConfig = (pipeline.sourceConfig.config ?? {}) as Record<
+    string,
+    unknown
+  >;
 
-  return compare(pipeline, updatedPipeline);
+  return getPipelineFilterFields(pipeline, serviceCategory)
+    .filter(
+      (field) =>
+        connectionFilterFields.includes(field) &&
+        !isNil(connectionConfig[field]) &&
+        !isEqual(connectionConfig[field], pipelineConfig[field])
+    )
+    .map((field) => ({
+      op: 'add',
+      path: `/sourceConfig/config/${field}`,
+      value: connectionConfig[field],
+    }));
 };
 
 export const getTypeAndStatusMenuItems = () => {

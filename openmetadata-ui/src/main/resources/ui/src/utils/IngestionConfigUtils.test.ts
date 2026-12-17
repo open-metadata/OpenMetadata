@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 import { AI_APP_MODE, DEFAULT_APP_MODE } from '../constants/appMode.constants';
-import { PipelineType } from '../generated/api/services/ingestionPipelines/createIngestionPipeline';
 import { ServiceCategory } from '../enums/service.enum';
+import { PipelineType } from '../generated/api/services/ingestionPipelines/createIngestionPipeline';
 import {
   IngestionPipeline,
   PipelineType as IngestionPipelineType,
@@ -138,14 +138,37 @@ describe('getPipelineFilterPatternPatch', () => {
 
     expect(patch).toEqual([
       {
-        op: 'replace',
-        path: '/sourceConfig/config/tableFilterPattern/excludes/0',
-        value: '.*big_ctas_data.*',
+        op: 'add',
+        path: '/sourceConfig/config/tableFilterPattern',
+        value: { includes: [], excludes: ['.*big_ctas_data.*'] },
       },
     ]);
   });
 
-  it('should remove a filter that was cleared on the connection', () => {
+  it('should add a filter the pipeline does not have yet, even when it is null', () => {
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      databaseFilterPattern: null,
+    });
+    const databaseFilterPattern = { includes: ['prod'], excludes: [] };
+
+    const patch = getPipelineFilterPatternPatch({
+      pipeline,
+      connectionConfig: { databaseFilterPattern },
+      connectionFilterFields,
+      serviceCategory: ServiceCategory.DATABASE_SERVICES,
+    });
+
+    expect(patch).toEqual([
+      {
+        op: 'add',
+        path: '/sourceConfig/config/databaseFilterPattern',
+        value: databaseFilterPattern,
+      },
+    ]);
+  });
+
+  it('should keep a pipeline filter the connection does not set', () => {
     const pipeline = buildPipeline({
       type: 'DatabaseMetadata',
       schemaFilterPattern: { includes: ['public'], excludes: [] },
@@ -153,14 +176,29 @@ describe('getPipelineFilterPatternPatch', () => {
 
     const patch = getPipelineFilterPatternPatch({
       pipeline,
-      connectionConfig: {},
+      connectionConfig: { schemaFilterPattern: null },
       connectionFilterFields,
       serviceCategory: ServiceCategory.DATABASE_SERVICES,
     });
 
-    expect(patch).toEqual([
-      { op: 'remove', path: '/sourceConfig/config/schemaFilterPattern' },
-    ]);
+    expect(patch).toEqual([]);
+  });
+
+  it('should send nothing for a filter that already matches', () => {
+    const tableFilterPattern = { includes: [], excludes: ['tmp'] };
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      tableFilterPattern,
+    });
+
+    const patch = getPipelineFilterPatternPatch({
+      pipeline,
+      connectionConfig: { tableFilterPattern: { ...tableFilterPattern } },
+      connectionFilterFields,
+      serviceCategory: ServiceCategory.DATABASE_SERVICES,
+    });
+
+    expect(patch).toEqual([]);
   });
 
   it('should leave a pipeline filter the connection form does not offer', () => {

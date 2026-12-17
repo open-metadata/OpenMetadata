@@ -11,8 +11,9 @@
  *  limitations under the License.
  */
 import { Box, Checkbox } from '@openmetadata/ui-core-components';
-import { isEmpty, startCase } from 'lodash';
+import { isEmpty } from 'lodash';
 import { useTranslation } from 'react-i18next';
+import { PIPELINE_TYPE_LOCALIZATION } from '../../../../constants/Ingestions.constant';
 import { IngestionPipeline } from '../../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 
@@ -71,7 +72,13 @@ function ApplyFiltersToPipelines({
           {pipelines.map((pipeline) => (
             <Checkbox
               data-testid={`apply-filters-pipeline-${pipeline.name}`}
-              hint={startCase(pipeline.pipelineType)}
+              hint={t(
+                `label.${
+                  PIPELINE_TYPE_LOCALIZATION[
+                    pipeline.pipelineType as keyof typeof PIPELINE_TYPE_LOCALIZATION
+                  ]
+                }`
+              )}
               isSelected={selectedPipelineIds.includes(pipeline.id ?? '')}
               key={pipeline.id}
               label={getEntityName(pipeline)}

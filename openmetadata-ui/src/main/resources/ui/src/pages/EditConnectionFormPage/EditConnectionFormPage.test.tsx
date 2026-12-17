@@ -14,6 +14,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { act } from 'react';
 import ResizablePanels from '../../components/common/ResizablePanels/ResizablePanels';
 import {
+  deployIngestionPipelineById,
   getAllIngestionPipelines,
   updateIngestionPipeline,
 } from '../../rest/ingestionPipelineAPI';
@@ -49,6 +50,7 @@ const mockPipelines = [
     id: 'metadata-pipeline-id',
     name: 'metadata_pipeline',
     pipelineType: 'metadata',
+    deployed: true,
     sourceConfig: {
       config: {
         type: 'DatabaseMetadata',
@@ -172,19 +174,21 @@ jest.mock(
               onClick={() => onEnabledChange(!isEnabled)}>
               opt-in
             </button>
-            <button
-              data-testid="select-metadata-pipeline"
-              onClick={() =>
-                onSelectedPipelineIdsChange(['metadata-pipeline-id'])
-              }>
-              select
-            </button>
+            {pipelines.map(({ id, name }: { id: string; name: string }) => (
+              <button
+                data-testid={`select-${name.replaceAll('_', '-')}`}
+                key={id}
+                onClick={() => onSelectedPipelineIdsChange([id])}>
+                select
+              </button>
+            ))}
           </div>
         )
     )
 );
 
 jest.mock('../../rest/ingestionPipelineAPI', () => ({
+  deployIngestionPipelineById: jest.fn().mockResolvedValue({}),
   getAllIngestionPipelines: jest.fn().mockResolvedValue([]),
   updateIngestionPipeline: jest.fn().mockResolvedValue({}),
 }));
@@ -548,10 +552,46 @@ describe('EditConnectionFormPage component', () => {
         [
           {
             op: 'add',
-            path: '/sourceConfig/config/tableFilterPattern/excludes/0',
-            value: '.*big_ctas_data.*',
+            path: '/sourceConfig/config/tableFilterPattern',
+            value: mockTableFilterPayload.tableFilterPattern,
           },
         ]
+      );
+      expect(deployIngestionPipelineById).toHaveBeenCalledWith(
+        'metadata-pipeline-id'
+      );
+      expect(mockNavigate).toHaveBeenCalledWith('/service/path');
+    });
+
+    it('should not deploy a selected pipeline that was never deployed', async () => {
+      await goToFiltersStep();
+      fireEvent.click(screen.getByTestId('opt-in-apply-filters'));
+      fireEvent.click(screen.getByTestId('select-other-metadata-pipeline'));
+
+      await saveFilters();
+
+      expect(updateIngestionPipeline).toHaveBeenCalledWith(
+        'other-metadata-pipeline-id',
+        expect.any(Array)
+      );
+      expect(deployIngestionPipelineById).not.toHaveBeenCalled();
+    });
+
+    it('should report a failed redeploy apart from the saved filters', async () => {
+      (deployIngestionPipelineById as jest.Mock).mockRejectedValueOnce(
+        new Error(ERROR)
+      );
+
+      await goToFiltersStep();
+      fireEvent.click(screen.getByTestId('opt-in-apply-filters'));
+      fireEvent.click(screen.getByTestId('select-metadata-pipeline'));
+
+      await saveFilters();
+
+      expect(updateIngestionPipeline).toHaveBeenCalledTimes(1);
+      expect(mockShowErrorToast).toHaveBeenCalledWith(
+        new Error(ERROR),
+        'server.ingestion-workflow-operation-error'
       );
       expect(mockNavigate).toHaveBeenCalledWith('/service/path');
     });
