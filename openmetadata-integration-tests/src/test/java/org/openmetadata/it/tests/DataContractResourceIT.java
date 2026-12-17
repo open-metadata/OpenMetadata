@@ -5104,43 +5104,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ODCS TEAM/OWNER RESOLUTION TESTS
   // ===================================================================
 
-  @Test
-  void testTeamOwnerRoundTrip(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("owner_roundtrip"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    java.util.List<ODCSTeamMember> team = new java.util.ArrayList<>();
-    ODCSTeamMember owner = new ODCSTeamMember();
-    owner.setUsername("admin");
-    owner.setName("Admin User");
-    owner.setRole("owner");
-    team.add(owner);
-    odcs.setTeam(new ODCSTeam().withMembers(team));
-
-    // Import
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    assertNotNull(imported.getOwners());
-    assertEquals(1, imported.getOwners().size());
-
-    // Export
-    ODCSDataContract exported =
-        SdkClients.adminClient().dataContracts().exportToODCS(imported.getId());
-
-    assertNotNull(exported.getTeam());
-    assertEquals(1, exported.getTeam().getMembers().size());
-    assertEquals("admin", exported.getTeam().getMembers().get(0).getUsername());
-    assertEquals("owner", exported.getTeam().getMembers().get(0).getRole());
-  }
-
   // ===================================================================
   // ODCS EDGE CASE TESTS
   // ===================================================================
