@@ -5,7 +5,9 @@
 - **Deciders:** Adrià Manero
 - **Guard:** `WorkflowCommandTransactionIT`; `WorkflowTransactionTest`; `OmTransactionBridgeTest`;
   `WorkflowLocksTest`; `RetryableBoundaryTest`; `DeadlockRetryTest`; `RunWaitTest`;
-  `WorkflowDefinitionResourceIT.test_aStepWaitingForAnAppRunWaitsOnATimerUntilTheRunEnds`
+  `SinkTaskDelegateTest`; `WebhookSinkProviderTest`;
+  `WorkflowDefinitionResourceIT.test_aStepWaitingForAnAppRunWaitsOnATimerUntilTheRunEnds`;
+  `WorkflowDefinitionResourceIT.test_batchSinkWritesTheEntitiesItFailedAgainAfterATimer`
 - **Related:** #40649; ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change
   (v3 replaces its task lock with this record);
   ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order (the same shape: one
@@ -66,12 +68,17 @@ transaction-pooling proxies.
   so the run continues without any of it.
 - **Side effects leave after the commit:** WebSocket notifications and the end of a superseded run
   go through `PostCommitActionQueue`, as does the approval close an entity's status change makes.
-- **No transaction stays open while a run is awaited.** A node that waits for an ingestion or app
-  run starts it in one job, then waits on a BPMN timer and checks the run in a job of its own each
-  time the timer fires, until the run ends or passes its timeout (`RunWait`). Between checks it
-  holds no connection, transaction or row, so engine jobs stay short and share the OpenMetadata
-  pool with requests. Sleeping inside a job would hold all three for the whole run: on Postgres an
-  open transaction also stops vacuum everywhere. Network-calling nodes are async subprocesses, so
+- **No job sleeps: a node that waits does so on a BPMN timer** (`RunWait`). Its step runs once,
+  and while the step asks to wait, a timer fires a copy of the step in a job of its own. A node
+  that runs an ingestion pipeline or an app tries to start the run on each pass until it starts
+  (an app still running for someone else, a pipeline service out of reach), then checks it on each
+  pass until it ends, all within the node's timeout. A sink writes the entities a pass failed again
+  in the next pass, as often as its provider's retry policy allows, waiting longer each time.
+  Between passes the node holds no thread, connection, transaction or row, so engine jobs stay short
+  and share the OpenMetadata pool with requests. Sleeping inside a job would hold all of them for
+  the whole wait: on Postgres an open transaction also stops vacuum everywhere. A node's wait state
+  is cleared when it ends, so a workflow that comes back to it starts afresh. Network-calling nodes
+  are async subprocesses, so
   their transaction starts at the node. Batch nodes over
   many entities keep one transaction per entity on their pool threads; the parent locks no batch
   subject, and a batch run on the calling thread takes no batch permit, because waiting on a
@@ -93,7 +100,8 @@ transaction-pooling proxies.
   periodic batch's termination records its stop request instead and answers 202.
 - A run of a workflow definition deployed before this change does not survive the upgrade: the
   next job of its ingestion or app node fails, the run is recorded as failed, and the workflow can
-  be run again. Such a run was mostly waiting inside a job the stopped server held.
+  be run again. Such a run was mostly waiting inside a job the stopped server held. A sink node of
+  such a run has no timer to wait on, so a pass that would retry ends the node without its result.
 - The bridge relies on Flowable's public configuration hooks and MyBatis' managed transaction: a
   Flowable upgrade must pass the bridge's tests.
 - Revisit if Flowable moves to its own pool again or the engine runs out of process: the rule

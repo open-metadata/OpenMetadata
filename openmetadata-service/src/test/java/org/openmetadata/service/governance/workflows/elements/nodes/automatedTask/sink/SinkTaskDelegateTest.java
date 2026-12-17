@@ -19,7 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -41,6 +43,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import org.flowable.common.engine.api.delegate.Expression;
@@ -999,6 +1002,100 @@ class SinkTaskDelegateTest {
       prefetchThread.join(TimeUnit.SECONDS.toMillis(5));
       assertFalse(prefetchThread.isAlive(), "every fetch thread is shut down on failure too");
     }
+  }
+
+  @Test
+  void aPassWritesTheEntitiesItFailedAgainAfterTheTimerThenEndsWithTheTotals() {
+    List<List<String>> writes = new ArrayList<>();
+    Map<String, Object> variables =
+        runPasses(retrying(2, writes, (write, fqn) -> write == 0 && fqn.contains("t1")), 1);
+
+    assertEquals(true, variables.get("process_waiting"));
+    assertEquals(List.of("<#E::table::svc.db.sch.t1>"), variables.get("process_retryEntities"));
+    assertEquals("PT5S", variables.get("process_retryDelay"));
+    assertFalse(variables.containsKey("process_result"), "only the last pass sets the result");
+
+    delegate.execute(execution);
+
+    assertEquals(List.of("<#E::table::svc.db.sch.t1>"), writes.get(1));
+    assertEquals(false, variables.get("process_waiting"));
+    assertEquals("success", variables.get("process_result"));
+    assertEquals(3, variables.get("process_syncedCount"));
+    assertEquals(0, variables.get("process_failedCount"));
+    assertEquals(0, variables.get("process_retryAttempt"));
+    assertEquals(null, variables.get("process_retryEntities"));
+  }
+
+  @Test
+  void theLastRetryEndsTheNodeWithTheEntitiesStillFailing() {
+    List<List<String>> writes = new ArrayList<>();
+    Map<String, Object> variables =
+        runPasses(retrying(1, writes, (write, fqn) -> fqn.contains("t1")), 2);
+
+    assertEquals(2, writes.size());
+    assertEquals(false, variables.get("process_waiting"));
+    assertEquals("failure", variables.get("process_result"));
+    assertEquals(2, variables.get("process_syncedCount"));
+    assertEquals(1, variables.get("process_failedCount"));
+  }
+
+  @Test
+  void theWaitBeforeARetryDoublesUpToEightTimesTheFirst() {
+    SinkProvider.RetryPolicy policy = new SinkProvider.RetryPolicy(10, 2);
+
+    assertEquals(
+        List.of("PT2S", "PT4S", "PT8S", "PT16S", "PT16S"),
+        IntStream.range(0, 5).mapToObj(policy::delayBefore).toList());
+  }
+
+  /** Runs {@code passes} passes of a batch of three entities over node variables kept in a map. */
+  private Map<String, Object> runPasses(SinkProvider provider, int passes) {
+    Map<String, Object> variables = new HashMap<>();
+    variables.put(
+        "global_entityList",
+        IntStream.range(0, 3).mapToObj("<#E::table::svc.db.sch.t%d>"::formatted).toList());
+    when(execution.getVariable(anyString())).thenAnswer(get -> variables.get(get.getArgument(0)));
+    doAnswer(set -> variables.put(set.getArgument(0), set.getArgument(1)))
+        .when(execution)
+        .setVariable(anyString(), any());
+    SinkProviderRegistry.getInstance().register(TEST_SINK_TYPE, config -> provider);
+    setupCommonExpressions(true);
+    when(inputNamespaceMapExpr.getValue(execution))
+        .thenReturn(JsonUtils.pojoToJson(Map.of(ENTITY_LIST_VARIABLE, GLOBAL_NAMESPACE)));
+    delegate.entityLoader = SinkTaskDelegateTest::namedEntity;
+    for (int pass = 0; pass < passes; pass++) {
+      delegate.execute(execution);
+    }
+    return variables;
+  }
+
+  /** A provider that retries, failing the entities {@code fails} names on the n-th write. */
+  private static SinkProvider retrying(
+      int maxRetries, List<List<String>> writes, BiPredicate<Integer, String> fails) {
+    return new TestSinkProvider() {
+      @Override
+      public SinkResult writeBatch(SinkContext context, List<EntityInterface<?>> entities) {
+        int write = writes.size();
+        List<String> fqns = entities.stream().map(EntityInterface::getFullyQualifiedName).toList();
+        writes.add(fqns);
+        List<SinkResult.SinkError> errors =
+            fqns.stream()
+                .filter(fqn -> fails.test(write, fqn))
+                .map(fqn -> SinkResult.SinkError.builder().entityFqn(fqn).build())
+                .toList();
+        return SinkResult.builder()
+            .success(errors.isEmpty())
+            .syncedCount(fqns.size() - errors.size())
+            .failedCount(errors.size())
+            .errors(errors)
+            .build();
+      }
+
+      @Override
+      public RetryPolicy retryPolicy() {
+        return new RetryPolicy(maxRetries, 5);
+      }
+    };
   }
 
   private static boolean awaitQuietly(CountDownLatch latch) {

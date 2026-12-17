@@ -31,6 +31,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
@@ -239,6 +240,35 @@ class WebhookSinkProviderTest {
         provider.close();
       }
     } finally {
+      server.stop(0);
+    }
+  }
+
+  @Test
+  void aFailedRequestIsSentOnceAndLeftToTheSinkTaskToRetry() throws IOException {
+    AtomicInteger requests = new AtomicInteger();
+    HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+    server.createContext(
+        "/webhook",
+        exchange -> {
+          requests.incrementAndGet();
+          exchange.sendResponseHeaders(503, -1);
+          exchange.close();
+        });
+    server.start();
+    Map<String, Object> config = createValidConfig();
+    config.put("endpoint", "http://localhost:%d/webhook".formatted(server.getAddress().getPort()));
+    config.put("retryConfig", Map.of("maxRetries", 4, "retryDelaySeconds", 7));
+    WebhookSinkProvider provider = new WebhookSinkProvider(config);
+    try {
+      SinkContext context = SinkContext.builder().sinkConfig(config).outputFormat("json").build();
+
+      assertEquals(1, provider.write(context, new TestEntity("a")).getFailedCount());
+      assertEquals(1, provider.writeBatch(context, List.of(new TestEntity("b"))).getFailedCount());
+      assertEquals(2, requests.get());
+      assertEquals(new SinkProvider.RetryPolicy(4, 7), provider.retryPolicy());
+    } finally {
+      provider.close();
       server.stop(0);
     }
   }

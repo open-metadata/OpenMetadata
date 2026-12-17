@@ -55,11 +55,8 @@ public class CreateAndRunIngestionPipelineTask implements NodeInterface {
             subProcessId,
             nodeDefinition.getConfig().getShouldRun(),
             nodeDefinition.getConfig().getWaitForCompletion(),
+            nodeDefinition.getConfig().getTimeoutSeconds(),
             JsonUtils.pojoToJson(nodeDefinition.getInputNamespaceMap()));
-
-    ServiceTask checkIngestionPipelineRun =
-        getCheckIngestionPipelineRunServiceTask(
-            subProcessId, nodeDefinition.getConfig().getTimeoutSeconds());
 
     EndEvent endEvent =
         new EndEventBuilder().id(getFlowableElementId(subProcessId, "endEvent")).build();
@@ -80,7 +77,7 @@ public class CreateAndRunIngestionPipelineTask implements NodeInterface {
             getNamespacedVariableName(nodeDefinition.getName(), INGESTION_PIPELINE_ID_VARIABLE)));
     subProcess.addFlowElement(runIngestionPipelineIfNotNull);
 
-    RunWait.add(subProcess, runIngestionPipeline, checkIngestionPipelineRun, endEvent);
+    RunWait.add(subProcess, runIngestionPipeline, endEvent, RunWait.RUN_POLL_INTERVAL);
 
     SequenceFlow skipRunIngestionPipelineIfNull =
         new SequenceFlow(createIngestionPipeline.getId(), endEvent.getId());
@@ -105,12 +102,15 @@ public class CreateAndRunIngestionPipelineTask implements NodeInterface {
   }
 
   /**
-   * The task that starts a run of the node's ingestion pipeline. Shared with nodes backed by an
-   * ingestion pipeline, which wait for it with {@link #getCheckIngestionPipelineRunServiceTask} in
-   * {@link RunWait}.
+   * The task that runs the node's ingestion pipeline and waits for it with {@link RunWait}. Shared
+   * with the other nodes backed by an ingestion pipeline.
    */
   public static ServiceTask getRunIngestionPipelineServiceTask(
-      String subProcessId, boolean shouldRun, boolean waitForCompletion, String inputNamespaceMap) {
+      String subProcessId,
+      boolean shouldRun,
+      boolean waitForCompletion,
+      long timeoutSeconds,
+      String inputNamespaceMap) {
     FieldExtension shouldRunExpr =
         new FieldExtensionBuilder()
             .fieldName("shouldRunExpr")
@@ -121,6 +121,12 @@ public class CreateAndRunIngestionPipelineTask implements NodeInterface {
             .fieldName("waitForCompletionExpr")
             .fieldValue(String.valueOf(waitForCompletion))
             .build();
+    FieldExtension timeoutSecondsExpr =
+        new FieldExtensionBuilder()
+            .fieldName("timeoutSecondsExpr")
+            .fieldValue(String.valueOf(timeoutSeconds))
+            .build();
+
     FieldExtension inputNamespaceMapExpr =
         new FieldExtensionBuilder()
             .fieldName("inputNamespaceMapExpr")
@@ -138,24 +144,11 @@ public class CreateAndRunIngestionPipelineTask implements NodeInterface {
         .implementation(RunIngestionPipelineDelegate.class.getName())
         .addFieldExtension(shouldRunExpr)
         .addFieldExtension(waitExpr)
+        .addFieldExtension(timeoutSecondsExpr)
         .addFieldExtension(inputNamespaceMapExpr)
         .addFieldExtension(pipelineServiceClientExpr)
         .setAsync(true)
         .exclusive(true)
-        .build();
-  }
-
-  /** One status check of the run {@link #getRunIngestionPipelineServiceTask} started. */
-  public static ServiceTask getCheckIngestionPipelineRunServiceTask(
-      String subProcessId, long timeoutSeconds) {
-    return new ServiceTaskBuilder()
-        .id(getFlowableElementId(subProcessId, "checkIngestionPipelineRun"))
-        .implementation(CheckIngestionPipelineRunDelegate.class.getName())
-        .addFieldExtension(
-            new FieldExtensionBuilder()
-                .fieldName("timeoutSecondsExpr")
-                .fieldValue(String.valueOf(timeoutSeconds))
-                .build())
         .build();
   }
 

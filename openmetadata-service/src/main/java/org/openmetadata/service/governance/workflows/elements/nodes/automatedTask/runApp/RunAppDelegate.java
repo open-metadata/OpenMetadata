@@ -4,7 +4,6 @@ import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_V
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
-import static org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.STARTED_AT_VARIABLE;
 
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -24,8 +23,9 @@ public class RunAppDelegate implements JavaDelegate {
   private Expression pipelineServiceClientExpr;
   private Expression appNameExpr;
   private Expression waitForCompletionExpr;
+  private Expression timeoutSecondsExpr;
 
-  /** Starts the run; the node then waits for it in {@link RunWait} when it should. */
+  /** One pass of the node: starts the app's run, or checks it; see {@link RunWait}. */
   @Override
   public void execute(DelegateExecution execution) {
     WorkflowVariableHandler varHandler = new WorkflowVariableHandler(execution);
@@ -35,6 +35,7 @@ public class RunAppDelegate implements JavaDelegate {
       String appName = (String) appNameExpr.getValue(execution);
       boolean waitForCompletion =
           Boolean.parseBoolean((String) waitForCompletionExpr.getValue(execution));
+      long timeoutMillis = Long.parseLong((String) timeoutSecondsExpr.getValue(execution)) * 1000;
 
       PipelineServiceClientInterface pipelineServiceClient =
           (PipelineServiceClientInterface) pipelineServiceClientExpr.getValue(execution);
@@ -46,10 +47,16 @@ public class RunAppDelegate implements JavaDelegate {
                       inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE),
                       RELATED_ENTITY_VARIABLE));
 
-      varHandler.setNodeVariable(STARTED_AT_VARIABLE, System.currentTimeMillis());
       RunWait.record(
           varHandler,
-          new RunAppImpl().start(pipelineServiceClient, appName, waitForCompletion, entityLink));
+          new RunAppImpl()
+              .step(
+                  varHandler,
+                  pipelineServiceClient,
+                  appName,
+                  waitForCompletion,
+                  timeoutMillis,
+                  entityLink));
     } catch (Exception exc) {
       LOG.error(
           "[{}] Failure: ", getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()), exc);

@@ -27,11 +27,13 @@ import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.apps.ApplicationHandler;
-import org.openmetadata.service.apps.scheduler.AppTriggerRetry;
+import org.openmetadata.service.apps.scheduler.AppAlreadyRunningException;
 import org.openmetadata.service.exception.AppException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Start;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.createAndRunIngestionPipeline.RunIngestionPipelineImpl;
 import org.openmetadata.service.jdbi3.AppRepository;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
@@ -44,58 +46,68 @@ public class RunAppImpl {
   private static final String DATA_INSIGHTS_APPLICATION = "DataInsightsApplication";
 
   /**
-   * Starts the app's run for the service. Returns empty when the workflow should wait for the run,
-   * else the node's outcome: success for an app this node does not run, failure for a run that would
-   * not start.
+   * One pass of the node, see {@link RunWait#runStep}: starts the app's run for the service, trying
+   * again on a later pass while the app is still running for someone else, or reads how the run it
+   * started went. An app this node does not run succeeds at once. An external app's pipeline is
+   * deployed back to its own configuration once the node ends.
    */
-  public Optional<Boolean> start(
+  public Optional<Boolean> step(
+      WorkflowVariableHandler variables,
       PipelineServiceClientInterface pipelineServiceClient,
       String appName,
       boolean waitForCompletion,
+      long timeoutMillis,
       MessageParser.EntityLink entityLink) {
-    ServiceEntityInterface service = Entity.getEntity(entityLink, "owners", Include.NON_DELETED);
     return findApp(appName)
         .filter(this::validateAppShouldRun)
-        .map(app -> start(pipelineServiceClient, app, service, waitForCompletion))
+        .map(
+            app ->
+                step(
+                    variables,
+                    pipelineServiceClient,
+                    app,
+                    waitForCompletion,
+                    timeoutMillis,
+                    entityLink))
         .orElse(Optional.of(true));
   }
 
-  /**
-   * One status check of the run {@link #start} began at {@code startedAt}: empty while it goes on,
-   * else whether it succeeded, a failure once the timeout has passed. An external app's pipeline is
-   * deployed back to its own configuration when its run ends. A failed status read fails the check.
-   */
-  public Optional<Boolean> check(String appName, long startedAt, long timeoutMillis) {
-    App app = findApp(appName).orElseThrow();
+  private Optional<Boolean> step(
+      WorkflowVariableHandler variables,
+      PipelineServiceClientInterface pipelineServiceClient,
+      App app,
+      boolean waitForCompletion,
+      long timeoutMillis,
+      MessageParser.EntityLink entityLink) {
     boolean internal = app.getAppType().equals(AppType.Internal);
     Optional<Boolean> outcome =
-        RunWait.orFailedAfter(
-            internal
-                ? appRunOutcome(app, startedAt)
-                : RunIngestionPipelineImpl.outcome(
-                    app.getPipelines().get(0).getId(), startedAt, timeoutMillis),
-            startedAt + timeoutMillis);
+        RunWait.runStep(
+            variables,
+            timeoutMillis,
+            waitForCompletion,
+            () -> start(pipelineServiceClient, app, entityLink),
+            startedAt ->
+                internal
+                    ? appRunOutcome(app, startedAt)
+                    : RunIngestionPipelineImpl.outcome(
+                        app.getPipelines().get(0).getId(), startedAt, timeoutMillis));
     if (!internal) {
       outcome.ifPresent(ignored -> deployIngestionPipeline(app));
     }
     return outcome;
   }
 
-  private Optional<Boolean> start(
+  private Start start(
       PipelineServiceClientInterface pipelineServiceClient,
       App app,
-      ServiceEntityInterface service,
-      boolean waitForCompletion) {
+      MessageParser.EntityLink entityLink) {
+    ServiceEntityInterface service = Entity.getEntity(entityLink, "owners", Include.NON_DELETED);
     Map<String, Object> config = getConfig(app, service);
     LOG.info(
         "[GovernanceWorkflows] '{}' running for '{}'", app.getDisplayName(), service.getName());
-    boolean internal = app.getAppType().equals(AppType.Internal);
-    boolean started =
-        internal ? runApp(app, config) : runApp(pipelineServiceClient, withConfig(app, config));
-    if (!internal && !waitForCompletion) {
-      deployIngestionPipeline(app);
-    }
-    return started && waitForCompletion ? Optional.empty() : Optional.of(started);
+    return app.getAppType().equals(AppType.Internal)
+        ? runApp(app, config)
+        : runApp(pipelineServiceClient, withConfig(app, config));
   }
 
   private static Optional<App> findApp(String appName) {
@@ -155,17 +167,21 @@ public class RunAppImpl {
   }
 
   // Internal App Logic
-  private boolean runApp(App app, Map<String, Object> config) {
-    return AppTriggerRetry.trigger(
-        app.getName(),
-        () ->
-            ApplicationHandler.getInstance()
-                .triggerApplicationOnDemand(
-                    app,
-                    Entity.getCollectionDAO(),
-                    Entity.getSearchRepository(),
-                    config,
-                    WorkflowEventConsumer.GOVERNANCE_BOT));
+  private Start runApp(App app, Map<String, Object> config) {
+    Start start = Start.STARTED;
+    try {
+      ApplicationHandler.getInstance()
+          .triggerApplicationOnDemand(
+              app,
+              Entity.getCollectionDAO(),
+              Entity.getSearchRepository(),
+              config,
+              WorkflowEventConsumer.GOVERNANCE_BOT);
+    } catch (AppAlreadyRunningException stillRunning) {
+      LOG.info("[GovernanceWorkflows] '{}' is already running, trying again later", app.getName());
+      start = Start.NOT_YET;
+    }
+    return start;
   }
 
   /** An app run is over once it has an execution time; no run recorded yet reads as going on. */
@@ -218,11 +234,11 @@ public class RunAppImpl {
   }
 
   // External App Logic
-  private boolean runApp(PipelineServiceClientInterface pipelineServiceClient, App app) {
+  private Start runApp(PipelineServiceClientInterface pipelineServiceClient, App app) {
     IngestionPipeline ingestionPipeline = deployIngestionPipeline(app);
     pipelineServiceClient.runPipeline(
         ingestionPipeline,
         Entity.getEntity(ingestionPipeline.getService(), "ingestionRunner", Include.NON_DELETED));
-    return true;
+    return Start.STARTED;
   }
 }

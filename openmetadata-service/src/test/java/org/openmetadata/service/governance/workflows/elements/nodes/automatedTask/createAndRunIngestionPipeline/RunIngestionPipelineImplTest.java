@@ -3,7 +3,6 @@ package org.openmetadata.service.governance.workflows.elements.nodes.automatedTa
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -11,6 +10,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -36,6 +36,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Start;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 
@@ -53,8 +54,6 @@ class RunIngestionPipelineImplTest {
 
   @BeforeEach
   void setUp() {
-    RunIngestionPipelineImpl.runRetryIntervalMillis = 0L;
-
     // Mock Entity static methods
     mockedEntity = mockStatic(Entity.class);
     mockedEntity
@@ -78,7 +77,6 @@ class RunIngestionPipelineImplTest {
 
   @AfterEach
   void tearDown() {
-    RunIngestionPipelineImpl.runRetryIntervalMillis = 15 * 1_000L;
     if (mockedEntity != null) {
       mockedEntity.close();
     }
@@ -114,40 +112,28 @@ class RunIngestionPipelineImplTest {
   }
 
   @Test
-  void testExecuteSuccessFirstAttempt() {
-    // Mock repository and entity setup
+  void aRunThePipelineServiceTakesIsStartedAndRecordedAsQueued() {
     when(mockRepository.get(any(), any(UUID.class), any())).thenReturn(testPipeline);
-    when(mockRepository.getOpenMetadataApplicationConfig()).thenReturn(null);
     when(mockPipelineServiceClient.runPipeline(any(), any()))
         .thenReturn(new PipelineServiceClientResponse().withCode(200));
 
-    runIngestionPipelineImpl.run(testPipeline.getId());
+    assertEquals(Start.STARTED, runIngestionPipelineImpl.start(testPipeline.getId()));
 
     verify(mockPipelineServiceClient, times(1)).runPipeline(any(), any());
     verify(mockRepository).recordQueuedPipelineStatus(any(), eq("test.pipeline"), any());
   }
 
   @Test
-  void testExecuteFailsAfterMaxRetries() {
-    // Mock repository and entity setup
+  void aRunThePipelineServiceCannotTakeIsTriedAgainOnALaterPass() {
     when(mockRepository.get(any(), any(UUID.class), any())).thenReturn(testPipeline);
-    when(mockRepository.getOpenMetadataApplicationConfig()).thenReturn(null);
-
-    // Mock 3 consecutive failures
-    doThrow(new IngestionPipelineDeploymentException("Persistent failure"))
+    doThrow(new IngestionPipelineDeploymentException("unreachable"))
         .when(mockPipelineServiceClient)
         .runPipeline(any(), any());
 
-    RuntimeException exception =
-        assertThrows(
-            RuntimeException.class, () -> runIngestionPipelineImpl.run(testPipeline.getId()));
+    assertEquals(Start.NOT_YET, runIngestionPipelineImpl.start(testPipeline.getId()));
 
-    assertTrue(
-        exception.getMessage().contains("Failed to run pipeline after retries"),
-        "Actual exception message: " + exception.getMessage());
-
-    // Verify 3 attempts were made
-    verify(mockPipelineServiceClient, times(3)).runPipeline(any(), any());
+    verify(mockPipelineServiceClient, times(1)).runPipeline(any(), any());
+    verify(mockRepository, never()).recordQueuedPipelineStatus(any(), anyString(), any());
   }
 
   @Test

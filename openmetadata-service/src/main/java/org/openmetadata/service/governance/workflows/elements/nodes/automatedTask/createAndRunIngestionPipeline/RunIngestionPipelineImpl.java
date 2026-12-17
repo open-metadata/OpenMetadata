@@ -2,9 +2,6 @@ package org.openmetadata.service.governance.workflows.elements.nodes.automatedTa
 
 import static org.openmetadata.service.util.EntityUtil.Fields.EMPTY_FIELDS;
 
-import io.github.resilience4j.retry.Retry;
-import io.github.resilience4j.retry.RetryConfig;
-import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -18,21 +15,23 @@ import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Start;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 
 @Slf4j
 public class RunIngestionPipelineImpl {
-  static long runRetryIntervalMillis = 15 * 1_000L;
-
   private final PipelineServiceClientInterface pipelineServiceClient;
 
   public RunIngestionPipelineImpl(PipelineServiceClientInterface pipelineServiceClient) {
     this.pipelineServiceClient = pipelineServiceClient;
   }
 
-  /** Starts a run of the pipeline and records it as queued; the workflow then waits for it. */
-  public void run(UUID ingestionPipelineId) {
+  /**
+   * Asks the pipeline service once to run the pipeline and records the run as queued. A service
+   * that cannot be reached is asked again on the node's next pass.
+   */
+  public Start start(UUID ingestionPipelineId) {
     IngestionPipelineRepository repository =
         (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
     IngestionPipeline ingestionPipeline = getIngestionPipeline(repository, ingestionPipelineId);
@@ -40,7 +39,7 @@ public class RunIngestionPipelineImpl {
         "[GovernanceWorkflows] '{}' running for '{}'",
         ingestionPipeline.getDisplayName(),
         ingestionPipeline.getService().getName());
-    runIngestionPipeline(repository, ingestionPipeline);
+    return runIngestionPipeline(repository, ingestionPipeline);
   }
 
   /**
@@ -79,29 +78,24 @@ public class RunIngestionPipelineImpl {
     return ingestionPipeline;
   }
 
-  private void runIngestionPipeline(
+  private Start runIngestionPipeline(
       IngestionPipelineRepository repository, IngestionPipeline ingestionPipeline) {
-    RetryConfig retryConfig =
-        RetryConfig.custom()
-            .maxAttempts(3)
-            .waitDuration(Duration.ofMillis(runRetryIntervalMillis))
-            .retryOnException(ex -> ex instanceof IngestionPipelineDeploymentException)
-            .build();
-
-    Retry retry = Retry.of("runIngestionPipeline", retryConfig);
-
+    Start start = Start.STARTED;
     try {
       PipelineServiceClientResponse response =
-          retry.executeSupplier(
-              () ->
-                  pipelineServiceClient.runPipeline(
-                      ingestionPipeline,
-                      Entity.getEntity(
-                          ingestionPipeline.getService(), "ingestionRunner", Include.NON_DELETED)));
+          pipelineServiceClient.runPipeline(
+              ingestionPipeline,
+              Entity.getEntity(
+                  ingestionPipeline.getService(), "ingestionRunner", Include.NON_DELETED));
       repository.recordQueuedPipelineStatus(
           null, ingestionPipeline.getFullyQualifiedName(), response.getRunId());
-    } catch (Exception ex) {
-      throw new RuntimeException("Failed to run pipeline after retries: " + ex.getMessage(), ex);
+    } catch (IngestionPipelineDeploymentException unreachable) {
+      LOG.warn(
+          "[GovernanceWorkflows] Pipeline service did not run '{}', trying again later: {}",
+          ingestionPipeline.getFullyQualifiedName(),
+          unreachable.getMessage());
+      start = Start.NOT_YET;
     }
+    return start;
   }
 }

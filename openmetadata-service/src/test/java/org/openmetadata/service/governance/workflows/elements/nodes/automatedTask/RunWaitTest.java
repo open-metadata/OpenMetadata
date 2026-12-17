@@ -14,14 +14,28 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.openmetadata.service.governance.workflows.Workflow.RESULT_VARIABLE;
+import static org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.DEADLINE_VARIABLE;
+import static org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.STARTED_AT_VARIABLE;
 import static org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.WAITING_VARIABLE;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -33,8 +47,9 @@ import org.flowable.bpmn.model.SubProcess;
 import org.flowable.bpmn.model.TimerEventDefinition;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Start;
 
-/** A node waits for its run as timer and check steps, each a short job of its own. */
+/** A node waits on a timer and runs its step again, each pass a short job of its own. */
 class RunWaitTest {
   private final WorkflowVariableHandler variables = mock(WorkflowVariableHandler.class);
 
@@ -58,43 +73,107 @@ class RunWaitTest {
   }
 
   @Test
-  void aRunWithNoOutcomeByItsDeadlineFails() {
-    long now = System.currentTimeMillis();
+  void aStepTriesToStartUntilTheRunStartsThenWaitsForTheRunToEnd() {
+    Map<String, Object> store = variablesIn(new HashMap<>());
+    Deque<Start> starts = new ArrayDeque<>(List.of(Start.NOT_YET, Start.STARTED));
+    Deque<Optional<Boolean>> outcomes =
+        new ArrayDeque<>(List.of(Optional.empty(), Optional.of(true)));
+    List<Long> readSince = new ArrayList<>();
 
-    assertEquals(Optional.empty(), RunWait.orFailedAfter(Optional.empty(), now + 60_000));
-    assertEquals(Optional.of(false), RunWait.orFailedAfter(Optional.empty(), now));
-    assertEquals(Optional.of(true), RunWait.orFailedAfter(Optional.of(true), now));
+    List<Optional<Boolean>> passes = new ArrayList<>();
+    for (int pass = 0; pass < 4; pass++) {
+      passes.add(
+          RunWait.runStep(
+              variables,
+              60_000,
+              true,
+              starts::pop,
+              startedAt -> {
+                readSince.add(startedAt);
+                return outcomes.pop();
+              }));
+    }
+
+    assertEquals(
+        List.of(Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(true)), passes);
+    assertTrue(starts.isEmpty());
+    assertEquals(
+        List.of(store.get(STARTED_AT_VARIABLE), store.get(STARTED_AT_VARIABLE)), readSince);
+
+    RunWait.record(variables, passes.getLast());
+    assertNull(store.get(STARTED_AT_VARIABLE), "a workflow back at the node starts a new run");
+    assertNull(store.get(DEADLINE_VARIABLE), "with a new deadline");
   }
 
   @Test
-  void theStartAndEachCheckGoToTheTimerWhileWaitingAndToTheEndOnceNot() {
+  void aStepPastTheNodeTimeoutFailsWhetherOrNotItsRunStarted() {
+    Map<String, Object> store = variablesIn(new HashMap<>());
+    store.put(DEADLINE_VARIABLE, System.currentTimeMillis() - 1);
+
+    assertEquals(
+        Optional.of(false),
+        RunWait.runStep(variables, 60_000, true, () -> Start.NOT_YET, since -> Optional.empty()));
+
+    store.put(STARTED_AT_VARIABLE, 1L);
+    assertEquals(
+        Optional.of(false),
+        RunWait.runStep(variables, 60_000, true, () -> Start.STARTED, since -> Optional.empty()));
+  }
+
+  @Test
+  void aRunThatNeedsNoWaitingEndsTheNodeOnTheFirstPass() {
+    assertEquals(Optional.of(true), firstPass(Start.NOT_NEEDED, true));
+    assertEquals(Optional.of(false), firstPass(Start.REFUSED, true));
+    assertEquals(Optional.of(true), firstPass(Start.STARTED, false));
+  }
+
+  @Test
+  void theStepAndItsCopyAfterTheTimerGoToTheTimerWhileWaitingAndToTheEndOnceNot() {
     SubProcess node = new SubProcess();
-    node.setId("RunMetadata");
-    ServiceTask start = task("RunMetadata.start");
-    ServiceTask check = task("RunMetadata.check");
+    node.setId("Run-Metadata");
+    ServiceTask run = task("Run-Metadata.run");
+    run.setImplementation("RunDelegate");
+    run.setAsynchronous(true);
     EndEvent end = new EndEvent();
-    end.setId("RunMetadata.end");
-    node.addFlowElement(start);
+    end.setId("Run-Metadata.end");
+    node.addFlowElement(run);
     node.addFlowElement(end);
 
-    RunWait.add(node, start, check, end);
+    RunWait.add(node, run, end, "PT30S");
 
     IntermediateCatchEvent timer =
-        assertInstanceOf(
-            IntermediateCatchEvent.class, node.getFlowElement("RunMetadata.waitForRun"));
+        assertInstanceOf(IntermediateCatchEvent.class, node.getFlowElement("Run-Metadata.wait"));
     TimerEventDefinition interval =
         assertInstanceOf(TimerEventDefinition.class, timer.getEventDefinitions().getFirst());
     assertEquals("PT30S", interval.getTimeDuration());
+    ServiceTask again =
+        assertInstanceOf(ServiceTask.class, node.getFlowElement("Run-Metadata.runAgain"));
+    assertEquals("RunDelegate", again.getImplementation());
+    assertFalse(again.isAsynchronous());
+    String waiting = "variables:get('Run-Metadata_waiting')";
     assertEquals(
         Map.of(
-            "RunMetadata.start->RunMetadata.waitForRun",
-                "${variables:get('RunMetadata_waitingForRun')}",
-            "RunMetadata.start->RunMetadata.end", "${!variables:get('RunMetadata_waitingForRun')}",
-            "RunMetadata.waitForRun->RunMetadata.check", "",
-            "RunMetadata.check->RunMetadata.waitForRun",
-                "${variables:get('RunMetadata_waitingForRun')}",
-            "RunMetadata.check->RunMetadata.end", "${!variables:get('RunMetadata_waitingForRun')}"),
+            "Run-Metadata.run->Run-Metadata.wait", "${" + waiting + "}",
+            "Run-Metadata.run->Run-Metadata.end", "${!" + waiting + "}",
+            "Run-Metadata.wait->Run-Metadata.runAgain", "",
+            "Run-Metadata.runAgain->Run-Metadata.wait", "${" + waiting + "}",
+            "Run-Metadata.runAgain->Run-Metadata.end", "${!" + waiting + "}"),
         flows(node));
+  }
+
+  private Optional<Boolean> firstPass(Start start, boolean waitForCompletion) {
+    variablesIn(new HashMap<>());
+    return RunWait.runStep(
+        variables, 60_000, waitForCompletion, () -> start, since -> Optional.empty());
+  }
+
+  /** Backs the node variables of {@link #variables} with {@code store}. */
+  private Map<String, Object> variablesIn(Map<String, Object> store) {
+    when(variables.getNodeVariable(anyString())).thenAnswer(read -> store.get(read.getArgument(0)));
+    doAnswer(write -> store.put(write.getArgument(0), write.getArgument(1)))
+        .when(variables)
+        .setNodeVariable(anyString(), any());
+    return store;
   }
 
   private static ServiceTask task(String id) {

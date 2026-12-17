@@ -4,9 +4,7 @@ import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_V
 import static org.openmetadata.service.governance.workflows.Workflow.INGESTION_PIPELINE_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
-import static org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.STARTED_AT_VARIABLE;
 
-import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -17,6 +15,7 @@ import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Start;
 
 @Slf4j
 public class RunIngestionPipelineDelegate implements JavaDelegate {
@@ -24,8 +23,9 @@ public class RunIngestionPipelineDelegate implements JavaDelegate {
   private Expression pipelineServiceClientExpr;
   private Expression shouldRunExpr;
   private Expression waitForCompletionExpr;
+  private Expression timeoutSecondsExpr;
 
-  /** Starts the run; the node then waits for it in {@link RunWait} when it should. */
+  /** One pass of the node: starts the run, or checks the run it started; see {@link RunWait}. */
   @Override
   public void execute(DelegateExecution execution) {
     WorkflowVariableHandler varHandler = new WorkflowVariableHandler(execution);
@@ -33,23 +33,28 @@ public class RunIngestionPipelineDelegate implements JavaDelegate {
       boolean shouldRun = Boolean.parseBoolean((String) shouldRunExpr.getValue(execution));
       boolean waitForCompletion =
           Boolean.parseBoolean((String) waitForCompletionExpr.getValue(execution));
-
-      if (shouldRun) {
-        PipelineServiceClientInterface pipelineServiceClient =
-            (PipelineServiceClientInterface) pipelineServiceClientExpr.getValue(execution);
-        UUID ingestionPipelineId =
-            (UUID) varHandler.getNodeVariable(INGESTION_PIPELINE_ID_VARIABLE);
-        varHandler.setNodeVariable(STARTED_AT_VARIABLE, System.currentTimeMillis());
-        new RunIngestionPipelineImpl(pipelineServiceClient).run(ingestionPipelineId);
-      }
-
+      long timeoutMillis = Long.parseLong((String) timeoutSecondsExpr.getValue(execution)) * 1000;
+      UUID ingestionPipelineId = (UUID) varHandler.getNodeVariable(INGESTION_PIPELINE_ID_VARIABLE);
       RunWait.record(
-          varHandler, shouldRun && waitForCompletion ? Optional.empty() : Optional.of(true));
+          varHandler,
+          RunWait.runStep(
+              varHandler,
+              timeoutMillis,
+              waitForCompletion,
+              () -> shouldRun ? start(execution, ingestionPipelineId) : Start.NOT_NEEDED,
+              startedAt ->
+                  RunIngestionPipelineImpl.outcome(ingestionPipelineId, startedAt, timeoutMillis)));
     } catch (Exception exc) {
       LOG.error(
           "[{}] Failure: ", getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()), exc);
       varHandler.setGlobalVariable(EXCEPTION_VARIABLE, ExceptionUtils.getStackTrace(exc));
       throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, exc.getMessage());
     }
+  }
+
+  private Start start(DelegateExecution execution, UUID ingestionPipelineId) {
+    PipelineServiceClientInterface pipelineServiceClient =
+        (PipelineServiceClientInterface) pipelineServiceClientExpr.getValue(execution);
+    return new RunIngestionPipelineImpl(pipelineServiceClient).start(ingestionPipelineId);
   }
 }

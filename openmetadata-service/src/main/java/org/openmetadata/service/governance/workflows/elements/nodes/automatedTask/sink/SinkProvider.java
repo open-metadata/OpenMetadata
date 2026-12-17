@@ -99,6 +99,24 @@ public interface SinkProvider {
   }
 
   /**
+   * How often the sink task writes again the entities this provider failed, each time after a wait
+   * on a timer rather than in the job. Never, by default.
+   */
+  default RetryPolicy retryPolicy() {
+    return RetryPolicy.NONE;
+  }
+
+  /** Up to {@code maxRetries} more passes, the first after {@code delaySeconds}, then doubling. */
+  record RetryPolicy(int maxRetries, int delaySeconds) {
+    public static final RetryPolicy NONE = new RetryPolicy(0, 0);
+
+    /** The wait before retry {@code attempt + 1}, as an ISO-8601 duration, capped at 8 times. */
+    public String delayBefore(int attempt) {
+      return "PT%dS".formatted(delaySeconds << Math.min(attempt, 3));
+    }
+  }
+
+  /**
    * Validates the sink configuration.
    *
    * <p>Called before write operations to ensure the configuration is valid.
