@@ -45,8 +45,8 @@ public final class OwnersCountMutation implements ShapeMutation {
     final int nestedLimit = SearchFieldLimits.active().getNestedObjectsLimit();
     return List.of(
         Rung.of("50", 50),
-        Rung.of("belowNestedLimit", nestedLimit - Math.max(1, nestedLimit / 10)),
-        Rung.of("aboveNestedLimit", nestedLimit + Math.max(1, nestedLimit / 5)));
+        Rung.scale("belowNestedLimit", nestedLimit - Math.max(1, nestedLimit / 10)),
+        Rung.scale("aboveNestedLimit", nestedLimit + Math.max(1, nestedLimit / 5)));
   }
 
   @Override

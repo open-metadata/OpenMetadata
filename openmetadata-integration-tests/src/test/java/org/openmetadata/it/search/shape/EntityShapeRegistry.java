@@ -74,7 +74,17 @@ public final class EntityShapeRegistry {
           new CustomPropertiesBreadthMutation(),
           new KeywordIgnoreAboveMutation());
 
-  public List<PlannedCase> plannedCases() {
+  /** Ordinary and boundary shapes every entity's mapping must index: the merge-queue cases. */
+  public List<PlannedCase> gatingCases() {
+    return plannedCases().stream().filter(c -> !c.rung().scale()).toList();
+  }
+
+  /** Capacity shapes that measure where the engine's limits sit. */
+  public List<PlannedCase> scaleCases() {
+    return plannedCases().stream().filter(c -> c.rung().scale()).toList();
+  }
+
+  private List<PlannedCase> plannedCases() {
     final List<PlannedCase> cases = new ArrayList<>();
     final ShapeContext ctx = new ShapeContext();
     for (final EntityShapeProfile profile : profiles) {

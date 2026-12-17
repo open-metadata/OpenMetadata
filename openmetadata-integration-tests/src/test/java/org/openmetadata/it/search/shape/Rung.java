@@ -12,8 +12,17 @@
  */
 package org.openmetadata.it.search.shape;
 
-public record Rung(String label, int magnitude) {
+/**
+ * One step of a shape ladder. A {@code scale} rung measures where an engine limit sits (tens of
+ * thousands of elements, documents of many megabytes): it runs in {@code EntityShapeScaleIT}, not in
+ * the merge queue's {@code EntityShapeIT}.
+ */
+public record Rung(String label, int magnitude, boolean scale) {
   public static Rung of(final String label, final int magnitude) {
-    return new Rung(label, magnitude);
+    return new Rung(label, magnitude, false);
+  }
+
+  public static Rung scale(final String label, final int magnitude) {
+    return new Rung(label, magnitude, true);
   }
 }

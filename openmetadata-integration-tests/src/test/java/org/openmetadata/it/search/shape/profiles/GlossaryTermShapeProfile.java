@@ -46,7 +46,7 @@ public final class GlossaryTermShapeProfile implements EntityShapeProfile {
   public List<PlannedCase> entitySpecificCases(final ShapeContext ctx) {
     return new EntityCases(entityType(), this::minimal, ctx)
         .add("synonyms.count", Rung.of("1k", 1_000), this::synonyms)
-        .add("synonyms.count", Rung.of("100k", 100_000), this::synonyms)
+        .add("synonyms.count", Rung.scale("100k", 100_000), this::synonyms)
         .build();
   }
 

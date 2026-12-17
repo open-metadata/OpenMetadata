@@ -42,7 +42,7 @@ public final class QueryShapeProfile implements EntityShapeProfile {
   public List<PlannedCase> entitySpecificCases(final ShapeContext ctx) {
     return new EntityCases(entityType(), this::minimal, ctx)
         .add("queryText.size", Rung.of("1MB", 1_000_000), this::queryText)
-        .add("queryText.size", Rung.of("16MB", 16_000_000), this::queryText)
+        .add("queryText.size", Rung.scale("16MB", 16_000_000), this::queryText)
         .build();
   }
 

@@ -45,7 +45,7 @@ public final class TopicShapeProfile implements EntityShapeProfile {
   public List<PlannedCase> entitySpecificCases(final ShapeContext ctx) {
     return new EntityCases(entityType(), this::minimal, ctx)
         .add("schemaFields.count", Rung.of("1k", 1_000), this::fields)
-        .add("schemaFields.count", Rung.of("50k", 50_000), this::fields)
+        .add("schemaFields.count", Rung.scale("50k", 50_000), this::fields)
         .build();
   }
 

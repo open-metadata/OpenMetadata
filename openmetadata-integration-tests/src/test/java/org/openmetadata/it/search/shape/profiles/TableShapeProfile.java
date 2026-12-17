@@ -47,8 +47,8 @@ public final class TableShapeProfile implements EntityShapeProfile {
         new EntityCases(entityType(), this::minimal, ctx)
             .add("columns.count", Rung.of("100", 100), this::flatColumns)
             .add("columns.count", Rung.of("1k", 1_000), this::flatColumns)
-            .add("columns.count", Rung.of("10k", 10_000), this::flatColumns)
-            .add("columns.count", Rung.of("100k", 100_000), this::flatColumns)
+            .add("columns.count", Rung.scale("10k", 10_000), this::flatColumns)
+            .add("columns.count", Rung.scale("100k", 100_000), this::flatColumns)
             .add("column.depth", Rung.of("20", 20), this::nestedColumns)
             .add("column.depth", Rung.of("25", 25), this::nestedColumns);
     return cases.build();

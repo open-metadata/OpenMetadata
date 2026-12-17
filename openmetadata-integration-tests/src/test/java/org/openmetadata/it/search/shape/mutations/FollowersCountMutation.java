@@ -33,7 +33,7 @@ public final class FollowersCountMutation implements ShapeMutation {
 
   @Override
   public List<Rung> ladder() {
-    return List.of(Rung.of("100", 100), Rung.of("50k", 50_000));
+    return List.of(Rung.of("100", 100), Rung.scale("50k", 50_000));
   }
 
   @Override

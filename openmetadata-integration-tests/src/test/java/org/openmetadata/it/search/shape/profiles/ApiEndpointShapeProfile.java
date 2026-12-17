@@ -47,9 +47,9 @@ public final class ApiEndpointShapeProfile implements EntityShapeProfile {
   public List<PlannedCase> entitySpecificCases(final ShapeContext ctx) {
     return new EntityCases(entityType(), this::minimal, ctx)
         .add("requestSchemaFields.count", Rung.of("1k", 1_000), this::requestFields)
-        .add("requestSchemaFields.count", Rung.of("50k", 50_000), this::requestFields)
+        .add("requestSchemaFields.count", Rung.scale("50k", 50_000), this::requestFields)
         .add("responseSchemaFields.count", Rung.of("1k", 1_000), this::responseFields)
-        .add("responseSchemaFields.count", Rung.of("50k", 50_000), this::responseFields)
+        .add("responseSchemaFields.count", Rung.scale("50k", 50_000), this::responseFields)
         .build();
   }
 
