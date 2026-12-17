@@ -178,6 +178,7 @@ import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
+import org.openmetadata.service.security.listaccess.CallerScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -1921,98 +1922,120 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
   }
 
-  public GlossaryTermRelationGraph relationPage(
-      SecurityContext securityContext,
-      ViewPermissionFilter permissions,
-      List<GlossaryTerm> seeds,
-      GraphLimits limits,
-      int offset) {
-    if (seeds.size() >= limits.nodeLimit()) {
-      throw new IllegalArgumentException("nodeLimit must leave room for at least one neighbor");
+  public record RelationPageRequest(
+      List<GlossaryTerm> seeds, GraphLimits limits, int offset, CallerScope access) {
+    public RelationPageRequest {
+      seeds = List.copyOf(seeds);
+      if (seeds.size() >= limits.nodeLimit()) {
+        throw new IllegalArgumentException("nodeLimit must leave room for at least one neighbor");
+      }
     }
-    // Each incident edge introduces at most one new node. Bound the SQL read before
-    // resolving endpoints, including when the root has thousands of neighbors.
-    int capacity = Math.min(limits.edgeLimit(), limits.nodeLimit() - seeds.size());
-    List<OntologyRelationRow> rows =
-        readableIncidentRelations(securityContext, permissions, seeds, capacity + 1, offset);
-    boolean more = rows.size() > capacity;
-    List<OntologyRelationRow> page = rows.subList(0, Math.min(capacity, rows.size()));
-    List<UUID> neighbors = connectedOntologyTermIds(seeds, page, capacity);
-    List<GlossaryTerm> terms = new ArrayList<>(seeds);
+
+    // An incident edge adds at most one neighbor.
+    int capacity() {
+      return Math.min(limits.edgeLimit(), limits.nodeLimit() - seeds.size());
+    }
+
+    OntologyGraphTruncationReason reason(boolean more) {
+      OntologyGraphTruncationReason reason = OntologyGraphTruncationReason.NONE;
+      if (more) {
+        reason =
+            capacity() == limits.edgeLimit()
+                ? OntologyGraphTruncationReason.EDGE_LIMIT
+                : OntologyGraphTruncationReason.NODE_LIMIT;
+      }
+      return reason;
+    }
+  }
+
+  public GlossaryTermRelationGraph relationPage(
+      SecurityContext context, ViewPermissionFilter permissions, RelationPageRequest request) {
+    List<OntologyRelationRow> rows = readableIncidentRelations(context, permissions, request);
+    boolean more = rows.size() > request.capacity();
+    List<OntologyRelationRow> page = more ? rows.subList(0, request.capacity()) : rows;
+    return relationGraph(request, page)
+        .withTruncated(more)
+        .withTruncationReason(request.reason(more))
+        .withNextEdgeOffset(more ? Math.addExact(request.offset(), request.capacity()) : null);
+  }
+
+  private GlossaryTermRelationGraph relationGraph(
+      RelationPageRequest request, List<OntologyRelationRow> page) {
+    List<GlossaryTerm> terms = new ArrayList<>(request.seeds());
+    List<UUID> neighbors = connectedOntologyTermIds(request.seeds(), page, request.capacity());
     if (!neighbors.isEmpty()) {
-      List<GlossaryTerm> visibleNeighbors =
-          getReferences(neighbors, Include.NON_DELETED).stream()
-              .map(
-                  ref ->
-                      new GlossaryTerm()
-                          .withId(ref.getId())
-                          .withName(ref.getName())
-                          .withDisplayName(ref.getDisplayName())
-                          .withFullyQualifiedName(ref.getFullyQualifiedName()))
-              .toList();
-      populateParentAndGlossaryReferencesInBulk(visibleNeighbors);
-      terms.addAll(visibleNeighbors);
+      terms.addAll(relationNeighbors(neighbors));
     }
     Set<UUID> visible = terms.stream().map(GlossaryTerm::getId).collect(Collectors.toSet());
-    OntologyGraphTruncationReason reason = OntologyGraphTruncationReason.NONE;
-    if (more) {
-      reason =
-          capacity == limits.edgeLimit()
-              ? OntologyGraphTruncationReason.EDGE_LIMIT
-              : OntologyGraphTruncationReason.NODE_LIMIT;
-    }
     return new GlossaryTermRelationGraph()
         .withNodes(terms.stream().map(GlossaryTermRepository::relationPageNode).toList())
         .withEdges(page.isEmpty() ? List.of() : ontologyEdges(page, visible))
-        .withNodeLimit(limits.nodeLimit())
-        .withEdgeLimit(limits.edgeLimit())
-        .withTruncated(more)
-        .withTruncationReason(reason)
-        .withNextEdgeOffset(more ? Math.addExact(offset, capacity) : null);
+        .withNodeLimit(request.limits().nodeLimit())
+        .withEdgeLimit(request.limits().edgeLimit());
+  }
+
+  private List<GlossaryTerm> relationNeighbors(List<UUID> ids) {
+    List<GlossaryTerm> terms =
+        getReferences(ids, Include.NON_DELETED).stream()
+            .map(
+                ref ->
+                    new GlossaryTerm()
+                        .withId(ref.getId())
+                        .withName(ref.getName())
+                        .withDisplayName(ref.getDisplayName())
+                        .withFullyQualifiedName(ref.getFullyQualifiedName()))
+            .toList();
+    populateParentAndGlossaryReferencesInBulk(terms);
+    return terms;
+  }
+
+  private record IncidentQuery(List<String> ids, String source, String target) {
+    static IncidentQuery forPage(RelationPageRequest request) {
+      CallerScope scope = request.access();
+      return new IncidentQuery(
+          request.seeds().stream().map(term -> term.getId().toString()).toList(),
+          scope.filtersRows() ? scope.sqlCondition("sourceTerm") : "TRUE",
+          scope.filtersRows() ? scope.sqlCondition("targetTerm") : "TRUE");
+    }
+
+    List<OntologyRelationRow> read(OntologyDAO dao, int limit, int offset) {
+      return dao.listIncidentRelations(
+          source, target, ids, ontologyParameters(null, limit, offset));
+    }
   }
 
   private List<OntologyRelationRow> readableIncidentRelations(
-      SecurityContext context,
-      ViewPermissionFilter permissions,
-      List<GlossaryTerm> seeds,
-      int limit,
-      int offset) {
-    List<String> ids = seeds.stream().map(term -> term.getId().toString()).toList();
+      SecurityContext context, ViewPermissionFilter permissions, RelationPageRequest request) {
     List<OntologyRelationRow> result = List.of();
-    if (!ids.isEmpty()) {
-      OntologyDAO dao = daoCollection.ontologyDAO();
+    if (!request.seeds().isEmpty()) {
+      IncidentQuery query = IncidentQuery.forPage(request);
       result =
-          DefaultAuthorizer.getSubjectContext(context).isAdmin()
-              ? dao.listIncidentRelations(ids, ontologyParameters(null, limit, offset))
-              : scanReadableRelations(context, permissions, ids, limit, offset);
+          request.access().exact()
+              ? query.read(daoCollection.ontologyDAO(), request.capacity() + 1, request.offset())
+              : scanReadableRelations(context, permissions, query, request);
     }
     return result;
   }
 
+  // An inexact SQL predicate narrows candidates but cannot decide who may read them.
   private List<OntologyRelationRow> scanReadableRelations(
       SecurityContext context,
       ViewPermissionFilter permissions,
-      List<String> ids,
-      int limit,
-      int offset) {
-    Set<UUID> seeds = ids.stream().map(UUID::fromString).collect(Collectors.toSet());
+      IncidentQuery query,
+      RelationPageRequest request) {
+    Set<UUID> seeds = request.seeds().stream().map(GlossaryTerm::getId).collect(Collectors.toSet());
     List<OntologyRelationRow> result = new ArrayList<>();
-    // Only readable rows consume the public offset, including on requests for later pages.
     int scanned = 0;
-    int remaining = offset;
+    int remaining = request.offset();
+    int limit = request.capacity() + 1;
     List<OntologyRelationRow> batch;
     do {
-      batch =
-          daoCollection
-              .ontologyDAO()
-              .listIncidentRelations(
-                  ids, ontologyParameters(null, RELATION_ACCESS_BATCH_SIZE, scanned));
+      batch = query.read(daoCollection.ontologyDAO(), RELATION_ACCESS_BATCH_SIZE, scanned);
       scanned = Math.addExact(scanned, batch.size());
       List<OntologyRelationRow> readable = readableBatch(context, permissions, seeds, batch);
       int skip = Math.min(remaining, readable.size());
       remaining -= skip;
-      result.addAll(
-          readable.subList(skip, Math.min(readable.size(), skip + limit - result.size())));
+      result.addAll(readable.stream().skip(skip).limit(limit - result.size()).toList());
     } while (result.size() < limit && batch.size() == RELATION_ACCESS_BATCH_SIZE);
     return result;
   }

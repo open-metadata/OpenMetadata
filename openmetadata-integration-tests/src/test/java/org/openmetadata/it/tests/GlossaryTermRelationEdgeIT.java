@@ -23,9 +23,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -304,11 +306,17 @@ public class GlossaryTermRelationEdgeIT {
     postRelation(root.getId(), a.getId(), "relatedTo", RelationProvenance.MANUAL);
     postRelation(root.getId(), b.getId(), "relatedTo", RelationProvenance.MANUAL);
     postRelation(a.getId(), c.getId(), "relatedTo", RelationProvenance.MANUAL);
-    String path =
-        SdkClients.getServerUrl()
-            + "/v1/glossaryTerms/"
-            + root.getId()
-            + "/relationsGraph?includeHierarchy=true&nodeLimit=2&edgeLimit=1";
+    assertOneHopPages(root.getId(), c.getId());
+  }
+
+  private static String oneHopPath(UUID root) {
+    return "/v1/glossaryTerms/"
+        + root
+        + "/relationsGraph?includeHierarchy=true&nodeLimit=2&edgeLimit=1";
+  }
+
+  private void assertOneHopPages(UUID rootId, UUID excludedId) throws Exception {
+    String path = SdkClients.getServerUrl() + oneHopPath(rootId);
     GlossaryTermRelationGraph first = graphPage(path);
     assertEquals(1, first.getNextEdgeOffset());
     GlossaryTermRelationGraph second = graphPage(path + "&edgeOffset=" + first.getNextEdgeOffset());
@@ -318,9 +326,15 @@ public class GlossaryTermRelationEdgeIT {
         Set.of(first.getEdges().getFirst().getId(), second.getEdges().getFirst().getId()).size());
     for (GlossaryTermRelationGraph page : List.of(first, second)) {
       assertEquals(2, page.getNodes().size());
-      assertTrue(page.getNodes().stream().anyMatch(n -> root.getId().equals(n.getId())));
-      assertFalse(page.getNodes().stream().anyMatch(n -> c.getId().equals(n.getId())));
+      assertTrue(page.getNodes().stream().anyMatch(n -> rootId.equals(n.getId())));
+      assertFalse(page.getNodes().stream().anyMatch(n -> excludedId.equals(n.getId())));
     }
+  }
+
+  @Test
+  void glossaryPagesAdvanceByTermCursor() throws Exception {
+    createTerm("First");
+    createTerm("Second");
     String glossaryPath =
         SdkClients.getServerUrl()
             + "/v1/glossaryTerms/relationsGraph?glossary="
@@ -328,13 +342,12 @@ public class GlossaryTermRelationEdgeIT {
             + "&limit=1";
     GlossaryTermRelationGraph slice = graphPage(glossaryPath);
     assertNotNull(slice.getPaging().getAfter());
-    assertTrue(slice.getPaging().getTotal() >= 4);
+    assertEquals(2, slice.getPaging().getTotal());
     GlossaryTermRelationGraph next =
         graphPage(
             glossaryPath
                 + "&after="
-                + java.net.URLEncoder.encode(
-                    slice.getPaging().getAfter(), java.nio.charset.StandardCharsets.UTF_8));
+                + URLEncoder.encode(slice.getPaging().getAfter(), StandardCharsets.UTF_8));
     assertFalse(slice.getNodes().getFirst().getId().equals(next.getNodes().getFirst().getId()));
   }
 
@@ -344,6 +357,18 @@ public class GlossaryTermRelationEdgeIT {
     OpenMetadataClient reader =
         DenyPolicyPrincipals.clientDeniedWhen(
             ns, "glossaryTerm", MetadataOperation.VIEW_ALL, "matchAnyTag('PII.Sensitive')");
+    addHiddenNeighbors(root);
+    String path = oneHopPath(root.getId());
+    assertTrue(graphPage(SdkClients.getServerUrl() + path).getTruncated());
+    assertNoReadableEdges(readableGraph(reader, path));
+    GlossaryTerm a = createTerm("VisibleA");
+    GlossaryTerm b = createTerm("VisibleB");
+    postRelation(root.getId(), a.getId(), "relatedTo", RelationProvenance.MANUAL);
+    postRelation(root.getId(), b.getId(), "relatedTo", RelationProvenance.MANUAL);
+    assertReadablePages(reader, path, Set.of(a.getId(), b.getId()));
+  }
+
+  private void addHiddenNeighbors(GlossaryTerm root) throws Exception {
     TagLabel sensitive =
         new TagLabel()
             .withTagFQN("PII.Sensitive")
@@ -362,22 +387,17 @@ public class GlossaryTermRelationEdgeIT {
                       .withTags(List.of(sensitive)));
       postRelation(root.getId(), hidden.getId(), "relatedTo", RelationProvenance.MANUAL);
     }
-    String path =
-        "/v1/glossaryTerms/"
-            + root.getId()
-            + "/relationsGraph?includeHierarchy=true&nodeLimit=2&edgeLimit=1";
-    assertTrue(graphPage(SdkClients.getServerUrl() + path).getTruncated());
-    GlossaryTermRelationGraph empty = readableGraph(reader, path);
+  }
+
+  private static void assertNoReadableEdges(GlossaryTermRelationGraph empty) {
     assertEquals(1, empty.getNodes().size());
     assertTrue(empty.getEdges().isEmpty());
     assertFalse(empty.getTruncated());
     assertEquals(OntologyGraphTruncationReason.NONE, empty.getTruncationReason());
     assertNull(empty.getNextEdgeOffset());
+  }
 
-    GlossaryTerm a = createTerm("VisibleA");
-    GlossaryTerm b = createTerm("VisibleB");
-    postRelation(root.getId(), a.getId(), "relatedTo", RelationProvenance.MANUAL);
-    postRelation(root.getId(), b.getId(), "relatedTo", RelationProvenance.MANUAL);
+  private void assertReadablePages(OpenMetadataClient reader, String path, Set<UUID> expected) {
     GlossaryTermRelationGraph first = readableGraph(reader, path);
     assertEquals(1, first.getNextEdgeOffset());
     assertTrue(first.getTruncated());
@@ -385,8 +405,7 @@ public class GlossaryTermRelationEdgeIT {
     assertEquals(1, first.getEdges().size());
     assertEquals(1, last.getEdges().size());
     assertEquals(
-        Set.of(a.getId(), b.getId()),
-        Set.of(first.getNodes().getLast().getId(), last.getNodes().getLast().getId()));
+        expected, Set.of(first.getNodes().getLast().getId(), last.getNodes().getLast().getId()));
     assertFalse(last.getTruncated());
     assertNull(last.getNextEdgeOffset());
   }
@@ -400,15 +419,7 @@ public class GlossaryTermRelationEdgeIT {
   @Test
   void hierarchyPageIncludesParentWithoutLoadingSiblings() throws Exception {
     GlossaryTerm parent = createTerm("HierarchyRoot");
-    GlossaryTerm child =
-        client
-            .glossaryTerms()
-            .create(
-                new CreateGlossaryTerm()
-                    .withName("Child")
-                    .withDescription("Child")
-                    .withParent(parent.getFullyQualifiedName())
-                    .withGlossary(glossary.getFullyQualifiedName()));
+    GlossaryTerm child = createChildTerm(parent);
     GlossaryTermRelationGraph page =
         graphPage(
             SdkClients.getServerUrl()
@@ -421,6 +432,17 @@ public class GlossaryTermRelationEdgeIT {
     assertEquals("parentOf", page.getEdges().getFirst().getRelationType());
     assertEquals(parent.getId(), page.getEdges().getFirst().getFrom());
     assertEquals(child.getId(), page.getEdges().getFirst().getTo());
+  }
+
+  private GlossaryTerm createChildTerm(GlossaryTerm parent) throws Exception {
+    return client
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName("Child")
+                .withDescription("Child")
+                .withParent(parent.getFullyQualifiedName())
+                .withGlossary(glossary.getFullyQualifiedName()));
   }
 
   private GlossaryTermRelationGraph graphPage(String path) throws Exception {
