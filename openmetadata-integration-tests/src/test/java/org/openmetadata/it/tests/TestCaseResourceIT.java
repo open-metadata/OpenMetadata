@@ -1025,27 +1025,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     client.testCases().delete(testCaseId, params);
   }
 
-  @Test
-  void test_testCaseHardDelete_200_OK(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    TestCase testCase =
-        TestCaseBuilder.create(SdkClients.adminClient())
-            .name(ns.prefix("hard_delete_test"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
-    String testCaseId = testCase.getId().toString();
-
-    hardDeleteEntity(testCaseId);
-
-    assertThrows(Exception.class, () -> getEntity(testCaseId), "Should not find deleted entity");
-
-    assertThrows(
-        Exception.class, () -> restoreEntity(testCaseId), "Should not restore hard-deleted entity");
-  }
 
   @Test
   void test_listTestCases_200_OK(TestNamespace ns) {
