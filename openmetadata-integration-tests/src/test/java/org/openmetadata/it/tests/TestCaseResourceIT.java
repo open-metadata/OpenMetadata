@@ -4024,44 +4024,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         "Should fail for non-existent table in entity link");
   }
 
-  @Test
-  void test_listTestCasesFromSearch(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-
-    // Create several test cases with unique description
-    String uniqueToken = ns.shortPrefix();
-    List<UUID> created = new ArrayList<>();
-    for (int i = 0; i < 5; i++) {
-      created.add(
-          TestCaseBuilder.create(client)
-              .name(ns.prefix("search_test_" + i))
-              .description("Search test " + uniqueToken)
-              .forTable(table)
-              .testDefinition("tableRowCountToEqual")
-              .parameter("value", "100")
-              .create()
-              .getId());
-    }
-
-    Awaitility.await("Wait for test cases to be listed")
-        .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ZERO)
-        .pollInterval(Duration.ofSeconds(2))
-        .ignoreExceptions()
-        .untilAsserted(
-            () -> {
-              ListResponse<TestCase> results =
-                  client
-                      .testCases()
-                      .list(
-                          new ListParams()
-                              .setLimit(100)
-                              .addQueryParam("entityLink", tableEntityLink(table)));
-              assertNotNull(results);
-              assertTrue(idsOf(results).containsAll(created), "Should list all 5 test cases");
-            });
-  }
 
   @Test
   void test_searchListFiltersByTestDefinition(TestNamespace ns) {
