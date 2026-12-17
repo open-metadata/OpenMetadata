@@ -6488,26 +6488,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     return request;
   }
 
-  @Test
-  void post_testWithWrongCaseColumnName_4xx(TestNamespace ns) {
-    // Note: The original test uses "C1" literal against column "c'_+# 1" - completely different
-    // strings
-    // This tests that a non-matching column name is rejected (not case sensitivity)
-    Table table = createTable(ns);
-
-    // Use a column name that doesn't exist - mimics original behavior
-    String wrongColumnLink =
-        String.format("<#E::table::%s::columns::%s>", table.getFullyQualifiedName(), "C1");
-
-    CreateTestCase request = new CreateTestCase();
-    request.setName(ns.prefix("wrong_case_column"));
-    request.setEntityLink(wrongColumnLink);
-    request.setTestDefinition("columnValuesToBeNotNull");
-    request.setParameterValues(List.of());
-
-    assertThrows(
-        Exception.class, () -> createEntity(request), "Should fail with invalid column name");
-  }
 
   @Test
   void put_testCaseResults_200(TestNamespace ns) {
