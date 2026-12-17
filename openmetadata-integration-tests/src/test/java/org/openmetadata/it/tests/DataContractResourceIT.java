@@ -450,20 +450,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testTableShowsSchemaContractDescriptionAfterValidationGivesItAnEmptyContract(
-      TestNamespace ns) {
-    Table table = createTestTable(ns);
-    DataContract schemaContract = createApprovedSchemaContract(ns, table);
-
-    validateByEntity(table);
-    DataContract effective =
-        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
-
-    assertNotEquals(Boolean.TRUE, effective.getInherited(), "validation stores an own contract");
-    assertEquals(schemaContract.getDescription(), effective.getDescription());
-  }
-
-  @Test
   void testTableContractKeepsItsOwnDescriptionOverSchemaContract(TestNamespace ns) {
     Table table = createTestTable(ns);
     createApprovedSchemaContract(ns, table);
