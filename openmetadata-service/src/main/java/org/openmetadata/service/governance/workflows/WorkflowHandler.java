@@ -503,9 +503,12 @@ public class WorkflowHandler {
 
   public static WorkflowBpmn toBpmn(Workflow workflow) {
     BpmnXMLConverter bpmnXMLConverter = new BpmnXMLConverter();
+    BpmnModel main = workflow.getMainWorkflow().getModel();
+    BpmnModel trigger = workflow.getTriggerWorkflow().getModel();
+    Workflow.fitSequenceFlowIds(main);
+    Workflow.fitSequenceFlowIds(trigger);
     return new WorkflowBpmn(
-        bpmnXMLConverter.convertToXML(workflow.getMainWorkflow().getModel()),
-        bpmnXMLConverter.convertToXML(workflow.getTriggerWorkflow().getModel()));
+        bpmnXMLConverter.convertToXML(main), bpmnXMLConverter.convertToXML(trigger));
   }
 
   public void deploy(Workflow workflow) {
@@ -633,7 +636,8 @@ public class WorkflowHandler {
       for (Job timerJob : timerJobs) {
         LOG.info(
             "Cancelling old timer job {} for workflow {}", timerJob.getId(), triggerWorkflowKey);
-        managementService.deleteJob(timerJob.getId());
+        // deleteJob finds only async jobs, and fails on a timer job.
+        managementService.deleteTimerJob(timerJob.getId());
       }
 
       // Also check for entity-specific timer jobs (e.g.,
@@ -650,7 +654,7 @@ public class WorkflowHandler {
                 "Cancelling old entity-specific timer job {} for workflow {}",
                 timerJob.getId(),
                 jobKey);
-            managementService.deleteJob(timerJob.getId());
+            managementService.deleteTimerJob(timerJob.getId());
           }
         }
       }

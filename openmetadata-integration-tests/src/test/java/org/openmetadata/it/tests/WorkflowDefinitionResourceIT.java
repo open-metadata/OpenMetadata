@@ -1633,12 +1633,14 @@ public class WorkflowDefinitionResourceIT {
     assertTrue(WorkflowHandler.getInstance().isWorkflowSuspended(workflowName));
     Set<String> suspendedTriggerIds = latestTriggerDefinitionIds(workflowName);
 
+    // Each update changes the batch size, which the trigger's BPMN carries, so it deploys: an
+    // update that leaves the BPMN as deployed, such as a new description, deploys nothing.
     executeWorkflowRequest(
         client,
         HttpMethod.PATCH,
         "%s/%s".formatted(BASE_PATH, created.get("id").asText()),
         MAPPER.readTree(
-            "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"redeployed while suspended\"}]"));
+            "[{\"op\":\"replace\",\"path\":\"/trigger/config/batchSize\",\"value\":5}]"));
 
     Set<String> redeployedTriggerIds =
         await("the update to deploy new trigger versions")
@@ -1658,9 +1660,11 @@ public class WorkflowDefinitionResourceIT {
     assertFalse(timerDefinitionIds.isEmpty(), "the daily trigger keeps its timer");
 
     CreateWorkflowDefinition putRequest =
-        MAPPER
-            .readValue(DAILY_TAG_WORKFLOW.formatted(workflowName), CreateWorkflowDefinition.class)
-            .withDescription("redeployed by a PUT while suspended");
+        MAPPER.readValue(
+            DAILY_TAG_WORKFLOW
+                .formatted(workflowName)
+                .replace("\"batchSize\": 10", "\"batchSize\": 7"),
+            CreateWorkflowDefinition.class);
     executeWorkflowRequest(client, HttpMethod.PUT, BASE_PATH, putRequest);
 
     await("the PUT to deploy new trigger versions")
