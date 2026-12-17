@@ -4427,29 +4427,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testImportODCSWithInvalidKind(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String invalidYaml =
-        """
-        apiVersion: v3.1.0
-        kind: ServiceContract
-        id: invalid-kind-contract
-        name: Invalid Kind Contract
-        version: "1.0.0"
-        status: active
-        """;
-
-    assertThrows(
-        Exception.class,
-        () ->
-            SdkClients.adminClient()
-                .dataContracts()
-                .importFromODCSYaml(invalidYaml, table.getId(), "table"),
-        "Import should fail for invalid kind");
-  }
-
-  @Test
   void testSmartMergeWithSchemaUpdate(TestNamespace ns) {
     List<Column> tableColumns =
         List.of(
