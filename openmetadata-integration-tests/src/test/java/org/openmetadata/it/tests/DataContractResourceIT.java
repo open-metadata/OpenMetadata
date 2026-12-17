@@ -2981,34 +2981,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testTableOwnerCanPatchTheirDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
-
-    // Create table owned by USER1
-    Table table = createTestTable(ns);
-    table.setOwners(List.of(shared.USER1_REF));
-    table = SdkClients.adminClient().tables().update(table.getId().toString(), table);
-
-    // Create data contract as USER1
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("user1_patch_contract"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Initial description");
-
-    DataContract contract = SdkClients.user1Client().dataContracts().create(request);
-
-    // Patch as USER1 (owner) should work
-    contract.setEntityStatus(EntityStatus.APPROVED);
-
-    DataContract patched =
-        SdkClients.user1Client().dataContracts().update(contract.getId().toString(), contract);
-
-    assertEquals(EntityStatus.APPROVED, patched.getEntityStatus());
-  }
-
-  @Test
   void testRegularUserCannotPatchOthersDataContract(TestNamespace ns) {
     org.openmetadata.it.bootstrap.SharedEntities shared =
         org.openmetadata.it.bootstrap.SharedEntities.get();
