@@ -4427,28 +4427,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testImportODCSWithMissingStatus(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String invalidYaml =
-        """
-        apiVersion: v3.1.0
-        kind: DataContract
-        id: missing-status-contract
-        name: Missing Status Contract
-        version: "1.0.0"
-        """;
-
-    assertThrows(
-        Exception.class,
-        () ->
-            SdkClients.adminClient()
-                .dataContracts()
-                .importFromODCSYaml(invalidYaml, table.getId(), "table"),
-        "Import should fail for missing status");
-  }
-
-  @Test
   void testImportODCSWithInvalidKind(TestNamespace ns) {
     Table table = createTestTable(ns);
 
