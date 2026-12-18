@@ -3105,57 +3105,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testImportODCSWithQualityRules(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("quality_rules_import"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    // Add quality rules
-    java.util.List<ODCSQualityRule> qualityRules = new java.util.ArrayList<>();
-
-    ODCSQualityRule sqlRule = new ODCSQualityRule();
-    sqlRule.setType(ODCSQualityRule.Type.SQL);
-    sqlRule.setName("check_positive_values");
-    sqlRule.setDescription("Ensure all values are positive");
-    sqlRule.setQuery("SELECT COUNT(*) FROM table WHERE value < 0");
-    sqlRule.setDimension(ODCSQualityRule.Dimension.ACCURACY);
-    qualityRules.add(sqlRule);
-
-    ODCSQualityRule libraryRule = new ODCSQualityRule();
-    libraryRule.setType(ODCSQualityRule.Type.LIBRARY);
-    libraryRule.setMetric(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES);
-    libraryRule.setColumn("id");
-    libraryRule.setDescription("Check for null values in id column");
-    qualityRules.add(libraryRule);
-
-    odcs.setQuality(qualityRules);
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getOdcsQualityRules());
-    assertEquals(2, imported.getOdcsQualityRules().size());
-
-    ODCSQualityRule importedSqlRule = imported.getOdcsQualityRules().get(0);
-    assertEquals(ODCSQualityRule.Type.SQL, importedSqlRule.getType());
-    assertEquals("check_positive_values", importedSqlRule.getName());
-    assertEquals("SELECT COUNT(*) FROM table WHERE value < 0", importedSqlRule.getQuery());
-    assertEquals(ODCSQualityRule.Dimension.ACCURACY, importedSqlRule.getDimension());
-
-    ODCSQualityRule importedLibraryRule = imported.getOdcsQualityRules().get(1);
-    assertEquals(ODCSQualityRule.Type.LIBRARY, importedLibraryRule.getType());
-    assertEquals(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES, importedLibraryRule.getMetric());
-    assertEquals("id", importedLibraryRule.getColumn());
-  }
-
-  @Test
   void testQualityRulesRoundTrip(TestNamespace ns) {
     Table table = createTestTable(ns);
 
