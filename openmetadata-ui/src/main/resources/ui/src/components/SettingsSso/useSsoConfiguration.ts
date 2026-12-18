@@ -34,6 +34,7 @@ import {
   MAX_XML_SIZE,
   NON_OIDC_SPECIFIC_FIELDS,
   OIDC_SPECIFIC_FIELDS,
+  getPublicClientUISchema,
   VALIDATION_STATUS,
 } from '../../constants/SSO.constant';
 import { User } from '../../generated/entity/teams/user';
@@ -648,17 +649,8 @@ export const useSsoConfiguration = ({
         'ui:title': 'Callback URL',
         'ui:placeholder': 'e.g. https://myapp.com/callback',
       } as UISchemaObject;
-      // Ensure publicKeyUrls is visible for public clients (not auto-populated)
-      authConfig.publicKeyUrls = {
-        'ui:title': 'Public Key URLs',
-        'ui:placeholder':
-          'Enter value (e.g. https://www.googleapis.com/oauth2/v3/certs) and press ENTER',
-      } as UISchemaObject;
-      // Ensure authority is visible for public clients
-      authConfig.authority = {
-        'ui:title': 'Authority',
-        'ui:placeholder': 'e.g. https://accounts.google.com',
-      } as UISchemaObject;
+      // Ensure publicKeyUrls and authority are visible for public clients (not auto-populated)
+      Object.assign(authConfig, getPublicClientUISchema(currentProvider));
     } else if (currentClientType === ClientType.Confidential) {
       // The schema will be shown with OIDC prefixed labels from the constants
       authConfig['oidcConfiguration'] ??= {
