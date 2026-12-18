@@ -826,20 +826,20 @@ public class DataContractOdcsImportIT {
         () -> validation.getOdcsImportReport().getIssues().toString());
   }
 
+  /** The preview rejects malformed YAML with 400 rather than reporting it. */
   @Test
-  void testValidateODCSYamlInvalidYamlSyntax(TestNamespace ns) {
-    Table table = createTable(ns);
-
-    // Invalid YAML syntax
+  void testValidateODCSYamlInvalidYamlSyntax() {
     String invalidYaml = "apiVersion: v3.1.0\n  invalid yaml: [\n";
 
-    assertThrows(
-        OpenMetadataException.class,
-        () ->
-            SdkClients.adminClient()
-                .dataContracts()
-                .validateODCSYaml(invalidYaml, table.getId(), "table"),
-        "Validation should fail for invalid YAML syntax");
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .dataContracts()
+                    .validateODCSYaml(invalidYaml, UUID.randomUUID(), "table"));
+
+    assertEquals(400, error.getStatusCode(), error::getMessage);
   }
 
   @Test
