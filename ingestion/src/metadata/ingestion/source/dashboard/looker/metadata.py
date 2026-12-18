@@ -1220,6 +1220,11 @@ class LookerSource(DashboardServiceSource):
                 self._yielded_view_datamodels.add(datamodel_view_name)
                 self._collect_view_measures(parent, project_name)
                 self._pending_views.append((project_name or "", parent.name, datamodel_view_name))
+                # `_processed_view_names` is only read by `yield_standalone_datamodels` (a single
+                # first-model pass keyed on bare view names), never by `_process_view`: recording
+                # the parent here stops that pass from emitting a second, first-model-scoped copy
+                # of a view this model already emitted, while other models' explore passes still
+                # build their own `<model>_<parent>_view` data models.
                 self._processed_view_names.add(parent.name)
 
     def _process_view(

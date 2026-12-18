@@ -28,6 +28,11 @@ models and let whichever refinement came last alphabetically overwrite the other
 - When resolving `extends` lineage for a view in a model, `LookerSource` prefers the same model's
   `<model>_<parent>_view` data model over the bare view-name cache entry so multi-model projects do
   not link a model's child view to another model's parent view.
+- When several configured repositories define `<model_name>.model.lkml`, the primary project's file
+  alone defines that model's include graph: additional repositories are consulted only when the
+  primary project has no such file, and files under `imported_projects/` come last. Same-named model
+  files from different repositories are never merged, so the refinement order never depends on how
+  the configured repository paths sort.
 
 ## Consequences
 Each model's `DashboardDataModel` (`<model>_<view>_view`) reflects only the base view and refinements
