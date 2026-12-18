@@ -31,6 +31,7 @@ import org.openmetadata.service.security.listaccess.RowPredicate.InDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.NoDomain;
 import org.openmetadata.service.security.listaccess.RowPredicate.NoOwner;
 import org.openmetadata.service.security.listaccess.RowPredicate.OwnedBy;
+import org.openmetadata.service.security.listaccess.RowPredicate.TaggedAny;
 
 /**
  * Owner/domain RBAC leaves fail closed ({@code match_none}) on indices whose live mapping lacks the
@@ -93,6 +94,24 @@ class SearchPolicyPushdownUnmappedFieldTest {
           pushdown, RowPredicate.not(new InDomains(Set.of(FINANCE))), "not(InDomains)", factory);
       assertMatchNone(
           pushdown, RowPredicate.not(new OwnedBy(Set.of(CALLER))), "not(OwnedBy)", factory);
+    }
+  }
+
+  @Test
+  void compoundDenyWithAnUnmappedOwnerLeafFailsClosedToMatchNone() {
+    // An allow-all policy with a deny of `noOwner() || matchAnyTag('PII')` compiles to
+    // Not(Or(NoOwner, TaggedAny)). On an index whose owners field is unmapped, the NoOwner leaf
+    // cannot be evaluated, so the negation must fail closed (match_none): rendering only the tag
+    // branch and negating it would let an unowned, untagged row through the explicit deny.
+    for (QueryBuilderFactory factory : factories()) {
+      SearchPolicyPushdown pushdown =
+          new SearchPolicyPushdown(
+              factory, SearchPolicyPushdown.Target.ENTITY_INDEX, MCP_EXECUTION);
+      RowPredicate deny = RowPredicate.or(new NoOwner(), new TaggedAny(Set.of("PII.Sensitive")));
+      assertMatchNone(pushdown, RowPredicate.not(deny), "not(or(NoOwner, TaggedAny))", factory);
+      assertFalse(
+          pushdown.render(RowPredicate.not(deny), Bound.LOWER_BOUND).exact(),
+          "A compound deny that reaches an unmapped leaf must mark the plan inexact");
     }
   }
 

@@ -87,9 +87,13 @@ class ReadPolicyFactoryFieldPresenceTest {
     ReadPolicy policy = readUnder(domainOnlyCaller(), "mcpExecution");
     assertFalse(policy.fieldPresence().ownersMapped(), "mcpExecution maps no top-level owners");
     assertFalse(policy.fieldPresence().domainsMapped(), "mcpExecution maps no top-level domains");
-    // The factory threads field presence to the renderer, whose pushdown marks the plan inexact
-    // when it renders an owner/domain leaf against the unmapped field (asserted in
-    // SearchPolicyPushdownUnmappedFieldTest); the predicate stays otherwise exact.
+    // The factory threads field presence to the renderer and folds the field-aware inexactness
+    // into ReadPolicy.exact (asserted in SearchPolicyPushdownUnmappedFieldTest): the caller's
+    // hasDomain() references the unmapped domains field, so an exact count/aggregate on
+    // mcpExecution fails closed (forbidden) rather than returning an empty result labelled exact.
+    assertFalse(
+        policy.exact(),
+        "mcpExecution read whose policy references the unmapped domains field must be inexact");
   }
 
   @Test
@@ -98,6 +102,9 @@ class ReadPolicyFactoryFieldPresenceTest {
       ReadPolicy policy = readUnder(domainOnlyCaller(), index);
       assertFalse(policy.fieldPresence().ownersMapped(), index + " maps no top-level owners");
       assertTrue(policy.fieldPresence().domainsMapped(), index + " maps a top-level domains field");
+      // hasDomain() references domains, which stay mapped here, so the policy stays exact.
+      assertTrue(
+          policy.exact(), index + " must stay exact when its policy's domains field is mapped");
     }
   }
 
@@ -112,6 +119,7 @@ class ReadPolicyFactoryFieldPresenceTest {
       ReadPolicy policy = factory.forRead(AccessScope.forUser(subject), index);
       assertTrue(policy.fieldPresence().ownersMapped(), index + " must keep owners mapped");
       assertTrue(policy.fieldPresence().domainsMapped(), index + " must keep domains mapped");
+      assertTrue(policy.exact(), index + " must stay exact when both fields are mapped");
     }
   }
 
@@ -119,6 +127,7 @@ class ReadPolicyFactoryFieldPresenceTest {
   void unknownIndexDefaultsToMappedRatherThanRefusing() {
     ReadPolicy policy = readUnder(domainOnlyCaller(), "");
     assertEquals(IndexFieldPresence.MAPPED, policy.fieldPresence());
+    assertTrue(policy.exact(), "an unrecognised index keeps the cached predicate's exactness");
   }
 
   private static ReadPolicy readUnder(SubjectContext subject, String index) {

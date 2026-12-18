@@ -200,25 +200,29 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
 
   private OMQueryBuilder renderNot(
       RowPredicate inner, boolean negated, Bound bound, Exactness exactness) {
-    // Render the inner on its own exactness so a negation can tell a definite false (exact, e.g.
-    // Const.FALSE) from a leaf that could not be judged (inexact, e.g. an owner/domain leaf on an
-    // index that does not map the field). The plan is inexact whenever the inner is.
+    // Render the inner on its own exactness so a negation can tell a leaf that could not be judged
+    // (an owner/domain leaf on an index that does not map the field, marked unmapped) from a
+    // definite false (e.g. Const.FALSE, or an Approx lower bound, which is inexact but evaluated).
     Exactness innerExactness = new Exactness();
     OMQueryBuilder rendered = renderNode(inner, !negated, bound, innerExactness);
     if (!innerExactness.exact) {
       exactness.exact = false;
     }
+    if (innerExactness.unmapped) {
+      // The inner subtree reached an owner/domain leaf the target index does not map: its negation
+      // cannot be answered either, so fail closed (match_none) instead of reopening the leak the
+      // authorizer denies. Propagate unmapped so an enclosing negation fails closed too.
+      exactness.unmapped = true;
+    }
     OMQueryBuilder result;
-    if (rendered.isMatchAll()) {
+    if (innerExactness.unmapped) {
+      result = queryBuilderFactory.matchNoneQuery();
+    } else if (rendered.isMatchAll()) {
       result = queryBuilderFactory.matchNoneQuery();
     } else if (rendered.isMatchNone()) {
-      // Negate a match-none: a definite false (exact) is match-all, but a leaf that could not be
-      // evaluated (inexact) must fail closed to match-none, or its negation would match every
-      // document and leak what the authorizer denies.
-      result =
-          innerExactness.exact
-              ? queryBuilderFactory.matchAllQuery()
-              : queryBuilderFactory.matchNoneQuery();
+      // A definite false negates to match-all; this keeps UPPER_BOUND from dropping allowed rows
+      // under a bound-induced Approx (e.g. a truncated owning-team deny).
+      result = queryBuilderFactory.matchAllQuery();
     } else {
       result = queryBuilderFactory.boolQuery().mustNot(List.of(rendered));
     }
@@ -227,68 +231,55 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
 
   private OMQueryBuilder renderLeaf(Cond leaf, boolean negated, Bound bound, Exactness exactness) {
     OMQueryBuilder unmapped = fieldUnavailableMatchNone(leaf, exactness);
-    if (unmapped != null) {
-      return unmapped;
-    }
-    return switch (leaf) {
-      case OwnedBy owned -> ownersIncludingUserSelf(owned.owners());
-      case OwnerTeamWithin teamOwned -> ownersIn(teamOwned.teams());
-      case AnyTeamOwner ignored -> queryBuilderFactory.nestedQuery(
-          OWNERS_PATH, queryBuilderFactory.termQuery(OWNERS_TYPE_FIELD, Entity.TEAM));
-      case OwnerUnderTeams underTeams -> renderOwnerUnderTeams(
-          underTeams, negated, bound, exactness);
-      case NoOwner ignored -> renderNoOwner();
-      case InDomains inDomains -> renderInDomains(inDomains);
-      case ExactDomains exactDomains -> renderExactDomains(exactDomains.domainFqns());
-      case NoDomain ignored -> renderNoDomain();
-      case TaggedAny taggedAny -> renderTaggedAny(taggedAny.tagFqns());
-      case TaggedAll taggedAll -> renderTaggedAll(taggedAll.tagFqns());
-      case ReviewedBy reviewedBy -> termOrTerms(
-          REVIEWERS_ID_FIELD, sortedUuids(reviewedBy.reviewers()));
-      case CertifiedAny certified -> termOrTerms(
-          CERTIFICATION_FIELD, sortedStrings(certified.certificationFqns()));
-      case ServiceTaggedAny serviceTags -> renderServiceIds(
-          serviceTags.tagFqns(), ServiceAttributeResolver::serviceIdsForTags);
-      case ServiceNameAny serviceNames -> renderServiceIds(
-          serviceNames.serviceNames(), ServiceAttributeResolver::serviceIdsForNames);
-      case ServiceEnvironmentAny serviceEnvs -> renderServiceIds(
-          serviceEnvs.environments(), ServiceAttributeResolver::serviceIdsForEnvironments);
-      case ServiceTypeAny serviceTypes -> renderServiceTypes(serviceTypes.serviceTypes());
-      case InResources inResources -> renderInResources(inResources.resources());
-      case IsAdminUser ignored -> renderUserFlag(IS_ADMIN_FIELD);
-      case IsBotUser ignored -> renderUserFlag(IS_BOT_FIELD);
-      case AuditReportVisibleTo report -> renderAuditReportVisibility(report);
-      case ContextMemoryVisibleTo memory -> renderContextMemoryVisibility(memory);
-    };
+    return unmapped != null
+        ? unmapped
+        : switch (leaf) {
+          case OwnedBy owned -> ownersIncludingUserSelf(owned.owners());
+          case OwnerTeamWithin teamOwned -> ownersIn(teamOwned.teams());
+          case AnyTeamOwner ignored -> queryBuilderFactory.nestedQuery(
+              OWNERS_PATH, queryBuilderFactory.termQuery(OWNERS_TYPE_FIELD, Entity.TEAM));
+          case OwnerUnderTeams underTeams -> renderOwnerUnderTeams(
+              underTeams, negated, bound, exactness);
+          case NoOwner ignored -> renderNoOwner();
+          case InDomains inDomains -> renderInDomains(inDomains);
+          case ExactDomains exactDomains -> renderExactDomains(exactDomains.domainFqns());
+          case NoDomain ignored -> renderNoDomain();
+          case TaggedAny taggedAny -> renderTaggedAny(taggedAny.tagFqns());
+          case TaggedAll taggedAll -> renderTaggedAll(taggedAll.tagFqns());
+          case ReviewedBy reviewedBy -> termOrTerms(
+              REVIEWERS_ID_FIELD, sortedUuids(reviewedBy.reviewers()));
+          case CertifiedAny certified -> termOrTerms(
+              CERTIFICATION_FIELD, sortedStrings(certified.certificationFqns()));
+          case ServiceTaggedAny serviceTags -> renderServiceIds(
+              serviceTags.tagFqns(), ServiceAttributeResolver::serviceIdsForTags);
+          case ServiceNameAny serviceNames -> renderServiceIds(
+              serviceNames.serviceNames(), ServiceAttributeResolver::serviceIdsForNames);
+          case ServiceEnvironmentAny serviceEnvs -> renderServiceIds(
+              serviceEnvs.environments(), ServiceAttributeResolver::serviceIdsForEnvironments);
+          case ServiceTypeAny serviceTypes -> renderServiceTypes(serviceTypes.serviceTypes());
+          case InResources inResources -> renderInResources(inResources.resources());
+          case IsAdminUser ignored -> renderUserFlag(IS_ADMIN_FIELD);
+          case IsBotUser ignored -> renderUserFlag(IS_BOT_FIELD);
+          case AuditReportVisibleTo report -> renderAuditReportVisibility(report);
+          case ContextMemoryVisibleTo memory -> renderContextMemoryVisibility(memory);
+        };
   }
 
   /**
    * When the target index does not map the top-level {@code owners} or {@code domains} field a leaf
-   * reads, the leaf cannot be answered and renders {@code match_none} (the plan becomes inexact).
-   * Both the negation leaves ({@code NoOwner}/{@code NoDomain}) and the positive leaves they share
-   * a disjunction with ({@code OwnedBy}/{@code InDomains}) are covered, so {@code or(NoDomain,
-   * InDomains)} collapses to {@code match_none} and {@code Not(OwnedBy)} fails closed rather than
-   * negating an empty match into match-all.
+   * reads, the leaf cannot be answered and renders {@code match_none} (the plan becomes inexact and
+   * is marked unmapped). Both the negation leaves ({@code NoOwner}/{@code NoDomain}) and the
+   * positive leaves they share a disjunction with ({@code OwnedBy}/{@code InDomains}) are covered,
+   * so {@code or(NoDomain, InDomains)} collapses to {@code match_none} and {@code Not(OwnedBy)}
+   * fails closed rather than negating an empty match into match-all.
    */
   private OMQueryBuilder fieldUnavailableMatchNone(Cond leaf, Exactness exactness) {
-    if (!fieldPresence.ownersMapped() && readsOwnersField(leaf)
-        || !fieldPresence.domainsMapped() && readsDomainsField(leaf)) {
+    boolean unmapped = fieldPresence.isUnmappedLeaf(leaf);
+    if (unmapped) {
       exactness.exact = false;
-      return queryBuilderFactory.matchNoneQuery();
+      exactness.unmapped = true;
     }
-    return null;
-  }
-
-  private static boolean readsOwnersField(Cond leaf) {
-    return leaf instanceof OwnedBy
-        || leaf instanceof OwnerTeamWithin
-        || leaf instanceof AnyTeamOwner
-        || leaf instanceof OwnerUnderTeams
-        || leaf instanceof NoOwner;
-  }
-
-  private static boolean readsDomainsField(Cond leaf) {
-    return leaf instanceof InDomains || leaf instanceof ExactDomains || leaf instanceof NoDomain;
+    return unmapped ? queryBuilderFactory.matchNoneQuery() : null;
   }
 
   private OMQueryBuilder renderAuditReportVisibility(AuditReportVisibleTo report) {
@@ -624,5 +615,6 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
 
   private static final class Exactness {
     boolean exact = true;
+    boolean unmapped = false;
   }
 }

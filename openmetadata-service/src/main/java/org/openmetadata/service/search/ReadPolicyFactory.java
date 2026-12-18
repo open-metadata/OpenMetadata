@@ -235,7 +235,13 @@ public final class ReadPolicyFactory {
     }
     clauses.add(auditReportLeaf(subject));
     clauses.add(new ContextMemoryVisibleTo(subject, memoryStatuses, pinnedAnchors, null));
-    return new ReadPolicy(RowPredicate.and(clauses), hiddenFields, exact, null, fieldPresence);
+    RowPredicate rows = RowPredicate.and(clauses);
+    // Fold field-aware rendering inexactness into ReadPolicy.exact before the search gateway checks
+    // it: an owner/domain leaf the target index does not map renders match_none and is inexact, so
+    // an exact-count/aggregate read fails closed (forbidden) rather than returning an empty or
+    // partial result labelled exact.
+    exact = exact && !fieldPresence.referencesUnmappedField(rows);
+    return new ReadPolicy(rows, hiddenFields, exact, null, fieldPresence);
   }
 
   /**
@@ -248,10 +254,8 @@ public final class ReadPolicyFactory {
    */
   private IndexFieldPresence resolveFieldPresence(String index) {
     SearchRepository searchRepository = Entity.getSearchRepository();
-    if (searchRepository == null) {
-      return IndexFieldPresence.MAPPED;
-    }
-    List<String> entityTypes = searchRepository.getEntityTypesForIndex(index);
+    List<String> entityTypes =
+        searchRepository == null ? List.of() : searchRepository.getEntityTypesForIndex(index);
     return IndexFieldPresence.forEntityTypes(entityTypes);
   }
 
