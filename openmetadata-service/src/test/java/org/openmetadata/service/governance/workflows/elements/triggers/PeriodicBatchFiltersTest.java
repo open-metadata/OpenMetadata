@@ -1,0 +1,77 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+package org.openmetadata.service.governance.workflows.elements.triggers;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class PeriodicBatchFiltersTest {
+  private static final String QUERY =
+      "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"deleted\":false}}]}}}";
+
+  @Test
+  void aQueryStoredAsAStringIsSentToSearchAsItIs() {
+    assertEquals(QUERY, PeriodicBatchFilters.filterFor(QUERY, "tag"));
+    assertTrue(PeriodicBatchFilters.invalidFilters(QUERY).isEmpty());
+  }
+
+  @Test
+  void blankAndEmptyObjectFiltersMeanNoFilter() {
+    for (Object blank : List.of("", "{}", "\"\"", "  ")) {
+      assertNull(PeriodicBatchFilters.filterFor(blank, "tag"));
+      assertTrue(PeriodicBatchFilters.invalidFilters(blank).isEmpty());
+    }
+    assertNull(PeriodicBatchFilters.filterFor(null, "tag"));
+    assertTrue(PeriodicBatchFilters.invalidFilters(null).isEmpty());
+  }
+
+  @Test
+  void anEntityTypeMapUsesTheTypesQueryThenTheDefault() {
+    Map<String, String> filters =
+        Map.of("table", QUERY, "default", "{\"query\":{\"match_all\":{}}}");
+
+    assertEquals(QUERY, PeriodicBatchFilters.filterFor(filters, "table"));
+    assertEquals("{\"query\":{\"match_all\":{}}}", PeriodicBatchFilters.filterFor(filters, "tag"));
+    assertNull(PeriodicBatchFilters.filterFor(Map.of("table", "{}"), "table"));
+  }
+
+  @Test
+  void anEntityTypeMapStoredAsAStringIsReadAsTheMapNotSentAsAQuery() {
+    String stored = "{\"table\":\"%s\"}".formatted(QUERY.replace("\"", "\\\""));
+
+    assertEquals(QUERY, PeriodicBatchFilters.filterFor(stored, "table"));
+    assertNull(PeriodicBatchFilters.filterFor(stored, "dashboard"));
+    assertTrue(PeriodicBatchFilters.invalidFilters(stored).isEmpty());
+  }
+
+  @Test
+  void aFilterThatIsNotASearchQueryIsReported() {
+    assertEquals(List.of("filters"), PeriodicBatchFilters.invalidFilters("not json"));
+    assertEquals(
+        List.of("filters.table"),
+        PeriodicBatchFilters.invalidFilters(Map.of("table", "fullyQualifiedName:a.b")));
+    assertEquals(
+        List.of("filters.table"),
+        PeriodicBatchFilters.invalidFilters(
+            Map.of("table", "{\"and\":[{\"!!\":{\"var\":\"description\"}}]}")));
+    assertEquals(
+        List.of("filters.default"),
+        PeriodicBatchFilters.invalidFilters("{\"default\":\"not json\"}"));
+  }
+}

@@ -14,10 +14,12 @@
 package org.openmetadata.service.util;
 
 import jakarta.json.JsonPatch;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.classification.Tag;
@@ -104,7 +106,11 @@ public class EntityFieldUtils {
         setEntityStatus(entity, fieldValue);
         break;
       default:
-        setSimpleStringField(entity, fieldName, fieldValue);
+        // A misspelt field would otherwise leave the entity unchanged and the run successful.
+        if (!setStringField(entity, fieldName, fieldValue)) {
+          throw new IllegalArgumentException(
+              "Entity type '%s' has no text field '%s' to set".formatted(entityType, fieldName));
+        }
         break;
     }
     if (applyPatch) {
@@ -133,28 +139,41 @@ public class EntityFieldUtils {
 
   public static void setSimpleStringField(
       EntityInterface<?> entity, String fieldName, String fieldValue) {
+    setStringField(entity, fieldName, fieldValue);
+  }
+
+  /** Whether the entity has a text field of that name, which now holds {@code fieldValue}. */
+  static boolean setStringField(EntityInterface<?> entity, String fieldName, String fieldValue) {
+    boolean isSet = false;
     try {
-      // Try setter method first
-      String setterName = "set" + fieldName.substring(0, 1).toUpperCase() + fieldName.substring(1);
-      Method[] methods = entity.getClass().getMethods();
-      for (Method method : methods) {
-        if (method.getName().equals(setterName) && method.getParameterCount() == 1) {
-          Class<?> paramType = method.getParameterTypes()[0];
-          if (paramType == String.class) {
-            method.invoke(entity, fieldValue);
-            return;
-          }
-        }
+      Method setter = findStringSetter(entity, fieldName);
+      if (setter != null) {
+        setter.invoke(entity, fieldValue);
+      } else {
+        Field field = entity.getClass().getDeclaredField(fieldName);
+        field.setAccessible(true);
+        field.set(entity, fieldValue);
       }
-
-      // Fallback to direct field access
-      java.lang.reflect.Field field = entity.getClass().getDeclaredField(fieldName);
-      field.setAccessible(true);
-      field.set(entity, fieldValue);
-
-    } catch (Exception e) {
+      isSet = true;
+    } catch (ReflectiveOperationException | IllegalArgumentException e) {
       LOG.debug("Could not set field {} on entity: {}", fieldName, e.getMessage());
     }
+    return isSet;
+  }
+
+  private static Method findStringSetter(EntityInterface<?> entity, String fieldName) {
+    String setterName =
+        fieldName.isEmpty()
+            ? ""
+            : "set%s%s"
+                .formatted(
+                    fieldName.substring(0, 1).toUpperCase(Locale.ROOT), fieldName.substring(1));
+    return Arrays.stream(entity.getClass().getMethods())
+        .filter(method -> method.getName().equals(setterName))
+        .filter(method -> method.getParameterCount() == 1)
+        .filter(method -> method.getParameterTypes()[0] == String.class)
+        .findFirst()
+        .orElse(null);
   }
 
   /**

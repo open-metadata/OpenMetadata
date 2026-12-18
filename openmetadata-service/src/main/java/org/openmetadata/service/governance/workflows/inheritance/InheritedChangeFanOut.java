@@ -56,7 +56,11 @@ public class InheritedChangeFanOut implements JobHandler {
   /** One entity type under the parent and the fields it can inherit from it. */
   public record Scope(String entityType, List<String> fields) {}
 
-  /** A page to start: the parent, the types left to walk, and where the current type stopped. */
+  /**
+   * A page to start: the parent, the types left to walk, and where the current type stopped. {@code
+   * changedAt} is when the parent changed; null for a page queued before it was recorded, whose
+   * children all start.
+   */
   public record Args(
       String parentType,
       UUID parentId,
@@ -65,10 +69,11 @@ public class InheritedChangeFanOut implements JobHandler {
       String afterHash,
       String updatedBy,
       String triggeringBot,
-      int attempt) {}
+      int attempt,
+      Long changedAt) {}
 
   /** Queues the first page when some workflow starts on what the change makes children inherit. */
-  public static void startFor(final ParentChange change) {
+  public static void startFor(final ParentChange change, final Long changedAt) {
     if (change.author().startsWorkflows()) {
       final List<Scope> scopes = scopesFor(change);
       if (!scopes.isEmpty()) {
@@ -81,7 +86,8 @@ public class InheritedChangeFanOut implements JobHandler {
                 null,
                 change.updatedBy(),
                 change.author().triggeringBot(),
-                0),
+                0,
+                changedAt),
             null);
       }
     }
@@ -124,7 +130,12 @@ public class InheritedChangeFanOut implements JobHandler {
             .listDescendantsAfter(args.parentFqn(), args.afterHash(), PAGE_SIZE);
     final InheritedChange change =
         new InheritedChange(args.parentType(), args.parentId(), scope.fields());
-    page.forEach(child -> startQuietly(scope.entityType(), child, change, args.triggeringBot()));
+    // A child created after the change took its values then; its own run judges them.
+    final Set<UUID> createdAfter =
+        ChildrenCreatedAfter.of(scope.entityType(), page, args.changedAt());
+    page.stream()
+        .filter(child -> !createdAfter.contains(child.id))
+        .forEach(child -> startQuietly(scope.entityType(), child, change, args.triggeringBot()));
     next(args, page).ifPresent(InheritedChangeFanOut::queueNextPage);
   }
 
@@ -201,7 +212,8 @@ public class InheritedChangeFanOut implements JobHandler {
         afterHash,
         args.updatedBy(),
         args.triggeringBot(),
-        attempt);
+        attempt,
+        args.changedAt());
   }
 
   private static void startQuietly(
