@@ -36,7 +36,6 @@ import { isEmpty, map, uniqBy, uniqueId } from 'lodash';
 import React, {
   forwardRef,
   ReactNode,
-  RefObject,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -842,7 +841,7 @@ const KnowledgePageListComponent = forwardRef<
           className="w-full"
           data-testid="observer-element"
           id="observer-element"
-          ref={elementRef as RefObject<HTMLDivElement>}
+          ref={elementRef}
           style={{ height: '2px' }}
         />
         {addQuickLinkModalElement}
