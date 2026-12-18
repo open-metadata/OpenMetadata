@@ -1,7 +1,7 @@
 # SharePoint reads every library of a site and downloads workbooks to read their sheets, and OSS merges before the Collate connector
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial)
+- **Revisions:** v1 2026-12-08 (initial) · v2 2026-12-16 (the metadata sink sends directories one at a time)
 - **Deciders:** Akash Verma
 - **Guard:** Collate `ingestion-extension/tests/unit/topology/drive/sharepoint/test_sharepoint.py` (`test_every_definition_step_has_a_check`, `test_drive_id_limits_ingestion_to_that_library`, `test_oversized_workbook_is_not_downloaded`, `test_site_is_the_top_directory`, `test_root_site_is_named_after_its_host`, `test_csv_download_stops_at_the_byte_limit_and_drops_the_cut_line`,
   `test_descriptions_come_from_the_site_the_library_and_the_description_column`,
