@@ -62,11 +62,19 @@ if (!(resizeObserverFilter in globalThis)) {
   Object.assign(globalThis, { [resizeObserverFilter]: true });
   // eslint-disable-next-line no-console
   const consoleError = console.error;
+
+  // Not String(value): it throws on objects without a usable toString, which
+  // would turn every such console.error in the run into an exception.
+  const messageOf = (value: unknown) => {
+    if (typeof value === 'string') {
+      return value;
+    }
+
+    return value instanceof Error ? value.message : '';
+  };
   // eslint-disable-next-line no-console
   console.error = (...args: unknown[]) => {
-    const [first] = args;
-    const message = first instanceof Error ? first.message : String(first);
-    if (!message.startsWith('ResizeObserver loop')) {
+    if (!messageOf(args[0]).startsWith('ResizeObserver loop')) {
       consoleError(...args);
     }
   };
