@@ -374,10 +374,12 @@ public class DataContractOdcsExportIT {
   void testExportODCSForNonExistentContract(TestNamespace ns) {
     UUID nonExistentId = UUID.randomUUID();
 
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.adminClient().dataContracts().exportToODCS(nonExistentId),
-        "Export should fail for non-existent contract");
+    assertEquals(
+        404,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> SdkClients.adminClient().dataContracts().exportToODCS(nonExistentId))
+            .getStatusCode());
   }
 
   @Test
