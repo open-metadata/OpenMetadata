@@ -41,7 +41,7 @@ env:
   # At most this many runners. With 5, the heaviest shard of a full run took
   # 23-29 min and a slow runner pushed it past the job timeout.
   SHARDS: 6
-  # Test files per runner when only some run (130 files over 5 runners).
+  # Test files per runner when only some run (156 files over 6 runners).
   FILES_PER_SHARD: 26
   # What the scheduled run must see changed since the last full run to run at
   # all. Pull requests are selected by the caller's
