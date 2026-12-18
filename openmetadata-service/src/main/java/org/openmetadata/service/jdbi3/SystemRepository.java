@@ -12,6 +12,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.annotations.VisibleForTesting;
+import com.macasaet.fernet.TokenValidationException;
 import com.unboundid.ldap.sdk.LDAPConnection;
 import com.unboundid.ldap.sdk.LDAPConnectionOptions;
 import com.unboundid.ldap.sdk.SearchResult;
@@ -763,16 +764,17 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   private void preserveEmailSettings(Settings updated, Settings stored) {
     if (hasStoredEmailSettings(updated, stored)) {
-      SmtpSettings storedSmtp = JsonUtils.convertValue(stored.getConfigValue(), SmtpSettings.class);
-      SmtpSettings replacement =
+      final SmtpSettings storedSmtp =
+          JsonUtils.convertValue(stored.getConfigValue(), SmtpSettings.class);
+      final SmtpSettings replacement =
           JsonUtils.convertValue(updated.getConfigValue(), SmtpSettings.class);
       replacement.setTemplates(storedSmtp.getTemplates());
       if (replacement.getPassword() == null
           || PasswordEntityMasker.PASSWORD_MASK.equals(replacement.getPassword())) {
         try {
-          SmtpSettings original = decryptEmailSetting(storedSmtp);
+          final SmtpSettings original = decryptEmailSetting(storedSmtp);
           replacement.setPassword(original.getPassword());
-        } catch (Exception ex) {
+        } catch (TokenValidationException | IllegalArgumentException ex) {
           // The stored password cannot be decrypted (e.g. it was corrupted by a
           // fernet:-prefix collision before the save path began rejecting them).
           // The admin must enter the password again to replace it.
@@ -1226,12 +1228,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   public static SmtpSettings encryptEmailSetting(SmtpSettings decryptedSetting) {
     if (Fernet.getInstance().isKeyDefined()) {
-      String password = decryptedSetting.getPassword();
+      final String password = decryptedSetting.getPassword();
       if (Fernet.isTokenized(password)) {
         throw new BadRequestException(
             "Email password cannot be set to an encrypted value. Enter the password in plain text.");
       }
-      String encryptedPwd = Fernet.getInstance().encrypt(password);
+      final String encryptedPwd = Fernet.getInstance().encrypt(password);
       return decryptedSetting.withPassword(encryptedPwd);
     }
     return decryptedSetting;

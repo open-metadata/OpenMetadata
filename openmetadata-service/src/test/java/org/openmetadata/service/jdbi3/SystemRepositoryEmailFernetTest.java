@@ -56,6 +56,9 @@ class SystemRepositoryEmailFernetTest {
   private static final String EMAIL_SETTING_NAME = SettingsType.EMAIL_CONFIGURATION.value();
   private static final String PLAIN_PASSWORD = "s3cret-password";
   private static final String FERNET_PREFIXED = "fernet:rocks";
+  private static final String CORRUPT_FERNET_TOKEN = "fernet:corrupt-garbage";
+  private static final String ENCRYPTED_VALUE_ERROR = "encrypted value";
+  private static final String CANNOT_BE_DECRYPTED_ERROR = "cannot be decrypted";
 
   private MockedStatic<Entity> entityMock;
   private MockedStatic<MigrationValidationClient> migrationMock;
@@ -100,7 +103,7 @@ class SystemRepositoryEmailFernetTest {
             BadRequestException.class, () -> SystemRepository.encryptEmailSetting(settings));
 
     assertTrue(
-        ex.getMessage().contains("encrypted value"),
+        ex.getMessage().contains(ENCRYPTED_VALUE_ERROR),
         "error should mention it cannot be an encrypted value: " + ex.getMessage());
   }
 
@@ -113,7 +116,7 @@ class SystemRepositoryEmailFernetTest {
         assertThrows(
             BadRequestException.class, () -> SystemRepository.encryptEmailSetting(settings));
 
-    assertTrue(ex.getMessage().contains("encrypted value"));
+    assertTrue(ex.getMessage().contains(ENCRYPTED_VALUE_ERROR));
   }
 
   @Test
@@ -148,7 +151,7 @@ class SystemRepositoryEmailFernetTest {
 
   @Test
   void decryptEmailSettingThrowsForCorruptToken() {
-    SmtpSettings settings = new SmtpSettings().withPassword("fernet:corrupt-garbage");
+    SmtpSettings settings = new SmtpSettings().withPassword(CORRUPT_FERNET_TOKEN);
 
     assertThrows(Exception.class, () -> SystemRepository.decryptEmailSetting(settings));
   }
@@ -162,7 +165,7 @@ class SystemRepositoryEmailFernetTest {
     BadRequestException ex =
         assertThrows(BadRequestException.class, () -> systemRepository.createOrUpdate(setting));
 
-    assertTrue(ex.getMessage().contains("encrypted value"));
+    assertTrue(ex.getMessage().contains(ENCRYPTED_VALUE_ERROR));
     verify(systemDAO, never()).insertSettings(anyString(), anyString());
   }
 
@@ -174,7 +177,7 @@ class SystemRepositoryEmailFernetTest {
     BadRequestException ex =
         assertThrows(BadRequestException.class, () -> systemRepository.createOrUpdate(setting));
 
-    assertTrue(ex.getMessage().contains("encrypted value"));
+    assertTrue(ex.getMessage().contains(ENCRYPTED_VALUE_ERROR));
     verify(systemDAO, never()).insertSettings(anyString(), anyString());
   }
 
@@ -209,7 +212,7 @@ class SystemRepositoryEmailFernetTest {
                     EMAIL_SETTING_NAME,
                     Json.createPatchBuilder().replace("/password", FERNET_PREFIXED).build()));
 
-    assertTrue(ex.getMessage().contains("encrypted value"));
+    assertTrue(ex.getMessage().contains(ENCRYPTED_VALUE_ERROR));
     verify(systemDAO, never()).updateSettingsIfCurrent(anyString(), anyString(), anyString());
   }
 
@@ -246,7 +249,7 @@ class SystemRepositoryEmailFernetTest {
     String corruptJson =
         JsonUtils.pojoToJson(
             new SmtpSettings()
-                .withPassword("fernet:corrupt-garbage")
+                .withPassword(CORRUPT_FERNET_TOKEN)
                 .withSenderMail("before@example.com"));
     when(systemDAO.getConfigJsonWithKey(EMAIL_SETTING_NAME)).thenReturn(corruptJson);
     when(systemDAO.updateSettingsIfCurrent(eq(EMAIL_SETTING_NAME), eq(corruptJson), anyString()))
@@ -261,7 +264,7 @@ class SystemRepositoryEmailFernetTest {
                     Json.createPatchBuilder().replace("/senderMail", "after@example.com").build()));
 
     assertTrue(
-        ex.getMessage().contains("cannot be decrypted"),
+        ex.getMessage().contains(CANNOT_BE_DECRYPTED_ERROR),
         "error should tell the admin to enter the password again: " + ex.getMessage());
     verify(systemDAO, never()).updateSettingsIfCurrent(anyString(), anyString(), anyString());
   }
@@ -271,7 +274,7 @@ class SystemRepositoryEmailFernetTest {
     String corruptJson =
         JsonUtils.pojoToJson(
             new SmtpSettings()
-                .withPassword("fernet:corrupt-garbage")
+                .withPassword(CORRUPT_FERNET_TOKEN)
                 .withSenderMail("before@example.com"));
     when(systemDAO.getConfigJsonWithKey(EMAIL_SETTING_NAME)).thenReturn(corruptJson);
     when(systemDAO.updateSettingsIfCurrent(eq(EMAIL_SETTING_NAME), eq(corruptJson), anyString()))
@@ -330,9 +333,7 @@ class SystemRepositoryEmailFernetTest {
         new Settings()
             .withConfigType(SettingsType.EMAIL_CONFIGURATION)
             .withConfigValue(
-                new SmtpSettings()
-                    .withPassword("fernet:corrupt-garbage")
-                    .withSenderMail("a@b.com"));
+                new SmtpSettings().withPassword(CORRUPT_FERNET_TOKEN).withSenderMail("a@b.com"));
     when(systemDAO.getConfigWithKey(EMAIL_SETTING_NAME)).thenReturn(stored);
 
     Settings result = systemRepository.getEmailConfigInternal();
