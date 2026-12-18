@@ -146,6 +146,11 @@ class ConversationMigrationTest {
   }
 
   @Test
+  void exposesStableStepNameForRunOnceMarker() {
+    assertEquals("conversation-cutover", ConversationMigration.STEP_NAME);
+  }
+
+  @Test
   void recountsRepliesOnlyForConversationsAnEarlierRunLeftBehind() {
     Handle handle = mock(Handle.class, RETURNS_DEEP_STUBS);
     stubLegacyTable(handle);

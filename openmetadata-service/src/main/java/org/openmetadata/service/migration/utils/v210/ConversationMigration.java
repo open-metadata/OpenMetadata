@@ -39,9 +39,19 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.util.FullyQualifiedName;
 
-/** Idempotently promotes legacy Conversation threads into Conversation V2 storage. */
+/**
+ * Promotes legacy Conversation threads into Conversation V2 storage.
+ *
+ * <p>The cutover reads the never-emptied legacy thread snapshot and re-inserts every legacy
+ * thread/reply/mention with {@code INSERT ... ON CONFLICT DO NOTHING}. That guards against
+ * duplicates but not against deletions a user made through the Conversation V2 API after the
+ * first run — a hard-deleted reply no longer conflicts and is inserted again. The step therefore
+ * runs at most once per database, through {@link
+ * org.openmetadata.service.migration.utils.DataMigrationStep#runOnce}.
+ */
 @Slf4j
 public final class ConversationMigration {
+  public static final String STEP_NAME = "conversation-cutover";
   static final List<String> LEGACY_THREAD_TABLES =
       List.of("thread_entity", "thread_entity_legacy", "thread_entity_archived");
   static final int BATCH_SIZE = 500;

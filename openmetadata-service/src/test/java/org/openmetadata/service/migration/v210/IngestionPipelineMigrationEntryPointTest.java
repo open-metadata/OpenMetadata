@@ -21,6 +21,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
@@ -39,6 +40,7 @@ import org.openmetadata.service.jdbi3.EventSubscriptionDAOs.EventSubscriptionDAO
 import org.openmetadata.service.jdbi3.MigrationDAO;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
+import org.openmetadata.service.migration.utils.DataMigrationStep;
 import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.v208.DataProductDomainContainmentRepair;
 import org.openmetadata.service.migration.utils.v208.EntityExtensionCollationAlignment;
@@ -85,7 +87,8 @@ class IngestionPipelineMigrationEntryPointTest {
     when(handle.createQuery(anyString()).mapTo(String.class).list()).thenReturn(List.of());
     setField(migration, "handle", handle);
     setField(migration, "collectionDAO", collectionDAO);
-    setField(migration, "migrationDAO", mock(MigrationDAO.class));
+    MigrationDAO migrationDAO = mock(MigrationDAO.class);
+    setField(migration, "migrationDAO", migrationDAO);
 
     try (MockedStatic<ConversationMigration> conversationMigration =
             mockStatic(ConversationMigration.class);
@@ -147,13 +150,23 @@ class IngestionPipelineMigrationEntryPointTest {
                 mockStatic(org.openmetadata.service.migration.utils.v206.MigrationUtil.class)) {
       migration.runDataMigration();
 
+      ConnectionType connectionType =
+          "MySQL".equals(database) ? ConnectionType.MYSQL : ConnectionType.POSTGRES;
+      // The conversation cutover runs through runOnce so a re-run (triggered by a code fingerprint
+      // change or migrate --force) does not resurrect conversations, replies and mentions deleted
+      // through the V2 API after the first run.
+      conversationMigration.verify(() -> ConversationMigration.migrate(handle, connectionType));
+      verify(migrationDAO)
+          .upsertServerMigrationSQL(
+              migration.getVersion(),
+              "-- data migration step " + ConversationMigration.STEP_NAME,
+              DataMigrationStep.markerFor(migration.getVersion(), ConversationMigration.STEP_NAME));
+
       deltaLakeRetirement.verify(
           () -> DeltaLakeRetirementMigration.retireDeltaLakeServices(any(), any(), any()));
       ingestionPipelineMigration.verify(
           () -> IngestionPipelineMigrationUtil.backfillSourceConfigTypes(collectionDAO));
       searchTermBoostRepair.verify(SearchTermBoostRepair::repairTermBoostSettings);
-      ConnectionType connectionType =
-          "MySQL".equals(database) ? ConnectionType.MYSQL : ConnectionType.POSTGRES;
       referenceMigration.verify(
           () -> CustomPropertyReferenceMigration.migrate(handle, collectionDAO, connectionType));
       bindingMigration.verify(
