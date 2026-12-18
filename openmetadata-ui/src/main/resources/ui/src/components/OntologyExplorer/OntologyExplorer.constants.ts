@@ -432,7 +432,11 @@ export const FIT_VIEW_ZOOM_OUT = 0.95;
 export const FIT_VIEW_ZOOM_OUT_DATA_MODE = 0.85;
 export const ONTOLOGY_FIT_VIEW_PADDING = 40;
 export const ONTOLOGY_LARGE_GRAPH_NODE_COUNT = 1500;
-export const ONTOLOGY_TERMS_PAGE_SIZE = 300;
+// Terms drawn per model-graph load; "Load more" adds the next page. Larger pages
+// froze the browser on dense glossaries (thousands of terms and relations).
+export const ONTOLOGY_TERMS_PAGE_SIZE = 100;
+// Each settled query is a server search that reloads the graph.
+export const ONTOLOGY_SEARCH_DEBOUNCE_MS = 500;
 export const ONTOLOGY_HEALTH_PREVIEW_SIZE = 5;
 export const DATA_MODE_MAX_RENDER_COUNT = 60;
 export const DATA_MODE_SEED_PAGE_SIZE = 12;
