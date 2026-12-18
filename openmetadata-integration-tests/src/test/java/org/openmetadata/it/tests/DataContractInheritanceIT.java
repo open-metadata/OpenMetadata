@@ -162,7 +162,9 @@ class DataContractInheritanceIT {
     DataContract effective = effectiveContract(approvedSchemaTable);
 
     assertEquals(approved.getName(), effective.getName());
+    assertEquals(approvedSchemaTable.getId(), effective.getEntity().getId());
     assertTrue(effective.getInherited());
+    assertEquals(hours(1), effective.getSla().getRefreshFrequency());
     assertThrows(OpenMetadataException.class, () -> effectiveContract(draftSchemaTable));
   }
 
@@ -215,6 +217,7 @@ class DataContractInheritanceIT {
             new CreateDataContract()
                 .withName(ns.prefix("schema_contract"))
                 .withEntity(table.getDatabaseSchema())
+                .withSla(new ContractSLA().withRefreshFrequency(hours(1)))
                 .withEntityStatus(status));
   }
 
