@@ -51,6 +51,7 @@ only for a write that clears the entity's own, so no other write pays for the pa
 
 A batched CSV import is left out on purpose. Its rows carry no stored domains, so spotting a row
 whose empty domain column clears an entity's own would cost a query on every batch, and a refused
-row would fail its whole batch. A CSV row that sets an unheld domain is still refused. Clearing one
-through CSV grants no access the importer lacks, so the batch keeps checking only rows that send
-domains.
+row would fail its whole batch. For that cost the batch keeps checking only rows that send domains,
+so a batched row that clears one is not checked; a row that sets an unheld domain is still refused.
+Rows of entity types under approval rules are admitted one at a time (`admit`), so they get the
+PATCH check.

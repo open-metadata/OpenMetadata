@@ -220,7 +220,7 @@ public class DomainReassignmentAuthorizationIT {
     Table underUnheld = createTableUnderSchemaIn(ns, scoped.otherDomain(), scoped.heldDomain());
 
     BulkOperationResult result =
-        addAssets(
+        postAssets(
             scoped.client(),
             "/v1/domains/" + scoped.heldDomain().getFullyQualifiedName() + "/assets/remove",
             editable,
@@ -1112,11 +1112,11 @@ public class DomainReassignmentAuthorizationIT {
 
   private static BulkOperationResult addAssetsToDomain(
       OpenMetadataClient client, Domain domain, Table... tables) {
-    return addAssets(
+    return postAssets(
         client, "/v1/domains/" + domain.getFullyQualifiedName() + "/assets/add", tables);
   }
 
-  private static BulkOperationResult addAssets(
+  private static BulkOperationResult postAssets(
       OpenMetadataClient client, String path, Table... tables) {
     List<EntityReference> assets = new ArrayList<>();
     for (Table table : tables) {
@@ -1190,7 +1190,7 @@ public class DomainReassignmentAuthorizationIT {
 
   private static BulkOperationResult addAssetsToDataProduct(
       OpenMetadataClient client, DataProduct dataProduct, Table... tables) {
-    return addAssets(
+    return postAssets(
         client, "/v1/dataProducts/" + dataProduct.getFullyQualifiedName() + "/assets/add", tables);
   }
 
