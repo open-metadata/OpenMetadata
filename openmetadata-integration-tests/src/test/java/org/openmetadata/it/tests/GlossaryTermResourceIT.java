@@ -4392,17 +4392,17 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     return null;
   }
 
-  /** The counts of applied and unused terms, read with and without a parent glossary. */
+  /** Each term's count equals the search engine's own count of it, with and without a parent. */
   @Test
-  void get_assetsCounts_countsAppliedAndUnusedTermsWithAndWithoutParent(TestNamespace ns)
+  void get_assetsCounts_matchTheSearchCountOfEachTermWithAndWithoutParent(TestNamespace ns)
       throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = GlossaryTestFactory.createWithName(ns, "counted");
-    // Mixed case: the search keyword is lowercase, so this checks keys map back to the real FQN
+    // Upper case and an accent: the search field folds both, so this checks counts still match
     GlossaryTerm applied =
         createEntity(
             new CreateGlossaryTerm()
-                .withName(ns.prefix("Applied_Term"))
+                .withName(ns.prefix("Applied_Café"))
                 .withGlossary(glossary.getFullyQualifiedName())
                 .withDescription("Applied to one table"));
     GlossaryTerm unused =
@@ -4413,25 +4413,44 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
                 .withDescription("Applied to nothing"));
     createTableTaggedWithTerm(ns, applied, "counted");
     ObjectMapper mapper = new ObjectMapper();
+    String appliedFqn = applied.getFullyQualifiedName();
 
-    Awaitility.await("the tagged table is counted for its term")
+    // The table and its column entry are indexed separately, so both counts are read together
+    Awaitility.await("the term's count matches the search count of its assets")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
-            () ->
-                assertEquals(
-                    1,
-                    mapper
-                        .readTree(getAssetCounts(client, glossary.getFullyQualifiedName()))
-                        .path(applied.getFullyQualifiedName())
-                        .asInt(-1)));
+            () -> {
+              int searched = searchCountOfTerm(client, appliedFqn);
+              assertTrue(searched > 0, "the tagged table is searchable by its term");
+              JsonNode scoped =
+                  mapper.readTree(getAssetCounts(client, glossary.getFullyQualifiedName()));
+              JsonNode unscoped = mapper.readTree(getAssetCounts(client, null));
+              assertEquals(searched, scoped.path(appliedFqn).asInt(-1), "applied, scoped");
+              assertEquals(searched, unscoped.path(appliedFqn).asInt(-1), "applied, unscoped");
+            });
 
     JsonNode scoped = mapper.readTree(getAssetCounts(client, glossary.getFullyQualifiedName()));
     JsonNode unscoped = mapper.readTree(getAssetCounts(client, null));
     // -1 when the term is missing from the counts
     assertEquals(0, scoped.path(unused.getFullyQualifiedName()).asInt(-1), "unused, scoped");
-    assertEquals(1, unscoped.path(applied.getFullyQualifiedName()).asInt(-1), "applied, unscoped");
     assertEquals(0, unscoped.path(unused.getFullyQualifiedName()).asInt(-1), "unused, unscoped");
+  }
+
+  private int searchCountOfTerm(OpenMetadataClient client, String termFqn) throws Exception {
+    String termFilter =
+        new ObjectMapper()
+            .writeValueAsString(Map.of("query", Map.of("term", Map.of("tags.tagFQN", termFqn))));
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("q", "")
+            .queryParam("index", "all")
+            .queryParam("size", "0")
+            .queryParam("query_filter", termFilter)
+            .build();
+    String body =
+        client.getHttpClient().executeForString(HttpMethod.GET, "/v1/search/query", null, options);
+    return new ObjectMapper().readTree(body).path("hits").path("total").path("value").asInt();
   }
 
   private String getAssetCounts(OpenMetadataClient client, String parent) {
