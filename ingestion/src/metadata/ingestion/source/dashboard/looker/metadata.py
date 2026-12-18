@@ -304,6 +304,9 @@ class LookerSource(DashboardServiceSource):
         self._pending_explores: list[str] = []
         self._pending_views: list[tuple[str, str, str]] = []
         self._processed_view_names: set[str] = set()
+        # View data models yielded by this bulk-write stage, so an `extends` parent shared by
+        # several children is only emitted once.
+        self._yielded_view_datamodels: set[str] = set()
         self._pending_view_lineage: list[tuple[LookMlView, ExploreRef, str]] = []
         self._pending_standalone_lineage: list[tuple[LookMlView, str, str, str]] = []
 
@@ -1127,7 +1130,13 @@ class LookerSource(DashboardServiceSource):
         model_name: str | None,
     ) -> DashboardDataModel | None:
         extended_datamodel_name = f"{build_datamodel_name(model_name, extended_view_name)}_view" if model_name else None
-        if extended_datamodel_name and (same_model := self._views_cache.get(extended_datamodel_name)):
+        if (
+            extended_datamodel_name
+            and (same_model := self._views_cache.get(extended_datamodel_name))
+            # `_views_cache` is also keyed by bare view name, so a view of another model whose
+            # name happens to collide with this data model name can sit under this key.
+            and model_str(same_model.name) == extended_datamodel_name
+        ):
             return same_model
 
         cached = self._views_cache.get(extended_view_name)
@@ -1149,6 +1158,69 @@ class LookerSource(DashboardServiceSource):
                 )
 
         return None
+
+    def _build_view_datamodel_request(
+        self,
+        view: LookMlView,
+        project_parser: BulkLkmlParser,
+        project_name: str | None,
+        model_name: str,
+    ) -> CreateDashboardDataModelRequest:
+        datamodel_view_name = build_datamodel_name(model_name, view.name) + "_view"
+        return CreateDashboardDataModelRequest(
+            name=EntityName(datamodel_view_name),
+            displayName=view.name,
+            description=(Markdown(view.description) if view.description else None),
+            service=self.context.get().dashboard_service,
+            tags=self.get_tag_labels(
+                entity_fqn=fqn._build(vars(self.context.get())["dashboard_service"], "model", datamodel_view_name),
+                tags=view.tags or [],
+                classification_name=LOOKER_TAG_CATEGORY,
+            ),
+            dataModelType=DataModelType.LookMlView.value,
+            serviceType=DashboardServiceType.Looker.value,
+            columns=get_columns_from_model(view),
+            sql=project_parser.parsed_files.get(Includes(view.source_file)),
+            # In Looker, you need to create Explores and Views within a Project
+            project=project_name,
+            sourceUrl=SourceUrl(f"{self._display_url}/projects/{project_name}/files/{view.source_file}")
+            if view.source_file and project_name
+            else None,
+        )
+
+    def _yield_extends_parent_datamodels(
+        self,
+        view: LookMlView,
+        project_parser: BulkLkmlParser,
+        project_name: str | None,
+        model_name: str | None,
+    ) -> Iterable[Either[CreateDashboardDataModelRequest]]:
+        """Emit the `extends` parents of `view` as model-scoped view data models.
+
+        A parent reachable only through `extends` is never joined by an explore, so the explore
+        pass never emits it and the extends lineage has no parent data model to point at. The
+        request is yielded inside the bulk-write stage, so the Barrier commits it with the
+        child and `_resolve_pending_datamodels` fills `_views_cache` before lineage runs.
+        """
+        if not model_name:
+            return
+        for extends_list in view.extends__all or []:
+            for extended_view_name in extends_list:
+                parent = self._find_project_view(project_parser, ViewName(extended_view_name), model_name)
+                if parent is None:
+                    continue
+                datamodel_view_name = build_datamodel_name(model_name, parent.name) + "_view"
+                if datamodel_view_name in self._yielded_view_datamodels:
+                    continue
+                data_model_request = self._build_view_datamodel_request(
+                    parent, project_parser, project_name, model_name
+                )
+                yield Either(right=data_model_request)
+                self.register_record_datamodel(datamodel_request=data_model_request)
+                self._yielded_view_datamodels.add(datamodel_view_name)
+                self._collect_view_measures(parent, project_name)
+                self._pending_views.append((project_name or "", parent.name, datamodel_view_name))
+                self._processed_view_names.add(parent.name)
 
     def _process_view(
         self, view_name: ViewName, explore: LookmlModelExplore
@@ -1173,30 +1245,12 @@ class LookerSource(DashboardServiceSource):
                 if view.tags and self.source_config.includeTags:
                     yield from self.yield_data_model_tags(view.tags or [])
                 datamodel_view_name = build_datamodel_name(explore.model_name, view.name) + "_view"
-                data_model_request = CreateDashboardDataModelRequest(
-                    name=EntityName(datamodel_view_name),
-                    displayName=view.name,
-                    description=(Markdown(view.description) if view.description else None),
-                    service=self.context.get().dashboard_service,
-                    tags=self.get_tag_labels(
-                        entity_fqn=fqn._build(
-                            vars(self.context.get())["dashboard_service"], "model", datamodel_view_name
-                        ),
-                        tags=view.tags or [],
-                        classification_name=LOOKER_TAG_CATEGORY,
-                    ),
-                    dataModelType=DataModelType.LookMlView.value,
-                    serviceType=DashboardServiceType.Looker.value,
-                    columns=get_columns_from_model(view),
-                    sql=project_parser.parsed_files.get(Includes(view.source_file)),
-                    # In Looker, you need to create Explores and Views within a Project
-                    project=explore.project_name,
-                    sourceUrl=SourceUrl(f"{self._display_url}/projects/{explore.project_name}/files/{view.source_file}")
-                    if view.source_file and explore.project_name
-                    else None,
+                data_model_request = self._build_view_datamodel_request(
+                    view, project_parser, explore.project_name, explore.model_name
                 )
                 yield Either(right=data_model_request)
                 self.register_record_datamodel(datamodel_request=data_model_request)
+                self._yielded_view_datamodels.add(datamodel_view_name)
 
                 self._collect_view_measures(view, explore.project_name)
 
@@ -1206,6 +1260,10 @@ class LookerSource(DashboardServiceSource):
                 self._processed_view_names.add(view.name)
                 self._pending_view_lineage.append(
                     (view, ExploreRef(explore.model_name, explore.name, explore.project_name), datamodel_view_name)
+                )
+
+                yield from self._yield_extends_parent_datamodels(
+                    view, project_parser, explore.project_name, explore.model_name
                 )
             else:
                 logger.warning(
@@ -1252,7 +1310,11 @@ class LookerSource(DashboardServiceSource):
         while match := re.fullmatch(rf"\s*{DERIVED_REFERENCES}\s*", sql_table_name):
             referenced_name = match.group(1)
             project_parser = (self.parser or {}).get(project_name) if project_name else None
-            referenced = project_parser.find_view(ViewName(referenced_name)) if project_parser else None
+            referenced = (
+                self._find_project_view(project_parser, ViewName(referenced_name), model_name)
+                if project_parser
+                else None
+            )
             if referenced is None or referenced_name in seen:
                 logger.warning(
                     "View [%s] reads the table of view [%s], which can't be resolved. Skipping its lineage.",
@@ -1468,9 +1530,7 @@ class LookerSource(DashboardServiceSource):
                 for extended_views_list in view.extends__all:
                     for extended_view_name in extended_views_list:
                         extended_datamodel_name = f"{model_name}_{extended_view_name}_view"
-                        extended_view_model = self._views_cache.get(
-                            extended_datamodel_name
-                        ) or self._resolve_extended_view_model(
+                        extended_view_model = self._resolve_extended_view_model(
                             extended_view_name=extended_view_name,
                             model_name=model_name,
                         )
@@ -1601,9 +1661,7 @@ class LookerSource(DashboardServiceSource):
                 for extended_views_list in view.extends__all:
                     for extended_view_name in extended_views_list:
                         extended_datamodel_name = f"{explore.model_name}_{extended_view_name}_view"
-                        extended_view_model = self._views_cache.get(
-                            extended_datamodel_name
-                        ) or self._resolve_extended_view_model(
+                        extended_view_model = self._resolve_extended_view_model(
                             extended_view_name=extended_view_name,
                             model_name=explore.model_name,
                         )

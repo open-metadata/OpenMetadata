@@ -337,9 +337,16 @@ class BulkLkmlParser(metaclass=Singleton):
         return self._match_files_under_root(project_root, norm, is_imported_root=is_imported)
 
     def _find_model_files(self, model_name: str) -> list[Includes]:
-        """Locate `<model_name>.model.lkml` (or `.model.lookml`) across configured readers."""
+        """Locate `<model_name>.model.lkml` (or `.model.lookml`) across configured readers.
+
+        The project's own model file wins over a same-named one from another reader: merging
+        both include graphs would make the view definitions depend on how the repository
+        paths sort. Additional readers are only used when the primary one has no such file,
+        and imported projects come last.
+        """
         target_names = {f"{model_name}{suffix}" for suffix in MODEL_FILE_SUFFIXES}
-        primary_matches: list[Includes] = []
+        local_matches: list[Includes] = []
+        reader_matches: list[Includes] = []
         imported_matches: list[Includes] = []
         for file_path in self._lkml_files:
             if Path(file_path).name not in target_names:
@@ -347,9 +354,11 @@ class BulkLkmlParser(metaclass=Singleton):
             _, is_imported = self._project_root_for_file(file_path)
             if is_imported:
                 imported_matches.append(file_path)
+            elif self._file_readers.get(file_path, self.reader) is self.reader:
+                local_matches.append(file_path)
             else:
-                primary_matches.append(file_path)
-        return sorted(primary_matches or imported_matches)
+                reader_matches.append(file_path)
+        return sorted(local_matches) or sorted(reader_matches) or sorted(imported_matches)
 
     def _expand_model_includes(self, model_files: list[Includes]) -> list[Includes]:
         """Expand a model's `include:` graph in cycle-safe depth-first post-order."""
