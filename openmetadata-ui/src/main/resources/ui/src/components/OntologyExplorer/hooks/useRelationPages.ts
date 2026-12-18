@@ -175,6 +175,8 @@ export function useRelationPages(glossary?: string, termId?: string) {
     setFailed(undefined);
     if (glossary || rootId) {
       void load(new Map(), ROOT);
+    } else {
+      setBusy(false);
     }
 
     return () => {

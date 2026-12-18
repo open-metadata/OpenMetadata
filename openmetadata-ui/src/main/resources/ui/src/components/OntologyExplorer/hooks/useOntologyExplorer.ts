@@ -509,7 +509,11 @@ export function useOntologyExplorer({
           setGlossaries([glossary]);
         }
       })
-      .catch(() => setGlossaryListComplete(false));
+      .catch(() => {
+        if (active) {
+          setGlossaryListComplete(false);
+        }
+      });
 
     return () => {
       active = false;
