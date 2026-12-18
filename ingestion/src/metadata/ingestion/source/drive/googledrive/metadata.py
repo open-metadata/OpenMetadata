@@ -599,9 +599,9 @@ class GoogleDriveSource(DriveServiceSource):
                 service_name=self.context.get().drive_service,
                 directory_path=path_components,
             )
-            self._directory_fqn_cache[directory_id] = directory_fqn
-
             self.register_record_directory(request)
+            # Last before the yield: the cache marks a folder as sent, so a child skips its lookup
+            self._directory_fqn_cache[directory_id] = directory_fqn
             yield Either(right=request)
 
         except Exception as exc:
