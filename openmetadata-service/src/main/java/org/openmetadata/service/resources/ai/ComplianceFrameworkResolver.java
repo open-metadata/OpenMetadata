@@ -38,7 +38,7 @@ import org.openmetadata.schema.type.ComplianceFramework;
  * <p>Returns {@code null} when none of the above yields a match, in which case the framework cannot
  * participate in the coverage/readiness joins (identical to the pre-fix behaviour for that entity).
  */
-final class ComplianceFrameworkResolver {
+public final class ComplianceFrameworkResolver {
 
   /**
    * Built-in seed framework names whose display name does not case-insensitively equal their {@link
@@ -58,31 +58,35 @@ final class ComplianceFrameworkResolver {
 
   private ComplianceFrameworkResolver() {}
 
-  static ComplianceFramework resolve(AIGovernanceFramework framework) {
+  public static ComplianceFramework resolve(final AIGovernanceFramework framework) {
+    final ComplianceFramework result;
     if (framework == null) {
-      return null;
-    }
-    ComplianceFramework explicit = framework.getComplianceFramework();
-    if (explicit != null) {
-      return explicit;
-    }
-    String name = framework.getName();
-    if (name == null || name.isBlank()) {
-      return null;
-    }
-    ComplianceFramework aliased = SEED_NAME_ALIASES.get(name.toLowerCase(Locale.ROOT));
-    if (aliased != null) {
-      return aliased;
-    }
-    return fromValueOrNull(name);
-  }
-
-  private static ComplianceFramework fromValueOrNull(String value) {
-    for (ComplianceFramework candidate : ComplianceFramework.values()) {
-      if (candidate.value().equalsIgnoreCase(value)) {
-        return candidate;
+      result = null;
+    } else {
+      final ComplianceFramework explicit = framework.getComplianceFramework();
+      if (explicit != null) {
+        result = explicit;
+      } else {
+        final String name = framework.getName();
+        if (name == null || name.isBlank()) {
+          result = null;
+        } else {
+          final ComplianceFramework aliased = SEED_NAME_ALIASES.get(name.toLowerCase(Locale.ROOT));
+          result = aliased != null ? aliased : fromValueOrNull(name);
+        }
       }
     }
-    return null;
+    return result;
+  }
+
+  private static ComplianceFramework fromValueOrNull(final String value) {
+    ComplianceFramework result = null;
+    for (final ComplianceFramework candidate : ComplianceFramework.values()) {
+      if (candidate.value().equalsIgnoreCase(value)) {
+        result = candidate;
+        break;
+      }
+    }
+    return result;
   }
 }

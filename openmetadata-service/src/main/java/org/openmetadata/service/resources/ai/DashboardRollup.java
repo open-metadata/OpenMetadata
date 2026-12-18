@@ -213,7 +213,17 @@ final class DashboardRollup {
       // the framework's free-form name does not equal an enum value.
       ComplianceFramework resolved = ComplianceFrameworkResolver.resolve(framework);
       if (resolved != null) {
-        out.put(resolved.value().toUpperCase(Locale.ROOT), framework.getNextDeadline());
+        // A source and its fork can share an enum but carry different deadlines (or none). Keep
+        // the earliest non-null deadline so the dashboard never highlights a later one over the
+        // nearest for the same enum.
+        String key = resolved.value().toUpperCase(Locale.ROOT);
+        Long candidate = framework.getNextDeadline();
+        Long existing = out.get(key);
+        if (existing == null) {
+          out.put(key, candidate);
+        } else if (candidate != null && candidate < existing) {
+          out.put(key, candidate);
+        }
       }
     }
   }
