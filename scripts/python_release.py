@@ -27,7 +27,7 @@ TWINE_ENV = SDK / ".nox/release-publish"
 HASHED_BUILDS = ("--require-build-hashes", "--preview-features", "build-dependency-hashes", "--no-cache")
 
 
-def export(uv, project, requirements, *selection):
+def export(uv, project, requirements, *selection, interpreter=sys.executable):
     subprocess.run(
         [
             uv,
@@ -36,7 +36,7 @@ def export(uv, project, requirements, *selection):
             "--project",
             project,
             "--python",
-            sys.executable,
+            interpreter,
             "--no-emit-local",
             "--output-file",
             requirements,
@@ -68,8 +68,8 @@ def build(uv, source, project, output):
         )
 
 
-def install(uv, environment, requirements, constraints, *, cwd):
-    subprocess.run([uv, "venv", "--clear", "--python", sys.executable, environment], check=True, cwd=cwd)
+def install(uv, environment, requirements, constraints, *, cwd, interpreter=sys.executable):
+    subprocess.run([uv, "venv", "--clear", "--python", interpreter, environment], check=True, cwd=cwd)
     python = environment / "bin/python"
     subprocess.run(
         [
@@ -92,11 +92,11 @@ def install(uv, environment, requirements, constraints, *, cwd):
     return python
 
 
-def prepare_build_inputs(uv, project, directory):
+def prepare_build_inputs(uv, project, directory, *, interpreter=sys.executable):
     constraints = directory / "build.txt"
-    export(uv, project, constraints, "--only-group", "release-build")
+    export(uv, project, constraints, "--only-group", "release-build", interpreter=interpreter)
     # Checking editable SDK metadata can run the backend before uv checks the lock.
-    python = install(uv, directory / "build-env", constraints, constraints, cwd=directory)
+    python = install(uv, directory / "build-env", constraints, constraints, cwd=directory, interpreter=interpreter)
     subprocess.run(
         [uv, "lock", "--check", "--no-build-isolation", "--no-cache", "--project", project, "--python", python],
         check=True,
@@ -104,16 +104,16 @@ def prepare_build_inputs(uv, project, directory):
     return constraints
 
 
-def validate(uv, project, directory, selection, artifacts, smoke):
+def validate(uv, project, directory, selection, artifacts, smoke, *, interpreter=sys.executable):
     directory.mkdir()
-    constraints = prepare_build_inputs(uv, project, directory)
+    constraints = prepare_build_inputs(uv, project, directory, interpreter=interpreter)
     requirements = directory / "requirements.txt"
-    export(uv, project, requirements, *selection)
+    export(uv, project, requirements, *selection, interpreter=interpreter)
     with requirements.open("a", encoding="utf-8") as stream:
         for name, artifact in artifacts:
             digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
             stream.write(f"{name} @ {artifact.as_uri()} --hash=sha256:{digest}\n")
-    python = install(uv, directory / "env", requirements, constraints, cwd=directory)
+    python = install(uv, directory / "env", requirements, constraints, cwd=directory, interpreter=interpreter)
     environment = {**os.environ, "AIRFLOW_HOME": str(directory / "airflow")}
     subprocess.run([python, "-I", "-c", smoke], check=True, cwd=directory, env=environment)
     subprocess.run([python, "-I", python.with_name("metadata"), "--version"], check=True, cwd=directory)
@@ -126,28 +126,30 @@ def distribution(project, pattern):
     return artifacts[0]
 
 
-def check(uv, pattern):
+def check(uv, pattern, sdk_interpreters):
     sdk = distribution(SDK, pattern)
     airflow = distribution(AIRFLOW, pattern)
     sdk_wheel = distribution(SDK, "*.whl")
+    for interpreter in sdk_interpreters:
+        with tempfile.TemporaryDirectory() as temporary:
+            validate(
+                uv,
+                SDK,
+                Path(temporary) / "sdk",
+                ["--extra", "all"],
+                [("openmetadata-ingestion[all]", sdk)],
+                "import pandas, psycopg2\n"
+                "from metadata.generated.antlr.FqnLexer import FqnLexer\n"
+                "from metadata.generated.schema.entity.data.table import Table\n"
+                "from importlib.resources import files\n"
+                "assert any(files('metadata.examples').joinpath('workflows').iterdir())",
+                interpreter=interpreter,
+            )
     with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
-        validate(
-            uv,
-            SDK,
-            directory / "sdk",
-            ["--extra", "pandas", "--extra", "postgres"],
-            [("openmetadata-ingestion[pandas,postgres]", sdk)],
-            "import pandas, psycopg2\n"
-            "from metadata.generated.antlr.FqnLexer import FqnLexer\n"
-            "from metadata.generated.schema.entity.data.table import Table\n"
-            "from importlib.resources import files\n"
-            "assert any(files('metadata.examples').joinpath('workflows').iterdir())",
-        )
         validate(
             uv,
             AIRFLOW,
-            directory / "api",
+            Path(temporary) / "api",
             ["--group", "test"],
             [("openmetadata-ingestion[airflow,pii-processor]", sdk_wheel), ("openmetadata-managed-apis", airflow)],
             "from importlib.metadata import entry_points, version\n"
@@ -184,6 +186,7 @@ def main():
     build_parser.add_argument("--out-dir", type=Path, required=True)
     check_parser = commands.add_parser("check")
     check_parser.add_argument("--sdist", action="store_true")
+    check_parser.add_argument("--sdk-versions", help="Comma-separated Python versions for the SDK install checks")
     commands.add_parser("check-metadata")
     args = parser.parse_args()
     try:
@@ -191,7 +194,8 @@ def main():
         if args.command == "build":
             build(uv, args.source, args.lock_project or args.source, args.out_dir)
         elif args.command == "check":
-            check(uv, "*.tar.gz" if args.sdist else "*.whl")
+            sdk_interpreters = args.sdk_versions.split(",") if args.sdk_versions else [sys.executable]
+            check(uv, "*.tar.gz" if args.sdist else "*.whl", sdk_interpreters)
         else:
             check_metadata(uv)
     except subprocess.CalledProcessError as error:

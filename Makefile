@@ -312,7 +312,8 @@ release_python_packages:  ## Build and check both Python release distributions
 	UV_NO_BUILD=1 $(MAKE) generate ARGS=--python-only
 	$(PYTHON) scripts/python_release.py build ingestion --out-dir ingestion/dist
 	$(PYTHON) scripts/python_release.py build openmetadata-airflow-apis --out-dir openmetadata-airflow-apis/dist
-	$(PYTHON) scripts/python_release.py check
+	versions=$$("$(NOX_BOOTSTRAP)/bin/python" scripts/python_ci.py versions --csv) && \
+		$(PYTHON) scripts/python_release.py check --sdk-versions "$$versions"
 	$(PYTHON) scripts/python_release.py check-metadata
 
 #Upgrade release automation scripts below
