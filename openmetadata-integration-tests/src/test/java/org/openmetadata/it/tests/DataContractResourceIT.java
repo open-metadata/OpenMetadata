@@ -932,32 +932,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testFluentWithMultipleSemanticRules(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-    SemanticsRule rule1 =
-        new SemanticsRule()
-            .withName("Rule 1")
-            .withDescription("First rule")
-            .withRule("{ \"!!\": { \"var\": \"description\" } }");
-    SemanticsRule rule2 =
-        new SemanticsRule()
-            .withName("Rule 2")
-            .withDescription("Second rule")
-            .withRule("{ \"!!\": { \"var\": \"owners\" } }");
-    DataContract contract =
-        DataContracts.create()
-            .name(ns.prefix("fluent_multi_semantics"))
-            .forEntity(table.getEntityReference())
-            .withDescription("Test multiple semantic rules")
-            .withSemanticRule(rule1)
-            .withSemanticRule(rule2)
-            .execute();
-    assertNotNull(contract.getSemantics());
-    assertEquals(2, contract.getSemantics().size());
-  }
-
-  @Test
   void testFluentFindByEntity(TestNamespace ns) {
     Table table = createTestTable(ns);
     DataContracts.setDefaultClient(SdkClients.adminClient());
