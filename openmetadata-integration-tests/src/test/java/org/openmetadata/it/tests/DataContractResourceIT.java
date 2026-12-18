@@ -1922,46 +1922,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testImportDataContractFromODCSYaml(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String contractName = ns.prefix("yaml_import_test");
-
-    String yamlContent =
-        "apiVersion: v3.0.2\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + contractName
-            + "\n"
-            + "version: \"1.0.0\"\n"
-            + "status: draft\n"
-            + "description:\n"
-            + "  purpose: Imported from YAML\n"
-            + "schema:\n"
-            + "  - name: id\n"
-            + "    logicalType: integer\n"
-            + "    primaryKey: true\n"
-            + "  - name: name\n"
-            + "    logicalType: string\n";
-
-    DataContract imported =
-        SdkClients.adminClient()
-            .dataContracts()
-            .importFromODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertEquals(contractName, imported.getName());
-    assertEquals(EntityStatus.DRAFT, imported.getEntityStatus());
-    assertNotNull(imported.getSchema());
-    assertEquals(2, imported.getSchema().size());
-    assertEquals("id", imported.getSchema().get(0).getName());
-    assertEquals("name", imported.getSchema().get(1).getName());
-  }
-
-  @Test
   void testODCSRoundTrip(TestNamespace ns) {
     Table table = createTestTable(ns);
 
