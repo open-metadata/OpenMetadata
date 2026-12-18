@@ -103,6 +103,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 
 /**
@@ -595,13 +597,17 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 .withName(ns.prefix("different_name"))
                 .withDisplayName(searchToken + " Display")
                 .withEntity(createTestTable(ns).getEntityReference()));
-    ResultList<DataContract> matches = searchDataContracts(searchToken);
-    assertTrue(matches.getData().stream().anyMatch(c -> c.getId().equals(contractByName.getId())));
-    assertTrue(
-        matches.getData().stream().anyMatch(c -> c.getId().equals(contractByDisplayName.getId())));
+    Set<UUID> both = Set.of(contractByName.getId(), contractByDisplayName.getId());
+    assertEquals(both, searchedIds(searchToken), "matches by name and by display name");
     assertEquals(
-        matches.getData().size(), searchDataContracts(searchToken.toUpperCase()).getData().size());
-    assertTrue(searchDataContracts(ns.prefix("no_match")).getData().isEmpty());
+        both, searchedIds(searchToken.toUpperCase(Locale.ROOT)), "matches ignore letter case");
+    assertEquals(Set.of(), searchedIds(ns.prefix("no_match")), "a query nothing matches");
+  }
+
+  private Set<UUID> searchedIds(String query) {
+    return searchDataContracts(query).getData().stream()
+        .map(DataContract::getId)
+        .collect(Collectors.toSet());
   }
 
   private ResultList<DataContract> searchDataContracts(String query) {
