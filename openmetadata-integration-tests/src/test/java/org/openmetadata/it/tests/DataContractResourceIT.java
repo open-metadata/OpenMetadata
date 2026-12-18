@@ -1751,12 +1751,12 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     DataContract borrower = createEntity(borrowerRequest);
     pointAtTestSuiteOf(borrower, owner, List.of(borrowerTest));
     // Patched by another user, so the change is not folded into admin's editing session.
-    Entity.getEntityRepository(Entity.DATA_CONTRACT)
+    SdkClients.ingestionBotClient()
+        .dataContracts()
         .patch(
-            null,
             borrower.getId(),
-            "ingestion-bot",
-            Json.createPatchBuilder().replace("/description", "unchanged").build());
+            JsonUtils.readTree(
+                "[{\"op\": \"replace\", \"path\": \"/description\", \"value\": \"unchanged\"}]"));
     DataContract updated =
         client
             .dataContracts()
