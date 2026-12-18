@@ -2615,13 +2615,16 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
   }
 
-  /** One stored RELATED_TO row, seen from both of its terms. */
+  /**
+   * One stored RELATED_TO row. Its stored type reads from source to target; the target sees the
+   * inverse.
+   */
   record RelatedTermEdge(
-      UUID termId,
-      UUID relatedTermId,
+      UUID sourceId,
+      UUID targetId,
       TermRelationMetadata metadata,
-      RelationshipType typeFromTerm,
-      RelationshipType typeFromRelatedTerm) {}
+      RelationshipType storedType,
+      RelationshipType inverseType) {}
 
   /**
    * Resolves each relation type once per call. The resolver reads the database on every lookup,
@@ -2655,8 +2658,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     final Map<UUID, EntityReference> termRefs = relatedTermReferences(edges);
     final Map<UUID, List<TermRelation>> relatedTermsMap = new HashMap<>();
     for (RelatedTermEdge edge : edges) {
-      addRelation(relatedTermsMap, edge, edge.termId(), termRefs.get(edge.relatedTermId()));
-      addRelation(relatedTermsMap, edge, edge.relatedTermId(), termRefs.get(edge.termId()));
+      addRelation(relatedTermsMap, edge, edge.sourceId(), termRefs.get(edge.targetId()));
+      addRelation(relatedTermsMap, edge, edge.targetId(), termRefs.get(edge.sourceId()));
     }
     relatedTermsMap.values().forEach(relations -> relations.sort(TERM_RELATION_ORDER));
     return relatedTermsMap;
@@ -2669,7 +2672,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       EntityReference otherTerm) {
     if (otherTerm != null) {
       final RelationshipType relationType =
-          ownerId.equals(edge.termId()) ? edge.typeFromTerm() : edge.typeFromRelatedTerm();
+          ownerId.equals(edge.sourceId()) ? edge.storedType() : edge.inverseType();
       relatedTermsMap
           .computeIfAbsent(ownerId, k -> new ArrayList<>())
           .add(buildTermRelation(edge.metadata(), otherTerm, relationType));
@@ -2681,56 +2684,37 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       Set<String> termIds, RelationTypesInCall relationTypes) {
     final Set<String> processedPairs = new HashSet<>();
     final List<RelatedTermEdge> edges = new ArrayList<>();
-    addUnseenEdges(
-        findFromRecordsBatch(termIds, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM),
-        true,
-        relationTypes,
-        edges,
-        processedPairs);
-    addUnseenEdges(
-        findToRecordsBatch(termIds, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM),
-        false,
-        relationTypes,
-        edges,
-        processedPairs);
-    return edges;
-  }
-
-  private void addUnseenEdges(
-      List<CollectionDAO.EntityRelationshipObject> rows,
-      boolean isPageTermTheSource,
-      RelationTypesInCall relationTypes,
-      List<RelatedTermEdge> edges,
-      Set<String> processedPairs) {
-    for (CollectionDAO.EntityRelationshipObject row : rows) {
+    for (CollectionDAO.EntityRelationshipObject row :
+        Stream.concat(
+                findFromRecordsBatch(termIds, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM)
+                    .stream(),
+                findToRecordsBatch(termIds, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM)
+                    .stream())
+            .toList()) {
       final TermRelationMetadata metadata = termRelationMetadataCodec.decode(row.getJson());
       final String relationType = metadata.getRelationType();
       final RelatedTermEdge edge =
           relatedTermEdge(
               row,
-              isPageTermTheSource,
               metadata,
               relationTypes.type(relationType),
               relationTypes.type(relationTypes.inverseOrSelf(relationType)));
       addIfUnseen(edges, processedPairs, edge, relationType);
     }
+    return edges;
   }
 
-  /**
-   * The stored type reads from the row's source to its target. When the page term is the target,
-   * it sees the inverse and the source sees the stored type.
-   */
   static RelatedTermEdge relatedTermEdge(
       CollectionDAO.EntityRelationshipObject row,
-      boolean isPageTermTheSource,
       TermRelationMetadata metadata,
       RelationshipType storedType,
       RelationshipType inverseType) {
-    final UUID sourceId = UUID.fromString(row.getFromId());
-    final UUID targetId = UUID.fromString(row.getToId());
-    return isPageTermTheSource
-        ? new RelatedTermEdge(sourceId, targetId, metadata, storedType, inverseType)
-        : new RelatedTermEdge(targetId, sourceId, metadata, inverseType, storedType);
+    return new RelatedTermEdge(
+        UUID.fromString(row.getFromId()),
+        UUID.fromString(row.getToId()),
+        metadata,
+        storedType,
+        inverseType);
   }
 
   static void addIfUnseen(
@@ -2738,12 +2722,12 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       Set<String> processedPairs,
       RelatedTermEdge edge,
       String storedRelationType) {
-    final UUID termId = edge.termId();
-    final UUID relatedTermId = edge.relatedTermId();
+    final UUID sourceId = edge.sourceId();
+    final UUID targetId = edge.targetId();
     final String pairKey =
-        termId.compareTo(relatedTermId) < 0
-            ? termId + ":" + relatedTermId + ":" + storedRelationType
-            : relatedTermId + ":" + termId + ":" + storedRelationType;
+        sourceId.compareTo(targetId) < 0
+            ? sourceId + ":" + targetId + ":" + storedRelationType
+            : targetId + ":" + sourceId + ":" + storedRelationType;
     if (processedPairs.add(pairKey)) {
       edges.add(edge);
     }
@@ -2751,16 +2735,29 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
   // One IN-query for every term a page of relations touches, instead of a lookup per relation.
   private static Map<UUID, EntityReference> relatedTermReferences(List<RelatedTermEdge> edges) {
-    final Set<UUID> ids = new HashSet<>();
-    edges.forEach(
-        edge -> {
-          ids.add(edge.termId());
-          ids.add(edge.relatedTermId());
-        });
-    return ids.isEmpty()
-        ? Map.of()
-        : Entity.getEntityReferencesByIds(GLOSSARY_TERM, new ArrayList<>(ids), ALL).stream()
-            .collect(Collectors.toMap(EntityReference::getId, ref -> ref, (a, b) -> a));
+    final List<UUID> ids =
+        edges.stream()
+            .flatMap(edge -> Stream.of(edge.sourceId(), edge.targetId()))
+            .distinct()
+            .toList();
+    final Map<UUID, EntityReference> references =
+        ids.isEmpty()
+            ? Map.of()
+            : Entity.getEntityReferencesByIds(GLOSSARY_TERM, ids, ALL).stream()
+                .collect(Collectors.toMap(EntityReference::getId, ref -> ref, (a, b) -> a));
+    warnAboutUnloadableTerms(ids, references);
+    return references;
+  }
+
+  // A relation whose other term cannot be loaded is left out rather than failing the whole page.
+  private static void warnAboutUnloadableTerms(
+      List<UUID> ids, Map<UUID, EntityReference> references) {
+    final List<UUID> missing = ids.stream().filter(id -> !references.containsKey(id)).toList();
+    if (!missing.isEmpty()) {
+      LOG.warn(
+          "Leaving out relations to glossary terms {}: they have RELATED_TO rows but could not be loaded",
+          missing);
+    }
   }
 
   private static TermRelation buildTermRelation(
