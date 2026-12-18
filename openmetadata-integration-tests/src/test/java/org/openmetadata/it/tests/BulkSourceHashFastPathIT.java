@@ -35,6 +35,7 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.TableType;
 import org.openmetadata.schema.type.api.BulkOperationResult;
+import org.openmetadata.service.Entity;
 
 /**
  * Integration tests for the sourceHash fast-path in the bulk create/update path ({@code PUT
@@ -347,7 +348,8 @@ public class BulkSourceHashFastPathIT {
 
   /** Creates a drive service and a parent spreadsheet, returning the spreadsheet FQN. */
   private String setupSpreadsheet(TestNamespace ns) throws Exception {
-    DriveService service = DriveServiceTestFactory.createGoogleDrive(ns);
+    DriveService service =
+        ns.trackRoot(Entity.DRIVE_SERVICE, DriveServiceTestFactory.createGoogleDrive(ns));
     String spreadsheetName = ns.prefix("workbook");
     CreateSpreadsheet createSpreadsheet =
         new CreateSpreadsheet()
