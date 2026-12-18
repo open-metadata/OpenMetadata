@@ -212,7 +212,9 @@ const IncidentGroupDrawer = ({
                         data-testid="incident-group-incident-count"
                         size="sm"
                         type="pill-color">
-                        {paging?.total ?? group.incidentCount}
+                        {paging?.after
+                          ? `${paging.total}+`
+                          : paging?.total ?? group.incidentCount}
                       </Badge>
                     </Box>
                     <Button
