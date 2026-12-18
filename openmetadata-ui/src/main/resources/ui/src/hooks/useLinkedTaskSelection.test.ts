@@ -116,4 +116,29 @@ describe('useLinkedTaskSelection', () => {
     expect(onTaskClick).toHaveBeenLastCalledWith(tasks[1]);
     expect(onTaskClick).not.toHaveBeenCalledWith({ id: 'off-page' });
   });
+
+  it('drops a linked task that arrives after the link moved to a listed task', async () => {
+    let resolveTask: (value: { data: Task }) => void = (_value) => undefined;
+    const pending = new Promise<{ data: Task }>((resolve) => {
+      resolveTask = resolve;
+    });
+    mockGetTaskById.mockReturnValueOnce(pending);
+    const { onTaskClick, rerender } = renderSelection({
+      linkedTaskId: 'off-page',
+      taskList: tasks,
+      isLoading: false,
+    });
+
+    rerender({ linkedTaskId: 'request', taskList: tasks, isLoading: false });
+
+    expect(onTaskClick).toHaveBeenLastCalledWith(tasks[1]);
+
+    await act(async () => {
+      resolveTask({ data: { id: 'off-page' } as Task });
+      await pending;
+    });
+
+    expect(onTaskClick).toHaveBeenLastCalledWith(tasks[1]);
+    expect(onTaskClick).not.toHaveBeenCalledWith({ id: 'off-page' });
+  });
 });

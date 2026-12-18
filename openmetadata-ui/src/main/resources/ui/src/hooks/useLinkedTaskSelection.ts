@@ -27,8 +27,9 @@ interface LinkedTaskSelectionOptions {
 
 /**
  * Opens the task a link names, loading it when it is not on the loaded page. A load still in
- * flight is recorded in `pendingLinkRef`; its result is dropped once that is cleared, by the user
- * picking a task or the list unmounting, so a late response never replaces their pick.
+ * flight is recorded in `pendingLinkRef`; its result is dropped once that is cleared or replaced,
+ * by a newer link, the user picking a task or the list unmounting, so a late response never
+ * replaces what is shown since.
  */
 const openLinkedTask = (
   linkedTaskId: string,
@@ -39,6 +40,7 @@ const openLinkedTask = (
 ) => {
   const linked = taskList.find((t) => t.id === linkedTaskId);
   if (linked) {
+    pendingLinkRef.current = undefined;
     if (selectedTask?.id !== linked.id) {
       onTaskClick(linked);
     }

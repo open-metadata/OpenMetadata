@@ -23,6 +23,7 @@ import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.EntityStatusAdapter;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
 import org.openmetadata.service.jdbi3.TaskRepository;
 
@@ -40,15 +41,16 @@ public final class LifecycleTransitionRuns {
   private LifecycleTransitionRuns() {}
 
   /**
-   * Called once the entity's stage has changed from {@code from} to {@code to}. The write that moved
-   * it carries only the fields it loaded, so the owning lifecycle is chosen from a full read, as the
-   * request that offered the move chose it. The asset is read only once a lifecycle on its type has
-   * a transition making this move.
+   * Called once the entity's stage has changed from {@code from} to {@code to}. The owning
+   * lifecycle is chosen from the asset as it stood before the move, fully read, as the request that
+   * offered the move chose it: a trigger filter that excludes the new stage still leaves the
+   * lifecycle that owned the asset. The asset is read only once a lifecycle on its type has a
+   * transition making this move.
    */
   public static void endRuns(EntityInterface<?> entity, String entityType, String from, String to) {
     if (EntityStatusWorkflows.ACTIVE.anyTransitionMoves(entityType, from, to)) {
       EntityStatusWorkflows.ACTIVE
-          .owningStageOf(entityType, fullyRead(entity))
+          .owningStageOf(entityType, asBeforeTheMove(entity, from))
           .flatMap(EntityStatusWorkflows::playbookWithTransitions)
           .filter(playbook -> EntityStatusWorkflows.makesTransition(playbook, from, to))
           .ifPresent(playbook -> endRuns(entity, to, playbook));
@@ -70,8 +72,11 @@ public final class LifecycleTransitionRuns {
         .closeTasksOutside(entity, stage);
   }
 
-  private static EntityInterface<?> fullyRead(EntityInterface<?> entity) {
-    return Entity.getEntity(entity.getEntityReference(), "*", Include.NON_DELETED);
+  private static EntityInterface<?> asBeforeTheMove(EntityInterface<?> entity, String from) {
+    EntityInterface<?> asset =
+        Entity.getEntity(entity.getEntityReference(), "*", Include.NON_DELETED);
+    EntityStatusAdapter.forEntityType(asset.getClass()).write(asset, from);
+    return asset;
   }
 
   static boolean isRunOf(Task task, UUID workflowDefinitionId) {

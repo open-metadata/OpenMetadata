@@ -18916,6 +18916,50 @@ public class WorkflowDefinitionResourceIT {
     assertEquals(404, missing.getStatusCode(), missing.getMessage());
   }
 
+  @Test
+  @Order(243)
+  void test_approvedRequestToAStageTheLifecycleFilterExcludesEndsItsOnboardingApproval(
+      TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    String domainName = ns.shortPrefix("deprecateFiltered");
+    // The lifecycle stops applying to the domain once it is Deprecated.
+    String filter =
+        MAPPER.writeValueAsString(
+            MAPPER.writeValueAsString(
+                Map.of(
+                    "or",
+                    List.of(
+                        Map.of("!=", List.of(Map.of("var", "name"), domainName)),
+                        Map.of("==", List.of(Map.of("var", "entityStatus"), "Deprecated"))))));
+    WorkflowDefinition playbook =
+        deployPlaybookWithFilter(
+            admin, ns, filter, DEPRECATE_ON_REQUEST_PLAYBOOK, DEFAULT_TRANSITIONS);
+    Domain domain = domainOwnedByUser1(admin, domainName);
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+
+    Task request = requestStatus(admin, domain, "Deprecated", "Replaced by a newer domain");
+    ownerClient
+        .tasks()
+        .resolve(
+            request.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    await("the approved request to deprecate the domain and end its onboarding approval")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              assertEquals(
+                  EntityStatus.DEPRECATED,
+                  admin.domains().get(domain.getId().toString()).getEntityStatus());
+              assertNotEquals(
+                  TaskEntityStatus.Open,
+                  admin.tasks().get(onboarding.getId().toString()).getStatus());
+            });
+  }
+
   private static boolean putStatusRequest(OpenMetadataClient client, String body) {
     boolean created;
     try {
@@ -18989,6 +19033,17 @@ public class WorkflowDefinitionResourceIT {
       String playbook,
       String transitions)
       throws Exception {
+    return deployPlaybookWithFilter(
+        admin, ns, onlyEntityNamed(ns.shortPrefix(domainName)), playbook, transitions);
+  }
+
+  private WorkflowDefinition deployPlaybookWithFilter(
+      OpenMetadataClient admin,
+      TestNamespace ns,
+      String filter,
+      String playbook,
+      String transitions)
+      throws Exception {
     // The name sorts before other stage workflows, such as the seeded approval workflows, so this
     // playbook owns the entity's stage. It stays short: Flowable keeps the trigger's process
     // definition id, "<name>Trigger:<version>:<deployment>", within 64 characters.
@@ -18998,11 +19053,7 @@ public class WorkflowDefinitionResourceIT {
             .workflowDefinitions()
             .create(
                 MAPPER.readValue(
-                    playbook.formatted(
-                        workflowName,
-                        onlyEntityNamed(ns.shortPrefix(domainName)),
-                        Entity.DOMAIN,
-                        transitions),
+                    playbook.formatted(workflowName, filter, Entity.DOMAIN, transitions),
                     CreateWorkflowDefinition.class));
     trackWorkflow(created.getName(), created.getId().toString());
     waitForWorkflowDeployment(admin, workflowName);
