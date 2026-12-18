@@ -1109,10 +1109,10 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * restored or hard-deleted; pausing it would need a restore-time redeploy hook that does not
    * exist yet.
    *
-   * <p>A direct hard delete already removed the runner schedule in {@link #beforeHardDelete}, before
-   * its rows went. Only a cascade's descendants, which never reach that hook, are torn down here. It
-   * is not in {@link #entitySpecificCleanup} because it is a blocking remote call that must not run
-   * inside the real transaction {@code cleanup()} opens.
+   * <p>A direct hard delete already removed the runner schedule in {@link #preDelete}, before its
+   * rows went. Only a cascade's descendants are torn down here, after the commit. It is not in
+   * {@link #entitySpecificCleanup} because it is a blocking remote call that must not run inside the
+   * real transaction {@code cleanup()} opens.
    */
   @Override
   protected void postDelete(IngestionPipeline entity, boolean hardDelete) {
@@ -1138,18 +1138,19 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * The runner goes first on a direct hard delete. Its rows are committed before {@code postDelete}
    * runs, so a runner failure there left the pipeline gone and its schedule running, with nothing
    * left to retry from (ADR:2026-12-18-a-direct-pipeline-delete-removes-its-runner-schedule-first).
-   * Here a failure keeps the pipeline. Force delete and a delete reached from inside a cascade still
-   * tolerate an unreachable runner.
+   * Here a failure keeps the pipeline; force delete still tolerates an unreachable runner. A
+   * cascade's descendants are torn down in {@code postDelete} instead: this runs inside the cascade's
+   * transaction, where a blocking remote call must not happen.
    */
   @Override
-  protected void beforeHardDelete(IngestionPipeline entity) {
-    ForcedRunnerCleanup forced = FORCED_RUNNER_CLEANUP.get();
-    boolean cascading = EntityRepository.isInHardDeleteCascade();
-    boolean wasRunnerCleanupSkipped = deleteDeployedPipeline(entity, forced != null || cascading);
-    if (forced != null) {
-      forced.wasSkipped = wasRunnerCleanupSkipped;
-    } else if (wasRunnerCleanupSkipped) {
-      warnRunnerCleanupSkippedInCascade(entity);
+  protected void preDelete(IngestionPipeline entity, String deletedBy, boolean hardDelete) {
+    super.preDelete(entity, deletedBy, hardDelete);
+    if (hardDelete && !EntityRepository.isInHardDeleteCascade()) {
+      ForcedRunnerCleanup forced = FORCED_RUNNER_CLEANUP.get();
+      boolean wasRunnerCleanupSkipped = deleteDeployedPipeline(entity, forced != null);
+      if (forced != null) {
+        forced.wasSkipped = wasRunnerCleanupSkipped;
+      }
     }
   }
 

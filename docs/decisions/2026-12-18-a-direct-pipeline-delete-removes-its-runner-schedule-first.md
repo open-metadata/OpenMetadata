@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-18 (initial)
 - **Deciders:** @manerow
-- **Guard:** `IngestionPipelineRepositoryTest` (`aDirectHardDeleteWithTheRunnerDownFailsBeforeThePipelineIsRemoved`, `aDirectHardDeleteReachesTheRunnerOnce`, `postDeleteTearsDownACascadeDescendantAndToleratesTheRunnerBeingDown`, `aForceDeleteWithTheRunnerDownStillDeletesAndReportsTheSkippedCleanup`), `K8sPipelineClientTest`
+- **Guard:** `IngestionPipelineRepositoryTest` (`aDirectHardDeleteWithTheRunnerDownFailsBeforeThePipelineIsRemoved`, `aDirectHardDeleteReachesTheRunnerOnce`, `postDeleteTearsDownACascadeDescendantAndToleratesTheRunnerBeingDown`, `preDeleteLeavesTheRunnerAloneOnSoftDeleteAndInsideACascade`, `aForceDeleteWithTheRunnerDownStillDeletesAndReportsTheSkippedCleanup`), `K8sPipelineClientTest`
 - **Related:** #41010, ADR:2026-10-29-deleting-a-pipeline-dag-stops-its-active-run
 
 ## Context
@@ -16,15 +16,17 @@ OpenMetadata knew about it any more. The Kubernetes client made it silent as wel
 
 ## Decision
 
-- `EntityRepository.beforeHardDelete` runs on a direct hard delete, after `preDelete` and before
-  `cleanup()` removes the entity's rows. A throw from it keeps the entity.
-- `IngestionPipelineRepository` removes the runner schedule there. When the runner cannot do it,
+- `EntityRepository.preDelete` receives `hardDelete`. It runs before the entity's rows are
+  removed, on a direct delete and for each cascade descendant, and a throw from it keeps the
+  entity.
+- `IngestionPipelineRepository` removes the runner schedule in `preDelete` on a hard delete outside
+  a cascade (`isInHardDeleteCascade`). When the runner cannot do it,
   the delete of a deployed pipeline fails and can be retried; `postDelete` then leaves the runner
   alone.
 - Exceptions to "a failure keeps the pipeline", where an unreachable runner is tolerated and the
   schedule may be left behind, with a warning: force delete, and descendants of a cascade (a
-  service or test suite delete). Cascades never reach the hook, so their teardown stays in
-  `postDelete`.
+  service or test suite delete). A cascade runs `preDelete` inside its transaction, so its
+  teardown stays in `postDelete`, after the commit.
 - A runner client reports a failed delete by raising `IngestionRunnerUnavailableException`. The
   repository ignores the response object, so a failure response reads as a success.
 

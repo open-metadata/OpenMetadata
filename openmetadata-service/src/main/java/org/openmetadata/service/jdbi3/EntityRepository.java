@@ -6129,23 +6129,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return response;
   }
 
-  protected void preDelete(T entity, String deletedBy) {
-    // Override this method to perform any operation required after deletion.
-    // For example ingestion pipeline deletes a pipeline in AirFlow.
-  }
-
   /**
-   * Runs on a direct hard delete, after {@link #preDelete} and before {@code cleanup()} removes this
-   * entity's own rows: a throw keeps the entity. Descendants of a cascade never reach it, since they
-   * go through {@link #bulkHardDeleteSubtree}.
+   * Runs before the entity's rows are removed, on a direct delete and for each descendant of a
+   * cascade ({@link #isInHardDeleteCascade} tells them apart on a hard delete). A throw keeps the
+   * entity. For example, an ingestion pipeline removes its runner schedule here on a direct hard
+   * delete, so a runner failure leaves it retryable.
    */
-  protected void beforeHardDelete(T entity) {
-    // Override to remove external state the entity owns, so a failure leaves it retryable.
+  protected void preDelete(T entity, String deletedBy, boolean hardDelete) {
+    // Override to validate the delete or remove external state the entity owns.
   }
 
-  protected DeleteLifecycle beginDeleteLifecycle(T entity, String deletedBy) {
+  protected DeleteLifecycle beginDeleteLifecycle(T entity, String deletedBy, boolean hardDelete) {
     checkInReviewEntityDeletedByReviewer(entity, deletedBy);
-    preDelete(entity, deletedBy);
+    preDelete(entity, deletedBy, hardDelete);
     return DeleteLifecycle.NOOP;
   }
 
@@ -6244,11 +6240,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
-  private DeleteLifecycle beginDeleteLifecycles(List<T> entities, String deletedBy) {
+  private DeleteLifecycle beginDeleteLifecycles(
+      List<T> entities, String deletedBy, boolean hardDelete) {
     DeleteLifecycleGroup group = new DeleteLifecycleGroup();
     try {
       for (T entity : entities) {
-        group.add(beginDeleteLifecycle(entity, deletedBy));
+        group.add(beginDeleteLifecycle(entity, deletedBy, hardDelete));
       }
       return group;
     } catch (RuntimeException | java.lang.Error failure) {
@@ -6342,7 +6339,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   private DeleteResponse<T> deleteContents(
       String deletedBy, T original, boolean recursive, boolean hardDelete) {
     checkSystemEntityDeletion(original);
-    try (DeleteLifecycle ignored = beginDeleteLifecycle(original, deletedBy)) {
+    try (DeleteLifecycle ignored = beginDeleteLifecycle(original, deletedBy, hardDelete)) {
       setFieldsForDelete(original);
 
       // Acquire deletion lock to prevent concurrent modifications
@@ -6384,7 +6381,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           // (including HAS), and subclass hooks like DashboardRepository.cascadeChartCleanup
           // need to walk HAS to discover linked entities. Mirrors bulkHardDeleteSubtree
           // ordering for direct-entity hard delete.
-          beforeHardDelete(updated);
           hardDeleteAdditionalChildren(original.getId(), deletedBy);
           Runnable postDeleteCleanup = prepareHardDeleteCleanup(List.of(updated));
           cleanup(updated);
@@ -9365,7 +9361,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     for (T entity : entities) {
       checkSystemEntityDeletion(entity);
     }
-    try (DeleteLifecycle ignored = beginDeleteLifecycles(entities, updatedBy)) {
+    try (DeleteLifecycle ignored = beginDeleteLifecycles(entities, updatedBy, false)) {
       dispatchToContainedChildren(
           allEntities,
           "bulkSoftDeleteFindChildren",
@@ -9504,7 +9500,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       for (T entity : entities) {
         checkSystemEntityDeletion(entity);
       }
-      try (DeleteLifecycle ignored = beginDeleteLifecycles(entities, updatedBy)) {
+      try (DeleteLifecycle ignored = beginDeleteLifecycles(entities, updatedBy, true)) {
         dispatchToContainedChildren(
             entities,
             "bulkHardDeleteFindChildren",

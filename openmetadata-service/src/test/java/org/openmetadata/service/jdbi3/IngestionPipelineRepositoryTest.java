@@ -203,7 +203,7 @@ class IngestionPipelineRepositoryTest {
 
   /**
    * {@code postDelete} reaches the runner only for a cascade's descendants: a direct hard delete
-   * already went to the runner in {@code beforeHardDelete}, and a soft delete never does.
+   * already went to the runner in {@code preDelete}, and a soft delete never does.
    */
   @Test
   void postDeleteLeavesTheDeployedPipelineAloneOnSoftDelete() {
@@ -234,13 +234,27 @@ class IngestionPipelineRepositoryTest {
   }
 
   @Test
-  void postDeleteOfADirectHardDeleteLeavesTheRunnerToBeforeHardDelete() {
+  void postDeleteOfADirectHardDeleteLeavesTheRunnerToPreDelete() {
     IngestionPipeline pipeline = createBasicPipeline();
     PipelineServiceClientInterface pipelineServiceClient =
         mock(PipelineServiceClientInterface.class);
     IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
 
     cleanupRepository.postDelete(pipeline, true);
+
+    verify(pipelineServiceClient, never()).deletePipeline(pipeline);
+  }
+
+  @Test
+  void preDeleteLeavesTheRunnerAloneOnSoftDeleteAndInsideACascade() {
+    IngestionPipeline pipeline = createBasicPipeline();
+    PipelineServiceClientInterface pipelineServiceClient = unavailableRunnerClient(pipeline);
+    IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
+
+    cleanupRepository.preDelete(pipeline, "admin", false);
+    try (MockedStatic<EntityRepository> cascade = insideHardDeleteCascade()) {
+      cleanupRepository.preDelete(pipeline, "admin", true);
+    }
 
     verify(pipelineServiceClient, never()).deletePipeline(pipeline);
   }
@@ -260,7 +274,7 @@ class IngestionPipelineRepositoryTest {
 
     assertThrows(
         IngestionRunnerUnavailableException.class,
-        () -> cleanupRepository.beforeHardDelete(pipeline),
+        () -> cleanupRepository.preDelete(pipeline, "admin", true),
         "The runner goes first so that a failure keeps the pipeline and its delete can be retried");
   }
 
@@ -271,7 +285,7 @@ class IngestionPipelineRepositoryTest {
         mock(PipelineServiceClientInterface.class);
     IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
 
-    cleanupRepository.beforeHardDelete(pipeline);
+    cleanupRepository.preDelete(pipeline, "admin", true);
     cleanupRepository.postDelete(pipeline, true);
 
     verify(pipelineServiceClient, times(1)).deletePipeline(pipeline);
@@ -284,7 +298,7 @@ class IngestionPipelineRepositoryTest {
     IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
     doAnswer(
             invocation -> {
-              cleanupRepository.beforeHardDelete(pipeline);
+              cleanupRepository.preDelete(pipeline, "admin", true);
               return new RestUtil.DeleteResponse<>(pipeline, EventType.ENTITY_DELETED);
             })
         .when(cleanupRepository)
