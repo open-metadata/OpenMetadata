@@ -11,7 +11,7 @@
 
 from dataclasses import dataclass, field
 
-from lxml import etree
+from lxml.etree import XMLParser, _Element, fromstring
 
 from metadata.generated.schema.entity.data.table import Column, Constraint, DataType
 
@@ -53,7 +53,7 @@ class EntitySet:
     references: list[Reference] = field(default_factory=list)
 
 
-def _column(prop: etree._Element, position: int) -> Column:
+def _column(prop: _Element, position: int) -> Column:
     edm = prop.attrib["Type"]
 
     def number(key: str) -> int | None:
@@ -73,7 +73,7 @@ def _column(prop: etree._Element, position: int) -> Column:
     )
 
 
-def _add_associations(root: etree._Element, tables: dict[str, EntitySet]) -> None:
+def _add_associations(root: _Element, tables: dict[str, EntitySet]) -> None:
     # Only an AssociationSet binds type-level roles to specific entity sets.
     constraints = {}
     for schema in root.iterfind(".//{*}Schema"):
@@ -99,7 +99,7 @@ def _add_associations(root: etree._Element, tables: dict[str, EntitySet]) -> Non
             tables[source].references.append(Reference(columns, target, referred))
 
 
-def _entity_hierarchy(name: str, types: dict[str, etree._Element]) -> list[etree._Element]:
+def _entity_hierarchy(name: str, types: dict[str, _Element]) -> list[_Element]:
     hierarchy = []
     visited = set()
     while name:
@@ -115,7 +115,7 @@ def _entity_hierarchy(name: str, types: dict[str, etree._Element]) -> list[etree
 
 
 def parse_metadata(document: bytes) -> list[EntitySet]:
-    root = etree.fromstring(document, parser=etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True))
+    root = fromstring(document, parser=XMLParser(resolve_entities=False, load_dtd=False, no_network=True))
     if root.getroottree().docinfo.doctype or not root.findall(".//{*}EntityContainer"):
         raise ValueError("Expected an OData metadata document with an entity container")
     types = {}

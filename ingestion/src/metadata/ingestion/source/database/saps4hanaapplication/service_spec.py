@@ -11,9 +11,10 @@
 
 from metadata.ingestion.source.database.saps4hanaapplication.connection import SapS4HanaApplicationConnection
 from metadata.ingestion.source.database.saps4hanaapplication.metadata import SapS4HanaApplicationSource
+from metadata.utils.importer import get_class_path
 from metadata.utils.service_spec.service_spec import BaseSpec
 
 ServiceSpec = BaseSpec(
-    metadata_source_class=SapS4HanaApplicationSource,
-    connection_class=SapS4HanaApplicationConnection,
+    metadata_source_class=get_class_path(SapS4HanaApplicationSource),
+    connection_class=get_class_path(SapS4HanaApplicationConnection),
 )

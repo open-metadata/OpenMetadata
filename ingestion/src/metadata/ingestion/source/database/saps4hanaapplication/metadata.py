@@ -12,7 +12,7 @@
 import traceback
 from collections.abc import Iterable
 from threading import Lock
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from metadata.generated.schema.api.data.createDatabase import CreateDatabaseRequest
 from metadata.generated.schema.api.data.createDatabaseSchema import CreateDatabaseSchemaRequest
@@ -24,7 +24,9 @@ from metadata.generated.schema.entity.services.connections.database.sapS4HanaApp
     SapS4HanaApplicationConnection,
 )
 from metadata.generated.schema.entity.services.ingestionPipelines.status import StackTraceError
+from metadata.generated.schema.metadataIngestion.databaseServiceMetadataPipeline import DatabaseServiceMetadataPipeline
 from metadata.generated.schema.metadataIngestion.workflow import Source as WorkflowSource
+from metadata.generated.schema.type.basic import EntityName, FullyQualifiedEntityName
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.models.barrier import Barrier
@@ -37,7 +39,13 @@ from metadata.utils import fqn
 from metadata.utils.filters import filter_by_table
 
 if TYPE_CHECKING:
-    from metadata.ingestion.source.database.saps4hanaapplication.client import Service
+    from metadata.ingestion.models.topology import TopologyContext
+    from metadata.ingestion.source.database.saps4hanaapplication.client import SapClient, Service
+
+    class DatabaseContext(TopologyContext):
+        database_service: str
+        database: str
+        database_schema: str
 
 
 class SapS4HanaApplicationSource(DatabaseServiceSource):
@@ -45,9 +53,17 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
         super().__init__()
         self.config = config
         self.metadata = metadata
+        if not isinstance(config.sourceConfig.config, DatabaseServiceMetadataPipeline):
+            raise InvalidSourceException("Expected a database metadata pipeline")
+        if config.serviceConnection is None or not isinstance(
+            config.serviceConnection.root.config, SapS4HanaApplicationConnection
+        ):
+            raise InvalidSourceException("Expected an SAP S/4HANA Application connection")
         self.source_config = config.sourceConfig.config
         self.service_connection = config.serviceConnection.root.config
         self._connection = create_connection(self.service_connection)
+        if self._connection is None:
+            raise InvalidSourceException("Missing SAP S/4HANA Application connection class")
         self.services: dict[str, Service] = {}
         self._deferred: list[tuple[str, list[TableConstraint]]] = []
         self._deferred_lock = Lock()
@@ -57,9 +73,16 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
     @classmethod
     def create(cls, config_dict: dict, metadata: OpenMetadata, pipeline_name: str | None = None):
         config = WorkflowSource.model_validate(config_dict)
-        if not isinstance(config.serviceConnection.root.config, SapS4HanaApplicationConnection):
-            raise InvalidSourceException("Expected an SAP S/4HANA Application connection")
         return cls(config, metadata)
+
+    @property
+    def _client(self) -> "SapClient":
+        if self._connection is None:
+            raise RuntimeError("SAP connection is closed")
+        return self._connection.client
+
+    def _database_context(self) -> "DatabaseContext":
+        return cast("DatabaseContext", self.context.get())
 
     def get_database_names(self) -> Iterable[str]:
         name = "Client_" + (self.service_connection.clientNumber or "100")
@@ -67,8 +90,10 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
             yield name
 
     def yield_database(self, database_name: str) -> Iterable[Either[CreateDatabaseRequest]]:
-        request = CreateDatabaseRequest(name=database_name, service=self.context.get().database_service)
-        yield Either(right=request)
+        request = CreateDatabaseRequest(
+            name=EntityName(database_name), service=FullyQualifiedEntityName(self._database_context().database_service)
+        )
+        yield Either(left=None, right=request)
         self.register_record_database_request(request)
 
     def get_raw_database_schema_names(self) -> Iterable[str]:
@@ -76,7 +101,7 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
 
     def get_database_schema_names(self) -> Iterable[str]:
         inventory = {}
-        for service in self._connection.client.services():
+        for service in self._client.services():
             if service.name in inventory and inventory[service.name] != service:
                 raise ValueError(f"Ambiguous SAP service name: {service.name}")
             inventory[service.name] = service
@@ -86,22 +111,25 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
         yield from self._get_filtered_schema_names()
 
     def yield_database_schema(self, schema_name: str) -> Iterable[Either[CreateDatabaseSchemaRequest]]:
-        ctx = self.context.get()
+        ctx = self._database_context()
         request = CreateDatabaseSchemaRequest(
-            name=schema_name,
-            database=fqn.build(
-                self.metadata, entity_type=Database, service_name=ctx.database_service, database_name=ctx.database
+            name=EntityName(schema_name),
+            database=FullyQualifiedEntityName.model_validate(
+                fqn.build(
+                    self.metadata, entity_type=Database, service_name=ctx.database_service, database_name=ctx.database
+                )
             ),
         )
-        yield Either(right=request)
+        yield Either(left=None, right=request)
         self.register_record_schema_request(request)
 
-    def get_tables_name_and_type(self) -> Iterable[EntitySet]:
+    # The paired topology stages pass the parsed entity set to avoid fetching the same metadata for each table.
+    def get_tables_name_and_type(self) -> Iterable[EntitySet]:  # pyright: ignore[reportIncompatibleMethodOverride]
         if not self.source_config.includeTables:
             return
-        ctx = self.context.get()
+        ctx = self._database_context()
         try:
-            tables = self._connection.client.tables(self.services[ctx.database_schema])
+            tables = self._client.tables(self.services[ctx.database_schema])
         except Exception as exc:
             self.status.failed(
                 StackTraceError(name=ctx.database_schema, error=str(exc), stackTrace=traceback.format_exc())
@@ -120,22 +148,24 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
             table.references = [ref for ref in table.references if ref.target in included]
             yield table
 
-    def yield_table(self, table: EntitySet) -> Iterable[Either[CreateTableRequest]]:
-        ctx = self.context.get()
+    def yield_table(self, table: EntitySet) -> Iterable[Either[CreateTableRequest]]:  # pyright: ignore[reportIncompatibleMethodOverride]
+        ctx = self._database_context()
         constraints = []
         if table.keys:
             constraints.append(TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=table.keys))
         pending = []
         for reference in table.references:
             referred = [
-                fqn.build(
-                    self.metadata,
-                    entity_type=Column,
-                    service_name=ctx.database_service,
-                    database_name=ctx.database,
-                    schema_name=ctx.database_schema,
-                    table_name=reference.target,
-                    column_name=column,
+                FullyQualifiedEntityName.model_validate(
+                    fqn.build(
+                        self.metadata,
+                        entity_type=Column,
+                        service_name=ctx.database_service,
+                        database_name=ctx.database,
+                        schema_name=ctx.database_schema,
+                        table_name=reference.target,
+                        column_name=column,
+                    )
                 )
                 for column in reference.referred
             ]
@@ -156,25 +186,27 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
             with self._deferred_lock:
                 self._deferred.append((self._table_fqn(table.name), pending))
         request = CreateTableRequest(
-            name=table.name,
+            name=EntityName(table.name),
             displayName=table.label,
             tableType=TableType.External,
             columns=table.columns,
-            databaseSchema=fqn.build(
-                self.metadata,
-                entity_type=DatabaseSchema,
-                service_name=ctx.database_service,
-                database_name=ctx.database,
-                schema_name=ctx.database_schema,
+            databaseSchema=FullyQualifiedEntityName.model_validate(
+                fqn.build(
+                    self.metadata,
+                    entity_type=DatabaseSchema,
+                    service_name=ctx.database_service,
+                    database_name=ctx.database,
+                    schema_name=ctx.database_schema,
+                )
             ),
             tableConstraints=constraints or None,
         )
-        yield Either(right=request)
+        yield Either(left=None, right=request)
         self.register_record(request)
 
     def _table_fqn(self, name: str) -> str:
-        ctx = self.context.get()
-        return fqn.build(
+        ctx = self._database_context()
+        result = fqn.build(
             self.metadata,
             entity_type=Table,
             service_name=ctx.database_service,
@@ -183,24 +215,33 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
             table_name=name,
             skip_es_search=True,
         )
+        if not result:
+            raise ValueError(f"Could not build table FQN for {name}")
+        return result
 
     def yield_table_constraints(self) -> Iterable[Either]:
         # The server validates referenced columns before creating a table, even within the same bulk request.
         if self._deferred:
-            yield Either(right=Barrier(reason="sap_s4hana_deferred_foreign_keys"))
+            yield Either(left=None, right=Barrier(reason="sap_s4hana_deferred_foreign_keys"))
         for name, constraints in self._deferred:
             try:
                 table = self.metadata.get_by_name(entity=Table, fqn=name, fields=["tableConstraints"])
                 if table is None:
-                    yield Either(left=StackTraceError(name=name, error=f"Table {name} unavailable after ingestion"))
+                    yield Either(
+                        right=None, left=StackTraceError(name=name, error=f"Table {name} unavailable after ingestion")
+                    )
                     continue
                 existing = table.tableConstraints or []
                 additions = [key for key in constraints if key not in existing]
                 if additions:
                     updated = table.model_copy(update={"tableConstraints": existing + additions}, deep=True)
-                    yield Either(right=PatchRequest(original_entity=table, new_entity=updated, override_metadata=True))
+                    yield Either(
+                        left=None, right=PatchRequest(original_entity=table, new_entity=updated, override_metadata=True)
+                    )
             except Exception as exc:
-                yield Either(left=StackTraceError(name=name, error=str(exc), stackTrace=traceback.format_exc()))
+                yield Either(
+                    right=None, left=StackTraceError(name=name, error=str(exc), stackTrace=traceback.format_exc())
+                )
 
     def mark_tables_as_deleted(self):
         # An inaccessible service must never look like an empty schema.
@@ -210,8 +251,8 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
     def get_stored_procedures(self):
         return iter(())
 
-    def yield_stored_procedure(self, stored_procedure):
+    def yield_stored_procedure(self, stored_procedure: object):
         return iter(())
 
-    def yield_tag(self, schema_name):
+    def yield_tag(self, schema_name: str):
         return iter(())
