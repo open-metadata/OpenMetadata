@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.event import listen
 from sqlalchemy.sql.elements import TextClause
 
+from metadata.ingestion.connections.headers import _executable_start
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.operation_metrics import OperationMetricsState
 
@@ -87,7 +88,7 @@ class QueryLogger:
                 f"  Parameters: {query.parameters}"
             )
 
-            operation_type = self._extract_query_type(statement)
+            operation_type = self._extract_query_type(query.statement)
             OperationMetricsState().record_operation(
                 category="source_db_queries",
                 operation=operation_type,
@@ -98,18 +99,28 @@ class QueryLogger:
 
     @staticmethod
     def _extract_query_type(statement: str | TextClause) -> str:
-        """Extract the query type (SELECT, INSERT, etc.) from a SQL statement"""
+        """Extract the query type (SELECT, INSERT, etc.) from a SQL statement.
+
+        Leading comments are skipped first: the OpenMetadata query-comment
+        header (``/* {...} */``) that ``inject_query_header`` prepends to every
+        statement, or a comment written by the user, must not become the
+        recorded operation.
+        """
         if isinstance(statement, TextClause):
             statement = str(statement)
 
-        statement_str = statement.strip().upper() if statement else ""
-        if statement_str:
-            first_word = statement_str.split()[0] if statement_str.split() else "UNKNOWN"
-            return first_word  # noqa: RET504
-        return "UNKNOWN"
+        if not statement:
+            return "UNKNOWN"
+
+        start = _executable_start(statement)
+        if start is None:
+            return "UNKNOWN"
+
+        tokens = statement[start:].upper().split()
+        return tokens[0] if tokens else "UNKNOWN"
 
 
-def attach_query_tracker(engine: Any):
+def attach_query_tracker(engine: Any) -> QueryLogger:
     """
     Attach query tracking event listeners to a SQLAlchemy engine
 
@@ -132,3 +143,5 @@ def attach_query_tracker(engine: Any):
         "after_cursor_execute",
         tracker.after_cursor_execute,
     )
+
+    return tracker
