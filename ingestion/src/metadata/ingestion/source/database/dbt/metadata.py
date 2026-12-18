@@ -127,8 +127,10 @@ from metadata.ingestion.source.database.dbt.dbt_utils import (
     get_dbt_compiled_query,
     get_dbt_model_name,
     get_dbt_raw_query,
+    get_dbt_test_case_fqn,
     get_dbt_test_definition_name,
     get_dbt_test_description,
+    get_dbt_test_entity_link,
     get_dbt_test_primary_table_fqn,
     get_manifest_column_name,
     get_snapshot_effective_schema_and_database,
@@ -2263,17 +2265,7 @@ class DbtSource(DbtServiceSource):
                 for entity_link_str in entity_link_list:
                     table_fqn = get_table_fqn(entity_link_str)
                     logger.debug(f"Table fqn found: {table_fqn}")
-                    source_elements = fqn.split(table_fqn)
-                    test_case_fqn = fqn.build(
-                        self.metadata,
-                        entity_type=TestCase,
-                        service_name=source_elements[0],
-                        database_name=source_elements[1],
-                        schema_name=source_elements[2],
-                        table_name=source_elements[3],
-                        column_name=get_manifest_column_name(manifest_node),
-                        test_case_name=manifest_node.name,
-                    )
+                    test_case_fqn = get_dbt_test_case_fqn(entity_link_str, manifest_node.name)
 
                     test_case = self.metadata.get_by_name(TestCase, test_case_fqn, fields=["testDefinition,testSuite"])
                     description = get_dbt_test_description(manifest_node)
@@ -2524,16 +2516,8 @@ class DbtSource(DbtServiceSource):
                 # which for multi-upstream tests is not every entry in the upstream list
                 table_fqn = get_dbt_test_primary_table_fqn(dbt_test)
                 if table_fqn:
-                    source_elements = fqn.split(table_fqn)
-                    test_case_fqn = fqn.build(
-                        self.metadata,
-                        entity_type=TestCase,
-                        service_name=source_elements[0],
-                        database_name=source_elements[1],
-                        schema_name=source_elements[2],
-                        table_name=source_elements[3],
-                        column_name=get_manifest_column_name(manifest_node),
-                        test_case_name=manifest_node.name,
+                    test_case_fqn = get_dbt_test_case_fqn(
+                        get_dbt_test_entity_link(table_fqn, manifest_node), manifest_node.name
                     )
 
                     logger.debug(f"Adding test case results to {test_case_fqn} ")
