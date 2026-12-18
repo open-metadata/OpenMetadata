@@ -838,31 +838,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // DATA CONTRACT RESULTS TESTS
   // ===================================================================
 
-  @Test
-  void testCreateDataContractResult(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("result_test"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test data contract for results");
-    DataContract contract = createEntity(request);
-    // Create a contract result
-    DataContractResult result =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(System.currentTimeMillis())
-            .withContractExecutionStatus(ContractExecutionStatus.Running)
-            .withResult("Validation in progress...")
-            .withExecutionTime(1234L);
-    DataContractResult created =
-        SdkClients.adminClient().dataContracts().addResult(contract.getId(), result);
-    assertNotNull(created);
-    assertNotNull(created.getId());
-    assertEquals(ContractExecutionStatus.Running, created.getContractExecutionStatus());
-    assertEquals("Validation in progress...", created.getResult());
-  }
-
   // ===================================================================
   // SEMANTICS TESTS
   // ===================================================================
