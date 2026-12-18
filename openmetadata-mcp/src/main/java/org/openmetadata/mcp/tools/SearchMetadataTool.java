@@ -542,6 +542,8 @@ public class SearchMetadataTool implements McpTool {
         result.put(field, slimField(field, capBulkField(field, source.get(field), result)));
       }
     }
+    // A lifeCycle with no stage left after slimming is dropped rather than returned as null.
+    result.remove(LIFE_CYCLE_FIELD, null);
 
     addSlimTestCaseResult(source, result);
 
