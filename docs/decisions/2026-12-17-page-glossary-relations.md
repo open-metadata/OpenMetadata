@@ -48,11 +48,12 @@ fetched related terms five levels deep, which on a dense catalogue loaded most
 of it. It now loads 50 terms per explicit Load more, drawing glossaries one after
 another. It draws a relationship only once both terms are loaded and never
 fetches related terms that are not on a page. A glossary filter loads that
-glossary's terms the same way, without related terms. Load more stops at 500
-terms, the canvas cap above. Search queries every glossary on the server, and a
-picked match shows that term's neighbourhood from the term endpoint in place of
-the pages, which Reset view restores. A term cannot be focused while a page is
-loading, so no page lands in the focused view.
+glossary's terms the same way, without related terms. The global graph has no
+canvas cap: it grows only when the user asks for another page. Search queries
+every glossary on the server, and a picked match shows that term's
+neighbourhood from the term endpoint in place of the pages, which Reset view
+restores. A term cannot be focused while a page is loading, so no page lands in
+the focused view.
 
 Early pages hold one glossary, so a cross-glossary view stays sparse until more
 pages load; search reaches terms outside them.

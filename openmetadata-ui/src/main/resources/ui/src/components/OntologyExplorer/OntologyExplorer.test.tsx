@@ -393,23 +393,6 @@ describe('OntologyExplorer Studio data controls', () => {
     expect(state.relationPages.recenter).toHaveBeenCalledWith(undefined);
   });
 
-  it('stops offering Load more once the global canvas holds 500 terms', () => {
-    mockUseOntologyExplorer.mockReturnValue(
-      createExplorerState({
-        hasMoreTerms: true,
-        loadedTermCount: 500,
-        totalTermCount: 5000,
-      })
-    );
-
-    render(<OntologyExplorer scope="global" />);
-
-    expect(
-      screen.queryByTestId('ontology-load-more-terms')
-    ).not.toBeInTheDocument();
-    expect(screen.getByText('server.entity-limit-reached')).toBeInTheDocument();
-  });
-
   it('hides Load more while a glossary filter shows whole glossaries', () => {
     const state = createExplorerState({ hasMoreTerms: true });
     mockUseOntologyExplorer.mockReturnValue({
