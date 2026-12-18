@@ -40,6 +40,7 @@ import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.ai.McpServerType;
 import org.openmetadata.schema.entity.ai.McpTransportType;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
@@ -136,89 +137,118 @@ class AlertDeliveryIT {
 
   @Test
   void domainMoveNotifiesOnlyTheProductThatLostTheSharedAsset(TestNamespace ns) throws Exception {
-    var client = SdkClients.adminClient();
-    Domain finance = createDomain(ns, "finance");
-    Domain hr = createDomain(ns, "hr");
-    DataProduct moving = createProduct(ns, "moving", finance);
-    DataProduct staying = createProduct(ns, "staying", finance);
-    var service = DatabaseServiceTestFactory.createPostgres(ns);
-    var database = DatabaseTestFactory.create(ns, service.getFullyQualifiedName());
-    var schema =
-        client
-            .databaseSchemas()
-            .create(
-                new CreateDatabaseSchema()
-                    .withName(ns.prefix("shared_schema"))
-                    .withDatabase(database.getFullyQualifiedName())
-                    .withDomains(List.of(finance.getFullyQualifiedName())));
-    var assets = new BulkAssets().withAssets(List.of(schema.getEntityReference()));
-    for (DataProduct product : List.of(moving, staying)) {
-      client
-          .getHttpClient()
-          .execute(
-              HttpMethod.PUT,
-              "/v1/dataProducts/" + product.getName() + "/assets/add",
-              assets,
-              Void.class);
-    }
-    assertEquals(
-        2,
-        client
-            .databaseSchemas()
-            .get(schema.getId().toString(), "dataProducts")
-            .getDataProducts()
-            .size());
-
+    var fixture = sharedSchemaFixture(ns);
     try (RecordingReceiver receiver = new RecordingReceiver()) {
-      EventSubscription lost = watchProduct(staying, receiver.url("/lost"));
-      EventSubscription kept = watchProduct(moving, receiver.url("/kept"));
-      QuietAlert.settle(lost);
-      QuietAlert.settle(kept);
+      var lost = watchSettledProduct(fixture.staying(), receiver.url("/lost"));
+      var kept = watchSettledProduct(fixture.moving(), receiver.url("/kept"));
 
       long since = System.currentTimeMillis();
-      moving.setDomains(List.of(hr.getEntityReference()));
-      client.dataProducts().update(moving.getId().toString(), moving);
+      moveProduct(fixture.moving(), fixture.destination());
       DirectTick.run(lost);
       DirectTick.run(kept);
 
-      List<UUID> remaining =
-          client
-              .databaseSchemas()
-              .get(schema.getId().toString(), "dataProducts")
-              .getDataProducts()
-              .stream()
-              .map(EntityReference::getId)
-              .toList();
-      assertEquals(List.of(moving.getId()), remaining);
-      assertEquals(1, receiver.received().size());
-      var request = receiver.received().getFirst();
-      assertEquals("/lost", request.path());
-      var payload = JsonUtils.readTree(request.body());
-      assertEquals(EventType.ENTITY_UPDATED.value(), payload.path("eventType").asText());
-      assertEquals(Entity.DATABASE_SCHEMA, payload.path("entityType").asText());
-      assertEquals(schema.getId().toString(), payload.path("entityId").asText());
-      assertTrue(payload.path("entity").isTextual(), "entity uses the standard JSON-string format");
-      assertTrue(payload.path("timestamp").asLong() >= since, "timestamp is the detachment time");
-      assertEquals(payload.path("currentVersion"), payload.path("previousVersion"));
-      var removed = payload.path("changeDescription").path("fieldsDeleted");
-      assertEquals(1, removed.size());
-      assertEquals("dataProducts", removed.get(0).path("name").asText());
-      var oldValue = removed.get(0).path("oldValue");
-      var refs = oldValue.isTextual() ? JsonUtils.readTree(oldValue.asText()) : oldValue;
-      assertEquals(1, refs.size());
-      assertEquals(staying.getId().toString(), refs.get(0).path("id").asText());
+      assertEquals(List.of(fixture.moving().getId()), schemaProductIds(fixture.schemaId()));
+      var delivery = onlyDelivery(receiver, "/lost");
+      assertDomainMoveRemoval(delivery.body(), fixture, since);
       assertVisibleInDomainActivity(
-          lost, JsonUtils.readValue(request.body(), ChangeEvent.class), hr);
+          lost, JsonUtils.readValue(delivery.body(), ChangeEvent.class), fixture.destination());
     }
+  }
+
+  private record SharedSchemaFixture(
+      DataProduct moving, DataProduct staying, Domain destination, UUID schemaId) {}
+
+  private static SharedSchemaFixture sharedSchemaFixture(TestNamespace ns) {
+    var finance = createDomain(ns, "finance");
+    var hr = createDomain(ns, "hr");
+    var moving = createProduct(ns, "moving", finance);
+    var staying = createProduct(ns, "staying", finance);
+    var schema = createSharedSchema(ns, finance);
+    editMembership(moving, schema.getEntityReference(), "add");
+    editMembership(staying, schema.getEntityReference(), "add");
+    assertEquals(2, schemaProductIds(schema.getId()).size());
+    return new SharedSchemaFixture(moving, staying, hr, schema.getId());
+  }
+
+  private static DatabaseSchema createSharedSchema(TestNamespace ns, Domain domain) {
+    var service = DatabaseServiceTestFactory.createPostgres(ns);
+    var database = DatabaseTestFactory.create(ns, service.getFullyQualifiedName());
+    return SdkClients.adminClient()
+        .databaseSchemas()
+        .create(
+            new CreateDatabaseSchema()
+                .withName(ns.prefix("shared_schema"))
+                .withDatabase(database.getFullyQualifiedName())
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+  }
+
+  private static List<UUID> schemaProductIds(UUID schemaId) {
+    return SdkClients.adminClient()
+        .databaseSchemas()
+        .get(schemaId.toString(), "dataProducts")
+        .getDataProducts()
+        .stream()
+        .map(EntityReference::getId)
+        .toList();
+  }
+
+  private static void moveProduct(DataProduct product, Domain destination) {
+    product.setDomains(List.of(destination.getEntityReference()));
+    SdkClients.adminClient().dataProducts().update(product.getId().toString(), product);
+  }
+
+  private static RecordingReceiver.Received onlyDelivery(RecordingReceiver receiver, String path) {
+    assertEquals(1, receiver.received().size());
+    var delivery = receiver.received().getFirst();
+    assertEquals(path, delivery.path());
+    return delivery;
+  }
+
+  private static void assertDomainMoveRemoval(
+      String body, SharedSchemaFixture fixture, long since) {
+    var payload = JsonUtils.readTree(body);
+    assertEquals(EventType.ENTITY_UPDATED.value(), payload.path("eventType").asText());
+    assertEquals(Entity.DATABASE_SCHEMA, payload.path("entityType").asText());
+    assertEquals(fixture.schemaId().toString(), payload.path("entityId").asText());
+    assertTrue(payload.path("entity").isTextual(), "entity uses the standard JSON-string format");
+    assertTrue(payload.path("timestamp").asLong() >= since, "timestamp is the detachment time");
+    assertEquals(payload.path("currentVersion"), payload.path("previousVersion"));
+    var removed = payload.path("changeDescription").path("fieldsDeleted");
+    assertEquals(1, removed.size());
+    assertEquals("dataProducts", removed.get(0).path("name").asText());
+    var oldValue = removed.get(0).path("oldValue");
+    var refs = oldValue.isTextual() ? JsonUtils.readTree(oldValue.asText()) : oldValue;
+    assertEquals(1, refs.size());
+    assertEquals(fixture.staying().getId().toString(), refs.get(0).path("id").asText());
   }
 
   @Test
   void impersonatedDomainDeleteNotifiesWithStandardRedactionAndBothActors(TestNamespace ns)
       throws Exception {
-    var admin = SdkClients.adminClient();
-    Domain sales = createDomain(ns, "sales");
-    Domain emea =
-        admin
+    var fixture = domainDeletionFixture(ns);
+    try (RecordingReceiver receiver = new RecordingReceiver()) {
+      var alert = watchSettledProduct(fixture.product(), receiver.url("/membership"));
+      var direct = directRemovalBaseline(fixture, alert, receiver);
+      String fakeSecret = "synthetic-webhook-redaction-test-value";
+      seedLegacyMcpArgument(fixture.server(), fakeSecret);
+
+      long since = deleteDomainAsBot(ns, fixture.subdomain());
+      DirectTick.run(alert);
+
+      assertEquals(3, receiver.received().size());
+      var payload = JsonUtils.readTree(receiver.received().getLast().body());
+      assertImpersonatedRemoval(payload, ns, fixture, since);
+      assertMcpRedactionMatchesDirectRemoval(payload, direct, fixture.server(), fakeSecret);
+      assertProductSurvivesWithRemoval(payload, fixture.product());
+    }
+  }
+
+  private record DomainDeletionFixture(DataProduct product, Domain subdomain, McpServer server) {}
+
+  private static DomainDeletionFixture domainDeletionFixture(TestNamespace ns) {
+    var sales = createDomain(ns, "sales");
+    var emea =
+        SdkClients.adminClient()
             .domains()
             .create(
                 new CreateDomain()
@@ -226,56 +256,66 @@ class AlertDeliveryIT {
                     .withDescription("EMEA")
                     .withDomainType(CreateDomain.DomainType.AGGREGATE)
                     .withParent(sales.getFullyQualifiedName()));
-    DataProduct product = createProduct(ns, "survives", sales);
-    McpServer server = createMcpAsset(ns, emea);
+    var product = createProduct(ns, "survives", sales);
+    var server = createMcpAsset(ns, emea);
+    editMembership(product, server.getEntityReference(), "add");
+    return new DomainDeletionFixture(product, emea, server);
+  }
 
-    editMembership(product, server, "add");
-    try (RecordingReceiver receiver = new RecordingReceiver()) {
-      EventSubscription alert = watchProduct(product, receiver.url("/membership"));
-      QuietAlert.settle(alert);
-      editMembership(product, server, "remove");
-      DirectTick.run(alert);
-      assertEquals(1, receiver.received().size());
-      var direct = JsonUtils.readTree(receiver.received().getFirst().body());
-      assertTrue(direct.path("entity").isTextual());
-      editMembership(product, server, "add");
-      DirectTick.run(alert);
-      assertEquals(2, receiver.received().size());
+  private static JsonNode directRemovalBaseline(
+      DomainDeletionFixture fixture, EventSubscription alert, RecordingReceiver receiver) {
+    var ref = fixture.server().getEntityReference();
+    editMembership(fixture.product(), ref, "remove");
+    DirectTick.run(alert);
+    assertEquals(1, receiver.received().size());
+    var direct = JsonUtils.readTree(receiver.received().getFirst().body());
+    assertTrue(direct.path("entity").isTextual());
+    editMembership(fixture.product(), ref, "add");
+    DirectTick.run(alert);
+    assertEquals(2, receiver.received().size());
+    return direct;
+  }
 
-      String fakeSecret = "synthetic-webhook-redaction-test-value";
-      seedLegacyMcpArgument(server, fakeSecret);
-      var actingAsAdmin = ImpersonatingClients.actingAs(ns, ADMIN_USER_NAME);
-      long since = System.currentTimeMillis();
-      actingAsAdmin
-          .domains()
-          .delete(emea.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
-      DirectTick.run(alert);
+  private static long deleteDomainAsBot(TestNamespace ns, Domain domain) {
+    var actingAsAdmin = ImpersonatingClients.actingAs(ns, ADMIN_USER_NAME);
+    long since = System.currentTimeMillis();
+    actingAsAdmin
+        .domains()
+        .delete(domain.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    return since;
+  }
 
-      assertEquals(3, receiver.received().size());
-      var payload = JsonUtils.readTree(receiver.received().getLast().body());
-      assertEquals(server.getId().toString(), payload.path("entityId").asText());
-      assertEquals(Entity.MCP_SERVER, payload.path("entityType").asText());
-      assertEquals(EventType.ENTITY_UPDATED.value(), payload.path("eventType").asText());
-      assertEquals(ADMIN_USER_NAME, payload.path("userName").asText());
-      assertEquals("impbot" + ns.shortPrefix(), payload.path("impersonatedBy").asText());
-      assertTrue(payload.path("timestamp").asLong() >= since);
-      assertTrue(payload.path("entity").isTextual());
-      assertFalse(payload.path("entity").asText().contains(fakeSecret));
-      var entity = JsonUtils.readTree(payload.path("entity").asText());
-      assertEquals(server.getId().toString(), entity.path("id").asText());
-      assertTrue(entity.path("dataProducts").isEmpty());
-      var directConfig =
-          JsonUtils.readTree(direct.path("entity").asText()).path("connectionConfig");
-      assertEquals(directConfig, entity.path("connectionConfig"));
-      assertEquals(
-          PasswordEntityMasker.PASSWORD_MASK,
-          entity.path("connectionConfig").path("args").path(0).asText());
-      var removed = payload.path("changeDescription").path("fieldsDeleted").get(0);
-      assertEquals("dataProducts", removed.path("name").asText());
-      var refs = JsonUtils.readTree(removed.path("oldValue").asText());
-      assertEquals(product.getId().toString(), refs.path(0).path("id").asText());
-      assertEquals(product.getId(), admin.dataProducts().get(product.getId().toString()).getId());
-    }
+  private static void assertImpersonatedRemoval(
+      JsonNode payload, TestNamespace ns, DomainDeletionFixture fixture, long since) {
+    assertEquals(fixture.server().getId().toString(), payload.path("entityId").asText());
+    assertEquals(Entity.MCP_SERVER, payload.path("entityType").asText());
+    assertEquals(EventType.ENTITY_UPDATED.value(), payload.path("eventType").asText());
+    assertEquals(ADMIN_USER_NAME, payload.path("userName").asText());
+    assertEquals("impbot" + ns.shortPrefix(), payload.path("impersonatedBy").asText());
+    assertTrue(payload.path("timestamp").asLong() >= since);
+  }
+
+  private static void assertMcpRedactionMatchesDirectRemoval(
+      JsonNode payload, JsonNode direct, McpServer server, String fakeSecret) {
+    assertTrue(payload.path("entity").isTextual());
+    assertFalse(payload.path("entity").asText().contains(fakeSecret));
+    var entity = JsonUtils.readTree(payload.path("entity").asText());
+    assertEquals(server.getId().toString(), entity.path("id").asText());
+    assertTrue(entity.path("dataProducts").isEmpty());
+    var directConfig = JsonUtils.readTree(direct.path("entity").asText()).path("connectionConfig");
+    assertEquals(directConfig, entity.path("connectionConfig"));
+    assertEquals(
+        PasswordEntityMasker.PASSWORD_MASK,
+        entity.path("connectionConfig").path("args").path(0).asText());
+  }
+
+  private static void assertProductSurvivesWithRemoval(JsonNode payload, DataProduct product) {
+    var removed = payload.path("changeDescription").path("fieldsDeleted").get(0);
+    assertEquals("dataProducts", removed.path("name").asText());
+    var refs = JsonUtils.readTree(removed.path("oldValue").asText());
+    assertEquals(product.getId().toString(), refs.path(0).path("id").asText());
+    var surviving = SdkClients.adminClient().dataProducts().get(product.getId().toString());
+    assertEquals(product.getId(), surviving.getId());
   }
 
   private static McpServer createMcpAsset(TestNamespace ns, Domain domain) {
@@ -315,72 +355,88 @@ class AlertDeliveryIT {
         Entity.MCP_SERVER, server.getId(), server.getFullyQualifiedName());
   }
 
-  private static void editMembership(DataProduct product, McpServer server, String operation) {
+  private static void editMembership(DataProduct product, EntityReference asset, String operation) {
     SdkClients.adminClient()
         .getHttpClient()
         .execute(
             HttpMethod.PUT,
             "/v1/dataProducts/" + product.getName() + "/assets/" + operation,
-            new BulkAssets().withAssets(List.of(server.getEntityReference())),
+            new BulkAssets().withAssets(List.of(asset)),
             Void.class);
   }
 
   @Test
   void csvProductReplacementNotifiesBothProducts(TestNamespace ns) throws Exception {
-    var client = SdkClients.adminClient();
-    Domain domain = createDomain(ns, "csv_domain");
-    DataProduct first = createProduct(ns, "csv_first", domain);
-    DataProduct second = createProduct(ns, "csv_second", domain);
-    Metric metric =
-        ns.trackRoot(
-            Entity.METRIC,
-            client
-                .metrics()
-                .create(
-                    new CreateMetric()
-                        .withName(ns.prefix("csv_metric"))
-                        .withDescription("Existing metric to update by CSV")
-                        .withDomains(List.of(domain.getFullyQualifiedName()))
-                        .withDataProducts(List.of(first.getFullyQualifiedName()))));
-    assertEquals(List.of(first.getId()), metricProductIds(metric));
-
+    var fixture = csvReplacementFixture(ns);
     try (RecordingReceiver receiver = new RecordingReceiver()) {
-      EventSubscription firstAlert = watchProduct(first, receiver.url("/first"));
-      EventSubscription secondAlert = watchProduct(second, receiver.url("/second"));
-      QuietAlert.settle(firstAlert);
-      QuietAlert.settle(secondAlert);
+      var first = watchSettledProduct(fixture.first(), receiver.url("/first"));
+      var second = watchSettledProduct(fixture.second(), receiver.url("/second"));
 
-      var result =
-          JsonUtils.readTree(
-              client.metrics().importCsv("*", metricCsv(metric, domain, second), false));
-      assertEquals(0, result.path("numberOfRowsFailed").asInt(), result.toString());
+      var result = importReplacement(fixture);
       assertEquals(1, result.path("numberOfRowsPassed").asInt(), result.toString());
-      assertEquals(List.of(second.getId()), metricProductIds(metric));
+      DirectTick.run(first);
+      DirectTick.run(second);
+      assertCsvReplacementDeliveries(receiver, fixture);
 
-      DirectTick.run(firstAlert);
-      DirectTick.run(secondAlert);
-      assertEquals(
-          List.of("/first", "/second"),
-          receiver.received().stream().map(RecordingReceiver.Received::path).sorted().toList());
-      var event = JsonUtils.readTree(receiver.received().getFirst().body());
-      assertEquals(
-          event.path("id"), JsonUtils.readTree(receiver.received().getLast().body()).path("id"));
-      assertEquals(EventType.ENTITY_UPDATED.value(), event.path("eventType").asText());
-      assertEquals(metric.getId().toString(), event.path("entityId").asText());
-      var change = event.path("changeDescription");
-      assertProductDelta(change.path("fieldsAdded").path(0), "newValue", second.getId());
-      assertProductDelta(change.path("fieldsDeleted").path(0), "oldValue", first.getId());
-
-      var repeated =
-          JsonUtils.readTree(
-              client.metrics().importCsv("*", metricCsv(metric, domain, second), false));
-      assertEquals(0, repeated.path("numberOfRowsFailed").asInt(), repeated.toString());
-      assertEquals(List.of(second.getId()), metricProductIds(metric));
-      DirectTick.run(firstAlert);
-      DirectTick.run(secondAlert);
+      importReplacement(fixture);
+      DirectTick.run(first);
+      DirectTick.run(second);
       assertEquals(
           2, receiver.received().size(), "Reimporting unchanged membership must not notify");
     }
+  }
+
+  private record CsvReplacementFixture(
+      Domain domain, DataProduct first, DataProduct second, Metric metric) {}
+
+  private static CsvReplacementFixture csvReplacementFixture(TestNamespace ns) {
+    var domain = createDomain(ns, "csv_domain");
+    var first = createProduct(ns, "csv_first", domain);
+    var second = createProduct(ns, "csv_second", domain);
+    var metric = createCsvMetric(ns, domain, first);
+    assertEquals(List.of(first.getId()), metricProductIds(metric));
+    return new CsvReplacementFixture(domain, first, second, metric);
+  }
+
+  private static Metric createCsvMetric(TestNamespace ns, Domain domain, DataProduct product) {
+    var request =
+        new CreateMetric()
+            .withName(ns.prefix("csv_metric"))
+            .withDescription("Existing metric to update by CSV")
+            .withDomains(List.of(domain.getFullyQualifiedName()))
+            .withDataProducts(List.of(product.getFullyQualifiedName()));
+    return ns.trackRoot(Entity.METRIC, SdkClients.adminClient().metrics().create(request));
+  }
+
+  private static JsonNode importReplacement(CsvReplacementFixture fixture) throws Exception {
+    var csv = metricCsv(fixture.metric(), fixture.domain(), fixture.second());
+    var client = SdkClients.adminClient();
+    var result = JsonUtils.readTree(client.metrics().importCsv("*", csv, false));
+    assertEquals(0, result.path("numberOfRowsFailed").asInt(), result.toString());
+    assertEquals(List.of(fixture.second().getId()), metricProductIds(fixture.metric()));
+    return result;
+  }
+
+  private static void assertCsvReplacementDeliveries(
+      RecordingReceiver receiver, CsvReplacementFixture fixture) {
+    assertEquals(
+        List.of("/first", "/second"),
+        receiver.received().stream().map(RecordingReceiver.Received::path).sorted().toList());
+    var event = JsonUtils.readTree(receiver.received().getFirst().body());
+    assertEquals(
+        event.path("id"), JsonUtils.readTree(receiver.received().getLast().body()).path("id"));
+    assertEquals(EventType.ENTITY_UPDATED.value(), event.path("eventType").asText());
+    assertEquals(fixture.metric().getId().toString(), event.path("entityId").asText());
+    var change = event.path("changeDescription");
+    assertProductDelta(change.path("fieldsAdded").path(0), "newValue", fixture.second().getId());
+    assertProductDelta(change.path("fieldsDeleted").path(0), "oldValue", fixture.first().getId());
+  }
+
+  private static EventSubscription watchSettledProduct(DataProduct product, String endpoint)
+      throws Exception {
+    var alert = watchProduct(product, endpoint);
+    QuietAlert.settle(alert);
+    return alert;
   }
 
   private static void assertProductDelta(JsonNode field, String value, UUID productId) {
