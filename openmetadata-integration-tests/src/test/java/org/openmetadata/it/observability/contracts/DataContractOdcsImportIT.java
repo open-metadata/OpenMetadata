@@ -842,53 +842,27 @@ public class DataContractOdcsImportIT {
     assertEquals(400, error.getStatusCode(), error::getMessage);
   }
 
+  /** A contract name one character past the 256 an entity name allows is rejected with 400. */
   @Test
   void testImportODCSWithVeryLongContractName(TestNamespace ns) {
     Table table = createTable(ns);
-
-    // Create a contract name longer than 500 characters
-    StringBuilder longNameBuilder = new StringBuilder(ns.prefix("long_name_"));
-    while (longNameBuilder.length() < 520) {
-      longNameBuilder.append("a");
-    }
-    String longName = longNameBuilder.toString();
-
-    assertTrue(longName.length() > 500, "Contract name should be longer than 500 characters");
-
     ODCSDataContract odcs = new ODCSDataContract();
     odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
     odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
     odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(longName);
+    odcs.setName("a".repeat(257));
     odcs.setVersion("1.0.0");
     odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
 
-    ODCSDescription desc = new ODCSDescription();
-    desc.setPurpose("Contract with very long name exceeding 500 characters");
-    odcs.setDescription(desc);
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .dataContracts()
+                    .importFromODCS(odcs, table.getId(), "table", false));
 
-    // This should either succeed or throw an appropriate validation error
-    // Depending on the backend validation rules
-    try {
-      DataContract imported =
-          SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-      assertNotNull(imported);
-      // If import succeeds, verify the name is preserved or truncated appropriately
-      assertNotNull(imported.getName());
-    } catch (OpenMetadataException e) {
-      // Validation for oversized names may surface as a specific field error or as a
-      // generic server-side rejection depending on where the constraint is enforced.
-      String msg = e.getMessage().toLowerCase();
-      assertTrue(
-          msg.contains("name")
-              || msg.contains("length")
-              || msg.contains("character")
-              || msg.contains("valid")
-              || msg.contains("unexpected")
-              || msg.contains("request"),
-          "Exception should indicate validation issue: " + e.getMessage());
-    }
+    assertEquals(400, error.getStatusCode(), error::getMessage);
   }
 
   @Test
