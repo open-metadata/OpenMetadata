@@ -9,7 +9,6 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.json.Json;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
@@ -217,23 +216,17 @@ class DataContractWritesIT {
 
     DataContract contract = SdkClients.adminClient().dataContracts().create(request);
 
-    // Verify the data contract was created
-    assertNotNull(contract);
-    DataContract retrieved =
-        SdkClients.adminClient().dataContracts().get(contract.getId().toString());
-    assertNotNull(retrieved);
+    SdkClients.adminClient()
+        .tables()
+        .delete(table.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
 
-    // Delete the table (hard delete)
-    Map<String, String> params = new HashMap<>();
-    params.put("hardDelete", "true");
-    params.put("recursive", "true");
-    SdkClients.adminClient().tables().delete(table.getId().toString(), params);
-
-    // Verify that the data contract is also deleted
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.adminClient().dataContracts().get(contract.getId().toString()),
-        "Contract should be deleted when table is deleted");
+    assertEquals(
+        404,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> SdkClients.adminClient().dataContracts().get(contract.getId().toString()))
+            .getStatusCode(),
+        "the contract of a hard-deleted table");
   }
 
   private static void assertInvalidRefreshRequest(
