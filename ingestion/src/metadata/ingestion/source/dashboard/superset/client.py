@@ -289,13 +289,13 @@ class SupersetAPIClient:
                 if response is not None and response.status_code in (401, 403):
                     self._dashboard_export_disabled = True
                     logger.warning(
-                        f"Superset dashboard export was refused ({response.status_code}); "
-                        "ingesting dashboards without descriptions"
+                        "Superset dashboard export was refused (%s); ingesting dashboards without descriptions",
+                        response.status_code,
                     )
                 else:
                     logger.warning(
-                        f"Could not export Superset dashboard {dashboard_id} for its description; "
-                        "ingesting it without one"
+                        "Could not export Superset dashboard %s for its description; ingesting it without one",
+                        dashboard_id,
                     )
                 return None
             with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
@@ -309,5 +309,5 @@ class SupersetAPIClient:
                         return description.strip() if isinstance(description, str) and description.strip() else None
         except Exception:
             logger.debug(traceback.format_exc())
-            logger.warning(f"Failed to read description for Superset dashboard {dashboard_id} from export bundle")
+            logger.warning("Failed to read description for Superset dashboard %s from export bundle", dashboard_id)
         return None

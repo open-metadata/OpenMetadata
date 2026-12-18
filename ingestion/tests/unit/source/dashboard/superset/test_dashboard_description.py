@@ -88,3 +88,72 @@ def test_models_carry_description():
 def test_db_queries_select_description():
     assert "d.description" in FETCH_DASHBOARDS
     assert "d.description" in FETCH_PUBLISHED_DASHBOARDS
+
+
+def _api_source(export_description):
+    from types import SimpleNamespace
+
+    from metadata.ingestion.source.dashboard.superset.api_source import SupersetAPISource
+
+    source = SupersetAPISource.__new__(SupersetAPISource)
+    source.client = MagicMock()
+    source.client.fetch_dashboard_description.return_value = export_description
+    source.service_connection = SimpleNamespace(hostPort="http://localhost:8088")
+    source.context = MagicMock()
+    source.context.get.return_value = SimpleNamespace(dashboard_service="superset", charts=[])
+    source.metadata = MagicMock()
+    source.get_owner_ref = lambda dashboard_details: None
+    source.register_record = lambda dashboard_request: None
+    return source
+
+
+def _yielded_description(source, dashboard):
+    results = list(source.yield_dashboard(dashboard))
+    assert len(results) == 1
+    assert results[0].left is None
+    request = results[0].right
+    return None if request.description is None else str(request.description.root)
+
+
+def test_api_yield_dashboard_uses_superset7_description_without_export():
+    source = _api_source("from export")
+    dashboard = DashboardResult(id=7, dashboard_title="Sales", url="/superset/dashboard/7/", description="from api")
+    assert _yielded_description(source, dashboard) == "from api"
+    source.client.fetch_dashboard_description.assert_not_called()
+
+
+def test_api_yield_dashboard_null_description_falls_back_to_none_without_export():
+    source = _api_source("from export")
+    dashboard = DashboardResult(id=7, dashboard_title="Sales", url="/superset/dashboard/7/", description=None)
+    assert _yielded_description(source, dashboard) is None
+    source.client.fetch_dashboard_description.assert_not_called()
+
+
+def test_api_yield_dashboard_without_description_field_uses_export():
+    source = _api_source("from export")
+    dashboard = DashboardResult(id=7, dashboard_title="Sales", url="/superset/dashboard/7/")
+    assert _yielded_description(source, dashboard) == "from export"
+    source.client.fetch_dashboard_description.assert_called_once_with(7)
+
+
+def test_api_yield_dashboard_failed_export_still_yields_dashboard():
+    source = _api_source(None)
+    source.client = _client_with_export(b"forbidden", status_code=403)
+    dashboard = DashboardResult(id=7, dashboard_title="Sales", url="/superset/dashboard/7/")
+    assert _yielded_description(source, dashboard) is None
+
+
+def test_db_yield_dashboard_carries_description():
+    from types import SimpleNamespace
+
+    from metadata.ingestion.source.dashboard.superset.db_source import SupersetDBSource
+
+    source = SupersetDBSource.__new__(SupersetDBSource)
+    source.service_connection = SimpleNamespace(hostPort="http://localhost:8088")
+    source.context = MagicMock()
+    source.context.get.return_value = SimpleNamespace(dashboard_service="superset", charts=[])
+    source.metadata = MagicMock()
+    source.get_owner_ref = lambda dashboard_details: None
+    source.register_record = lambda dashboard_request: None
+    dashboard = FetchDashboard(id=7, dashboard_title="Sales", description="from db")
+    assert _yielded_description(source, dashboard) == "from db"
