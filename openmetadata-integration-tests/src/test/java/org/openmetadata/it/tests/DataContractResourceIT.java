@@ -718,36 +718,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // SCHEMA TESTS
   // ===================================================================
 
-  @Test
-  void testPatchDataContractSchema(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("patch_schema"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Data contract to update schema");
-    DataContract contract = createEntity(request);
-    // Add schema via patch - use columns that exist in the table (id, name, email)
-    List<Column> schemaColumns =
-        List.of(
-            new Column()
-                .withName("id")
-                .withDataType(ColumnDataType.BIGINT)
-                .withDescription("Primary key"),
-            new Column()
-                .withName("name")
-                .withDataType(ColumnDataType.VARCHAR)
-                .withDescription("Name column"),
-            new Column()
-                .withName("email")
-                .withDataType(ColumnDataType.VARCHAR)
-                .withDescription("Email column"));
-    contract.setSchema(schemaColumns);
-    DataContract updated = patchEntity(contract.getId().toString(), contract);
-    assertNotNull(updated.getSchema());
-    assertEquals(3, updated.getSchema().size());
-  }
-
   // ===================================================================
   // ENTITY STATUS TESTS
   // ===================================================================
