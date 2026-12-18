@@ -4392,6 +4392,48 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     return null;
   }
 
+  /** The counts of applied and unused terms, read with and without a parent glossary. */
+  @Test
+  void get_assetsCounts_countsAppliedAndUnusedTermsWithAndWithoutParent(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = GlossaryTestFactory.createWithName(ns, "counted");
+    // Mixed case: the search keyword is lowercase, so this checks keys map back to the real FQN
+    GlossaryTerm applied =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("Applied_Term"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Applied to one table"));
+    GlossaryTerm unused =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("Unused_Term"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Applied to nothing"));
+    createTableTaggedWithTerm(ns, applied, "counted");
+    ObjectMapper mapper = new ObjectMapper();
+
+    Awaitility.await("the tagged table is counted for its term")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    1,
+                    mapper
+                        .readTree(getAssetCounts(client, glossary.getFullyQualifiedName()))
+                        .path(applied.getFullyQualifiedName())
+                        .asInt(-1)));
+
+    JsonNode scoped = mapper.readTree(getAssetCounts(client, glossary.getFullyQualifiedName()));
+    JsonNode unscoped = mapper.readTree(getAssetCounts(client, null));
+    // -1 when the term is missing from the counts
+    assertEquals(0, scoped.path(unused.getFullyQualifiedName()).asInt(-1), "unused, scoped");
+    assertEquals(1, unscoped.path(applied.getFullyQualifiedName()).asInt(-1), "applied, unscoped");
+    assertEquals(0, unscoped.path(unused.getFullyQualifiedName()).asInt(-1), "unused, unscoped");
+  }
+
   private String getAssetCounts(OpenMetadataClient client, String parent) {
     RequestOptions.Builder optionsBuilder = RequestOptions.builder();
     if (parent != null) {
