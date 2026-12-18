@@ -591,12 +591,15 @@ public class SystemRepository implements DeploymentSettingPreparer {
   public Settings getEmailConfigInternal() {
     try {
       Settings setting = dao.getConfigWithKey(SettingsType.EMAIL_CONFIGURATION.value());
+      if (setting == null) {
+        return null;
+      }
       SmtpSettings emailConfig =
           SystemRepository.decryptEmailSetting((SmtpSettings) setting.getConfigValue());
       setting.setConfigValue(emailConfig);
       return setting;
     } catch (Exception ex) {
-      LOG.error("Error while trying fetch EMAIL Settings {}", ex.getMessage());
+      LOG.error("Error while trying fetch EMAIL Settings", ex);
     }
     return null;
   }
@@ -760,14 +763,23 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   private void preserveEmailSettings(Settings updated, Settings stored) {
     if (hasStoredEmailSettings(updated, stored)) {
-      SmtpSettings original =
-          decryptEmailSetting(JsonUtils.convertValue(stored.getConfigValue(), SmtpSettings.class));
+      SmtpSettings storedSmtp = JsonUtils.convertValue(stored.getConfigValue(), SmtpSettings.class);
       SmtpSettings replacement =
           JsonUtils.convertValue(updated.getConfigValue(), SmtpSettings.class);
-      replacement.setTemplates(original.getTemplates());
+      replacement.setTemplates(storedSmtp.getTemplates());
       if (replacement.getPassword() == null
           || PasswordEntityMasker.PASSWORD_MASK.equals(replacement.getPassword())) {
-        replacement.setPassword(original.getPassword());
+        try {
+          SmtpSettings original = decryptEmailSetting(storedSmtp);
+          replacement.setPassword(original.getPassword());
+        } catch (Exception ex) {
+          // The stored password cannot be decrypted (e.g. it was corrupted by a
+          // fernet:-prefix collision before the save path began rejecting them).
+          // The admin must enter the password again to replace it.
+          throw new BadRequestException(
+              "The stored SMTP password cannot be decrypted. Enter the password again to replace it.",
+              ex);
+        }
       }
       updated.setConfigValue(replacement);
     }
@@ -1214,7 +1226,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   public static SmtpSettings encryptEmailSetting(SmtpSettings decryptedSetting) {
     if (Fernet.getInstance().isKeyDefined()) {
-      String encryptedPwd = Fernet.getInstance().encryptIfApplies(decryptedSetting.getPassword());
+      String password = decryptedSetting.getPassword();
+      if (Fernet.isTokenized(password)) {
+        throw new BadRequestException(
+            "Email password cannot be set to an encrypted value. Enter the password in plain text.");
+      }
+      String encryptedPwd = Fernet.getInstance().encrypt(password);
       return decryptedSetting.withPassword(encryptedPwd);
     }
     return decryptedSetting;
