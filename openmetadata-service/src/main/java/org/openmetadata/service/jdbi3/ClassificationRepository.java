@@ -377,7 +377,6 @@ public class ClassificationRepository extends EntityRepository<Classification> {
           nullOrEmpty(parentFqn)
               ? FullyQualifiedName.build(classification.getFullyQualifiedName(), csvRecord.get(1))
               : FullyQualifiedName.add(parentFqn, csvRecord.get(1));
-      flushQueuedRowOf(tagFqn);
       Tag existingTag =
           ((TagRepository) Entity.getEntityRepository(TAG)).findByNameOrNull(tagFqn, Include.ALL);
       // On update, start from the stored tag so fields the CSV does not carry (recognizers,

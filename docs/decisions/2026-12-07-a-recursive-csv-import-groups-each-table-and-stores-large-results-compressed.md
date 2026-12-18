@@ -96,7 +96,5 @@ server logs the failure and returns the row results for the edits already commit
 - **Repeated rows.** When a file holds several rows for one entity, each is compared with what the
   row before it stored, and the last one wins. The rows queued so far are written first, so a
   repeated row ends that write batch early.
-  A blank cell that keeps the stored value (a tag's style, a term's properties) keeps what the
-  earlier row stored.
 - **Indexed fields.** The search write loads the fields a reindex reads and keeps the ones the
   import already loaded, which that load would clear.
