@@ -45,3 +45,8 @@ export const ENTITY_TASKS_TOOLTIP = {
     update: 'label.update-request-tag-plural',
   },
 };
+
+// The version panel sits fixed on the viewport's right edge at full height; pages
+// reserve its width with `version-data` (or `tw:w-[calc(100%-330px)]` on PageLayout).
+export const VERSION_PANEL_CLASS =
+  'tw:fixed tw:inset-y-0 tw:right-0 tw:z-1000 tw:flex tw:w-[330px] tw:flex-col tw:border-l tw:border-secondary tw:bg-surface';

@@ -10,6 +10,7 @@ import static org.openmetadata.service.util.AwsCredentialsUtil.isAwsIamAuthEnabl
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.security.KeyStoreException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -54,6 +55,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkConnectionBudget;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
+import org.openmetadata.service.search.IoThreadWatcher;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchEngine;
 import org.openmetadata.service.search.SearchHealthStatus;
@@ -114,6 +116,7 @@ public class OpenSearchClient implements SearchClient {
   private volatile boolean isNewClientAvailable;
   private final OpenSearchTransport transport;
   private final SdkHttpClient awsHttpClient; // Stored for cleanup on close()
+  private final IoThreadWatcher ioThreadWatcher = new IoThreadWatcher("opensearch-io");
 
   /** Caps bulk requests in flight on this client's connection pool, across all bulk sinks. */
   @Getter private final BulkConnectionBudget bulkConnectionBudget;
@@ -251,6 +254,11 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
+  public boolean hasDeadIoThread() {
+    return ioThreadWatcher.hasDeadThread();
+  }
+
+  @Override
   @SuppressWarnings("unchecked")
   public <T> T getHighLevelClient() {
     return (T) newClient;
@@ -349,6 +357,11 @@ public class OpenSearchClient implements SearchClient {
   @Override
   public void updateIndexSettings(String indexName, String settingsJson) {
     indexManager.updateIndexSettings(indexName, settingsJson);
+  }
+
+  @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    return indexManager.waitForPrimaryShards(indexName, timeout);
   }
 
   @Override
@@ -906,6 +919,7 @@ public class OpenSearchClient implements SearchClient {
 
             httpClientBuilder.evictExpiredConnections();
             httpClientBuilder.evictIdleConnections(TimeValue.ofSeconds(30));
+            httpClientBuilder.setThreadFactory(ioThreadWatcher.threadFactory());
 
             httpClientBuilder.useSystemProperties();
 

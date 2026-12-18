@@ -33,7 +33,7 @@ import { searchQuery } from '../../../../../../rest/searchAPI';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
 import { getTermQuery } from '../../../../../../utils/SearchPureUtils';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
-import { getUserRoleRefs } from '../../../../../../utils/UserRoleUtils';
+import { getUserEffectiveRoleRefs } from '../../../../../../utils/UserRoleUtils';
 import { getUserIdentifier } from '../../../../../../utils/UsersPureUtils';
 import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import UserPopOverCard from '../../../../../common/PopOverCard/UserPopOverCard';
@@ -163,7 +163,9 @@ const PersonaUsersTab = ({
       case 'teams':
         return renderRefList(user.teams);
       case 'roles':
-        return renderRefList(getUserRoleRefs(user, t('label.admin-superuser')));
+        return renderRefList(
+          getUserEffectiveRoleRefs(user, t('label.admin-superuser'))
+        );
       case 'actions':
         return canEdit ? (
           <ConfirmPopover

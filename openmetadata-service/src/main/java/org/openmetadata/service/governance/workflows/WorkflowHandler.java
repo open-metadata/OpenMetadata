@@ -2653,20 +2653,24 @@ public class WorkflowHandler {
    * that already had an open approval task from an earlier run. Only the superseded run's main
    * process instance (matched by business key = workflow instance id and the main process
    * definition key) is deleted, and the corresponding {@link WorkflowInstance} record is marked
-   * FAILED for audit. Failures are swallowed: this is best-effort cleanup of an orphaned Flowable
-   * process and must never propagate into — or roll back — the caller's transaction.
+   * SUPERSEDED while it is still running: a run that ended on its own meanwhile, such as a run a
+   * reviewer just approved, keeps the status it ended with. Failures are swallowed: this is
+   * best-effort cleanup of an orphaned Flowable process and must never propagate into — or roll
+   * back — the caller's transaction.
    */
-  public void terminateWorkflowInstance(
+  /** Returns whether the run's process is gone: deleted now, or already ended before. */
+  public boolean terminateWorkflowInstance(
       UUID workflowInstanceId, String mainWorkflowName, String reason) {
-    // Two steps guarded independently — a failure in one is logged on its own, never blocks the
-    // other. Reason string is whitelisted in WorkflowFailureListener so PROCESS_CANCELLED stays
-    // silent.
-    markWorkflowInstanceSupersededQuietly(workflowInstanceId, reason);
-    deleteMainProcessInstanceQuietly(workflowInstanceId, mainWorkflowName, reason);
+    // Marked before the delete: the end the deleted process records keeps a status set from
+    // outside its run. Reason string is whitelisted in WorkflowFailureListener so PROCESS_CANCELLED
+    // stays silent.
+    endWorkflowInstance(workflowInstanceId, WorkflowInstance.WorkflowStatus.SUPERSEDED, reason);
+    return deleteMainProcessInstanceQuietly(workflowInstanceId, mainWorkflowName, reason);
   }
 
-  private void deleteMainProcessInstanceQuietly(
+  private boolean deleteMainProcessInstanceQuietly(
       UUID workflowInstanceId, String mainWorkflowName, String reason) {
+    boolean isGone = true;
     try {
       ProcessInstance mainInstance =
           getRuntimeService()
@@ -2680,11 +2684,13 @@ public class WorkflowHandler {
     } catch (FlowableObjectNotFoundException e) {
       LOG.debug("Process instance for workflow {} already gone", workflowInstanceId);
     } catch (Exception e) {
+      isGone = false;
       LOG.warn(
           "Failed to delete Flowable process for superseded workflow instance {}: {}",
           workflowInstanceId,
           e.getMessage());
     }
+    return isGone;
   }
 
   /**
@@ -2721,24 +2727,6 @@ public class WorkflowHandler {
       } catch (IllegalArgumentException e) {
         LOG.debug("Process business key {} is not a workflow instance id", businessKey);
       }
-    }
-  }
-
-  private void markWorkflowInstanceSupersededQuietly(UUID workflowInstanceId, String reason) {
-    try {
-      WorkflowInstanceStateRepository workflowInstanceStateRepository =
-          (WorkflowInstanceStateRepository)
-              Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE);
-      WorkflowInstanceRepository workflowInstanceRepository =
-          (WorkflowInstanceRepository)
-              Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE);
-      workflowInstanceStateRepository.markInstanceStatesAsSuperseded(workflowInstanceId, reason);
-      workflowInstanceRepository.markInstanceAsSuperseded(workflowInstanceId, reason);
-    } catch (Exception e) {
-      LOG.warn(
-          "Failed to mark superseded workflow instance {} as SUPERSEDED: {}",
-          workflowInstanceId,
-          e.getMessage());
     }
   }
 

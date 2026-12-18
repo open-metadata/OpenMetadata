@@ -15,6 +15,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { usePersistentStorage } from '../../../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
+import { useSearchStore } from '../../../../hooks/useSearchStore';
 import {
   searchEntityTypeCounts,
   searchQuery,
@@ -133,6 +134,7 @@ jest.mock('../../../../utils/Domain/DomainClassBase', () => ({
 jest.mock('../../../../rest/searchAPI', () => ({
   searchQuery: jest.fn(),
   searchEntityTypeCounts: jest.fn(),
+  getNLPEnabledStatus: jest.fn().mockResolvedValue(false),
 }));
 
 jest.mock('../../../../rest/tasksAPI', () => ({
@@ -199,6 +201,11 @@ describe('GlobalSearchModal', () => {
     jest.clearAllMocks();
     mockSources = [chatsSource];
     useGlobalSearchStore.setState({ isOpen: false, entry: 'all' });
+    useSearchStore.setState({
+      isNLPEnabled: false,
+      isNLPActive: false,
+      isNLPInitialized: true,
+    });
     useApplicationStore.setState({
       currentUser: { id: 'u1', name: 'karthick', email: 'k@x.io' },
     });
@@ -315,6 +322,35 @@ describe('GlobalSearchModal', () => {
 
     // The first result starts highlighted; one ArrowDown moves to the second.
     press('ArrowDown');
+    press('Enter');
+
+    expect(mockNavigate).toHaveBeenCalledWith(
+      expect.stringContaining('customer_orders')
+    );
+  });
+
+  it('keeps the highlighted row when a section above it lands later', async () => {
+    let resolveChats: ((value: unknown) => void) | undefined;
+    (chatsSource.search as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveChats = resolve;
+        })
+    );
+    useGlobalSearchStore.setState({ isOpen: true, entry: 'all' });
+    renderModal();
+    await type('customer');
+    press('ArrowDown');
+    await act(async () => {
+      // Bigger than the 2 data assets, so the chats section sorts above them.
+      resolveChats?.({
+        count: 5,
+        rows: [{ id: 'c9', title: 'Customer chat', icon: null, href: '/c/c9' }],
+      });
+    });
+
+    expect(screen.getByTestId('global-search-row-c9')).toBeInTheDocument();
+
     press('Enter');
 
     expect(mockNavigate).toHaveBeenCalledWith(
@@ -603,5 +639,135 @@ describe('GlobalSearchModal', () => {
     expect(decodeURIComponent(mockNavigate.mock.calls[0][0])).toContain(
       `customPropertyFilter=${CUSTOM_PROPERTY_FILTER}`
     );
+  });
+
+  describe('natural-language search', () => {
+    beforeEach(() => {
+      useSearchStore.setState({ isNLPEnabled: true, isNLPActive: true });
+      useGlobalSearchStore.setState({ isOpen: true, entry: 'all' });
+    });
+
+    it('offers the AI query suggestions and fills the input from one', async () => {
+      renderModal();
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+      });
+
+      fireEvent.click(screen.getByText('Tables owned by marketing'));
+
+      expect(screen.getByTestId('global-search-input')).toHaveValue(
+        'Tables owned by marketing'
+      );
+    });
+
+    it('searches nothing while typing, hides the tabs and opens Explore on Enter', async () => {
+      renderModal();
+      await type('tables owned by marketing');
+
+      expect(searchQuery).not.toHaveBeenCalled();
+      expect(searchEntityTypeCounts).not.toHaveBeenCalled();
+      expect(listTasks).not.toHaveBeenCalled();
+      expect(
+        screen.queryByTestId('global-search-tab-all')
+      ).not.toBeInTheDocument();
+
+      press('Enter');
+
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(decodeURIComponent(mockNavigate.mock.calls[0][0])).toContain(
+        'search=tables owned by marketing'
+      );
+      expect(useGlobalSearchStore.getState().isOpen).toBe(false);
+    });
+
+    it('lists no recent searches to arrow through or run with Enter', async () => {
+      renderModal();
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+      });
+
+      press('ArrowDown');
+
+      const input = screen.getByTestId('global-search-input');
+
+      expect(input).not.toHaveAttribute('aria-activedescendant');
+      expect(input).not.toHaveAttribute('aria-controls');
+    });
+
+    it('drops the filters of a tab it hides when turned on', async () => {
+      useSearchStore.setState({ isNLPActive: false });
+      renderModal();
+      await type('customer');
+      press('Tab');
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+      });
+      fireEvent.click(screen.getByTestId('explore-quick-filters'));
+      fireEvent.click(screen.getByTestId('global-search-nlp-toggle'));
+      await type('tables owned by marketing');
+      press('Enter');
+
+      const url = decodeURIComponent(mockNavigate.mock.calls[0][0]);
+
+      expect(url).toContain('search=tables owned by marketing');
+      expect(url).not.toContain('owners.displayName');
+    });
+
+    it('keeps the plugin query action on ⌘↵', async () => {
+      renderModal();
+      await type('tables owned by marketing');
+
+      expect(screen.getByTestId('query-action')).toBeInTheDocument();
+
+      press('Enter', { metaKey: true });
+
+      expect(mockNavigate).toHaveBeenCalledWith(
+        '/?prompt=tables owned by marketing'
+      );
+    });
+
+    it('is not offered in a scoped search', async () => {
+      useGlobalSearchStore.setState({ isOpen: true, entry: 'chats' });
+      renderModal();
+      await type('orders');
+
+      expect(
+        screen.queryByTestId('global-search-nlp-toggle')
+      ).not.toBeInTheDocument();
+      expect(chatsSource.search).toHaveBeenCalledWith(
+        'orders',
+        expect.anything()
+      );
+    });
+
+    it('does nothing on Enter with an empty query', async () => {
+      renderModal();
+      press('Enter');
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('turns off from the toggle, remembers it and searches again', async () => {
+      renderModal();
+      fireEvent.click(screen.getByTestId('global-search-nlp-toggle'));
+
+      expect(useSearchStore.getState().isNLPActive).toBe(false);
+      expect(
+        usePersistentStorage.getState().preferences.karthick.isNLPActive
+      ).toBe(false);
+
+      await type('customer');
+
+      expect(searchQuery).toHaveBeenCalled();
+    });
+
+    it('has no toggle when natural-language search is disabled', () => {
+      useSearchStore.setState({ isNLPEnabled: false });
+      renderModal();
+
+      expect(
+        screen.queryByTestId('global-search-nlp-toggle')
+      ).not.toBeInTheDocument();
+    });
   });
 });

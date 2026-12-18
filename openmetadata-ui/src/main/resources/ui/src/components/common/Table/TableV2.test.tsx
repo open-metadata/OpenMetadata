@@ -292,7 +292,7 @@ describe('TableV2 tree regressions', () => {
     expect(wrapper).toHaveClass(
       'tw:bg-primary_alt!',
       'tw:dark:border-primary',
-      'tw:[&_tbody:not(table_table_tbody):not([data-empty])>tr:hover>td]:bg-primary_hover'
+      'tw:[&_tbody:not(table_table_tbody):not([data-empty])>tr:not([data-no-hover]):hover>td]:bg-primary_hover'
     );
     expect(wrapper).not.toHaveClass('tw:border-utility-gray-200');
     expect(wrapper).not.toHaveClass(

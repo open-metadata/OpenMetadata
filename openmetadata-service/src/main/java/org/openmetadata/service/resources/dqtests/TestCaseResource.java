@@ -72,6 +72,7 @@ import org.openmetadata.schema.type.BulkCreateResult;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -124,6 +125,10 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
   public static final String COLLECTION_PATH = "/v1/dataQuality/testCases/";
   private static final List<MetadataOperation> VIEW_TESTS_ONLY =
       List.of(MetadataOperation.VIEW_TESTS);
+  // The followed tables go into one terms query, which Elasticsearch refuses past
+  // index.max_terms_count (65,536 by default): the read stops well short of it
+  // (ADR:2026-12-16-data-quality-followed-filter-reads-at-most-10000-tables).
+  static final int MAX_FOLLOWED_TABLES = 10_000;
   private final TestCaseMapper mapper = new TestCaseMapper();
   private final TestCaseResultMapper testCaseResultMapper = new TestCaseResultMapper();
   static final String FIELDS =
@@ -520,7 +525,10 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
           @QueryParam("createdBy")
           String createdBy,
       @Parameter(
-              description = "Filter test cases by entities followed by a user",
+              description =
+                  "Filter test cases on the tables a user follows. Only the first "
+                      + MAX_FOLLOWED_TABLES
+                      + " followed tables are considered.",
               schema = @Schema(type = "string"))
           @QueryParam("followedBy")
           String followedBy,
@@ -1865,6 +1873,23 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
     return ids.toString();
   }
 
+  // A test case's followers are its table's (TestCaseRepository.inheritFollowers), and a follow is
+  // recorded on the table alone: the followers copied into a test case's search document are never
+  // updated by a later follow. So the tables are read from the follow relationship itself.
+  private static String followedTableIds(String followedBy) {
+    UUID followerId = UUID.fromString(resolveUserOrTeamIds(followedBy, false));
+    return String.join(
+        ",",
+        Entity.getCollectionDAO()
+            .relationshipDAO()
+            .findToIdsWithLimit(
+                followerId,
+                Entity.USER,
+                Relationship.FOLLOWS.ordinal(),
+                Entity.TABLE,
+                MAX_FOLLOWED_TABLES));
+  }
+
   private static void validateTimestamps(Long startTimestamp, Long endTimestamp) {
     if ((startTimestamp == null && endTimestamp != null)
         || (startTimestamp != null && endTimestamp == null)) {
@@ -1972,8 +1997,7 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
       searchListFilter.addQueryParam("owners", ownerIds);
     }
     if (!nullOrEmpty(followedBy)) {
-      String followerIds = resolveUserOrTeamIds(followedBy, false); // don't include team members
-      searchListFilter.addQueryParam("followedBy", followerIds);
+      searchListFilter.addQueryParam("followedTableIds", followedTableIds(followedBy));
     }
 
     // Add timestamp parameters

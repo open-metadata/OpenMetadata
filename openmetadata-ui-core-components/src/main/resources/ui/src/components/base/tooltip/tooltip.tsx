@@ -134,7 +134,7 @@ interface TooltipProps
 // development-only check calls getComputedStyle and throws when the span is
 // rendered into a collection's window-less document (a disabled button in the
 // Tabs `actions` slot). Unfocusable spans drop the tabIndex so nothing,
-// including antd FocusTrap.restoreFocus(), can reach them.
+// including a focus trap restoring focus, can reach them.
 const SpanTrigger = ({
   children,
   className,
@@ -198,8 +198,8 @@ export const Tooltip = ({
 
   // A disabled control fires no pointer or focus events, so react-aria never
   // opens the tooltip on it - precisely backwards for the common case, where
-  // the tooltip exists to explain *why* the control is disabled. antd wrapped
-  // disabled children in its own listener element for this reason.
+  // the tooltip exists to explain *why* the control is disabled. The span
+  // wrapper below gives disabled children a listener element for this reason.
   const isDisabledChild =
     isValidElement<{ isDisabled?: boolean; disabled?: boolean }>(children) &&
     Boolean(children.props.isDisabled ?? children.props.disabled);
