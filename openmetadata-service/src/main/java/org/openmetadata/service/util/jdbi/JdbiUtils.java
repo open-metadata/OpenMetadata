@@ -16,6 +16,8 @@ import org.openmetadata.service.resources.settings.SettingsSnapshotTransactionHa
 import org.openmetadata.service.util.RestUtil;
 
 public class JdbiUtils {
+  /** The name of the pool API requests use; its metrics carry it as the {@code pool} tag. */
+  public static final String REQUEST_POOL = "database";
 
   public static Jdbi createAndSetupJDBI(Environment environment, DataSourceFactory dbFactory) {
     DatabaseAuthenticationProviderFactory.get(dbFactory.getUrl())
@@ -27,10 +29,10 @@ public class JdbiUtils {
               dbFactory.setPassword(token);
             });
 
-    ManagedDataSource requestPool = dbFactory.build(environment.metrics(), "database");
+    ManagedDataSource requestPool = dbFactory.build(environment.metrics(), REQUEST_POOL);
     Jdbi jdbiInstance =
         new JdbiFactory()
-            .build(environment, dbFactory, WorkflowConnections.route(requestPool), "database");
+            .build(environment, dbFactory, WorkflowConnections.route(requestPool), REQUEST_POOL);
     jdbiInstance.setSqlLogger(new OMSqlLogger());
     LazySqlObjectFactory.install(jdbiInstance);
     SettingsSnapshotTransactionHandler.install(jdbiInstance);

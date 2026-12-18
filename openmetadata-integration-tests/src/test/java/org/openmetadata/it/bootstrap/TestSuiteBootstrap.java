@@ -13,7 +13,6 @@
 
 package org.openmetadata.it.bootstrap;
 
-import com.codahale.metrics.MetricRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
@@ -1416,15 +1415,6 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
         .filter(type::isInstance)
         .map(type::cast)
         .findFirst();
-  }
-
-  /** The application's Dropwizard metric registry, where the request pool reports its gauges. */
-  public static MetricRegistry getMetricRegistry() {
-    if (APP == null) {
-      throw new IllegalStateException(
-          "Application is not running. Ensure TestSuiteBootstrap has initialized.");
-    }
-    return APP.getEnvironment().metrics();
   }
 
   /**

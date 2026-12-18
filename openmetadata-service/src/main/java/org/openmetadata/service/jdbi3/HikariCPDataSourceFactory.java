@@ -17,8 +17,10 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.metrics.micrometer.MicrometerMetricsTrackerFactory;
 import io.dropwizard.db.DataSourceFactory;
 import io.dropwizard.db.ManagedDataSource;
+import io.micrometer.core.instrument.Metrics;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.io.PrintWriter;
@@ -93,18 +95,9 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
     initializeAwsRdsIamAuth();
 
     HikariConfig config = buildHikariConfig(name);
-
-    if (metricRegistry != null) {
-      config.setMetricRegistry(metricRegistry);
-    }
-
-    try {
-      config.setMetricsTrackerFactory(
-          new com.zaxxer.hikari.metrics.micrometer.MicrometerMetricsTrackerFactory(
-              io.micrometer.core.instrument.Metrics.globalRegistry));
-    } catch (Exception e) {
-      LOG.debug("Could not set Micrometer metrics tracker: {}", e.getMessage());
-    }
+    // Micrometer, not Dropwizard's registry: HikariCP takes one metrics sink, and every reader of
+    // pool metrics (Prometheus, the pool gauge, diagnostics) reads Micrometer.
+    attachMicrometerMetrics(config);
 
     LOG.debug(
         "Creating standard ManagedHikariDataSource (custom DataSource handling done in config)");
@@ -178,9 +171,8 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
     if (workload != PoolWorkload.SHORT_STATEMENTS && !hasExplicitLeakDetectionThreshold()) {
       config.setLeakDetectionThreshold(0);
     }
-    // The request pool gets Dropwizard's MetricRegistry in build(); these pools have no registry
-    // to attach to, so wire them to the global Micrometer registry instead. Without this a
-    // subsystem pool running dry is invisible — it surfaces only as unexplained slow workflows.
+    // Without this a subsystem pool running dry is invisible: it surfaces only as unexplained slow
+    // workflows.
     attachMicrometerMetrics(config);
     // Defer the first physical connect to first getConnection() rather than to pool construction.
     // These pools are built during startup, after the request pool has already proven the database
@@ -204,13 +196,7 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
   }
 
   private static void attachMicrometerMetrics(HikariConfig config) {
-    try {
-      config.setMetricsTrackerFactory(
-          new com.zaxxer.hikari.metrics.micrometer.MicrometerMetricsTrackerFactory(
-              io.micrometer.core.instrument.Metrics.globalRegistry));
-    } catch (Exception e) {
-      LOG.debug("Could not set Micrometer metrics tracker: {}", e.getMessage());
-    }
+    config.setMetricsTrackerFactory(new MicrometerMetricsTrackerFactory(Metrics.globalRegistry));
   }
 
   private HikariConfig buildHikariConfig(String poolNameToUse) {

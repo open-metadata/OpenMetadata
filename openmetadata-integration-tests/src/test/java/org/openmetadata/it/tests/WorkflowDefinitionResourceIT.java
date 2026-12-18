@@ -16,7 +16,6 @@ import static org.openmetadata.it.util.SearchDocs.tagFqns;
 import static org.openmetadata.service.util.RestUtil.PENDING_CHANGE_HEADER;
 import static org.openmetadata.service.util.TestUtils.simulateWork;
 
-import com.codahale.metrics.Gauge;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -94,7 +93,6 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junitpioneer.jupiter.RetryingTest;
 import org.openmetadata.it.bootstrap.SharedEntities;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
@@ -226,6 +224,7 @@ import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.util.EntityUtil;
+import org.openmetadata.service.util.jdbi.JdbiUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -1216,13 +1215,13 @@ public class WorkflowDefinitionResourceIT {
           .until(sink::isWriting);
 
       assertTrue(
-          enginePoolActiveConnections() >= jobs,
+          activeConnections("flowable-runtime-pool") >= jobs,
           "each waiting job holds a connection of the engine pool");
       await("the request pool to lend fewer connections than there are waiting jobs")
           .during(Duration.ofSeconds(1))
           .atMost(Duration.ofSeconds(3))
           .pollInterval(Duration.ofMillis(200))
-          .until(() -> requestPoolActiveConnections() < jobs);
+          .until(() -> activeConnections(JdbiUtils.REQUEST_POOL) < jobs);
 
       sink.release();
       await("every periodic batch to finish")
@@ -1242,24 +1241,13 @@ public class WorkflowDefinitionResourceIT {
     }
   }
 
-  /** Connections the engine's pool of the server in this JVM has lent out right now. */
-  private static double enginePoolActiveConnections() {
+  /** Connections the named pool of the server in this JVM has lent out right now. */
+  private static double activeConnections(String pool) {
     return Metrics.globalRegistry
         .get("hikaricp.connections.active")
-        .tag("pool", "flowable-runtime-pool")
+        .tag("pool", pool)
         .gauge()
         .value();
-  }
-
-  /**
-   * Connections the request pool of the server in this JVM has lent out right now. That pool
-   * reports to Dropwizard's registry, not to Micrometer.
-   */
-  private static int requestPoolActiveConnections() {
-    Gauge<?> active =
-        TestSuiteBootstrap.getMetricRegistry().getGauges().get("database.pool.ActiveConnections");
-    assertNotNull(active, "the request pool reports its active connections");
-    return ((Number) active.getValue()).intValue();
   }
 
   /**
