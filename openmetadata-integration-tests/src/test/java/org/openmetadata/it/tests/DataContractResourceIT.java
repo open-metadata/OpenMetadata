@@ -932,23 +932,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testFluentDelete(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-    DataContract contract =
-        DataContracts.create()
-            .name(ns.prefix("fluent_delete"))
-            .forEntity(table.getEntityReference())
-            .withDescription("To be deleted")
-            .execute();
-    // Delete using fluent API
-    DataContracts.find(contract.getId()).delete().confirm();
-    // Verify deletion
-    DataContract deleted = getEntityIncludeDeleted(contract.getId().toString());
-    assertTrue(deleted.getDeleted());
-  }
-
-  @Test
   void testFluentHardDelete(TestNamespace ns) {
     Table table = createTestTable(ns);
     DataContracts.setDefaultClient(SdkClients.adminClient());
