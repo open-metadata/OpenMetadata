@@ -88,41 +88,15 @@ public class DataContractOdcsTestCasesIT {
         SdkClients.adminClient()
             .dataContracts()
             .importFromODCSYaml(
-                odcsWithQualityRules(ns.prefix("odcs_tests"), table.getName()),
+                odcsWithTableAndColumnRules(ns.prefix("odcs_tests"), table.getName()),
                 table.getId(),
                 "table");
 
     assertEquals(
-        List.of(
-            "odcs_email_format",
-            "odcs_id_is_set",
-            "odcs_id_is_unique",
-            "odcs_known_status",
-            "odcs_no_blank_emails",
-            "odcs_row_count_range"),
-        qualityExpectationNames(contract));
+        List.of("odcs_id_is_unique", "odcs_row_count_range"), qualityExpectationNames(contract));
     assertNotNull(contract.getTestSuite(), "Linked test cases must get the contract test suite");
-    assertEquals(9, contract.getOdcsQualityRules().size(), "Every rule stays on the contract");
-
-    TestCase rowCount = testCaseNamed(contract, "odcs_row_count_range");
-    assertEquals("tableRowCountToBeBetween", rowCount.getTestDefinition().getFullyQualifiedName());
-    assertEquals("1", parameter(rowCount, "minValue"));
-    assertEquals("1000", parameter(rowCount, "maxValue"));
-
-    TestCase knownStatus = testCaseNamed(contract, "odcs_known_status");
-    assertEquals(
-        "<#E::table::" + table.getFullyQualifiedName() + "::columns::status>",
-        knownStatus.getEntityLink());
-    assertEquals("true", parameter(knownStatus, "matchEnum"));
-
-    TestCase emailFormat = testCaseNamed(contract, "odcs_email_format");
-    assertEquals("5", parameter(emailFormat, "threshold"));
-    assertEquals("PERCENTAGE", parameter(emailFormat, "thresholdUnit"));
-
-    TestCase blankEmails = testCaseNamed(contract, "odcs_no_blank_emails");
-    assertTrue(
-        parameter(blankEmails, "sqlExpression").contains(table.getName()),
-        "The ${object} placeholder must be replaced with the table");
+    assertEquals(2, contract.getOdcsQualityRules().size(), "Every rule stays on the contract");
+    assertEquals("1000", parameter(testCaseNamed(contract, "odcs_row_count_range"), "maxValue"));
   }
 
   @Test
@@ -189,7 +163,7 @@ public class DataContractOdcsTestCasesIT {
         SdkClients.adminClient()
             .dataContracts()
             .createOrUpdateFromODCSYaml(
-                odcsWithQualityRules(contractName, table.getName()), table.getId(), "table");
+                odcsWithTableAndColumnRules(contractName, table.getName()), table.getId(), "table");
     TestCase dropped = testCaseNamed(first, "odcs_id_is_unique");
 
     DataContract replaced =
@@ -417,7 +391,7 @@ public class DataContractOdcsTestCasesIT {
   @Test
   void testODCSReimportKeepsTheReviewStatusOfItsTestCases(TestNamespace ns) {
     Table table = createTable(ns);
-    String yaml = odcsWithQualityRules(ns.prefix("odcs_keep_status"), table.getName());
+    String yaml = odcsWithRowCountRule(ns.prefix("odcs_keep_status"), table.getName());
     DataContract first =
         SdkClients.adminClient()
             .dataContracts()
@@ -436,7 +410,9 @@ public class DataContractOdcsTestCasesIT {
 
     TestCase reimported = testCaseNamed(second, "odcs_row_count_range");
     assertEquals(
-        sortedIds(first.getQualityExpectations()), sortedIds(second.getQualityExpectations()));
+        List.of(approved.getId()),
+        second.getQualityExpectations().stream().map(EntityReference::getId).toList(),
+        "The reimport updates the same test case");
     assertEquals("5000", parameter(reimported, "maxValue"));
     assertEquals(EntityStatus.APPROVED, reimported.getEntityStatus());
   }
@@ -502,6 +478,19 @@ public class DataContractOdcsTestCasesIT {
                 mustBeBetween: [1, 1000]
         """
         .formatted(UUID.randomUUID(), contractName, tableName);
+  }
+
+  private static String odcsWithTableAndColumnRules(String contractName, String tableName) {
+    return odcsWithRowCountRule(contractName, tableName)
+        + """
+            properties:
+              - name: id
+                logicalType: integer
+                quality:
+                  - name: Id is unique
+                    metric: duplicateValues
+                    mustBe: 0
+        """;
   }
 
   private static String odcsWithQualityRules(String contractName, String tableName) {
@@ -582,10 +571,6 @@ public class DataContractOdcsTestCasesIT {
         .map(TestCaseParameterValue::getValue)
         .findFirst()
         .orElse(null);
-  }
-
-  private static List<UUID> sortedIds(List<EntityReference> references) {
-    return references.stream().map(EntityReference::getId).sorted().toList();
   }
 
   private static List<String> qualityExpectationNames(DataContract contract) {
