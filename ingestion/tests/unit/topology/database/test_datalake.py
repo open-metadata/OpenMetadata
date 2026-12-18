@@ -732,11 +732,11 @@ class DatalakeYieldTableNameTest(TestCase):
 
         with (
             patch(
-                "metadata.ingestion.source.database.datalake.metadata.fetch_dataframe_first_chunk",
+                "metadata.utils.datalake.datalake_utils.fetch_dataframe_first_chunk",
                 return_value=(iter([mock_df]), None),
             ),
             patch(
-                "metadata.ingestion.source.database.datalake.metadata.DataFrameColumnParser.create",
+                "metadata.utils.datalake.datalake_utils.DataFrameColumnParser.create",
                 return_value=mock_column_parser,
             ),
             patch(
@@ -797,7 +797,7 @@ def discover_table_and_schema_wrapper(source):
     discovered_table = next(source.get_tables_name_and_type())
 
     with patch(
-        "metadata.ingestion.source.database.datalake.metadata.fetch_dataframe_first_chunk",
+        "metadata.utils.datalake.datalake_utils.fetch_dataframe_first_chunk",
         return_value=(None, None),
     ) as fetch_dataframe:
         assert list(source.yield_table(discovered_table)) == []
@@ -825,6 +825,8 @@ def test_csv_dialect_reaches_schema_inference(datalake_manifest_source, escapech
 
     assert result.left is None
     assert [column.name.root for column in result.right.columns] == columns
+    source.client.client.get_object.assert_called_once()
+    source.client.client.list_objects_v2.assert_not_called()
 
 
 def test_manifest_separator_reaches_schema_inference(datalake_manifest_source):
@@ -902,7 +904,7 @@ class TestYieldTableSchemaInferenceLimits:
     def _payload(self, source: DatalakeSource) -> Column:
         with (
             patch(
-                "metadata.ingestion.source.database.datalake.metadata.fetch_dataframe_first_chunk",
+                "metadata.utils.datalake.datalake_utils.fetch_dataframe_first_chunk",
                 return_value=(iter([pd.DataFrame.from_records(self.RECORDS)]), None),
             ),
             patch(

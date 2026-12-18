@@ -394,7 +394,7 @@ class StorageUnitTest(TestCase):
     #  Most of the parsing support are covered in test_datalake unit tests related to the Data lake implementation
     def test_extract_column_definitions(self):
         with patch(
-            "metadata.ingestion.source.storage.storage_service.fetch_dataframe_first_chunk",
+            "metadata.utils.datalake.datalake_utils.fetch_dataframe_first_chunk",
             return_value=(
                 iter(
                     [
@@ -438,7 +438,7 @@ class StorageUnitTest(TestCase):
     def test_extract_column_definitions_propagates_session(self):
         sentinel_session = object()
         with patch(
-            "metadata.ingestion.source.storage.storage_service.fetch_dataframe_first_chunk",
+            "metadata.utils.datalake.datalake_utils.fetch_dataframe_first_chunk",
             return_value=(None, None),
         ) as mock_fetch:
             self.object_store_source.extract_column_definitions(

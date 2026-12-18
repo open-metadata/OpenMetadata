@@ -212,6 +212,34 @@ def fetch_dataframe_first_chunk(
     return None
 
 
+def infer_file_columns(
+    config_source,
+    client,
+    file_fqn: DatalakeTableSchemaWrapper,
+    session=None,
+    *,
+    limits: InferenceLimits = NO_LIMITS,
+    report: InferenceReport | None = None,
+) -> list[Column]:
+    """Read the first chunk of an exact file and infer its data columns."""
+    chunks, raw_data = fetch_dataframe_first_chunk(  # pyright: ignore[reportGeneralTypeIssues]
+        config_source=config_source,
+        client=client,
+        file_fqn=file_fqn,
+        fetch_raw_data=True,
+        session=session,
+    )
+    if not chunks:
+        return []
+    return DataFrameColumnParser.create(
+        next(chunks),
+        file_fqn.file_extension,
+        raw_data=raw_data,
+        limits=limits,
+        report=report,
+    ).get_columns()
+
+
 def get_file_format_type(key_name, metadata_entry=None):
     for supported_types in SupportedTypes:
         if key_name.lower().endswith(supported_types.value.lower()):

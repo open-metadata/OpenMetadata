@@ -57,6 +57,7 @@ from metadata.ingestion.source.storage.storage_service import (
     KEY_SEPARATOR,
     OPENMETADATA_TEMPLATE_FILE_NAME,
     StorageServiceSource,
+    iter_schema_sample_keys,
 )
 from metadata.readers.archive import (
     ArchiveEntry,
@@ -71,7 +72,6 @@ from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
 from metadata.utils.logger import ingestion_logger
-from metadata.utils.path_pattern import pick_sample_keys, sample_key_candidates
 from metadata.utils.schema_inference import InferenceReport
 from metadata.utils.storage_utils import is_excluded_artifact
 
@@ -543,55 +543,22 @@ class GcsSource(StorageServiceSource):
         return full_path
 
     def _get_sample_file_paths(self, bucket: GCSBucketResponse, metadata_entry: MetadataEntry) -> Iterable[str]:
-        """Yield samples from a follow-up batch only if the first samples did not yield a schema."""
         prefix = self._get_sample_file_prefix(metadata_entry=metadata_entry)
         if not prefix:
             return
 
-        page_token = None
-        found_samples = False
-        try:
+        def fetch_batch(token: str | None) -> tuple[Iterable[tuple[str | None, int | None]], str | None]:
             client = self.gcs_clients.storage_client.clients[bucket.project_id]
-            for _ in range(MAX_SAMPLE_LISTING_BATCHES):
-                response = client.list_blobs(
-                    bucket.name,
-                    prefix=prefix,
-                    max_results=SAMPLE_LISTING_BATCH_SIZE,
-                    page_token=page_token,
-                )
-                all_keys = [
-                    entry.name
-                    for entry in response
-                    if entry.name
-                    and entry.size != 0
-                    and not entry.name.endswith(KEY_SEPARATOR)
-                    and not is_excluded_artifact(entry.name)
-                ]
-                candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
-                if candidate_keys:
-                    found_samples = True
-                    result_keys = pick_sample_keys(candidate_keys)
-                    logger.info("Files %s were picked to infer data structure from.", result_keys)
-                    yield from result_keys
-                # max_results caps the whole iterator, so a continuation can remain after it stops.
-                page_token = response.next_page_token
-                if not page_token:
-                    break
-        except Exception:
-            logger.debug(traceback.format_exc())
-            self._listing_incomplete = True
-            logger.warning("Error when trying to list objects in GCS bucket %s at prefix %s", bucket.name, prefix)
-            return
-
-        if page_token:
-            self._listing_incomplete = True
-            self.status.warning(
-                f"{bucket.name}/{prefix.rstrip(KEY_SEPARATOR)}",
-                f"Schema sampling stopped after {SAMPLE_LISTING_BATCH_SIZE * MAX_SAMPLE_LISTING_BATCHES} "
-                "objects while more objects remained.",
+            response = client.list_blobs(
+                bucket.name, prefix=prefix, max_results=SAMPLE_LISTING_BATCH_SIZE, page_token=token
             )
-        if not found_samples:
-            logger.warning("No sample files found in %s with %s extension", prefix, metadata_entry.structureFormat)
+            # The SDK may fetch several HTTP pages to fill one bounded iterator.
+            objects = [(entry.name, entry.size) for entry in response]
+            return objects, response.next_page_token
+
+        yield from iter_schema_sample_keys(
+            self, bucket.name, prefix, metadata_entry.structureFormat, fetch_batch, MAX_SAMPLE_LISTING_BATCHES
+        )
 
     def _get_bucket_source_url(self, bucket: GCSBucketResponse) -> str | None:
         """
