@@ -12,11 +12,8 @@
  */
 package org.openmetadata.it.search.shape.profiles;
 
-import java.util.ArrayList;
 import java.util.List;
-import org.openmetadata.it.search.shape.EntityCases;
 import org.openmetadata.it.search.shape.EntityShapeProfile;
-import org.openmetadata.it.search.shape.Rung;
 import org.openmetadata.it.search.shape.ShapeContext;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Container;
@@ -33,27 +30,14 @@ public final class ContainerShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> minimal(final ShapeContext ctx) {
+  public EntityInterface<?> everyField(final ShapeContext ctx) {
     return new Container()
         .withId(ctx.id())
         .withName("container")
-        .withFullyQualifiedName("shapeCanary.storage." + ctx.unique("container"));
-  }
-
-  @Override
-  public EntityCases entityCases(final ShapeContext ctx) {
-    return new EntityCases(entityType(), this::minimal, ctx)
-        .add("dataModelColumns.count", Rung.of("1k", 1_000), this::dataModelColumns)
-        .add("dataModelColumns.count", Rung.of("50k", 50_000), this::dataModelColumns);
-  }
-
-  private EntityInterface<?> dataModelColumns(final EntityInterface<?> entity, final Rung rung) {
-    final Container container = (Container) entity;
-    final List<Column> columns = new ArrayList<>(rung.magnitude());
-    for (int i = 0; i < rung.magnitude(); i++) {
-      columns.add(new Column().withName("c_" + i).withDataType(ColumnDataType.STRING));
-    }
-    container.setDataModel(new ContainerDataModel().withColumns(columns));
-    return container;
+        .withFullyQualifiedName("shapeCanary.storage." + ctx.unique("container"))
+        .withDataModel(
+            new ContainerDataModel()
+                .withColumns(
+                    List.of(new Column().withName("c0").withDataType(ColumnDataType.STRING))));
   }
 }

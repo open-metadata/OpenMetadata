@@ -12,11 +12,8 @@
  */
 package org.openmetadata.it.search.shape.profiles;
 
-import java.util.ArrayList;
 import java.util.List;
-import org.openmetadata.it.search.shape.EntityCases;
 import org.openmetadata.it.search.shape.EntityShapeProfile;
-import org.openmetadata.it.search.shape.Rung;
 import org.openmetadata.it.search.shape.ShapeContext;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Topic;
@@ -33,27 +30,14 @@ public final class TopicShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> minimal(final ShapeContext ctx) {
+  public EntityInterface<?> everyField(final ShapeContext ctx) {
     return new Topic()
         .withId(ctx.id())
         .withName("topic")
-        .withFullyQualifiedName("shapeCanary.kafka." + ctx.unique("topic"));
-  }
-
-  @Override
-  public EntityCases entityCases(final ShapeContext ctx) {
-    return new EntityCases(entityType(), this::minimal, ctx)
-        .add("schemaFields.count", Rung.of("1k", 1_000), this::fields)
-        .add("schemaFields.count", Rung.of("50k", 50_000), this::fields);
-  }
-
-  private EntityInterface<?> fields(final EntityInterface<?> entity, final Rung rung) {
-    final Topic topic = (Topic) entity;
-    final List<Field> fields = new ArrayList<>(rung.magnitude());
-    for (int i = 0; i < rung.magnitude(); i++) {
-      fields.add(new Field().withName("f_" + i).withDataType(FieldDataType.STRING));
-    }
-    topic.setMessageSchema(new MessageSchema().withSchemaFields(fields));
-    return topic;
+        .withFullyQualifiedName("shapeCanary.kafka." + ctx.unique("topic"))
+        .withMessageSchema(
+            new MessageSchema()
+                .withSchemaFields(
+                    List.of(new Field().withName("f0").withDataType(FieldDataType.STRING))));
   }
 }

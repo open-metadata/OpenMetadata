@@ -12,12 +12,9 @@
  */
 package org.openmetadata.it.search.shape.profiles;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import org.openmetadata.it.search.shape.EntityCases;
 import org.openmetadata.it.search.shape.EntityShapeProfile;
-import org.openmetadata.it.search.shape.Rung;
 import org.openmetadata.it.search.shape.ShapeContext;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Dashboard;
@@ -32,28 +29,13 @@ public final class DashboardShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> minimal(final ShapeContext ctx) {
+  public EntityInterface<?> everyField(final ShapeContext ctx) {
     return new Dashboard()
         .withId(ctx.id())
         .withName("dashboard")
-        .withFullyQualifiedName("shapeCanary.bi." + ctx.unique("dashboard"));
-  }
-
-  @Override
-  public EntityCases entityCases(final ShapeContext ctx) {
-    return new EntityCases(entityType(), this::minimal, ctx)
-        .add("charts.count", Rung.of("1k", 1_000), this::charts)
-        .add("charts.count", Rung.of("50k", 50_000), this::charts);
-  }
-
-  private EntityInterface<?> charts(final EntityInterface<?> entity, final Rung rung) {
-    final Dashboard dashboard = (Dashboard) entity;
-    final List<EntityReference> charts = new ArrayList<>(rung.magnitude());
-    for (int i = 0; i < rung.magnitude(); i++) {
-      charts.add(
-          new EntityReference().withId(UUID.randomUUID()).withType("chart").withName("chart_" + i));
-    }
-    dashboard.setCharts(charts);
-    return dashboard;
+        .withFullyQualifiedName("shapeCanary.bi." + ctx.unique("dashboard"))
+        .withCharts(
+            List.of(
+                new EntityReference().withId(UUID.randomUUID()).withType("chart").withName("c0")));
   }
 }

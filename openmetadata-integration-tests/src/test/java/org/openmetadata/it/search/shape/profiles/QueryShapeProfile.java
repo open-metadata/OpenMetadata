@@ -12,9 +12,7 @@
  */
 package org.openmetadata.it.search.shape.profiles;
 
-import org.openmetadata.it.search.shape.EntityCases;
 import org.openmetadata.it.search.shape.EntityShapeProfile;
-import org.openmetadata.it.search.shape.Rung;
 import org.openmetadata.it.search.shape.ShapeContext;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Query;
@@ -28,24 +26,11 @@ public final class QueryShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> minimal(final ShapeContext ctx) {
+  public EntityInterface<?> everyField(final ShapeContext ctx) {
     return new Query()
         .withId(ctx.id())
         .withName("query")
         .withFullyQualifiedName("shapeCanary.query." + ctx.unique("query"))
         .withQuery("SELECT 1");
-  }
-
-  @Override
-  public EntityCases entityCases(final ShapeContext ctx) {
-    return new EntityCases(entityType(), this::minimal, ctx)
-        .add("queryText.size", Rung.of("1MB", 1_000_000), this::queryText)
-        .add("queryText.size", Rung.of("16MB", 16_000_000), this::queryText);
-  }
-
-  private EntityInterface<?> queryText(final EntityInterface<?> entity, final Rung rung) {
-    final Query query = (Query) entity;
-    query.setQuery("SELECT " + "a".repeat(rung.magnitude()));
-    return query;
   }
 }

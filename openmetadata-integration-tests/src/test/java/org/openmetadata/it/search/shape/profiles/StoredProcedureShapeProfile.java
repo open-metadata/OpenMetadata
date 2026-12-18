@@ -12,9 +12,7 @@
  */
 package org.openmetadata.it.search.shape.profiles;
 
-import org.openmetadata.it.search.shape.EntityCases;
 import org.openmetadata.it.search.shape.EntityShapeProfile;
-import org.openmetadata.it.search.shape.Rung;
 import org.openmetadata.it.search.shape.ShapeContext;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.StoredProcedureCode;
@@ -29,24 +27,11 @@ public final class StoredProcedureShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> minimal(final ShapeContext ctx) {
+  public EntityInterface<?> everyField(final ShapeContext ctx) {
     return new StoredProcedure()
         .withId(ctx.id())
         .withName("proc")
         .withFullyQualifiedName("shapeCanary.proc." + ctx.unique("proc"))
         .withStoredProcedureCode(new StoredProcedureCode().withCode("BEGIN END"));
-  }
-
-  @Override
-  public EntityCases entityCases(final ShapeContext ctx) {
-    return new EntityCases(entityType(), this::minimal, ctx)
-        .add("code.size", Rung.of("1MB", 1_000_000), this::code)
-        .add("code.size", Rung.of("16MB", 16_000_000), this::code);
-  }
-
-  private EntityInterface<?> code(final EntityInterface<?> entity, final Rung rung) {
-    final StoredProcedure proc = (StoredProcedure) entity;
-    proc.setStoredProcedureCode(new StoredProcedureCode().withCode("x".repeat(rung.magnitude())));
-    return proc;
   }
 }

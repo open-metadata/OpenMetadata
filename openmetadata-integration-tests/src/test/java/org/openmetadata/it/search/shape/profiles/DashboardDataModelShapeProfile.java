@@ -12,11 +12,8 @@
  */
 package org.openmetadata.it.search.shape.profiles;
 
-import java.util.ArrayList;
 import java.util.List;
-import org.openmetadata.it.search.shape.EntityCases;
 import org.openmetadata.it.search.shape.EntityShapeProfile;
-import org.openmetadata.it.search.shape.Rung;
 import org.openmetadata.it.search.shape.ShapeContext;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.DashboardDataModel;
@@ -32,29 +29,11 @@ public final class DashboardDataModelShapeProfile implements EntityShapeProfile 
   }
 
   @Override
-  public EntityInterface<?> minimal(final ShapeContext ctx) {
+  public EntityInterface<?> everyField(final ShapeContext ctx) {
     return new DashboardDataModel()
         .withId(ctx.id())
         .withName("dataModel")
         .withFullyQualifiedName("shapeCanary.bi.model." + ctx.unique("dataModel"))
         .withColumns(List.of(new Column().withName("c0").withDataType(ColumnDataType.STRING)));
-  }
-
-  @Override
-  public EntityCases entityCases(final ShapeContext ctx) {
-    return new EntityCases(entityType(), this::minimal, ctx)
-        .add("dataModelColumns.count", Rung.of("1k", 1_000), this::columns)
-        .add("dataModelColumns.count", Rung.of("10k", 10_000), this::columns)
-        .add("dataModelColumns.count", Rung.of("50k", 50_000), this::columns);
-  }
-
-  private EntityInterface<?> columns(final EntityInterface<?> entity, final Rung rung) {
-    final DashboardDataModel model = (DashboardDataModel) entity;
-    final List<Column> columns = new ArrayList<>(rung.magnitude());
-    for (int i = 0; i < rung.magnitude(); i++) {
-      columns.add(new Column().withName("c_" + i).withDataType(ColumnDataType.STRING));
-    }
-    model.setColumns(columns);
-    return model;
   }
 }

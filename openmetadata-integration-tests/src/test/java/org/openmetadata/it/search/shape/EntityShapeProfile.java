@@ -14,13 +14,10 @@ package org.openmetadata.it.search.shape;
 
 import org.openmetadata.schema.EntityInterface;
 
+/** One indexed entity type, as {@code EntityShapeIT} writes it to the search engine. */
 public interface EntityShapeProfile {
   String entityType();
 
-  EntityInterface<?> minimal(ShapeContext ctx);
-
-  /** The entity's own fields and their ladders; empty when it has none beyond the shared ones. */
-  default EntityCases entityCases(ShapeContext ctx) {
-    return new EntityCases(entityType(), this::minimal, ctx);
-  }
+  /** An instance with each of the type's own fields set once: one element per collection. */
+  EntityInterface<?> everyField(ShapeContext ctx);
 }

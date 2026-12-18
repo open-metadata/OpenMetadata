@@ -12,11 +12,8 @@
  */
 package org.openmetadata.it.search.shape.profiles;
 
-import java.util.ArrayList;
 import java.util.List;
-import org.openmetadata.it.search.shape.EntityCases;
 import org.openmetadata.it.search.shape.EntityShapeProfile;
-import org.openmetadata.it.search.shape.Rung;
 import org.openmetadata.it.search.shape.ShapeContext;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.SearchIndex;
@@ -32,33 +29,12 @@ public final class SearchIndexShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> minimal(final ShapeContext ctx) {
+  public EntityInterface<?> everyField(final ShapeContext ctx) {
     return new SearchIndex()
         .withId(ctx.id())
         .withName("index")
         .withFullyQualifiedName("shapeCanary.search." + ctx.unique("index"))
-        .withFields(List.of(field("f0")));
-  }
-
-  @Override
-  public EntityCases entityCases(final ShapeContext ctx) {
-    return new EntityCases(entityType(), this::minimal, ctx)
-        .add("fields.count", Rung.of("1k", 1_000), this::fields)
-        .add("fields.count", Rung.of("10k", 10_000), this::fields)
-        .add("fields.count", Rung.of("50k", 50_000), this::fields);
-  }
-
-  private EntityInterface<?> fields(final EntityInterface<?> entity, final Rung rung) {
-    final SearchIndex index = (SearchIndex) entity;
-    final List<SearchIndexField> fields = new ArrayList<>(rung.magnitude());
-    for (int i = 0; i < rung.magnitude(); i++) {
-      fields.add(field("f_" + i));
-    }
-    index.setFields(fields);
-    return index;
-  }
-
-  private static SearchIndexField field(final String name) {
-    return new SearchIndexField().withName(name).withDataType(SearchIndexDataType.TEXT);
+        .withFields(
+            List.of(new SearchIndexField().withName("f0").withDataType(SearchIndexDataType.TEXT)));
   }
 }

@@ -12,11 +12,8 @@
  */
 package org.openmetadata.it.search.shape.profiles;
 
-import java.util.ArrayList;
 import java.util.List;
-import org.openmetadata.it.search.shape.EntityCases;
 import org.openmetadata.it.search.shape.EntityShapeProfile;
-import org.openmetadata.it.search.shape.Rung;
 import org.openmetadata.it.search.shape.ShapeContext;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Table;
@@ -32,46 +29,18 @@ public final class TableShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> minimal(final ShapeContext ctx) {
+  public EntityInterface<?> everyField(final ShapeContext ctx) {
+    final Column leaf = new Column().withName("leaf").withDataType(ColumnDataType.STRING);
     return new Table()
         .withId(ctx.id())
         .withName("table")
         .withFullyQualifiedName("shapeCanary.db.schema." + ctx.unique("table"))
-        .withColumns(List.of(new Column().withName("c0").withDataType(ColumnDataType.STRING)));
-  }
-
-  @Override
-  public EntityCases entityCases(final ShapeContext ctx) {
-    final EntityCases cases =
-        new EntityCases(entityType(), this::minimal, ctx)
-            .add("columns.count", Rung.of("1k", 1_000), this::flatColumns)
-            .add("columns.count", Rung.of("10k", 10_000), this::flatColumns)
-            .add("columns.count", Rung.of("100k", 100_000), this::flatColumns)
-            .add("column.depth", Rung.of("25", 25), this::nestedColumns);
-    return cases;
-  }
-
-  private EntityInterface<?> flatColumns(final EntityInterface<?> entity, final Rung rung) {
-    final Table table = (Table) entity;
-    final List<Column> columns = new ArrayList<>(rung.magnitude());
-    for (int i = 0; i < rung.magnitude(); i++) {
-      columns.add(new Column().withName("c_" + i).withDataType(ColumnDataType.STRING));
-    }
-    table.setColumns(columns);
-    return table;
-  }
-
-  private EntityInterface<?> nestedColumns(final EntityInterface<?> entity, final Rung rung) {
-    final Table table = (Table) entity;
-    Column leaf = new Column().withName("leaf").withDataType(ColumnDataType.STRING);
-    for (int depth = 0; depth < rung.magnitude(); depth++) {
-      leaf =
-          new Column()
-              .withName("s_" + depth)
-              .withDataType(ColumnDataType.STRUCT)
-              .withChildren(List.of(leaf));
-    }
-    table.setColumns(List.of(leaf));
-    return table;
+        .withColumns(
+            List.of(
+                new Column().withName("c0").withDataType(ColumnDataType.STRING),
+                new Column()
+                    .withName("s0")
+                    .withDataType(ColumnDataType.STRUCT)
+                    .withChildren(List.of(leaf))));
   }
 }

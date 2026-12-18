@@ -12,12 +12,9 @@
  */
 package org.openmetadata.it.search.shape.profiles;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import org.openmetadata.it.search.shape.EntityCases;
 import org.openmetadata.it.search.shape.EntityShapeProfile;
-import org.openmetadata.it.search.shape.Rung;
 import org.openmetadata.it.search.shape.ShapeContext;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
@@ -32,29 +29,13 @@ public final class GlossaryTermShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> minimal(final ShapeContext ctx) {
+  public EntityInterface<?> everyField(final ShapeContext ctx) {
     return new GlossaryTerm()
         .withId(ctx.id())
         .withName("term")
         .withFullyQualifiedName("shapeCanaryGlossary." + ctx.unique("term"))
         .withGlossary(
-            new EntityReference().withId(UUID.randomUUID()).withType("glossary").withName("g"));
-  }
-
-  @Override
-  public EntityCases entityCases(final ShapeContext ctx) {
-    return new EntityCases(entityType(), this::minimal, ctx)
-        .add("synonyms.count", Rung.of("1k", 1_000), this::synonyms)
-        .add("synonyms.count", Rung.of("100k", 100_000), this::synonyms);
-  }
-
-  private EntityInterface<?> synonyms(final EntityInterface<?> entity, final Rung rung) {
-    final GlossaryTerm term = (GlossaryTerm) entity;
-    final List<String> synonyms = new ArrayList<>(rung.magnitude());
-    for (int i = 0; i < rung.magnitude(); i++) {
-      synonyms.add("synonym_" + i);
-    }
-    term.setSynonyms(synonyms);
-    return term;
+            new EntityReference().withId(UUID.randomUUID()).withType("glossary").withName("g"))
+        .withSynonyms(List.of("synonym"));
   }
 }

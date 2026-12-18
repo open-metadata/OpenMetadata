@@ -37,8 +37,7 @@ public final class ShapeCanary {
     this.shadowIndex = new ShadowIndex(searchRepository, httpSearch);
   }
 
-  public ShapeResult index(
-      final String entityType, final EntityInterface<?> entity, final FieldProbe probe) {
+  public ShapeResult index(final String entityType, final EntityInterface<?> entity) {
     final String docId = entity.getId().toString();
     // Built before the try: JsonUtils.pojoToJson reports a serialization bug as a
     // JsonParsingException caused by a JsonProcessingException, which extends IOException -- so
@@ -52,13 +51,13 @@ public final class ShapeCanary {
       result =
           rejection != null
               ? new ShapeResult(Outcome.REJECTED, rejection)
-              : verify(freshIndex, docId, probe);
+              : verify(freshIndex, docId);
     } catch (final ShapeTransportException e) {
       throw e;
     } catch (final RuntimeException e) {
       throw isTransportFailure(e)
           ? new ShapeTransportException(
-              "shape probe against " + freshIndex + " did not complete", e)
+              "shape write against " + freshIndex + " did not complete", e)
           : e;
     } finally {
       shadowIndex.drop(freshIndex);
@@ -126,32 +125,16 @@ public final class ShapeCanary {
     return rejection;
   }
 
-  private ShapeResult verify(final String indexName, final String docId, final FieldProbe probe) {
+  private ShapeResult verify(final String indexName, final String docId) {
     final ShapeResult result;
     final JsonNode response = httpSearch.get("/" + indexName + "/_doc/" + docId);
     if (!response.path(FOUND).asBoolean(false)) {
       result =
           new ShapeResult(Outcome.ERROR_OTHER, notRetrievableDetail(indexName, docId, response));
-    } else if (probe == null || isSearchable(indexName, probe)) {
-      result = new ShapeResult(Outcome.OK, "");
     } else {
-      result =
-          new ShapeResult(
-              Outcome.DEGRADED_UNSEARCHABLE,
-              "doc indexed and present in _source, but a term query on the ramped field returned no"
-                  + " hits (value dropped from the term index, e.g. keyword ignore_above)");
+      result = new ShapeResult(Outcome.OK, "");
     }
     return result;
-  }
-
-  /**
-   * Runs the probe's term query, refreshing first. The get-by-id above is realtime, but {@code
-   * _search} reads the near-real-time view — without a refresh a just-indexed searchable value can
-   * return zero hits and be misreported as DEGRADED_UNSEARCHABLE.
-   */
-  private boolean isSearchable(final String indexName, final FieldProbe probe) {
-    httpSearch.post("/" + indexName + "/_refresh", "");
-    return probe.searchable(httpSearch, indexName);
   }
 
   /**

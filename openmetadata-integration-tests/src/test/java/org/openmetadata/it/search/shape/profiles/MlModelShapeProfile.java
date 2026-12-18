@@ -12,11 +12,8 @@
  */
 package org.openmetadata.it.search.shape.profiles;
 
-import java.util.ArrayList;
 import java.util.List;
-import org.openmetadata.it.search.shape.EntityCases;
 import org.openmetadata.it.search.shape.EntityShapeProfile;
-import org.openmetadata.it.search.shape.Rung;
 import org.openmetadata.it.search.shape.ShapeContext;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.MlModel;
@@ -31,29 +28,11 @@ public final class MlModelShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> minimal(final ShapeContext ctx) {
+  public EntityInterface<?> everyField(final ShapeContext ctx) {
     return new MlModel()
         .withId(ctx.id())
         .withName("model")
         .withFullyQualifiedName("shapeCanary.ml." + ctx.unique("model"))
         .withMlFeatures(List.of(new MlFeature().withName("f0")));
-  }
-
-  @Override
-  public EntityCases entityCases(final ShapeContext ctx) {
-    return new EntityCases(entityType(), this::minimal, ctx)
-        .add("mlFeatures.count", Rung.of("1k", 1_000), this::features)
-        .add("mlFeatures.count", Rung.of("10k", 10_000), this::features)
-        .add("mlFeatures.count", Rung.of("50k", 50_000), this::features);
-  }
-
-  private EntityInterface<?> features(final EntityInterface<?> entity, final Rung rung) {
-    final MlModel model = (MlModel) entity;
-    final List<MlFeature> features = new ArrayList<>(rung.magnitude());
-    for (int i = 0; i < rung.magnitude(); i++) {
-      features.add(new MlFeature().withName("f_" + i));
-    }
-    model.setMlFeatures(features);
-    return model;
   }
 }

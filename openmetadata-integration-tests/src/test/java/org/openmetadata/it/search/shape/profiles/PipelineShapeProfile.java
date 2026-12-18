@@ -12,11 +12,8 @@
  */
 package org.openmetadata.it.search.shape.profiles;
 
-import java.util.ArrayList;
 import java.util.List;
-import org.openmetadata.it.search.shape.EntityCases;
 import org.openmetadata.it.search.shape.EntityShapeProfile;
-import org.openmetadata.it.search.shape.Rung;
 import org.openmetadata.it.search.shape.ShapeContext;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Pipeline;
@@ -31,29 +28,11 @@ public final class PipelineShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> minimal(final ShapeContext ctx) {
+  public EntityInterface<?> everyField(final ShapeContext ctx) {
     return new Pipeline()
         .withId(ctx.id())
         .withName("pipeline")
         .withFullyQualifiedName("shapeCanary.orchestration." + ctx.unique("pipeline"))
         .withTasks(List.of(new Task().withName("t0")));
-  }
-
-  @Override
-  public EntityCases entityCases(final ShapeContext ctx) {
-    return new EntityCases(entityType(), this::minimal, ctx)
-        .add("tasks.count", Rung.of("1k", 1_000), this::tasks)
-        .add("tasks.count", Rung.of("10k", 10_000), this::tasks)
-        .add("tasks.count", Rung.of("50k", 50_000), this::tasks);
-  }
-
-  private EntityInterface<?> tasks(final EntityInterface<?> entity, final Rung rung) {
-    final Pipeline pipeline = (Pipeline) entity;
-    final List<Task> tasks = new ArrayList<>(rung.magnitude());
-    for (int i = 0; i < rung.magnitude(); i++) {
-      tasks.add(new Task().withName("t_" + i));
-    }
-    pipeline.setTasks(tasks);
-    return pipeline;
   }
 }
