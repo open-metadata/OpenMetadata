@@ -40,6 +40,10 @@ jest.mock('../../common/EntitySummaryDetails/EntitySummaryDetails', () => {
 });
 
 describe('Test TableDataCardBody Component', () => {
+  afterEach(() => {
+    mockIsAiMode.mockReturnValue(false);
+  });
+
   const extraInfo = [
     { key: 'Owner', value: 'owner' },
     { key: 'Service', value: 'service' },

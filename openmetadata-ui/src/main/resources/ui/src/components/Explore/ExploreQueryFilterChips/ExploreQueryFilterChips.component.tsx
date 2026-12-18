@@ -26,6 +26,7 @@ import { EntityFields } from '../../../enums/AdvancedSearch.enum';
 import { getEntityNameLabel } from '../../../utils/EntityNameUtils';
 import { getCanonicalEntityType } from '../../../utils/ExploreUtils';
 import { translateWithNestedKeys } from '../../../utils/i18next/LocalUtil';
+import { formatNumberWithComma } from '../../../utils/NumberUtils';
 import {
   ExploreQueryFilterChipsProps,
   QueryFilterChip,
@@ -57,7 +58,7 @@ const ResultCountBadge = ({ count }: { count?: number }) => {
       <span data-testid="search-results-count">
         {t('label.count-result', {
           count,
-          formattedCount: count.toLocaleString(),
+          formattedCount: formatNumberWithComma(count),
         })}
       </span>
     </Badge>
