@@ -2,7 +2,6 @@ package org.openmetadata.it.observability.contracts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -67,6 +66,9 @@ import org.openmetadata.sdk.network.HttpMethod;
 class DataContractValidationIT {
 
   private static final long HOUR_MILLIS = Duration.ofHours(1).toMillis();
+  // A Run now job validates a table in about a second; the bound covers a loaded CI server.
+  private static final Duration RUN_NOW_TIMEOUT = Duration.ofMinutes(2);
+  private static final Duration RUN_NOW_POLL = Duration.ofMillis(250);
 
   private TestNamespace classNs;
   private DatabaseService service;
@@ -101,24 +103,23 @@ class DataContractValidationIT {
 
     SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
 
-    for (Table table : List.of(first, second)) {
-      Awaitility.await("table " + table.getName() + " validated against the schema contract")
-          .atMost(Duration.ofMinutes(2))
-          .pollInterval(Duration.ofSeconds(1))
-          .ignoreExceptions()
-          .untilAsserted(
-              () -> {
-                DataContract own =
-                    SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
-                assertNotEquals(Boolean.TRUE, own.getInherited(), "results need a stored contract");
-                assertEquals(
-                    ContractExecutionStatus.Failed,
-                    SdkClients.adminClient()
-                        .dataContracts()
-                        .getLatestResult(own.getId())
-                        .getContractExecutionStatus());
-              });
-    }
+    Awaitility.await(
+            "tables %s and %s validated against schema contract %s"
+                .formatted(first.getId(), second.getId(), schemaContract.getId()))
+        .atMost(RUN_NOW_TIMEOUT)
+        .pollDelay(Duration.ZERO)
+        .pollInterval(RUN_NOW_POLL)
+        .untilAsserted(
+            () -> {
+              assertEquals(
+                  ContractExecutionStatus.Failed,
+                  ownLatestStatus(first),
+                  "own stored result of " + first.getName());
+              assertEquals(
+                  ContractExecutionStatus.Failed,
+                  ownLatestStatus(second),
+                  "own stored result of " + second.getName());
+            });
   }
 
   @Test
@@ -598,6 +599,20 @@ class DataContractValidationIT {
         .withName("Has one owner")
         .withDescription("Exactly one owner")
         .withRule("{\"==\":[{\"length\":{\"var\":\"owners\"}},1]}");
+  }
+
+  // The table's latest result on a contract of its own; null while it only inherits the schema's.
+  private static DataContractResult ownLatestResult(Table table) {
+    DataContract stored =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+    return Boolean.TRUE.equals(stored.getInherited())
+        ? null
+        : SdkClients.adminClient().dataContracts().getLatestResult(stored.getId());
+  }
+
+  private static ContractExecutionStatus ownLatestStatus(Table table) {
+    DataContractResult latest = ownLatestResult(table);
+    return latest == null ? null : latest.getContractExecutionStatus();
   }
 
   private static String awaitLatestResultOf(Table table, String previous) {
