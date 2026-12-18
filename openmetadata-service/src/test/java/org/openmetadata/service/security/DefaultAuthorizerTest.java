@@ -864,7 +864,8 @@ class DefaultAuthorizerTest {
     EntityInterface<?> entity = mock(EntityInterface.class);
     when(entity.getReviewers())
         .thenReturn(
-            List.of(entityReference(Entity.USER, "attacker").withId(attackerContext.user().getId())));
+            List.of(
+                entityReference(Entity.USER, "attacker").withId(attackerContext.user().getId())));
     CreateResourceContext<?> createResourceContext = mock(CreateResourceContext.class);
     Mockito.<EntityInterface<?>>when(createResourceContext.getEntity()).thenReturn(entity);
     OperationContext operationContext =
