@@ -9895,11 +9895,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
-   * Loads the indexed fields {@code entities} do not carry, and {@code alwaysLoaded}, keeping what
-   * they carry. A write after a narrow read (e.g. a CSV import) then keeps the rest of its search
-   * document without reloading what it holds (e.g. a table's columns). An unset field the read
-   * covers (a patch field) is stored as written, so it is not read again. Returns false, loading
-   * nothing, when an unset field is neither a patch field nor has a fetcher.
+   * Loads each indexed field that any of {@code entities} lacks, for the whole batch, and {@code
+   * alwaysLoaded}. A write after a narrow read (e.g. a CSV import) then keeps the rest of its search
+   * document without reloading the fields every entity holds (e.g. a table's columns). An unset
+   * field the read covers (a patch field) is stored as written, so it is not read again. Returns
+   * false, loading nothing, when an unset field is neither a patch field nor has a fetcher.
    */
   public final boolean loadUnsetFieldsForSearchIndex(List<T> entities, Set<String> alwaysLoaded) {
     Set<String> indexed =
