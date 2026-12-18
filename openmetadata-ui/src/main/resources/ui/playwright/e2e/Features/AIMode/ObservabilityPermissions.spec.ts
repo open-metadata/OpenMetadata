@@ -13,6 +13,7 @@
 
 import { expect, Page, test as base } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../../../constant/common';
+import { migratedTo } from '../../../constant/migration';
 import { PolicyClass } from '../../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../../support/access-control/RolesClass';
 import { UserClass } from '../../../support/user/UserClass';
@@ -121,28 +122,42 @@ const openObservability = async (page: Page) => {
 };
 
 test.describe('AI mode Observability sub-nav quick actions', () => {
-  test('hides Add Bundle Suite from a user who cannot create a test suite', async ({
-    viewOnlyPage,
-  }) => {
-    await openObservability(viewOnlyPage);
+  test(
+    'hides Add Bundle Suite from a user who cannot create a test suite',
+    migratedTo.browser(
+      'src/test/browser/data-quality/permissions/ObservabilitySubNavActions.browser.test.tsx'
+    ),
+    async ({ viewOnlyPage }) => {
+      await openObservability(viewOnlyPage);
 
-    await expect(viewOnlyPage.getByTestId(ADD_BUNDLE_SUITE)).toHaveCount(0);
-  });
+      await expect(viewOnlyPage.getByTestId(ADD_BUNDLE_SUITE)).toHaveCount(0);
+    }
+  );
 
-  test('still offers Add Test Case to that same user', async ({
-    viewOnlyPage,
-  }) => {
-    // Deliberately ungated: test-case permission is resolved per-table when
-    // the user picks the table, so a global Create denial must not hide it.
-    await openObservability(viewOnlyPage);
+  test(
+    'still offers Add Test Case to that same user',
+    migratedTo.browser(
+      'src/test/browser/data-quality/permissions/ObservabilitySubNavActions.browser.test.tsx'
+    ),
+    async ({ viewOnlyPage }) => {
+      // Deliberately ungated: test-case permission is resolved per-table when
+      // the user picks the table, so a global Create denial must not hide it.
+      await openObservability(viewOnlyPage);
 
-    await expect(viewOnlyPage.getByTestId(ADD_TEST_CASE)).toBeVisible();
-  });
+      await expect(viewOnlyPage.getByTestId(ADD_TEST_CASE)).toBeVisible();
+    }
+  );
 
-  test('shows both quick actions to an admin', async ({ page }) => {
-    await openObservability(page);
+  test(
+    'shows both quick actions to an admin',
+    migratedTo.browser(
+      'src/test/browser/data-quality/permissions/ObservabilitySubNavActions.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await openObservability(page);
 
-    await expect(page.getByTestId(ADD_TEST_CASE)).toBeVisible();
-    await expect(page.getByTestId(ADD_BUNDLE_SUITE)).toBeVisible();
-  });
+      await expect(page.getByTestId(ADD_TEST_CASE)).toBeVisible();
+      await expect(page.getByTestId(ADD_BUNDLE_SUITE)).toBeVisible();
+    }
+  );
 });

@@ -23,6 +23,7 @@
 import { Page } from '@playwright/test';
 import { ALERT_UPDATED_DESCRIPTION } from '../../../constant/alert';
 import { AlertDetails } from '../../../constant/alert.interface';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { DashboardClass } from '../../../support/entity/DashboardClass';
 import { TableClass } from '../../../support/entity/TableClass';
@@ -604,31 +605,37 @@ test('Destination should work properly', async ({ page }) => {
   });
 });
 
-test('System alert is read-only', async ({ page }) => {
-  await navigateToAlertsList(page);
+test(
+  'System alert is read-only',
+  migratedTo.browser(
+    'src/test/browser/alerts/ProfileNotificationAlerts.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    await navigateToAlertsList(page);
 
-  await expect(
-    page.getByTestId('alert-edit-Activity Feed Alerts')
-  ).not.toBeAttached();
-  await expect(
-    page.getByTestId('alert-delete-Activity Feed Alerts')
-  ).not.toBeAttached();
+    await expect(
+      page.getByTestId('alert-edit-Activity Feed Alerts')
+    ).not.toBeAttached();
+    await expect(
+      page.getByTestId('alert-delete-Activity Feed Alerts')
+    ).not.toBeAttached();
 
-  const detailResponse = page.waitForResponse(
-    (res) =>
-      res.url().includes('/api/v1/events/subscriptions/name/') &&
-      res.request().method() === 'GET'
-  );
-  await page
-    .getByTestId('alert-Activity Feed Alerts')
-    .getByTestId('alert-name')
-    .click();
-  await detailResponse;
-  await waitForAllLoadersToDisappear(page);
+    const detailResponse = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/v1/events/subscriptions/name/') &&
+        res.request().method() === 'GET'
+    );
+    await page
+      .getByTestId('alert-Activity Feed Alerts')
+      .getByTestId('alert-name')
+      .click();
+    await detailResponse;
+    await waitForAllLoadersToDisappear(page);
 
-  await expect(page.getByTestId('edit-alert-btn')).not.toBeAttached();
-  await expect(page.getByTestId('delete-alert-btn')).not.toBeAttached();
-});
+    await expect(page.getByTestId('edit-alert-btn')).not.toBeAttached();
+    await expect(page.getByTestId('delete-alert-btn')).not.toBeAttached();
+  }
+);
 
 test('Edit cancel returns to the detail and the owner picker takes two users', async ({
   page,
@@ -730,15 +737,21 @@ test('Edit cancel returns to the detail and the owner picker takes two users', a
   }
 });
 
-test('Breadcrumb navigation', async ({ page }) => {
-  await navigateToAlertsList(page);
+test(
+  'Breadcrumb navigation',
+  migratedTo.browser(
+    'src/test/browser/alerts/ProfileNotificationAlerts.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    await navigateToAlertsList(page);
 
-  await page.getByTestId('add-alert').click();
-  await expect(page.getByTestId('alert-name-input')).toBeVisible();
+    await page.getByTestId('add-alert').click();
+    await expect(page.getByTestId('alert-name-input')).toBeVisible();
 
-  await page.getByRole('link', { name: 'Alerts', exact: true }).click();
-  await expect(page.getByTestId('alerts-list-container')).toBeVisible();
+    await page.getByRole('link', { name: 'Alerts', exact: true }).click();
+    await expect(page.getByTestId('alerts-list-container')).toBeVisible();
 
-  await page.getByRole('link', { name: 'Alerts & Notifications' }).click();
-  await expect(page.getByTestId('notification-landing')).toBeVisible();
-});
+    await page.getByRole('link', { name: 'Alerts & Notifications' }).click();
+    await expect(page.getByTestId('notification-landing')).toBeVisible();
+  }
+);
