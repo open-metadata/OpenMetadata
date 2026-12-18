@@ -37,7 +37,7 @@ def median(elements, compiler, **kwargs):  # pylint: disable=unused-argument
     # median per dimension without a correlated subquery. Read clauses
     # positionally to avoid the strict 3-value unpack that crashed on 4 clauses.
     clauses = elements.clauses.clauses
-    if isinstance(clauses[0], PostgresMoney):
+    if isinstance(clauses[0].type, PostgresMoney):
         col = compiler.process(clauses[0], **kwargs)
         percentile = clauses[2].value
         return "percentile_cont(%.2f) WITHIN GROUP (ORDER BY %s ASC)" % (  # noqa: UP031

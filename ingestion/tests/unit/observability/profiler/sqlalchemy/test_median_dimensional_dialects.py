@@ -47,6 +47,7 @@ import metadata.ingestion.source.database.postgres.metrics
 # Importing the median module registers every ``@compiles(MedianFn, ...)`` hook.
 import metadata.profiler.orm.functions.median  # noqa: F401
 from metadata.ingestion.source.database.informix.dialect import InformixDialect
+from metadata.ingestion.source.database.postgres.types.money import PostgresMoney
 from metadata.profiler.metrics.core import add_props
 from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.orm.functions.median import (
@@ -66,6 +67,7 @@ class Customers(Base):
     id = Column(Integer, primary_key=True)
     name = Column(String(50), nullable=False)
     value = Column(Integer, nullable=False)
+    money = Column(PostgresMoney)
 
 
 # ---------------------------------------------------------------------------
@@ -151,10 +153,17 @@ def test_dimensional_median_compiles_on_aggregate_dialects(url):
 @pytest.mark.parametrize("url", AGGREGATE_DIALECT_URLS)
 @pytest.mark.parametrize("percentile", [0.25, 0.5, 0.75])
 def test_dimensional_percentiles_compile_on_aggregate_dialects(url, percentile):
-    """Q1/median/Q3 all flow through the same 4-clause ``MedianFn`` path."""
+    """Q1/median/Q3 all flow through the same 4-clause ``MedianFn`` path.
+
+    Asserting ``str(percentile)`` is in the rendered SQL stops a regression where
+    every metric silently emitted ``0.5`` -- ``0.25`` and ``0.75`` would no longer
+    be present. ``str(0.5) == "0.5"`` matches both ``0.5`` (``compiler.process``)
+    and ``0.50`` (``%.2f`` formatters) as a substring.
+    """
     sql = _compile(url, Customers.value, "customers", percentile, "normalized_dim")
     assert "OVER()" not in sql
     assert "value" in sql
+    assert str(percentile) in sql
 
 
 # ---------------------------------------------------------------------------
@@ -318,13 +327,16 @@ def test_dimensional_median_does_not_raise_too_many_values_to_unpack():
 def test_percentile_metrics_compile_dimensionally_on_postgres(metric, percentile):
     """``Median``, ``FirstQuartile`` and ``ThirdQuartile`` all build the 4-clause
     ``MedianFn`` via ``PercentilMixin`` when a dimension column is set. All three
-    previously crashed on Postgres.
+    previously crashed on Postgres. Asserting ``str(percentile)`` is in the SQL
+    catches a regression where each metric emitted the same percentile (e.g.
+    ``0.5``).
     """
     dialect = _dialect("postgresql")
     expr = add_props(dimension_col="normalized_dim")(metric.value)(Customers.value).fn()
     sql = str(expr.compile(dialect=dialect, compile_kwargs={"literal_binds": True}))
     assert "OVER()" not in sql
     assert "value" in sql
+    assert str(percentile) in sql
 
 
 # ---------------------------------------------------------------------------
@@ -366,3 +378,50 @@ def test_postgres_dimensional_validation_query_compiles():
     # No window function: the aggregate is scoped by GROUP BY, not OVER().
     assert "OVER()" not in sql
     assert "normalized_dimension" in sql
+
+
+# ---------------------------------------------------------------------------
+# 8. Postgres MONEY columns: the percentile_cont path must cast to float8
+#
+# ``Median.fn()`` passes a ``column(name, type)`` whose ``.type`` is
+# ``PostgresMoney``. The Postgres ``median`` compiler checks the clause's ``.type``
+# (matching ``avg``/``stddev``) so the money branch actually runs and emits the
+# ``::numeric::float8`` cast. A regression that checked the clause itself
+# (``isinstance(clauses[0], PostgresMoney)``) silently skipped the cast.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("percentile", [0.25, 0.5, 0.75])
+def test_postgres_money_column_emits_float_cast(percentile):
+    """A ``PostgresMoney`` column is rendered through ``compile_as_float``:
+    the percentile expression's ORDER BY argument is wrapped in
+    ``((col)::numeric::float8)``. Asserting both the cast and the resolved
+    percentile guards the money-specific path the profiler relies on.
+    """
+    sql = _compile("postgresql", Customers.money, "customers", percentile)
+    assert "percentile_cont" in sql
+    assert "::numeric::float8" in sql
+    assert str(percentile) in sql
+    # The raw column must be wrapped -- not passed straight through.
+    assert "ORDER BY customers.money ASC" not in sql
+
+
+@pytest.mark.parametrize("percentile", [0.25, 0.5, 0.75])
+def test_postgres_money_column_dimensional_emits_float_cast(percentile):
+    """The dimensional (4-clause) form on a money column also runs the money
+    branch: same cast, no correlated subquery, no window.
+    """
+    sql = _compile("postgresql", Customers.money, "customers", percentile, "normalized_dim")
+    assert "percentile_cont" in sql
+    assert "::numeric::float8" in sql
+    assert str(percentile) in sql
+    assert "median_inner" not in sql
+    assert "OVER()" not in sql
+
+
+def test_postgres_non_money_column_does_not_emit_float_cast():
+    """Sanity: a normal integer column does not get the money cast -- otherwise the
+    money check would be a no-op that always applied the cast.
+    """
+    sql = _compile("postgresql", Customers.value, "customers", 0.5)
+    assert "::numeric::float8" not in sql
