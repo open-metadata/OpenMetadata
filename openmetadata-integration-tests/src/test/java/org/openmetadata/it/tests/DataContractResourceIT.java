@@ -612,6 +612,23 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   private static class DataContractResultList extends ResultList<DataContract> {}
 
   @Test
+  void testCreateOrUpdateDataContract(TestNamespace ns) {
+    Table table = createTestTable(ns);
+    CreateDataContract request =
+        new CreateDataContract()
+            .withName(ns.prefix("create_or_update"))
+            .withEntity(table.getEntityReference())
+            .withDescription("Initial creation");
+    DataContract contract = SdkClients.adminClient().dataContracts().createOrUpdate(request);
+    assertNotNull(contract);
+    assertEquals("Initial creation", contract.getDescription());
+    request.setDescription("Updated via createOrUpdate");
+    DataContract updated = SdkClients.adminClient().dataContracts().createOrUpdate(request);
+    assertEquals("Updated via createOrUpdate", updated.getDescription());
+    assertEquals(contract.getId(), updated.getId());
+  }
+
+  @Test
   void testDataContractCreatedByAndCreatedAt(TestNamespace ns) {
     Table table = createTestTable(ns);
     CreateDataContract request =
