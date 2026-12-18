@@ -865,75 +865,50 @@ public class DataContractOdcsImportIT {
     assertEquals(400, error.getStatusCode(), error::getMessage);
   }
 
+  /** An ODCS schema that names a column twice is rejected with 400 and stores no contract. */
   @Test
   void testImportODCSWithDuplicateColumnNames(TestNamespace ns) {
-    Table table =
-        createTable(
-            ns,
-            List.of(
-                new Column().withName("id").withDataType(ColumnDataType.INT),
-                new Column()
-                    .withName("name")
-                    .withDataType(ColumnDataType.VARCHAR)
-                    .withDataLength(255)));
+    Table table = createTable(ns);
+    String yaml =
+        """
+        apiVersion: v3.1.0
+        kind: DataContract
+        id: %s
+        name: %s
+        version: 1.0.0
+        status: active
+        schema:
+          - name: %s
+            logicalType: object
+            properties:
+              - name: id
+                logicalType: integer
+              - name: id
+                logicalType: string
+              - name: name
+                logicalType: string
+        """
+            .formatted(UUID.randomUUID(), ns.prefix("duplicate_columns"), table.getName());
 
-    // ODCS schema with duplicate column names
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("duplicate_columns"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .dataContracts()
+                    .importFromODCSYaml(yaml, table.getId(), "table", false));
 
-    ODCSSchemaElement tableObject = new ODCSSchemaElement();
-    tableObject.setName(table.getName());
-    tableObject.setLogicalType(ODCSSchemaElement.LogicalType.OBJECT);
-
-    java.util.List<ODCSSchemaElement> properties = new java.util.ArrayList<>();
-
-    // First 'id' column
-    ODCSSchemaElement idCol1 = new ODCSSchemaElement();
-    idCol1.setName("id");
-    idCol1.setLogicalType(ODCSSchemaElement.LogicalType.INTEGER);
-    idCol1.setDescription("First ID column");
-    properties.add(idCol1);
-
-    // Duplicate 'id' column with different type
-    ODCSSchemaElement idCol2 = new ODCSSchemaElement();
-    idCol2.setName("id");
-    idCol2.setLogicalType(ODCSSchemaElement.LogicalType.STRING);
-    idCol2.setDescription("Duplicate ID column");
-    properties.add(idCol2);
-
-    // Normal column
-    ODCSSchemaElement nameCol = new ODCSSchemaElement();
-    nameCol.setName("name");
-    nameCol.setLogicalType(ODCSSchemaElement.LogicalType.STRING);
-    properties.add(nameCol);
-
-    tableObject.setProperties(properties);
-    odcs.setSchema(List.of(tableObject));
-
-    // Import should either fail with validation error or handle duplicates appropriately
-    try {
-      DataContract imported =
-          SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-      // If import succeeds, verify how duplicates were handled
-      assertNotNull(imported);
-      assertNotNull(imported.getSchema());
-      // Should either deduplicate or preserve all entries
-      assertTrue(
-          imported.getSchema().size() >= 2, "Schema should have at least the unique columns");
-    } catch (OpenMetadataException e) {
-      // If validation fails for duplicates, that's also acceptable behavior
-      assertTrue(
-          e.getMessage().toLowerCase().contains("duplicate")
-              || e.getMessage().toLowerCase().contains("unique")
-              || e.getMessage().toLowerCase().contains("already exists"),
-          "Exception should indicate duplicate column issue: " + e.getMessage());
-    }
+    assertEquals(400, error.getStatusCode(), error::getMessage);
+    assertTrue(
+        error.getMessage().contains("Duplicate column names in contract schema"),
+        error::getMessage);
+    assertEquals(
+        404,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table"))
+            .getStatusCode());
   }
 
   @Test
