@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.json.Json;
@@ -201,7 +202,7 @@ class DataContractWritesIT {
     DataContract updated =
         SdkClients.adminClient().dataContracts().update(contract.getId().toString(), contract);
 
-    assertTrue(updated.getReviewers() == null || updated.getReviewers().isEmpty());
+    assertEquals(List.of(), listOrEmpty(updated.getReviewers()), "reviewers after removing them");
   }
 
   @Test
