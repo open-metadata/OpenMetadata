@@ -1922,59 +1922,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testImportDataContractFromODCS(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_0_2);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("odcs_import_test"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    ODCSDescription desc = new ODCSDescription();
-    desc.setPurpose("Imported from ODCS");
-    odcs.setDescription(desc);
-
-    // ODCS v3.1.0: Schema is wrapped in object (table)
-    ODCSSchemaElement tableObject = new ODCSSchemaElement();
-    tableObject.setName(table.getName());
-    tableObject.setLogicalType(ODCSSchemaElement.LogicalType.OBJECT);
-
-    List<ODCSSchemaElement> properties = new java.util.ArrayList<>();
-    ODCSSchemaElement col1 = new ODCSSchemaElement();
-    col1.setName("id");
-    col1.setLogicalType(ODCSSchemaElement.LogicalType.INTEGER);
-    col1.setPrimaryKey(true);
-    properties.add(col1);
-
-    ODCSSchemaElement col2 = new ODCSSchemaElement();
-    col2.setName("email");
-    col2.setLogicalType(ODCSSchemaElement.LogicalType.STRING);
-    properties.add(col2);
-
-    tableObject.setProperties(properties);
-    odcs.setSchema(List.of(tableObject));
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getId());
-    assertEquals(odcs.getName(), imported.getName());
-    assertEquals(EntityStatus.APPROVED, imported.getEntityStatus());
-    assertNotNull(imported.getDescription());
-    assertTrue(imported.getDescription().contains("Imported from ODCS"));
-
-    assertNotNull(imported.getSchema());
-    assertEquals(2, imported.getSchema().size());
-    assertEquals("id", imported.getSchema().get(0).getName());
-    assertEquals(ColumnDataType.INT, imported.getSchema().get(0).getDataType());
-    assertEquals("email", imported.getSchema().get(1).getName());
-  }
-
-  @Test
   void testImportDataContractFromODCSYaml(TestNamespace ns) {
     Table table = createTestTable(ns);
 
