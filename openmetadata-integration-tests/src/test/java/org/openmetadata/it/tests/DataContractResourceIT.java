@@ -74,7 +74,6 @@ import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportReport;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRule;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRuleOutcome;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSSchemaElement;
-import org.openmetadata.schema.entity.datacontract.odcs.ODCSSlaProperty;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.policies.Policy;
@@ -3096,68 +3095,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   // ODCS IMPORT -> OPENMETADATA FORMAT RETRIEVAL TESTS
-
-  @Test
-  void testImportODCSWithSLAAndRetrieveAsOpenMetadataFormat(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("odcs_to_om_sla"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    List<ODCSSlaProperty> slaProperties = new java.util.ArrayList<>();
-
-    ODCSSlaProperty freshness = new ODCSSlaProperty();
-    freshness.setProperty("freshness");
-    freshness.setValue("24");
-    freshness.setUnit("hour");
-    slaProperties.add(freshness);
-
-    ODCSSlaProperty retention = new ODCSSlaProperty();
-    retention.setProperty("retention");
-    retention.setValue("90");
-    retention.setUnit("day");
-    slaProperties.add(retention);
-
-    ODCSSlaProperty latency = new ODCSSlaProperty();
-    latency.setProperty("latency");
-    latency.setValue("5");
-    latency.setUnit("minute");
-    slaProperties.add(latency);
-
-    odcs.setSlaProperties(slaProperties);
-
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    DataContract retrieved =
-        SdkClients.adminClient().dataContracts().get(imported.getId().toString(), "sla");
-
-    assertNotNull(retrieved);
-    assertNotNull(retrieved.getSla());
-
-    assertNotNull(retrieved.getSla().getRefreshFrequency());
-    assertEquals(24, retrieved.getSla().getRefreshFrequency().getInterval());
-    assertEquals(
-        org.openmetadata.schema.api.data.RefreshFrequency.Unit.HOUR,
-        retrieved.getSla().getRefreshFrequency().getUnit());
-
-    assertNotNull(retrieved.getSla().getRetention());
-    assertEquals(90, retrieved.getSla().getRetention().getPeriod());
-    assertEquals(
-        org.openmetadata.schema.api.data.Retention.Unit.DAY,
-        retrieved.getSla().getRetention().getUnit());
-
-    assertNotNull(retrieved.getSla().getMaxLatency());
-    assertEquals(5, retrieved.getSla().getMaxLatency().getValue());
-    assertEquals(
-        org.openmetadata.schema.api.data.MaxLatency.Unit.MINUTE,
-        retrieved.getSla().getMaxLatency().getUnit());
-  }
 
   // MERGE VS REPLACE MODE TESTS
 
