@@ -595,6 +595,7 @@
     "close-without-saving": "إغلاق دون حفظ",
     "closed": "مغلق",
     "closed-lowercase": "مغلق",
+    "closed-task-plural": "المهام المغلقة",
     "closed-this-task-lowercase": "أغلق هذه المهمة",
     "cloud-config-source": "مصدر تكوين السحابة",
     "cluster": "العنقود",

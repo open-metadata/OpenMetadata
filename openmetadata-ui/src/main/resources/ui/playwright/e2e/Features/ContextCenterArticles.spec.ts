@@ -1461,9 +1461,8 @@ test.describe('Context Center Articles', () => {
       });
       await navigateToArticle(page, mentionArticle.fullyQualifiedName);
       await page.locator('[data-testid="conversation"]').click();
-      await page
-        .getByTestId('activity-feed-drawer')
-        .waitFor({ state: 'visible' });
+      await page.locator('.feed-drawer').waitFor({ state: 'visible' });
+      await page.getByRole('tab', { name: 'Conversations' }).click();
       await page.getByTestId('observer-element').scrollIntoViewIfNeeded();
       await nextConversationPage;
       await expect(

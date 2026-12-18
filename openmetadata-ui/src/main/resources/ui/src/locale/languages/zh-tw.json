@@ -595,6 +595,7 @@
     "close-without-saving": "關閉而不儲存",
     "closed": "已關閉",
     "closed-lowercase": "已關閉",
+    "closed-task-plural": "已關閉的任務",
     "closed-this-task-lowercase": "已關閉此任務",
     "cloud-config-source": "雲端組態來源",
     "cluster": "叢集",

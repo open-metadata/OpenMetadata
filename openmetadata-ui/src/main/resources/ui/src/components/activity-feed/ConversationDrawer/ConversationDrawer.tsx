@@ -21,10 +21,9 @@ import {
 import {
   ArrowLeft,
   MessageChatSquare,
-  Plus,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { lazy, RefObject, useEffect, useMemo, useState } from 'react';
+import { lazy, RefObject, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FEED_DRAWER_WIDTH } from '../../../constants/Feeds.constants';
 import { observerOptions } from '../../../constants/Mydata.constants';
@@ -72,7 +71,6 @@ const ConversationDrawerView = ({
 }: ConversationDrawerProps) => {
   const { t } = useTranslation();
   const { selectedThread, setActiveThread } = useActivityFeedProvider();
-  const [showNewConversation, setShowNewConversation] = useState(false);
   const [elementRef, isInView] = useElementInView(observerOptions);
   useCloseOnNavigation(onClose);
 
@@ -91,8 +89,7 @@ const ConversationDrawerView = ({
   const isListLoading = conversationList.isBusy;
   const hasNoConversations = conversations.length === 0 && !isListLoading;
   const openConversation = isListMode ? selectedThread : undefined;
-  const canStartConversation =
-    isListMode && conversations.length > 0 && !openConversation;
+  const showComposer = isListMode && !openConversation;
 
   useLoadMoreWhenInView(conversationList, isInView && isListMode);
 
@@ -110,7 +107,6 @@ const ConversationDrawerView = ({
     try {
       const created = await createConversation({ about: threadLink, message });
       conversationList.prepend(created);
-      setShowNewConversation(false);
     } catch (error) {
       showErrorToast(
         error as AxiosError,
@@ -121,18 +117,10 @@ const ConversationDrawerView = ({
 
   const renderList = () => (
     <>
-      {(showNewConversation || hasNoConversations) && (
-        <Box align="stretch" direction="col" gap={2}>
-          <Typography as="p">{t('message.new-conversation')}</Typography>
-          <CommentComposer
-            // Shown on demand, or on an empty list just opened, so it takes focus.
-            focused
-            placeHolder={t('message.enter-a-field', {
-              field: t('label.message-lowercase'),
-            })}
-            onSave={onPostConversation}
-          />
-        </Box>
+      {hasNoConversations && (
+        <Typography as="p" color="secondary">
+          {t('message.new-conversation')}
+        </Typography>
       )}
       <Box direction="col" gap={3}>
         {conversations.map((item) => (
@@ -223,20 +211,24 @@ const ConversationDrawerView = ({
             />
           </Box>
         </Box>
-        {canStartConversation && (
-          <Button
-            color="secondary"
-            data-testid="add-new-conversation"
-            iconLeading={Plus}
-            size="sm"
-            onPress={() => setShowNewConversation(true)}>
-            {t('label.create')}
-          </Button>
-        )}
       </SlideoutMenu.Header>
       <SlideoutMenu.Content id="thread-panel">
         {renderBody()}
       </SlideoutMenu.Content>
+      {showComposer && (
+        <SlideoutMenu.Footer data-testid="conversation-composer-footer">
+          <Box className="tw:w-full" direction="col">
+            <CommentComposer
+              // An empty list has nothing to read first, so the composer takes focus.
+              focused={hasNoConversations}
+              placeHolder={t('message.enter-a-field', {
+                field: t('label.message-lowercase'),
+              })}
+              onSave={onPostConversation}
+            />
+          </Box>
+        </SlideoutMenu.Footer>
+      )}
     </SlideoutMenu>
   );
 };

@@ -348,9 +348,9 @@ jest.mock(
 );
 
 jest.mock(
-  '../../components/activity-feed/ConversationDrawer/ConversationDrawer',
+  '../../components/ActivityFeed/ActivityThreadPanel/ActivityThreadPanel',
   () => {
-    return jest.fn().mockReturnValue(<p>ConversationDrawer</p>);
+    return jest.fn().mockReturnValue(<p>ActivityThreadPanel</p>);
   }
 );
 jest.mock(

@@ -595,6 +595,7 @@
     "close-without-saving": "Stäng utan att spara",
     "closed": "Stängd",
     "closed-lowercase": "stängd",
+    "closed-task-plural": "Stängda uppgifter",
     "closed-this-task-lowercase": "stängde denna uppgift",
     "cloud-config-source": "Cloud-konfigurationskälla",
     "cluster": "Kluster",

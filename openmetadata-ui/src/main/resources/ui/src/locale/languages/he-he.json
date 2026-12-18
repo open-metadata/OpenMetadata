@@ -595,6 +595,7 @@
     "close-without-saving": "סגור מבלי לשמור",
     "closed": "סגור",
     "closed-lowercase": "סגור",
+    "closed-task-plural": "משימות סגורות",
     "closed-this-task-lowercase": "סגר את המשימה הזו",
     "cloud-config-source": "מקור תצורת ענן",
     "cluster": "אשכול",

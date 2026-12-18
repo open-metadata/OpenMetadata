@@ -595,6 +595,7 @@
     "close-without-saving": "保存せずに閉じる",
     "closed": "完了",
     "closed-lowercase": "完了",
+    "closed-task-plural": "完了したタスク",
     "closed-this-task-lowercase": "このタスクを完了",
     "cloud-config-source": "クラウド設定ソース",
     "cluster": "クラスタ",

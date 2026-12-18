@@ -122,7 +122,7 @@ describe('ConversationDrawer', () => {
     );
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
     expect(
-      screen.queryByTestId('add-new-conversation')
+      screen.queryByTestId('conversation-composer-footer')
     ).not.toBeInTheDocument();
     expect(screen.queryByTestId('thread-back')).not.toBeInTheDocument();
     expect(listConversations).not.toHaveBeenCalled();
@@ -164,7 +164,7 @@ describe('ConversationDrawer', () => {
       conversation.id
     );
     expect(
-      screen.queryByTestId('add-new-conversation')
+      screen.queryByTestId('conversation-composer-footer')
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('thread-back'));
@@ -175,7 +175,7 @@ describe('ConversationDrawer', () => {
     expect(screen.queryByTestId('feed-item-detail')).not.toBeInTheDocument();
   });
 
-  it('starts a new conversation from the header action', async () => {
+  it('starts a new conversation from the footer composer', async () => {
     (createConversation as jest.Mock).mockResolvedValue({
       ...conversation,
       id: 'conversation-2',
@@ -188,14 +188,11 @@ describe('ConversationDrawer', () => {
 
     await screen.findByTestId('conversation-conversation-1');
 
-    expect(screen.queryByTestId('conversation-editor')).not.toBeInTheDocument();
-
-    expect(screen.getByTestId('add-new-conversation')).toHaveTextContent(
-      'label.create'
+    expect(screen.getByTestId('conversation-composer-footer')).toContainElement(
+      await screen.findByTestId('conversation-editor')
     );
 
-    fireEvent.click(screen.getByTestId('add-new-conversation'));
-    fireEvent.click(await screen.findByTestId('conversation-editor'));
+    fireEvent.click(screen.getByTestId('conversation-editor'));
 
     await waitFor(() =>
       expect(createConversation).toHaveBeenCalledWith({
@@ -207,10 +204,9 @@ describe('ConversationDrawer', () => {
     expect(
       await screen.findByTestId('conversation-conversation-2')
     ).toBeInTheDocument();
-    expect(screen.queryByTestId('conversation-editor')).not.toBeInTheDocument();
   });
 
-  it('opens the composer straight away when the field has no conversations', async () => {
+  it('says a new conversation starts when the field has none', async () => {
     (listConversations as jest.Mock).mockResolvedValue({
       data: [],
       paging: {},
@@ -221,11 +217,11 @@ describe('ConversationDrawer', () => {
     );
 
     expect(
-      await screen.findByTestId('conversation-editor')
+      await screen.findByText('message.new-conversation')
     ).toBeInTheDocument();
-    expect(
-      screen.queryByTestId('add-new-conversation')
-    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('conversation-composer-footer')).toContainElement(
+      await screen.findByTestId('conversation-editor')
+    );
   });
 
   it('loads the next page with the keyset cursor', async () => {

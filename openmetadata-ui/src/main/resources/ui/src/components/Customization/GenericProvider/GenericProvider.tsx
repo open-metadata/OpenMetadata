@@ -37,7 +37,7 @@ import {
 } from '../../../utils/TablePureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
-import ConversationDrawer from '../../activity-feed/ConversationDrawer/ConversationDrawer';
+import ThreadLinkDrawer from '../../activity-feed/ConversationDrawer/ThreadLinkDrawer';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import {
   ColumnFieldUpdate,
@@ -487,8 +487,7 @@ export const GenericProvider = <T extends Omit<EntityReference, 'type'>>({
     <GenericContext.Provider value={values}>
       {children}
       {threadLink ? (
-        <ConversationDrawer
-          open={Boolean(threadLink)}
+        <ThreadLinkDrawer
           threadLink={threadLink}
           onClose={onThreadPanelClose}
         />

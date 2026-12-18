@@ -237,7 +237,7 @@ describe('Long description visibility', suiteTimeout(150_000), () => {
 
     try {
       await userEvent.click(container().getByTestId('description-thread'));
-      const drawer = page.getByTestId('activity-feed-drawer');
+      const drawer = page.getByCSS('.feed-drawer');
 
       await expect.element(drawer.getByCSS('#thread-panel')).toBeVisible();
       // The drawer lists the threads on the domain's description.
@@ -247,6 +247,7 @@ describe('Long description visibility', suiteTimeout(150_000), () => {
           `<#E::domain::${DOMAINS[0].fullyQualifiedName}::description>`
         );
 
+      await userEvent.click(drawer.getByRole('tab', { name: 'Conversations' }));
       await userEvent.click(drawer.getByTestId('closeDrawer'));
 
       await expect.element(drawer).not.toBeInTheDocument();

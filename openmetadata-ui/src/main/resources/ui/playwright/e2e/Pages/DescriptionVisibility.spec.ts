@@ -214,10 +214,11 @@ test.describe(
 
         await descContainer.getByTestId('description-thread').click();
 
-        const drawer = page.getByTestId('activity-feed-drawer');
+        const drawer = page.locator('.feed-drawer');
         await expect(drawer).toBeVisible();
         await expect(drawer.locator('#thread-panel')).toBeVisible();
 
+        await drawer.getByRole('tab', { name: 'Conversations' }).click();
         await drawer.getByTestId('closeDrawer').click();
 
         await expect(drawer).toBeHidden();

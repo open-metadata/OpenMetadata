@@ -152,7 +152,7 @@ jest.mock(
   })
 );
 
-jest.mock('../../activity-feed/ConversationDrawer/ConversationDrawer', () =>
+jest.mock('../../ActivityFeed/ActivityThreadPanel/ActivityThreadPanel', () =>
   jest.fn().mockReturnValue(null)
 );
 

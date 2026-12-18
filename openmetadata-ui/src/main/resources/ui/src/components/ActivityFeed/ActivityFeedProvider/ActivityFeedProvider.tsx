@@ -24,6 +24,7 @@ import {
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { useIsAiMode } from '../../../hooks/useAppMode';
 import { Task } from '../../../rest/tasksAPI';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import {
@@ -67,6 +68,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [threadVersion, bumpThreadVersion] = useReducer(nextVersion, 0);
   const { currentUser } = useApplicationStore();
+  const isAiMode = useIsAiMode();
   const userId = user ?? currentUser?.id ?? '';
 
   const setActiveThread = useCallback((active?: Conversation) => {
@@ -126,7 +128,9 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     if (!isDrawerOpen) {
       return null;
     }
-    if (selectedTask) {
+    // Classic mode keeps the tabbed feed drawer; AI mode has the one
+    // conversation drawer.
+    if (selectedTask || !isAiMode) {
       return <ActivityFeedDrawer open />;
     }
     if (selectedActivity) {

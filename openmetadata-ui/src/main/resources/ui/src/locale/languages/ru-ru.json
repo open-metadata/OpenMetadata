@@ -595,6 +595,7 @@
     "close-without-saving": "Закрыть без сохранения",
     "closed": "Закрыто",
     "closed-lowercase": "закрыто",
+    "closed-task-plural": "Закрытые задачи",
     "closed-this-task-lowercase": "закрыть задачу",
     "cloud-config-source": "Источник облачной конфигурации",
     "cluster": "Кластер",

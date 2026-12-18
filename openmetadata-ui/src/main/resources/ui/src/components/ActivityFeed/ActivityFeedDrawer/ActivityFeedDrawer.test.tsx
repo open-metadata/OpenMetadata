@@ -21,51 +21,81 @@ jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
   useActivityFeedProvider: () => mockProvider(),
 }));
 
-jest.mock('../ActivityFeedPanel/TaskPanelHeader', () =>
+jest.mock('../ActivityFeedPanel/FeedPanelHeader', () =>
   jest.fn(({ onCancel }) => (
-    <button data-testid="task-panel-header" onClick={onCancel}>
+    <button data-testid="closeDrawer" onClick={onCancel}>
       header
     </button>
   ))
+);
+
+jest.mock('../ActivityFeedPanel/FeedItemDetail', () =>
+  jest.fn(({ activity }) => (
+    <div data-testid={activity ? 'activity-panel-body' : 'feed-panel-body'} />
+  ))
+);
+
+jest.mock('../ActivityFeedPanel/TaskPanelHeader', () =>
+  jest.fn(() => <div data-testid="task-panel-header" />)
 );
 
 jest.mock('../../Entity/Task/TaskTab/TaskTabNew.component', () => ({
   TaskTabNew: jest.fn(() => <div data-testid="task-tab" />),
 }));
 
-const task = { id: 'task-1', about: { type: 'table' } };
+const thread = { id: 'thread-1', about: '<#E::table::a.b>' };
 
 describe('ActivityFeedDrawer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockProvider.mockReturnValue({
       hideDrawer: mockHideDrawer,
-      selectedTask: task,
+      selectedThread: thread,
     });
   });
 
-  it('renders nothing for a conversation or activity, which open in ConversationDrawer', () => {
-    mockProvider.mockReturnValue({
-      hideDrawer: mockHideDrawer,
-      selectedThread: { id: 'thread-1' },
-      selectedActivity: { id: 'activity-1' },
-    });
+  it('renders nothing without a selected thread, task or activity', () => {
+    mockProvider.mockReturnValue({ hideDrawer: mockHideDrawer });
 
     render(<ActivityFeedDrawer open />, { wrapper: MemoryRouter });
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('renders the task header and body in the drawer panel', async () => {
+  it('renders the thread header and body in the drawer panel', () => {
     render(<ActivityFeedDrawer open />, { wrapper: MemoryRouter });
 
     const dialog = screen.getByRole('dialog');
 
     expect(screen.getByTestId('activity-feed-drawer')).toContainElement(dialog);
-    expect(screen.getByTestId('task-panel-header')).toBeInTheDocument();
+    expect(screen.getByTestId('closeDrawer')).toBeInTheDocument();
     expect(dialog.querySelector('#feed-panel')).toContainElement(
-      await screen.findByTestId('task-tab')
+      screen.getByTestId('feed-panel-body')
     );
+  });
+
+  it('renders the activity panel when an activity is selected', () => {
+    mockProvider.mockReturnValue({
+      hideDrawer: mockHideDrawer,
+      selectedActivity: { id: 'activity-1' },
+    });
+
+    render(<ActivityFeedDrawer open />, { wrapper: MemoryRouter });
+
+    expect(screen.getByTestId('closeDrawer')).toBeInTheDocument();
+    expect(screen.getByTestId('activity-panel-body')).toBeInTheDocument();
+  });
+
+  it('renders the task panel when a task is selected', async () => {
+    mockProvider.mockReturnValue({
+      hideDrawer: mockHideDrawer,
+      selectedTask: { id: 'task-1', about: { type: 'table' } },
+    });
+
+    render(<ActivityFeedDrawer open />, { wrapper: MemoryRouter });
+
+    expect(screen.getByTestId('task-panel-header')).toBeInTheDocument();
+    expect(await screen.findByTestId('task-tab')).toBeInTheDocument();
   });
 
   it('opens a task about no known entity as a table task', async () => {
@@ -98,7 +128,7 @@ describe('ActivityFeedDrawer', () => {
   it('hides the drawer from the header close action', () => {
     render(<ActivityFeedDrawer open />, { wrapper: MemoryRouter });
 
-    fireEvent.click(screen.getByTestId('task-panel-header'));
+    fireEvent.click(screen.getByTestId('closeDrawer'));
 
     expect(mockHideDrawer).toHaveBeenCalled();
   });

@@ -595,6 +595,7 @@
     "close-without-saving": "Sluiten zonder op te slaan",
     "closed": "Gesloten",
     "closed-lowercase": "gesloten",
+    "closed-task-plural": "Gesloten taken",
     "closed-this-task-lowercase": "deze taak gesloten",
     "cloud-config-source": "Cloud Config-bron",
     "cluster": "Cluster",

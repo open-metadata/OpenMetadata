@@ -80,6 +80,12 @@ jest.mock('../../../hooks/useDomainStore', () => ({
     mockUseDomainStore(selector),
 }));
 
+let mockIsAiMode = false;
+
+jest.mock('../../../hooks/useAppMode', () => ({
+  useIsAiMode: () => mockIsAiMode,
+}));
+
 jest.mock('../ActivityFeedDrawer/ActivityFeedDrawer', () =>
   jest.fn().mockImplementation(() => <p>ActivityFeedDrawer</p>)
 );
@@ -170,6 +176,7 @@ const activityReply = {
 describe('ActivityFeedProvider', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockIsAiMode = false;
     mockUseDomainStore.mockImplementation((selector) =>
       selector({ activeDomain: 'All Domains' })
     );
@@ -598,6 +605,7 @@ describe('ActivityFeedProvider', () => {
   // The entity Activity tab's side panel reads the same selection the drawer
   // opens on, so closing the drawer must not empty the panel.
   it('keeps the activity and its replies selected when its drawer closes', async () => {
+    mockIsAiMode = true;
     (listActivityReplies as jest.Mock).mockResolvedValue({
       data: [activityReply],
       paging: { total: 1 },
@@ -688,7 +696,23 @@ describe('ActivityFeedProvider', () => {
   });
 
   // The drawer shows an activity ahead of a thread.
+  it('opens the classic feed drawer for a conversation outside AI mode', async () => {
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummyActivityDrawerComponent
+          activity={activity}
+          thread={{ id: 'thread-1' } as Conversation}
+        />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('open-thread-drawer'));
+
+    expect(await screen.findByText('ActivityFeedDrawer')).toBeInTheDocument();
+    expect(screen.queryByTestId('conversation-drawer')).not.toBeInTheDocument();
+  });
+
   it('drops the selected activity when a conversation drawer opens', async () => {
+    mockIsAiMode = true;
     renderWithQueryClient(
       <ActivityFeedProvider>
         <DummyActivityDrawerComponent

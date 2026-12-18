@@ -97,7 +97,7 @@ import tagClassBase from '../../../utils/TagClassBase';
 import { createTagObject } from '../../../utils/TagsPureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
-import ConversationDrawer from '../../activity-feed/ConversationDrawer/ConversationDrawer';
+import ThreadLinkDrawer from '../../activity-feed/ConversationDrawer/ThreadLinkDrawer';
 import { withSuspenseFallback } from '../../AppRouter/withSuspenseFallback';
 import { DomainMismatchAlert } from '../../common/DomainMismatchAlert/DomainMismatchAlert.component';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
@@ -1136,8 +1136,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       />
       {activeTabContent}
       {threadLink ? (
-        <ConversationDrawer
-          open={Boolean(threadLink)}
+        <ThreadLinkDrawer
           threadLink={threadLink}
           onClose={() => setThreadLink('')}
         />

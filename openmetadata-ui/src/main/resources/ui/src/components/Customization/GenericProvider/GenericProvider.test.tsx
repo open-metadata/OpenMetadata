@@ -21,6 +21,7 @@ import { updateColumnByFQN } from '../../../rest/tableAPI';
 import { updateWidgetHeightRecursively } from '../../../utils/CustomizePage/CustomizePageWidgetUtils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import ConversationDrawer from '../../activity-feed/ConversationDrawer/ConversationDrawer';
+import ActivityThreadPanel from '../../ActivityFeed/ActivityThreadPanel/ActivityThreadPanel';
 import { useGenericContext } from './GenericContext';
 import { GenericProvider } from './GenericProvider';
 
@@ -87,6 +88,17 @@ jest.mock(
 jest.mock('../../activity-feed/ConversationDrawer/ConversationDrawer', () => ({
   __esModule: true,
   default: jest.fn().mockImplementation(() => <div>ConversationDrawer</div>),
+}));
+
+jest.mock('../../ActivityFeed/ActivityThreadPanel/ActivityThreadPanel', () => ({
+  __esModule: true,
+  default: jest.fn().mockImplementation(() => <div>ActivityThreadPanel</div>),
+}));
+
+let mockIsAiMode = false;
+
+jest.mock('../../../hooks/useAppMode', () => ({
+  useIsAiMode: () => mockIsAiMode,
 }));
 
 // Test component that uses the context
@@ -237,7 +249,11 @@ describe('GenericProvider', () => {
     );
   });
 
-  it('should handle thread panel opening', async () => {
+  it.each([
+    [false, 'ActivityThreadPanel', ActivityThreadPanel],
+    [true, 'ConversationDrawer', ConversationDrawer],
+  ])('opens a thread link (AI mode: %s) in %s', (isAiMode, name, drawer) => {
+    mockIsAiMode = isAiMode;
     render(
       <MemoryRouter>
         <GenericProvider {...defaultProps}>
@@ -252,14 +268,21 @@ describe('GenericProvider', () => {
     // Open thread panel
     fireEvent.click(screen.getByText('Open Thread'));
 
-    // Thread panel should be visible
-    expect(ConversationDrawer).toHaveBeenCalledWith(
+    expect(screen.getByText(name)).toBeInTheDocument();
+    expect(drawer).toHaveBeenCalledWith(
       expect.objectContaining({
         open: true,
         threadLink: 'test-link',
       }),
       {}
     );
+    expect(
+      screen.queryByText(
+        isAiMode ? 'ActivityThreadPanel' : 'ConversationDrawer'
+      )
+    ).not.toBeInTheDocument();
+
+    mockIsAiMode = false;
   });
 
   it('should update context values when props change', () => {

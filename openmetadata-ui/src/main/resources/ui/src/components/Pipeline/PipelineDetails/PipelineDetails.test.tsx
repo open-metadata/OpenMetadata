@@ -219,8 +219,8 @@ jest.mock('../../../utils/ToastUtils', () => ({
   showSuccessToast: jest.fn(),
 }));
 
-jest.mock('../../activity-feed/ConversationDrawer/ConversationDrawer', () => ({
-  ConversationDrawer: jest.fn().mockReturnValue(<p>ConversationDrawer</p>),
+jest.mock('../../ActivityFeed/ActivityThreadPanel/ActivityThreadPanel', () => ({
+  ActivityThreadPanel: jest.fn().mockReturnValue(<p>ActivityThreadPanel</p>),
 }));
 
 jest.mock('../../AppRouter/withActivityFeed', () => ({

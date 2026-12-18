@@ -374,8 +374,10 @@ export const createMentionInConversation = async (
 ) => {
   // Open conversation drawer
   await page.locator('[data-testid="conversation"]').click();
-  await page.getByTestId('activity-feed-drawer').waitFor({ state: 'visible' });
+  await page.locator('.feed-drawer').waitFor({ state: 'visible' });
 
+  // Click on Conversations tab
+  await page.getByRole('tab', { name: 'Conversations' }).click();
   const editor = page.locator(
     '[data-testid="editor-wrapper"] [contenteditable="true"]'
   );

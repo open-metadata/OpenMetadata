@@ -595,6 +595,7 @@
     "close-without-saving": "Fechar sem guardar",
     "closed": "Fechado",
     "closed-lowercase": "fechado",
+    "closed-task-plural": "Tarefas Fechadas",
     "closed-this-task-lowercase": "fechou esta tarefa",
     "cloud-config-source": "Fonte de Configuração na Nuvem",
     "cluster": "Cluster",
