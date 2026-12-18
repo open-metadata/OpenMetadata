@@ -79,7 +79,10 @@ class DataContractValidationIT {
   void createSharedSchema() {
     classNs = new TestNamespace(getClass().getSimpleName());
     service = DatabaseServiceTestFactory.createPostgres(classNs);
-    schema = DatabaseSchemaTestFactory.createSimple(classNs, service);
+    // Short schema and table names keep the FQN of a table's test suite inside its name column.
+    schema =
+        DatabaseSchemaTestFactory.createSimpleWithName(
+            "sc" + classNs.uniqueShortId(), classNs, service);
   }
 
   @AfterAll
@@ -560,7 +563,7 @@ class DataContractValidationIT {
         .tables()
         .create(
             new CreateTable()
-                .withName(ns.prefix("table_" + ns.uniqueShortId()))
+                .withName(ns.shortPrefix("t" + ns.uniqueShortId()))
                 .withDatabaseSchema(schema.getFullyQualifiedName())
                 .withColumns(columns));
   }
