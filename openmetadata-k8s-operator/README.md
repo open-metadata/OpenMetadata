@@ -163,8 +163,10 @@ in the ingestion namespace. A Secret key named `ca.crt` is available at
 `/opt/ingestion/certs/ca.crt`. A ConfigMap key named `krb5.conf` is available at
 `/opt/kerberos/krb5.conf`.
 
-These settings apply to every main ingestion container, including scheduled runs. Only mount
-credentials that all those pipelines may read. The client leaves exit handlers unchanged.
+These settings apply to every main ingestion container, including scheduled runs, and to all
+automation Jobs. Test Connection runs as an automation Job in both modes, so it can read the
+same certificate or keytab as ingestion. Only mount credentials that all these workloads may
+read. The client leaves exit handlers and application jobs unchanged.
 For operator mode, upgrade the operator and both CRDs before enabling mounts, then redeploy
 existing schedules. With `useOMJobOperator: false`, the same settings apply to Jobs and CronJobs.
 

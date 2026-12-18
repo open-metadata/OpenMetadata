@@ -90,6 +90,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -103,6 +104,7 @@ import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.entity.Bot;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.automations.Workflow;
+import org.openmetadata.schema.entity.automations.WorkflowType;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
@@ -1573,6 +1575,23 @@ class K8sPipelineClientTest {
         applicationJob.getSpec().getTemplate().getSpec().getContainers().get(0).getCommand());
     assertEquals(
         "query-runner", applicationJob.getMetadata().getLabels().get("app.kubernetes.io/app-name"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void testConnectionAutomationReceivesIngestionMounts(boolean useOperator) throws Exception {
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(new V1Job());
+
+    var workflow =
+        createTestWorkflow("Test Connection").withWorkflowType(WorkflowType.TEST_CONNECTION);
+    volumeClient(useOperator).runAutomationsWorkflow(workflow);
+
+    var job = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), job.capture());
+    V1PodSpec spec = job.getValue().getSpec().getTemplate().getSpec();
+    JsonNode pod = new ObjectMapper().readTree(JSON.serialize(spec));
+    assertVolumeFields(pod, pod.at("/containers/0"));
   }
 
   @Test
