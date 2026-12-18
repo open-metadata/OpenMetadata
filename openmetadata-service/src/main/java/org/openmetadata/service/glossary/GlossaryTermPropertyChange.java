@@ -9,6 +9,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.openmetadata.schema.type.GlossaryTermProperty;
+import org.openmetadata.schema.utils.JsonUtils;
 
 /**
  * What an edit does to the definitions of a glossary or term, matched by name because the name is the key
@@ -49,10 +50,13 @@ public record GlossaryTermPropertyChange(
    * A definition with its flags read the way the rest of the feature reads them, so a literal
    * {@link GlossaryTermProperty#equals(Object)} does not treat an absent flag as different from its
    * default: {@code inheritable} defaults to true, {@code multiValued} and {@code required} to
-   * false.
+   * false. Returns a copy: the generated {@code with*} methods are setters, not copiers, so mutating
+   * the supplied definition would surface in later validation (a glossary definition cannot carry
+   * {@code inheritable}, so the PUT it came in on would then be rejected).
    */
   private static GlossaryTermProperty normalized(final GlossaryTermProperty def) {
-    return def.withInheritable(GlossaryTermPropertyResolver.isInheritable(def))
+    return JsonUtils.deepCopy(def, GlossaryTermProperty.class)
+        .withInheritable(GlossaryTermPropertyResolver.isInheritable(def))
         .withMultiValued(Boolean.TRUE.equals(def.getMultiValued()))
         .withRequired(GlossaryTermPropertyResolver.isRequired(def));
   }

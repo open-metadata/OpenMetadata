@@ -2,6 +2,7 @@ package org.openmetadata.service.glossary;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.enumProperty;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.property;
@@ -113,5 +114,21 @@ class GlossaryTermPropertyChangeTest {
     assertEquals(List.of(before), change.lostInheritance());
     assertEquals(List.of(after), change.shapeChanged());
     assertFalse(change.edited().isEmpty(), "Turning inheritable off is a real edit");
+  }
+
+  @Test
+  void diffingDoesNotMutateTheSuppliedDefinitions() {
+    // A glossary definition carries no `inheritable` flag (it always applies to every term), so a
+    // PUT resends it without one. `between()` must not normalize the flag onto the supplied
+    // object — a later checkEdit rejects a glossary definition that carries `inheritable`.
+    final GlossaryTermProperty stored = property("retention", INTEGER);
+    final GlossaryTermProperty reSent = property("retention", INTEGER);
+
+    final GlossaryTermPropertyChange change =
+        GlossaryTermPropertyChange.between(List.of(stored), List.of(reSent));
+
+    assertTrue(change.isEmpty());
+    assertNull(stored.getInheritable(), "the stored definition must be left unchanged");
+    assertNull(reSent.getInheritable(), "the re-sent definition must be left unchanged");
   }
 }
