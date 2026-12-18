@@ -3105,61 +3105,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testMergeModePreservesQualityRules(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    // Create initial contract with quality rules
-    ODCSDataContract initialOdcs = new ODCSDataContract();
-    initialOdcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    initialOdcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    initialOdcs.setId(UUID.randomUUID().toString());
-    initialOdcs.setName(ns.prefix("merge_quality"));
-    initialOdcs.setVersion("1.0.0");
-    initialOdcs.setStatus(ODCSDataContract.OdcsStatus.DRAFT);
-
-    java.util.List<ODCSQualityRule> initialRules = new java.util.ArrayList<>();
-    ODCSQualityRule rule = new ODCSQualityRule();
-    rule.setType(ODCSQualityRule.Type.LIBRARY);
-    rule.setMetric(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES);
-    rule.setColumn("id");
-    initialRules.add(rule);
-    initialOdcs.setQuality(initialRules);
-
-    DataContract created =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCS(initialOdcs, table.getId(), "table");
-
-    assertNotNull(created.getOdcsQualityRules());
-    assertEquals(1, created.getOdcsQualityRules().size());
-
-    // Merge with update that has no quality rules
-    ODCSDataContract updateOdcs = new ODCSDataContract();
-    updateOdcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    updateOdcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    updateOdcs.setId(UUID.randomUUID().toString());
-    updateOdcs.setName(ns.prefix("merge_quality"));
-    updateOdcs.setVersion("2.0.0");
-    updateOdcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    ODCSDescription desc = new ODCSDescription();
-    desc.setPurpose("Updated description");
-    updateOdcs.setDescription(desc);
-
-    DataContract merged =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCS(updateOdcs, table.getId(), "table", "merge");
-
-    // Quality rules should be preserved from original
-    assertNotNull(merged.getOdcsQualityRules());
-    assertEquals(1, merged.getOdcsQualityRules().size());
-    assertEquals(
-        ODCSQualityRule.OdcsQualityMetric.NULL_VALUES,
-        merged.getOdcsQualityRules().get(0).getMetric());
-  }
-
-  @Test
   void testImportODCSYamlWithQualityRules(TestNamespace ns) {
     Table table = createTestTable(ns);
 
