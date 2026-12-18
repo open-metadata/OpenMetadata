@@ -3,6 +3,7 @@ package org.openmetadata.it.observability.contracts;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
@@ -50,6 +51,7 @@ import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportReport;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRule;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRuleOutcome;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSSchemaElement;
+import org.openmetadata.schema.entity.datacontract.odcs.ODCSSlaProperty;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.Role;
@@ -556,7 +558,17 @@ public class DataContractOdcsImportIT {
   @Test
   void testODCSReplaceModeClearsPassthrough(TestNamespace ns) {
     Table table = createTable(ns);
-    DataContract imported = importODCSWithPassthrough(ns, table);
+    ODCSDataContract document = passthroughDocument(ns, table);
+    document.setSlaProperties(
+        List.of(new ODCSSlaProperty().withProperty("freshness").withValue("24").withUnit("hour")));
+    DataContract imported =
+        SdkClients.adminClient()
+            .dataContracts()
+            .importFromODCS(document, table.getId(), "table", false);
+    String contractId = imported.getId().toString();
+    assertNotNull(
+        SdkClients.adminClient().dataContracts().get(contractId, "sla").getSla(),
+        "ODCS import did not persist the SLA");
     assertFalse(
         nullOrEmpty(imported.getOdcsQualityRules()),
         "ODCS import did not persist odcsQualityRules");
@@ -600,6 +612,9 @@ public class DataContractOdcsImportIT {
     assertTrue(
         nullOrEmpty(refetched.getOdcsElementExtensions()),
         "PUT /odcs?mode=replace did not clear odcsElementExtensions");
+    assertNull(
+        SdkClients.adminClient().dataContracts().get(contractId, "sla").getSla(),
+        "PUT /odcs?mode=replace did not clear the SLA");
   }
 
   @Test
@@ -1346,6 +1361,12 @@ public class DataContractOdcsImportIT {
   }
 
   private DataContract importODCSWithPassthrough(TestNamespace ns, Table table) {
+    return SdkClients.adminClient()
+        .dataContracts()
+        .importFromODCS(passthroughDocument(ns, table), table.getId(), "table", false);
+  }
+
+  private static ODCSDataContract passthroughDocument(TestNamespace ns, Table table) {
     ODCSDataContract odcs = new ODCSDataContract();
     odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
     odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
@@ -1385,10 +1406,7 @@ public class DataContractOdcsImportIT {
     tableObject.setUnique(null);
     tableObject.setPartitionKeyPosition(null);
     odcs.setSchema(List.of(tableObject));
-
-    return SdkClients.adminClient()
-        .dataContracts()
-        .importFromODCS(odcs, table.getId(), "table", false);
+    return odcs;
   }
 
   private static String odcsWithQualityRules(String contractName, String tableName) {
