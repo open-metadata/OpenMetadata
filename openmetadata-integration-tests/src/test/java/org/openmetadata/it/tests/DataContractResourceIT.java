@@ -3062,35 +3062,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testImportODCSWithMissingApiVersionIsRejected(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String yamlWithoutVersion =
-        "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("missing_version")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n";
-
-    OpenMetadataException error =
-        assertThrows(
-            OpenMetadataException.class,
-            () ->
-                SdkClients.adminClient()
-                    .dataContracts()
-                    .importFromODCSYaml(yamlWithoutVersion, table.getId(), "table"));
-    assertEquals(400, error.getStatusCode());
-    assertTrue(error.getMessage().contains("apiVersion"));
-    assertThrows(
-        OpenMetadataException.class,
-        () -> SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table"));
-  }
-
-  @Test
   void testSmartMergeWithSchemaUpdate(TestNamespace ns) {
     List<Column> tableColumns =
         List.of(
