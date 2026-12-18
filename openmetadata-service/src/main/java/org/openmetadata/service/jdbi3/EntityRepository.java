@@ -6134,6 +6134,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // For example ingestion pipeline deletes a pipeline in AirFlow.
   }
 
+  /**
+   * Runs on a direct hard delete, after {@link #preDelete} and before {@code cleanup()} removes this
+   * entity's own rows: a throw keeps the entity. Descendants of a cascade never reach it, since they
+   * go through {@link #bulkHardDeleteSubtree}.
+   */
+  protected void beforeHardDelete(T entity) {
+    // Override to remove external state the entity owns, so a failure leaves it retryable.
+  }
+
   protected DeleteLifecycle beginDeleteLifecycle(T entity, String deletedBy) {
     checkInReviewEntityDeletedByReviewer(entity, deletedBy);
     preDelete(entity, deletedBy);
@@ -6375,6 +6384,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           // (including HAS), and subclass hooks like DashboardRepository.cascadeChartCleanup
           // need to walk HAS to discover linked entities. Mirrors bulkHardDeleteSubtree
           // ordering for direct-entity hard delete.
+          beforeHardDelete(updated);
           hardDeleteAdditionalChildren(original.getId(), deletedBy);
           Runnable postDeleteCleanup = prepareHardDeleteCleanup(List.of(updated));
           cleanup(updated);
