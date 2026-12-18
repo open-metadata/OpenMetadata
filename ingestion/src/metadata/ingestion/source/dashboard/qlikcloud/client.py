@@ -138,7 +138,7 @@ class QlikCloudClient:
                 if not resp_apps:
                     break
                 resp = QlikAppResponse(**resp_apps)
-                yield from resp.apps
+                yield from resp.apps or []
                 if resp.links and resp.links.next and resp.links.next.href:
                     link = resp.links.next.href.replace(f"{self.config.hostPort}{API_VERSION}", "")
                 else:
@@ -209,7 +209,7 @@ class QlikCloudClient:
                 if not resp_spaces:
                     break
                 resp = QlikSpaceResponse(**resp_spaces)
-                yield from resp.spaces
+                yield from resp.spaces or []
                 if resp.links and resp.links.next and resp.links.next.href:
                     link = resp.links.next.href.replace(f"{self.config.hostPort}{API_VERSION}", "")
                 else:
