@@ -530,16 +530,7 @@ const getSpreadsheetHeaderInfo: HeaderInfoBuilder = (dataAsset) => {
       readOnlyProperty(
         HeaderPropertyId.MimeType,
         t('label.mime-type'),
-        spreadsheet.mimeType && (
-          <Typography
-            as="span"
-            className="tw:text-primary"
-            ellipsis={{ tooltip: spreadsheet.mimeType }}
-            size="text-sm"
-            weight="medium">
-            {spreadsheet.mimeType}
-          </Typography>
-        )
+        spreadsheet.mimeType
       ),
       createdTimeProperty(spreadsheet.createdTime, 'spreadsheet-created-time'),
       readOnlyProperty(

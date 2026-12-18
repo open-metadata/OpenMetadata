@@ -60,3 +60,30 @@ describe('AccordionItem variant', () => {
     expect(screen.getByTestId('item')).toHaveClass(bg);
   });
 });
+
+describe('AccordionHeader actions', () => {
+  it('renders actions beside the trigger, not inside it', () => {
+    let toggled = 0;
+    let added = 0;
+    render(
+      <Accordion onExpandedChange={() => toggled++}>
+        <AccordionItem id="ports">
+          <AccordionHeader
+            actions={<button onClick={() => added++}>Add port</button>}>
+            Ports
+          </AccordionHeader>
+        </AccordionItem>
+      </Accordion>
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Ports' });
+    const action = screen.getByRole('button', { name: 'Add port' });
+
+    expect(trigger).not.toContainElement(action);
+
+    fireEvent.click(action);
+
+    expect(added).toBe(1);
+    expect(toggled).toBe(0);
+  });
+});

@@ -57,6 +57,12 @@ export interface AccordionHeaderProps extends AriaButtonProps {
    * Defaults to true.
    */
   showChevron?: boolean;
+  /**
+   * Controls shown at the right of the header, before the chevron. They render
+   * beside the trigger rather than inside it, because a button inside the
+   * trigger button is invalid HTML and is announced as part of its name.
+   */
+  actions?: ReactNode;
 }
 
 export interface AccordionPanelProps extends AriaDisclosurePanelProps {
@@ -144,9 +150,10 @@ export const AccordionHeader = ({
   children,
   className,
   showChevron = true,
+  actions,
   ...props
 }: AccordionHeaderProps) => {
-  return (
+  const header = (
     <AriaHeading className="tw:m-0">
       <AriaButton
         slot="trigger"
@@ -177,6 +184,21 @@ export const AccordionHeader = ({
         )}
       </AriaButton>
     </AriaHeading>
+  );
+
+  return actions ? (
+    <div className="tw:relative">
+      {header}
+      <div
+        className={cx(
+          'tw:absolute tw:inset-y-0 tw:flex tw:items-center',
+          showChevron ? 'tw:right-14' : 'tw:right-6'
+        )}>
+        {actions}
+      </div>
+    </div>
+  ) : (
+    header
   );
 };
 
