@@ -69,6 +69,7 @@ class DataContractValidationIT {
   // A Run now job validates a table in about a second; the bound covers a loaded CI server.
   private static final Duration RUN_NOW_TIMEOUT = Duration.ofMinutes(2);
   private static final Duration RUN_NOW_POLL = Duration.ofMillis(250);
+  private static final Duration DQ_RESULT_TIMEOUT = Duration.ofSeconds(30);
 
   private TestNamespace classNs;
   private DatabaseService service;
@@ -482,7 +483,7 @@ class DataContractValidationIT {
    * null, matching the existing empty-suite baseline.
    */
   @Test
-  void testDataContractDQNoNaNWhenAllReferencedTestsSoftDeleted(TestNamespace ns) throws Exception {
+  void testDataContractDQNoNaNWhenAllReferencedTestsSoftDeleted(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTable(ns, defaultColumns());
 
@@ -512,14 +513,9 @@ class DataContractValidationIT {
     assertNotNull(
         contract.getTestSuite(), "Contract with qualityExpectations must have a testSuite");
 
-    // Validate to create a Running/initial DataContractResult. Deploy is best-effort; an Airflow
-    // outage must not prevent the latest result from existing (updateContractDQResults calls
-    // getLatestResult which throws otherwise).
-    try {
-      client.dataContracts().validate(contract.getId());
-    } catch (Exception e) {
-      // deployAndTriggerDQValidation may fail without Airflow; the latest result still exists
-    }
+    // Validate to create the Running result that updateContractDQResults completes. Deploying
+    // the DQ pipeline is best-effort: validateContract catches a deploy failure.
+    client.dataContracts().validate(contract.getId());
 
     // Fetch the contract's test suite + pipeline (created in postCreateOrUpdate)
     TestSuite testSuite =
@@ -537,10 +533,11 @@ class DataContractValidationIT {
     // -> validateDQ (the buggy method).
     putPipelineStatus(client, pipeline, PipelineStatusType.SUCCESS);
 
-    // Wait for the async DQ update.
-    Awaitility.await("contract result reflects DQ validation with all tests soft-deleted")
-        .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(2))
+    Awaitility.await(
+            "DQ result of contract %s with all tests soft-deleted".formatted(contract.getId()))
+        .atMost(DQ_RESULT_TIMEOUT)
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .untilAsserted(
             () -> {
               DataContractResult result =
