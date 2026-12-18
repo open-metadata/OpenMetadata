@@ -22,6 +22,7 @@
     "loading": "Загрузка…",
     "next-page": "Перейти на следующую страницу",
     "no-data-found": "Данные не найдены",
+    "no-entity-found": "{{entity}} не найдены",
     "none-selected": "Ничего не выбрано",
     "ok": "Ок",
     "open-menu": "Открыть меню",

@@ -22,6 +22,7 @@
     "loading": "Cargando…",
     "next-page": "Ir á páxina seguinte",
     "no-data-found": "Non se atoparon datos",
+    "no-entity-found": "Non se atoparon {{entity}}",
     "none-selected": "Ningún seleccionado",
     "ok": "Aceptar",
     "open-menu": "Abrir menú",

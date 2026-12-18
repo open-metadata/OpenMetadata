@@ -22,6 +22,7 @@
     "loading": "กำลังโหลด…",
     "next-page": "ไปที่หน้าถัดไป",
     "no-data-found": "ไม่พบข้อมูล",
+    "no-entity-found": "ไม่พบ {{entity}}",
     "none-selected": "ยังไม่ได้เลือก",
     "ok": "ตกลง",
     "open-menu": "เปิดเมนู",

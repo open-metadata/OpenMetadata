@@ -22,6 +22,7 @@
     "loading": "Loading…",
     "next-page": "Go to next page",
     "no-data-found": "No data found",
+    "no-entity-found": "No {{entity}} found",
     "none-selected": "None selected",
     "ok": "OK",
     "open-menu": "Open menu",

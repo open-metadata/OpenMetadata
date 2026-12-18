@@ -22,6 +22,7 @@
     "loading": "Laden…",
     "next-page": "Naar volgende pagina",
     "no-data-found": "Geen gegevens gevonden",
+    "no-entity-found": "Geen {{entity}} gevonden",
     "none-selected": "Niets geselecteerd",
     "ok": "Oké",
     "open-menu": "Menu openen",

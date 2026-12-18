@@ -134,6 +134,29 @@ describe('TreeSelect', () => {
     expect(await screen.findByTestId('tree-select-empty')).toBeInTheDocument();
   });
 
+  it('shows loading, not the empty state, while a typed search waits for its debounce', async () => {
+    const fetchData = vi.fn().mockResolvedValue({ nodes: [] });
+    render(
+      <TreeSelect
+        isOpen
+        searchable
+        data-testid="picker"
+        debounceMs={10_000}
+        fetchData={fetchData}
+        renderTrigger={() => <span>trigger</span>}
+      />
+    );
+
+    expect(await screen.findByTestId('tree-select-empty')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('picker-search'), {
+      target: { value: 'fin' },
+    });
+
+    expect(screen.queryByTestId('tree-select-empty')).not.toBeInTheDocument();
+    expect(screen.getByText('label.loading')).toBeInTheDocument();
+  });
+
   it('fetches the root when the picker first opens', async () => {
     const fetchData = fetchNodes();
     const { rerender } = renderCustomTrigger(fetchData, false);

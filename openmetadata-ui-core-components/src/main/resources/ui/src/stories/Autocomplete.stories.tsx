@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import type { Meta, StoryObj } from '@storybook/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useListData } from 'react-stately';
 import { Autocomplete } from '../components/base/autocomplete/autocomplete';
 import type { SelectItemType } from '../components/base/select/select';
@@ -96,6 +97,36 @@ const ITEMS_WITH_COLORS: TagItem[] = [
     tagColor: '#805ad5',
   },
 ];
+
+const SEARCH_DEBOUNCE_MS = 300;
+const SEARCH_LATENCY_MS = 900;
+
+// Stands in for a remote owner search: debounced, then slow. Loading starts on
+// the keystroke, before the debounce, so the list never reads "No data found"
+// while a search is still pending.
+const useRemoteOwnerSearch = () => {
+  const [items, setItems] = useState<SelectItemType[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout>>();
+
+  const search = useCallback((text: string) => {
+    setIsLoading(true);
+    clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = setTimeout(() => {
+        const query = text.toLowerCase();
+        setItems(
+          ITEMS.filter((item) => item.label?.toLowerCase().includes(query))
+        );
+        setIsLoading(false);
+      }, SEARCH_LATENCY_MS);
+    }, SEARCH_DEBOUNCE_MS);
+  }, []);
+
+  useEffect(() => () => clearTimeout(timerRef.current), []);
+
+  return { items, isLoading, search };
+};
 
 const meta = {
   title: 'Components/Autocomplete',
@@ -332,6 +363,82 @@ export const Disabled: StoryObj = {
           items={ITEMS}
           label="Owners (disabled)"
           placeholder="Search..."
+          selectedItems={selectedItems}>
+          {(item) => (
+            <Autocomplete.Item id={item.id} key={item.id} label={item.label} />
+          )}
+        </Autocomplete>
+      </div>
+    );
+  },
+};
+
+/**
+ * A remote search: `isLoading` turns on at the keystroke and hides the previous
+ * results until the new ones arrive; `entityLabel` names the empty result.
+ * Try "ali", then "zzz".
+ */
+export const AsyncSearch: StoryObj = {
+  render: () => {
+    const selectedItems = useListData<SelectItemType>({ initialItems: [] });
+    const { items, isLoading, search } = useRemoteOwnerSearch();
+
+    return (
+      <div style={{ width: 360 }}>
+        <Autocomplete
+          entityLabel="owners"
+          filterOption={() => true}
+          isLoading={isLoading}
+          items={items}
+          label="Owners"
+          placeholder="Search owners..."
+          selectedItems={selectedItems}
+          onFocus={() => search('')}
+          onSearchChange={search}>
+          {(item) => (
+            <Autocomplete.Item id={item.id} key={item.id} label={item.label} />
+          )}
+        </Autocomplete>
+      </div>
+    );
+  },
+};
+
+/** An async search in flight: the empty list shows loading, not "No data found". */
+export const Loading: StoryObj = {
+  render: () => {
+    const selectedItems = useListData<SelectItemType>({ initialItems: [] });
+
+    return (
+      <div style={{ width: 360 }}>
+        <Autocomplete
+          isLoading
+          filterOption={() => true}
+          items={[]}
+          label="Owners"
+          placeholder="Search owners..."
+          selectedItems={selectedItems}>
+          {(item) => (
+            <Autocomplete.Item id={item.id} key={item.id} label={item.label} />
+          )}
+        </Autocomplete>
+      </div>
+    );
+  },
+};
+
+/** `entityLabel` names what is missing when the caller passes no `emptyState`. */
+export const EmptyWithEntityLabel: StoryObj = {
+  render: () => {
+    const selectedItems = useListData<SelectItemType>({ initialItems: [] });
+
+    return (
+      <div style={{ width: 360 }}>
+        <Autocomplete
+          entityLabel="owners"
+          items={[]}
+          label="Owners"
+          placeholder="Search owners..."
           selectedItems={selectedItems}>
           {(item) => (
             <Autocomplete.Item id={item.id} key={item.id} label={item.label} />
