@@ -113,19 +113,37 @@ public final class DataContractInheritedResultsCleanup {
     } while (after != null);
   }
 
-  private static void forEachAssetOf(
-      EntityReference dataProductRef, Consumer<EntityInterface<?>> action) {
+  // Package-private for testing.
+  static void forEachAssetOf(EntityReference dataProductRef, Consumer<EntityInterface<?>> action) {
     DataProductRepository dataProducts =
         (DataProductRepository) Entity.getEntityRepository(Entity.DATA_PRODUCT);
     int offset = 0;
-    List<EntityReference> page;
-    do {
-      page = dataProducts.getDataProductAssets(dataProductRef.getId(), PAGE_SIZE, offset).getData();
-      if (!nullOrEmpty(page)) {
-        page.stream().map(DataContractInheritedResultsCleanup::loadAsset).forEach(action);
+    int total = 0;
+    while (true) {
+      ResultList<EntityReference> result =
+          dataProducts.getDataProductAssets(dataProductRef.getId(), PAGE_SIZE, offset);
+      List<EntityReference> page = result.getData();
+      int pageTotal = result.getPaging() != null ? result.getPaging().getTotal() : 0;
+      if (pageTotal > 0) {
+        total = pageTotal;
       }
+      if (nullOrEmpty(page)) {
+        if (offset < total) {
+          LOG.warn(
+              "Data Product {}: stopped paging at offset {} of {} assets; "
+                  + "search returned an empty page before the total was consumed",
+              dataProductRef.getFullyQualifiedName(),
+              offset,
+              total);
+        }
+        break;
+      }
+      page.stream().map(DataContractInheritedResultsCleanup::loadAsset).forEach(action);
       offset += PAGE_SIZE;
-    } while (page != null && page.size() == PAGE_SIZE);
+      if (offset >= total) {
+        break;
+      }
+    }
   }
 
   private static EntityInterface<?> loadAsset(EntityReference ref) {

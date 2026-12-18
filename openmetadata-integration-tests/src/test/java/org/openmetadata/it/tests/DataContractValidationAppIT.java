@@ -8,8 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -32,9 +34,13 @@ import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.entity.data.DataContract;
+import org.openmetadata.schema.entity.data.Database;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.system.Stats;
 import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.schema.type.Column;
@@ -45,6 +51,11 @@ import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.SemanticsRule;
 import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.fluent.DatabaseSchemas;
+import org.openmetadata.sdk.fluent.DatabaseServices;
+import org.openmetadata.sdk.fluent.Databases;
+import org.openmetadata.sdk.fluent.Tables;
+import org.openmetadata.sdk.network.HttpMethod;
 
 /**
  * The nightly data contract validation app validates every contract, including the ones it
@@ -69,6 +80,111 @@ public class DataContractValidationAppIT {
   @BeforeAll
   static void setup() {
     server = OssTestServer.defaultHandle();
+  }
+
+  @Test
+  void allAssetsInAMultiPageDataProductGetContracts(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    // Create infrastructure: domain, data product, approved contract
+    Domain domain =
+        SdkClients.adminClient()
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix("multipage_domain"))
+                    .withDescription("Domain for multi-page pagination test")
+                    .withDomainType(DomainType.AGGREGATE));
+    EntityReference domainRef = domain.getEntityReference();
+    DataProduct dataProduct =
+        SdkClients.adminClient()
+            .dataProducts()
+            .create(
+                new CreateDataProduct()
+                    .withName(ns.prefix("multipage_product"))
+                    .withDescription("Data product with > 100 assets spanning 2 search pages")
+                    .withDomains(List.of(domain.getFullyQualifiedName())));
+    EntityReference productRef = dataProduct.getEntityReference();
+    SdkClients.adminClient()
+        .dataContracts()
+        .create(
+            new CreateDataContract()
+                .withName(ns.prefix("multipage_contract"))
+                .withEntity(productRef)
+                .withEntityStatus(EntityStatus.APPROVED)
+                .withSemantics(List.of(HAS_ONE_OWNER)));
+
+    // Create 120 tables sharing one schema and attach each to the data product.
+    // Page size is 100, so 120 spans at least 2 search pages.
+    String tag = ns.uniqueShortId();
+    PostgresConnection conn =
+        DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
+    DatabaseService service =
+        DatabaseServices.builder()
+            .name("svc_" + tag)
+            .connection(conn)
+            .description("multi-page")
+            .create();
+    Database database =
+        Databases.create().name("db_" + tag).in(service.getFullyQualifiedName()).execute();
+    DatabaseSchema schema =
+        DatabaseSchemas.create().name("sch_" + tag).in(database.getFullyQualifiedName()).execute();
+    List<UUID> assetIds = new ArrayList<>();
+    String schemaFqn = schema.getFullyQualifiedName();
+    for (int i = 0; i < 120; i++) {
+      Table table =
+          Tables.create()
+              .name("tbl_" + tag + "_" + i)
+              .inSchema(schemaFqn)
+              .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.STRING)))
+              .execute();
+      // Attach the table to the domain + data product, same as assetOfDataProductWithContract does
+      Table withProduct =
+          SdkClients.adminClient().tables().get(table.getId().toString(), "domains,dataProducts");
+      withProduct.setDomains(List.of(domainRef));
+      withProduct.setDataProducts(List.of(productRef));
+      SdkClients.adminClient().tables().update(table.getId().toString(), withProduct);
+      assetIds.add(table.getId());
+    }
+
+    int totalAssets = assetIds.size();
+
+    // Wait for ES to index all assets as part of the data product (search returns total)
+    Awaitility.await("all " + totalAssets + " assets indexed against the data product via search")
+        .atMost(Duration.ofMinutes(5))
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> {
+              @SuppressWarnings("unchecked")
+              org.openmetadata.schema.utils.ResultList<EntityReference> assets =
+                  SdkClients.adminClient()
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/dataProducts/" + dataProduct.getId() + "/assets?limit=1&offset=0",
+                          null,
+                          org.openmetadata.schema.utils.ResultList.class);
+              assertNotNull(assets.getPaging(), "search returns paging");
+              assertTrue(
+                  assets.getPaging().getTotal() >= totalAssets,
+                  "expected >= " + totalAssets + " assets, got " + assets.getPaging().getTotal());
+            });
+
+    // Run the app
+    AppRunRecord run = runApp();
+    assertEquals(AppRunRecord.Status.SUCCESS, run.getStatus(), "run should succeed");
+
+    // Verify a table from the first page (index 0) and from the second page (index 110) both
+    // have a materialized data contract. Before the fix, tables on the second page would be
+    // skipped because the loop stopped after the first full page.
+    UUID firstPageAssetId = assetIds.get(0);
+    UUID secondPageAssetId = assetIds.get(110);
+    for (UUID assetId : List.of(firstPageAssetId, secondPageAssetId)) {
+      DataContract materialized =
+          SdkClients.adminClient().dataContracts().getByEntityId(assetId, "table");
+      assertNotNull(materialized, "asset " + assetId + " should have a materialized contract");
+      assertNotEquals(
+          Boolean.TRUE, materialized.getInherited(), "the app stores a contract for results");
+    }
   }
 
   /** The app stores no configuration, so a trigger payload has nothing to be merged into. */

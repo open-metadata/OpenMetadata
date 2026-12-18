@@ -226,17 +226,39 @@ public class DataContractValidationApp extends AbstractNativeApplication {
               dataProduct.getName(),
               dpContract.getName());
 
-          // Paginate through all assets
+          // Paginate through all assets, bounded by the exact total the search returns
+          // (trackTotalHits=true). The previous size() == limit heuristic treated any short or
+          // empty page — including the empty fallback the search layer returns on error or past
+          // Elasticsearch's 10,000-hit max_result_window — as end-of-results, silently skipping
+          // the remaining assets. The total is captured from each successful page; an error page
+          // reports total 0, so the last known total is retained to detect the truncation.
           int assetLimit = 100;
           int assetOffset = 0;
-          boolean hasMoreAssets = true;
+          int totalAssets = 0;
 
-          while (hasMoreAssets) {
+          while (true) {
             ResultList<EntityReference> assetsResult =
                 dataProductRepository.getDataProductAssets(
                     dataProduct.getId(), assetLimit, assetOffset);
 
+            int pageTotal =
+                assetsResult.getPaging() != null ? assetsResult.getPaging().getTotal() : 0;
+            if (pageTotal > 0) {
+              totalAssets = pageTotal;
+            }
+
             if (nullOrEmpty(assetsResult.getData())) {
+              if (assetOffset < totalAssets) {
+                String msg =
+                    String.format(
+                        "Data Product %s: stopped paging at offset %d of %d assets; "
+                            + "search returned an empty page before the total was consumed",
+                        dataProduct.getName(), assetOffset, totalAssets);
+                LOG.error(msg);
+                recordEntityFailure(dataProduct.getFullyQualifiedName(), msg);
+                totalErrors++;
+                updateStatsRecord(AppRunRecord.Status.RUNNING);
+              }
               break;
             }
 
@@ -288,9 +310,10 @@ public class DataContractValidationApp extends AbstractNativeApplication {
                 baseErrors + totalErrors);
             updateStatsRecord(AppRunRecord.Status.RUNNING);
 
-            // Move to next batch if we received a full batch
             assetOffset += assetLimit;
-            hasMoreAssets = assetsResult.getData().size() == assetLimit;
+            if (assetOffset >= totalAssets) {
+              break;
+            }
           }
         } catch (Exception e) {
           String msg =
