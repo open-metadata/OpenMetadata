@@ -13,7 +13,13 @@
 import { AxiosError } from 'axios';
 import { TFunction } from 'i18next';
 import { EntityType } from '../enums/entity.enum';
-import { mergeEntityStateUpdate, updateEntityField } from './EntityUpdateUtils';
+import { TagLabel } from '../generated/type/tagLabel';
+import { applyPatch, deepClone } from 'fast-json-patch';
+import {
+  compareGuardingTags,
+  mergeEntityStateUpdate,
+  updateEntityField,
+} from './EntityUpdateUtils';
 import entityUtilClassBase from './EntityUtilClassBase';
 import * as EntityValidationUtils from './EntityValidationUtils';
 import * as ToastUtils from './ToastUtils';
@@ -255,6 +261,96 @@ describe('EntityUpdateUtils', () => {
           }),
         ])
       );
+    });
+  });
+
+  describe('compareGuardingTags', () => {
+    const label = (tagFQN: string): TagLabel =>
+      ({
+        tagFQN,
+        source: 'Classification',
+        labelType: 'Manual',
+        state: 'Confirmed',
+      } as TagLabel);
+    const entity = (...fqns: string[]) => ({
+      id: '1',
+      tags: fqns.map(label),
+    });
+    const tryApply =
+      (
+        document: ReturnType<typeof entity>,
+        patch: ReturnType<typeof compareGuardingTags>
+      ) =>
+      () =>
+        applyPatch(deepClone(document), patch, true);
+
+    it('adds no test when the tags are untouched', () => {
+      const original = { ...entity('A.PII'), description: 'old' };
+
+      expect(
+        compareGuardingTags(original, { ...original, description: 'new' })
+      ).toEqual([{ op: 'replace', path: '/description', value: 'new' }]);
+    });
+
+    it('needs no test to append a tag', () => {
+      const patch = compareGuardingTags(
+        entity('A.PII'),
+        entity('A.PII', 'B.Name')
+      );
+
+      expect(patch.some(({ op }) => op === 'test')).toBe(false);
+    });
+
+    it('tests every label the patch addresses by position', () => {
+      const patch = compareGuardingTags(
+        entity('A.Internal', 'A.PII', 'B.Country', 'B.Email'),
+        entity('A.PII', 'B.Country', 'B.Email', 'B.Name')
+      );
+
+      expect(patch.filter(({ op }) => op === 'test')).toEqual([
+        { op: 'test', path: '/tags/0/tagFQN', value: 'A.Internal' },
+        { op: 'test', path: '/tags/1/tagFQN', value: 'A.PII' },
+        { op: 'test', path: '/tags/2/tagFQN', value: 'B.Country' },
+        { op: 'test', path: '/tags/3/tagFQN', value: 'B.Email' },
+      ]);
+    });
+
+    it('still applies to the copy it was built from', () => {
+      const original = entity('A.Internal', 'A.PII', 'B.Country', 'B.Email');
+      const updated = entity('A.PII', 'B.Country', 'B.Email', 'B.Name');
+
+      expect(
+        applyPatch(deepClone(original), compareGuardingTags(original, updated))
+          .newDocument
+      ).toEqual(updated);
+    });
+
+    // The silent case from #40290: another writer added A.Public after the page loaded.
+    it('is refused when another writer changed the tags, instead of dropping theirs', () => {
+      const original = entity('A.Internal', 'A.PII', 'B.Country', 'B.Email');
+      const updated = entity('A.PII', 'B.Country', 'B.Email', 'B.Name');
+      const stored = entity(
+        'A.Internal',
+        'A.PII',
+        'A.Public',
+        'B.Country',
+        'B.Email'
+      );
+
+      expect(
+        tryApply(stored, compareGuardingTags(original, updated))
+      ).toThrow();
+    });
+
+    it('guards every label when the whole list is removed', () => {
+      const patch = compareGuardingTags(entity('A.PII', 'B.Name'), {
+        id: '1',
+      });
+
+      expect(patch.filter(({ op }) => op === 'test')).toEqual([
+        { op: 'test', path: '/tags/0/tagFQN', value: 'A.PII' },
+        { op: 'test', path: '/tags/1/tagFQN', value: 'B.Name' },
+      ]);
     });
   });
 

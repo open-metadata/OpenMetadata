@@ -11,9 +11,10 @@
  *  limitations under the License.
  */
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
+import { compare, Operation } from 'fast-json-patch';
 import { TFunction } from 'i18next';
 import { EntityType } from '../enums/entity.enum';
+import { TagLabel } from '../generated/type/tagLabel';
 import entityUtilClassBase from './EntityUtilClassBase';
 import { validateEntityId } from './EntityValidationUtils';
 import { showErrorToast, showSuccessToast } from './ToastUtils';
@@ -33,6 +34,49 @@ interface UpdateEntityFieldResult<T> {
   success: boolean;
   data?: T;
 }
+
+// A JSON patch op on an entity-level tag label: `/tags/2`, `/tags/2/style`, or `/tags` itself.
+const ENTITY_TAG_PATH = /^\/tags(?:\/(\d+))?(?:\/|$)/;
+
+/**
+ * The JSON patch from `original` to `updated`, led by a `test` op for every tag label the patch
+ * addresses by position. Tag ops name labels by index, so a patch built from a copy read before
+ * another writer (an ingestion bot, another user) changed the tags lands on the wrong labels: it
+ * fails, or worse, succeeds and drops the other writer's tags. The tests make the server refuse
+ * such a patch instead, and the refusal reads as "changed elsewhere, refresh and retry" (#40290).
+ */
+export const compareGuardingTags = <T extends { tags?: TagLabel[] }>(
+  original: T,
+  updated: T
+): Operation[] => {
+  const patch = compare(original, updated);
+  const tags = original.tags ?? [];
+  const guarded = new Set<number>();
+
+  patch.forEach(({ path }) => {
+    const match = ENTITY_TAG_PATH.exec(path);
+    if (!match) {
+      return;
+    }
+    if (match[1] === undefined) {
+      // The whole list is replaced or removed: every label it held must still be there.
+      tags.forEach((_, index) => guarded.add(index));
+    } else if (Number(match[1]) < tags.length) {
+      // An add at the end needs no guard: it can't land on another label.
+      guarded.add(Number(match[1]));
+    }
+  });
+
+  const tests: Operation[] = [...guarded]
+    .sort((a, b) => a - b)
+    .map((index) => ({
+      op: 'test',
+      path: `/tags/${index}/tagFQN`,
+      value: tags[index].tagFQN,
+    }));
+
+  return [...tests, ...patch];
+};
 
 export const mergeEntityStateUpdate = <T extends object>(
   previous: T,
