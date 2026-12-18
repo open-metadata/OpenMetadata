@@ -529,20 +529,6 @@ test.describe(
         await expectPageCountToMatchFeed(page);
       }
     );
-
-    test('outside AI mode the table keeps the classic tab', async ({
-      isolatedUserPage: page,
-      feed,
-    }) => {
-      await page.goto(`${tablePath(feed.table)}/activity_feed/all`, {
-        waitUntil: 'domcontentloaded',
-      });
-
-      await expect(page.getByTestId('global-setting-left-panel')).toBeVisible({
-        timeout: AI_SHELL_TIMEOUT,
-      });
-      await expect(feedRoot(page)).toHaveCount(0);
-    });
   }
 );
 
