@@ -122,10 +122,16 @@ class DataContractValidationIT {
             });
   }
 
+  /**
+   * A Run now job validates the schema's tables one at a time in name order, so the changed marker's
+   * new result shows the second run already passed the unchanged table. A second run the in-flight
+   * guard drops gives the marker no new result and fails by timeout instead of passing.
+   */
   @Test
   void testRunNowOnASchemaContractSkipsTablesThatDidNotChange(TestNamespace ns) {
     DatabaseSchema ownSchema = ownSchema(ns);
-    Table table = createTable(ns, ownSchema, "table");
+    Table unchanged = createTable(ns, ownSchema, "a_unchanged");
+    Table marker = createTable(ns, ownSchema, "b_marker");
     DataContract schemaContract =
         SdkClients.adminClient()
             .dataContracts()
@@ -136,28 +142,25 @@ class DataContractValidationIT {
                     .withEntityStatus(EntityStatus.APPROVED)
                     .withSemantics(List.of(hasOneOwner())));
     SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
-    String firstResult = awaitLatestResultOf(table, null);
-
-    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
-    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
-
-    // A table validates in a second or two here, so a re-run would show inside this window.
-    Awaitility.await("no new result for the unchanged table")
-        .during(Duration.ofSeconds(10))
-        .atMost(Duration.ofSeconds(15))
-        .pollInterval(Duration.ofSeconds(1))
-        .until(() -> firstResult.equals(latestResultIdOf(table)));
+    UUID markerFirst = awaitNewOwnResult(marker, null);
+    DataContractResult unchangedFirst = ownLatestResult(unchanged);
+    assertNotNull(unchangedFirst, "the first run validates " + unchanged.getName());
 
     SdkClients.adminClient()
         .tables()
         .update(
-            table.getId().toString(),
+            marker.getId().toString(),
             SdkClients.adminClient()
                 .tables()
-                .get(table.getId().toString())
-                .withDescription("Changed after the last run"));
+                .get(marker.getId().toString())
+                .withDescription("Changed after the first run"));
     SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
-    awaitLatestResultOf(table, firstResult);
+    awaitNewOwnResult(marker, markerFirst);
+
+    assertEquals(
+        unchangedFirst.getId(),
+        ownLatestResult(unchanged).getId(),
+        "the second run keeps the result of " + unchanged.getName());
   }
 
   @Test
@@ -615,22 +618,18 @@ class DataContractValidationIT {
     return latest == null ? null : latest.getContractExecutionStatus();
   }
 
-  private static String awaitLatestResultOf(Table table, String previous) {
-    return Awaitility.await("a new result on table " + table.getName())
-        .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(1))
-        .ignoreExceptions()
-        .until(() -> latestResultIdOf(table), id -> id != null && !id.equals(previous));
+  private static UUID awaitNewOwnResult(Table table, UUID previous) {
+    return Awaitility.await(
+            "a new own result of table %s (%s)".formatted(table.getName(), table.getId()))
+        .atMost(RUN_NOW_TIMEOUT)
+        .pollDelay(Duration.ZERO)
+        .pollInterval(RUN_NOW_POLL)
+        .until(() -> ownLatestResultId(table), id -> id != null && !id.equals(previous));
   }
 
-  private static String latestResultIdOf(Table table) {
-    DataContract stored =
-        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
-    return SdkClients.adminClient()
-        .dataContracts()
-        .getLatestResult(stored.getId())
-        .getId()
-        .toString();
+  private static UUID ownLatestResultId(Table table) {
+    DataContractResult latest = ownLatestResult(table);
+    return latest == null ? null : latest.getId();
   }
 
   private static ContractSLA dailyRefresh() {
