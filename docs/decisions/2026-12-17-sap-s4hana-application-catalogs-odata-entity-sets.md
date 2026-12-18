@@ -16,6 +16,8 @@ Use the database service type `SapS4HanaApplication`. Map the SAP client to `Cli
 
 When `services` is supplied, read only the listed services' metadata. Omission enables Gateway discovery. Keep requests on the configured HTTPS origin, reject redirects and follow pagination only on the catalog endpoint. A 30-second request timeout and a limit of 10,000 continuation links bound stalled or looping discovery.
 
+Use the same schema name for explicit and discovered services so switching modes preserves table FQNs. Gateway discovery uses `ServiceUrl` and falls back to `TechnicalServiceName` when the URL is absent. Use the last nonempty path segment, including any V2 version suffix such as `API_ORDER;v=0002`. For a path under `/sap/opu/odata4/` ending in a numeric version, combine the preceding segment and the version as `<service>_<version>`, preserving leading zeros.
+
 OpenMetadata validates the target column of a foreign key during table creation. When it is unavailable, flush the bulk writes before adding that constraint in a patch that preserves the existing keys.
 
 ## Consequences

@@ -88,6 +88,17 @@ def test_explicit_metadata_only(http):
     assert request.args[0].headers["Authorization"].startswith("Basic ")
 
 
+def test_gateway_versions_match_explicit_schema_names(http):
+    replies, _ = http
+    paths = ["/sap/opu/odata/sap/API_ORDER", "/sap/opu/odata/sap/API_ORDER;v=0002"]
+    entries = [{"TechnicalServiceName": "API_ORDER", "ServiceUrl": HOST + path + "/"} for path in paths]
+    replies.append((200, json.dumps({"d": {"results": entries}}).encode()))
+
+    discovered = list(SapClient(config()).services())
+    assert [service.name for service in discovered] == ["API_ORDER", "API_ORDER;v=0002"]
+    assert discovered == list(SapClient(config(services=paths)).services())
+
+
 def test_gateway_pagination(http):
     replies, _ = http
     replies.append(
@@ -140,7 +151,8 @@ def test_oauth_and_explicit_path(http):
     assert first.headers["Authorization"] == "Bearer token"
 
 
-def test_source_workflow(http, association_document):
+@pytest.mark.parametrize("lookup_failed", [False, True])
+def test_source_workflow(http, association_document, lookup_failed):
     replies, transport = http
     replies.extend([(200, XML), (200, association_document), (200, association_document), (200, XML), (403, b"")])
     metadata = Mock()
@@ -176,7 +188,15 @@ def test_source_workflow(http, association_document):
         table, orders = source.get_tables_name_and_type()
         assert orders.name == "Orders"
         metadata.get_by_name.return_value = None
+        if lookup_failed:
+            metadata.get_by_name.side_effect = requests.Timeout("Parent lookup timed out")
         (record,) = source.yield_table(table)
+        assert "S4.Client_100.API_ORDER.Items" in source.database_source_state
+        if lookup_failed:
+            (failure,) = source.status.failures
+            assert "Parent lookup timed out" in failure.error
+            source.source_config.markDeletedTables = True
+            assert not list(source.mark_tables_as_deleted())
         assert record.right.databaseSchema.root == "S4.Client_100.API_ORDER"
         assert record.right.tableConstraints[0].columns == ["ID", "Line"]
         assert len(record.right.tableConstraints) == 1
@@ -199,9 +219,9 @@ def test_source_workflow(http, association_document):
         assert not item.references
         source.source_config.tableFilterPattern = FilterPattern(excludes=["Items"])
         assert not list(source.get_tables_name_and_type())
-        assert not source.status.failures
+        assert len(source.status.failures) == int(lookup_failed)
         assert not list(source.get_tables_name_and_type())
-        assert source.status.failures
+        assert len(source.status.failures) == int(lookup_failed) + 1
         assert not list(source.mark_tables_as_deleted())
         assert all(call.args[0].url.startswith(URL + "?") for call in transport.call_args_list)
     finally:

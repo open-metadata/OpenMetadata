@@ -87,7 +87,7 @@ class SapClient:
             raise ValueError("Unexpected SAP response. Check the configured endpoint and authentication.")
         return response
 
-    def _service(self, value: str, name: str | None = None) -> Service:
+    def _service(self, value: str) -> Service:
         if not value or value.startswith("//") or any(c in value for c in ("?", "#", "\\", "%", "$")) or ".." in value:
             raise ValueError("Invalid OData service path")
         if "/" not in value:
@@ -102,7 +102,7 @@ class SapClient:
         identifier = segments[-1]
         if path.startswith("/sap/opu/odata4/") and identifier.isdecimal():
             identifier = f"{segments[-2]}_{identifier}"
-        return Service(name or identifier, path)
+        return Service(identifier, path)
 
     def services(self) -> Iterator[Service]:
         if self.config.services is not None:
@@ -114,8 +114,7 @@ class SapClient:
         while True:
             page = self._get(CATALOG, params).json()["d"]
             for entry in page["results"]:
-                name = entry["TechnicalServiceName"]
-                yield self._service(entry.get("ServiceUrl") or name, name)
+                yield self._service(entry.get("ServiceUrl") or entry["TechnicalServiceName"])
             link = page.get("__next")
             if not link:
                 break

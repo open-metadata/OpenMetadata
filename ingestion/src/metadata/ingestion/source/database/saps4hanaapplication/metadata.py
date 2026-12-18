@@ -142,7 +142,12 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
             constraint = TableConstraint(
                 constraintType=ConstraintType.FOREIGN_KEY, columns=reference.columns, referredColumns=referred
             )
-            parent = self.metadata.get_by_name(entity=Table, fqn=self._table_fqn(reference.target))
+            target = self._table_fqn(reference.target)
+            try:
+                parent = self.metadata.get_by_name(entity=Table, fqn=target)
+            except Exception as exc:
+                self.status.failed(StackTraceError(name=target, error=str(exc), stackTrace=traceback.format_exc()))
+                parent = None
             if parent and set(reference.referred).issubset(column.name.root for column in parent.columns):
                 constraints.append(constraint)
             else:
