@@ -51,12 +51,16 @@ import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.CacheConfig;
+import org.openmetadata.service.cache.InMemoryCacheProvider;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageGraphConfiguration;
 import org.openmetadata.service.search.lineage.LineageQueryContext;
 import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.MissingLineageEntityException;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.LineageUtil;
 
@@ -613,7 +617,7 @@ class ESLineageGraphBuilderTest {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
         MockedStatic<EsUtils> utilsMock = mockStatic(EsUtils.class)) {
       stubTwoHopsOfUpstreamLineage(entityMock, utilsMock);
-      ESLineageGraphBuilder builder = new ESLineageGraphBuilder(esClient);
+      ESLineageGraphBuilder builder = cachedBuilder();
 
       builder.walkLineage(upstreamWalk(), 2);
       long searchesOfTheFirstWalk = searchesSoFar();
@@ -623,13 +627,27 @@ class ESLineageGraphBuilderTest {
     }
   }
 
+  /** A builder whose walks are cached in memory, as they are when a cache is configured. */
+  private ESLineageGraphBuilder cachedBuilder() {
+    InMemoryCacheProvider cacheProvider = new InMemoryCacheProvider();
+    CacheConfig cacheConfig = new CacheConfig();
+    cacheConfig.provider = CacheConfig.Provider.redis;
+    cacheConfig.lineageTtlSeconds = 60;
+    cacheConfig.redis.keyspace = "om:test";
+    LineageGraphConfiguration config = LineageGraphConfiguration.getDefault();
+    return new ESLineageGraphBuilder(
+        esClient,
+        config,
+        new RedisLineageGraphCache(config, () -> cacheProvider, () -> cacheConfig));
+  }
+
   /** A walk that read the whole lineage is cached, and the same request is answered from it. */
   @Test
   void walkLineage_answersARepeatedCompleteWalkFromTheCache() throws IOException {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
         MockedStatic<EsUtils> utilsMock = mockStatic(EsUtils.class)) {
       stubTwoHopsOfUpstreamLineage(entityMock, utilsMock);
-      ESLineageGraphBuilder builder = new ESLineageGraphBuilder(esClient);
+      ESLineageGraphBuilder builder = cachedBuilder();
 
       SearchLineageResult first = builder.walkLineage(upstreamWalk(), 10);
       long searchesOfTheFirstWalk = searchesSoFar();

@@ -44,6 +44,8 @@ import org.openmetadata.service.search.ColumnFilterMatcher;
 import org.openmetadata.service.search.ColumnMetadataCache;
 import org.openmetadata.service.search.LineagePathPreserver;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageGraphCache;
+import org.openmetadata.service.search.lineage.LineageGraphConfiguration;
 import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.MissingLineageEntityException;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -70,6 +72,13 @@ public class OSLineageGraphBuilder
   private final OpenSearchClient esClient;
 
   public OSLineageGraphBuilder(OpenSearchClient esClient) {
+    this.esClient = esClient;
+  }
+
+  /** For a test that reads a walk back from a cache it supplies. */
+  OSLineageGraphBuilder(
+      OpenSearchClient esClient, LineageGraphConfiguration config, LineageGraphCache cache) {
+    super(config, cache);
     this.esClient = esClient;
   }
 

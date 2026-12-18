@@ -69,9 +69,13 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   protected final LineageGraphCache cache;
 
   protected AbstractLineageGraphBuilder() {
-    this.config = LineageGraphConfiguration.fromSettings();
+    this(LineageGraphConfiguration.fromSettings(), null);
+  }
+
+  protected AbstractLineageGraphBuilder(LineageGraphConfiguration config, LineageGraphCache cache) {
+    this.config = config;
     this.strategySelector = new LineageStrategySelector(this);
-    this.cache = new GuavaLineageGraphCache(config);
+    this.cache = cache != null ? cache : new RedisLineageGraphCache(config);
   }
 
   protected final Map<String, Object> loadRootEntity(
@@ -301,21 +305,17 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   }
 
   /**
-   * Drops every cached lineage graph whose root, nodes, or edges reference the given FQN.
-   * Called when a lineage edge touching this FQN is added or deleted.
+   * Drops cached lineage graphs rooted at the given FQN. Called when a lineage edge touching this
+   * FQN is added or deleted.
    */
   public void invalidateLineageCacheForFqn(String fqn) {
-    if (!config.isEnableCaching() || nullOrEmpty(fqn)) {
-      return;
+    if (!nullOrEmpty(fqn)) {
+      cache.invalidateIfGraphContains(fqn);
     }
-    cache.invalidateIfGraphContains(fqn);
   }
 
   /** Drops the entire lineage graph cache. */
   public void invalidateAllLineageCache() {
-    if (!config.isEnableCaching()) {
-      return;
-    }
     cache.invalidateAll();
   }
 
