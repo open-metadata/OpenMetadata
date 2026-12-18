@@ -130,7 +130,7 @@ const DescriptionSourceBadge = ({
       <Tooltip title={t(config.tooltipKey)}>
         <output
           aria-live="polite"
-          className="description-source-icon tw:mr-1 tw:flex"
+          className="tw:mr-1 tw:flex"
           data-testid={config.testId}>
           {config.icon}
         </output>
@@ -167,7 +167,7 @@ const DescriptionSourceBadge = ({
 
   const timestampInfo = hasTimestampInfo ? (
     <span
-      className="description-source-time tw:text-[length:var(--tw-text-xs)] tw:font-medium tw:text-utility-gray-500"
+      className="tw:text-[length:var(--tw-text-xs)] tw:font-medium tw:text-utility-gray-500"
       data-testid="source-timestamp">
       {relativeTime}
     </span>
@@ -199,14 +199,10 @@ const DescriptionSourceBadge = ({
       wrap="nowrap">
       {renderTooltipContent}
       {hasMetadata && (
-        <Box
-          inline
-          align="center"
-          className="description-source-metadata tw:gap-1.5"
-          wrap="wrap">
+        <Box inline align="center" className="tw:gap-1.5" wrap="wrap">
           {actorInfo}
           {showSeparator && (
-            <span className="description-source-separator tw:text-xs tw:leading-none tw:text-utility-gray-400">
+            <span className="tw:text-xs tw:leading-none tw:text-utility-gray-400">
               •
             </span>
           )}

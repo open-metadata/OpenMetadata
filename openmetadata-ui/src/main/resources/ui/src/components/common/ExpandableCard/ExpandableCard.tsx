@@ -68,7 +68,7 @@ const ExpandableCard = ({
         <Box
           align="center"
           className={classNames(
-            'expandable-card-header tw:min-h-12 tw:px-6 tw:text-sm tw:font-medium tw:text-primary',
+            'tw:min-h-12 tw:px-6 tw:text-sm tw:font-medium tw:text-primary',
             { 'tw:-mb-px tw:border-b tw:border-secondary': !isExpanded }
           )}>
           <div className="tw:inline-block tw:flex-1 tw:overflow-hidden tw:text-ellipsis tw:whitespace-nowrap tw:py-4">

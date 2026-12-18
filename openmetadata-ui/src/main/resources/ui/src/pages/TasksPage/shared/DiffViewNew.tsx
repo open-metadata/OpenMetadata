@@ -141,9 +141,7 @@ export const DiffViewNew = ({
     <div
       className={classNames(
         'w-full overflow-y-auto p-md border-radius-xs tw:border-[0.5px] tw:border-secondary tw:bg-surface',
-        showDescTitle
-          ? 'diff-view-container-card-right-panel tw:max-h-100'
-          : 'diff-view-container-card tw:max-h-50'
+        showDescTitle ? 'tw:max-h-100' : 'tw:max-h-50'
       )}
       style={{
         ...(showDescTitle
@@ -158,7 +156,7 @@ export const DiffViewNew = ({
       }}>
       {showDescTitle && (
         <Typography
-          className="task-tab-description-header tw:text-primary"
+          className="tw:text-primary"
           size="text-sm"
           weight="semibold">
           {t('label.description')}

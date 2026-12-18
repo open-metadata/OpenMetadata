@@ -32,7 +32,7 @@ function CommonEntitySummaryInfo({
 
   return (
     <Grid
-      className="layout-row layout-grid text-sm common-entity-summary-info"
+      className="layout-row layout-grid text-sm"
       style={getLayoutGutter(0, 4)}>
       {entityInfo.map((info) => {
         const isDomain =
@@ -71,7 +71,7 @@ function CommonEntitySummaryInfo({
         } else {
           valueContent = (
             <Typography
-              className={classNames('summary-item-value text-grey-body')}
+              className={classNames('text-grey-body')}
               data-testid={`${info.name}-value`}>
               {info.value}
             </Typography>
@@ -85,7 +85,7 @@ function CommonEntitySummaryInfo({
               style={getLayoutGutter(16, 32)}>
               <Grid.Item className="layout-column" span={8}>
                 <Typography
-                  className="summary-item-key font-semibold"
+                  className="font-semibold"
                   data-testid={`${info.name}-label`}>
                   {info.name}
                 </Typography>

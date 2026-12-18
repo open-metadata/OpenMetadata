@@ -52,10 +52,7 @@ const AppliedFilterText: FC<AppliedFilterTextProps> = ({
       <Typography className="tw:text-tertiary">
         {label ?? t('label.advanced-search')}
       </Typography>
-      <Card
-        className="advanced-filter-text tw:flex-1"
-        size="sm"
-        variant="muted">
+      <Card className="tw:flex-1" size="sm" variant="muted">
         <Card.Content>
           <Box align="center" justify="between">
             <Box className="w-full" colGap={2}>

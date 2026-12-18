@@ -51,7 +51,7 @@ const TaskPanelHeader: FC<TaskPanelHeaderProps> = ({
   return (
     <div
       className={classNames(
-        'feed-panel-header tw:border-b tw:border-secondary tw:bg-secondary tw:p-4',
+        'tw:border-b tw:border-secondary tw:bg-secondary tw:p-4',
         className
       )}>
       <Box align="center" className="w-full" gap={2} justify="between">

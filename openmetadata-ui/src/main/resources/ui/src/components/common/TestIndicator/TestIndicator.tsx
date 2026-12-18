@@ -24,7 +24,7 @@ const TestIndicator: React.FC<TestIndicatorProps> = ({ value, type }) => {
       inline
       align="center"
       className={`layout-space layout-space-horizontal ${classNames(
-        'test-indicator justify-center tw:size-6 tw:rounded-full',
+        'justify-center tw:size-6 tw:rounded-full',
         type.toLowerCase(),
         TEST_INDICATOR_TYPE_CLASSES[type.toLowerCase()]
       )}`}

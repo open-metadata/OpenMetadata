@@ -196,9 +196,7 @@ const WorkflowHistory = memo(
           approvalOutcome && getApprovalOutcomeMessage(approvalOutcome);
 
         return (
-          <div
-            className="timeline-container flex gap-2 w-full relative tw:group"
-            key={item.id}>
+          <div className="flex gap-2 w-full relative tw:group" key={item.id}>
             <div className="relative z-10">
               {getStatusIcon(item.status || 'RUNNING')}
             </div>
@@ -216,7 +214,7 @@ const WorkflowHistory = memo(
                   {t(message.key, { user: message.users })}
                 </Typography>
               )}
-              <div className="stage-time tw:text-[10px] tw:text-quaternary">
+              <div className="tw:text-[10px] tw:text-quaternary">
                 {getShortRelativeTime(item.timestamp)}
               </div>
             </div>
@@ -321,20 +319,17 @@ const WorkflowHistory = memo(
                 {completedSteps}/{totalSteps}
               </Typography>
             </Box>
-            <div className="workflow-progress tw:mb-5 tw:w-full">
-              <div className="workflow-steps tw:flex tw:items-center tw:gap-1">
+            <div className="tw:mb-5 tw:w-full">
+              <div className="tw:flex tw:items-center tw:gap-1">
                 {workflowSteps}
               </div>
             </div>
           </AriaButton>
           {!isCollapsed && (
             <div
-              className={classNames(
-                'workflow-timeline flex flex-col tw:gap-3',
-                {
-                  'tw:min-h-0 tw:overflow-y-auto': !isWidget,
-                }
-              )}>
+              className={classNames('flex flex-col tw:gap-3', {
+                'tw:min-h-0 tw:overflow-y-auto': !isWidget,
+              })}>
               {workflowHistory.map(renderTimelineItem)}
             </div>
           )}

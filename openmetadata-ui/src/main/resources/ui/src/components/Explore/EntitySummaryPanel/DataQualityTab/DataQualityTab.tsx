@@ -693,7 +693,7 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
     }
 
     return (
-      <div className="data-quality-tab-content tw:h-screen tw:pl-4">
+      <div className="tw:h-screen tw:pl-4">
         <DataQualitySection
           isDataQualityTab
           activeFilter={activeFilter}
@@ -747,7 +747,7 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
     return (
       <div className="incidents-tab-content tw:px-4">
         <div className="incidents-stats-container tw:static tw:z-2 tw:mb-3.5 tw:flex tw:flex-col tw:rounded-lg tw:border tw:border-secondary tw:bg-surface">
-          <div className="incidents-stats-cards-container tw:flex tw:rounded-b-lg tw:border-b tw:border-secondary">
+          <div className="tw:flex tw:rounded-b-lg tw:border-b tw:border-secondary">
             <button
               className={classNames(
                 INCIDENT_STAT_CARD_CLASS,
@@ -814,10 +814,7 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
               )}
               type="button"
               onClick={() => handleIncidentFilterChange('resolved')}>
-              <Typography
-                className="resolved-label"
-                color="success"
-                size="text-xs">
+              <Typography color="success" size="text-xs">
                 {t('label.-with-colon', { text: t('label.resolved') })}
               </Typography>
               <Typography
@@ -830,7 +827,7 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
             </button>
           </div>
         </div>
-        <div className="test-cases-section">
+        <div>
           <div className="tw:pb-5">
             <SearchBarComponent
               removeMargin

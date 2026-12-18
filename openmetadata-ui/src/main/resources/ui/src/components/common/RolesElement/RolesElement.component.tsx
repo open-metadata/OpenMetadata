@@ -40,7 +40,7 @@ const RolesElement = ({ userData }: RolesElementProps) => {
         </div>
       ))}
       {!userData.isAdmin && isEmpty(userData.roles) && (
-        <span className="roles-no-description tw:text-quaternary">
+        <span className="tw:text-quaternary">
           {t('message.no-roles-assigned')}
         </span>
       )}

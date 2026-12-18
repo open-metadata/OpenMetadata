@@ -264,7 +264,7 @@ const BreadcrumbAndScoreCell = ({
         items={breadcrumbItems}
       />
       {score !== undefined && (
-        <div className="flex items-center gap-1 score-container tw:rounded-md tw:bg-utility-blue-50 tw:p-1.5">
+        <div className="flex items-center gap-1 tw:rounded-md tw:bg-utility-blue-50 tw:p-1.5">
           <RankingDetails className="tw:text-utility-blue-700" size={12} />
 
           <Typography className="text-xs score">
@@ -487,11 +487,10 @@ const RankingDetailsSection = ({
             )}
           </div>
           {rankingStages.length > 0 ? (
-            <div className="ranking-stage-list tw:flex tw:flex-col tw:gap-1">
+            <div className="tw:flex tw:flex-col tw:gap-1">
               {rankingStages.map(({ description, label, name }) => (
                 <Box
                   align="baseline"
-                  className="ranking-stage-item"
                   colGap={2}
                   data-testid={`ranking-stage-${name}`}
                   key={name}>

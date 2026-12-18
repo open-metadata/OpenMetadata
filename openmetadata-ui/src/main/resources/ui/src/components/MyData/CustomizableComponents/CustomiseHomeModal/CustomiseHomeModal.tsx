@@ -223,7 +223,7 @@ const CustomiseHomeModal = ({
 
   const sidebarOptions = useMemo(() => {
     return (
-      <div className="sidebar-options-container d-flex flex-column gap-2">
+      <div className="d-flex flex-column gap-2">
         {sidebarItems.map((item) => {
           const isWidgetItem = ![
             CustomiseHomeModalSelectedKey.HEADER_THEME,
@@ -252,9 +252,9 @@ const CustomiseHomeModal = ({
           return (
             <div
               className={classNames(
-                'sidebar-option border-radius-xs cursor-pointer d-flex items-center tw:gap-1.5',
+                'border-radius-xs cursor-pointer d-flex items-center tw:gap-1.5',
                 isWidgetItem
-                  ? 'sidebar-widget-item tw:py-2 tw:pr-4 tw:pl-6 tw:hover:bg-primary_hover'
+                  ? 'tw:py-2 tw:pr-4 tw:pl-6 tw:hover:bg-primary_hover'
                   : 'tw:px-4 tw:py-2.5',
                 selectedKey === item.key
                   ? 'active tw:bg-brand-primary tw:text-brand-primary'
@@ -352,7 +352,7 @@ const CustomiseHomeModal = ({
           width={1800}
           onClose={onClose}>
           {/* Fixed height: the sidebar and content columns scroll on their own. */}
-          <Dialog.Content className="customise-home-modal-body tw:h-[70vh] tw:max-h-none tw:flex-row tw:gap-1 tw:p-0 tw:sm:px-0">
+          <Dialog.Content className="tw:h-[70vh] tw:max-h-none tw:flex-row tw:gap-1 tw:p-0 tw:sm:px-0">
             <div className="sidebar p-box tw:max-w-62.5 tw:min-w-45 tw:flex-[1_1_250px] tw:overflow-y-auto">
               {sidebarOptions}
             </div>

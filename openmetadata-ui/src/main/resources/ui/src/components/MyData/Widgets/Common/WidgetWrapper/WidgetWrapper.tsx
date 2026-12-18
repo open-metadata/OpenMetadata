@@ -48,7 +48,7 @@ const WidgetWrapper = ({
         dataLength={dataLength}
         loading={loading}
         skeletonContainerStyle={{ marginLeft: '20px', marginTop: '20px' }}>
-        <div className="widget-wrapper-content tw:relative tw:flex tw:h-full tw:flex-col tw:overflow-hidden">
+        <div className="tw:relative tw:flex tw:h-full tw:flex-col tw:overflow-hidden">
           {children}
         </div>
       </EntityListSkeleton>
