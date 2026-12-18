@@ -5390,6 +5390,7 @@
     "enter-test-suite-name": "Inserisci il nome della test suite",
     "enter-text-to-display-for-link": "Inserisci il testo da mostrare per il link. Ad esempio, \"Documentazione aziendale\".",
     "enter-title-here": "Inserisci il titolo qui",
+    "enter-value-example-and-press-enter": "Inserisci un valore (es. {{value}}) e premi Invio",
     "enter-your-registered-email": "Inserisci la tua email registrata per ricevere un link di reimpostazione della password.",
     "entities-matching-this-filter-will-not-trigger": "Le entità che corrispondono a questo filtro non avvieranno il workflow.",
     "entity-already-exists": "{{entity}} esiste già.",

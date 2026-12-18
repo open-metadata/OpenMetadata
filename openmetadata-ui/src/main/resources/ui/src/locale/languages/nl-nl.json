@@ -5390,6 +5390,7 @@
     "enter-test-suite-name": "Voer naam van de testsuite in",
     "enter-text-to-display-for-link": "Voer de tekst in die voor de link wordt weergegeven. Bijvoorbeeld \"Bedrijfsdocumenten\".",
     "enter-title-here": "Voer hier een titel in",
+    "enter-value-example-and-press-enter": "Voer een waarde in (bijv. {{value}}) en druk op Enter",
     "enter-your-registered-email": "Voer je geregistreerde e-mailadres in om een wachtwoordresetlink te ontvangen",
     "entities-matching-this-filter-will-not-trigger": "Entiteiten die aan dit filter voldoen, activeren de workflow niet.",
     "entity-already-exists": "{{entity}} bestaat al.",

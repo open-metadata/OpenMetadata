@@ -5390,6 +5390,7 @@
     "enter-test-suite-name": "Enter test suite name",
     "enter-text-to-display-for-link": "Enter the text to display for the link. For example, \"Company Docs\".",
     "enter-title-here": "Enter title here",
+    "enter-value-example-and-press-enter": "Enter value (e.g. {{value}}) and press ENTER",
     "enter-your-registered-email": "Enter your registered email to get a password reset link.",
     "entities-matching-this-filter-will-not-trigger": "Entities matching this filter will not trigger the workflow.",
     "entity-already-exists": "{{entity}} already exists.",
