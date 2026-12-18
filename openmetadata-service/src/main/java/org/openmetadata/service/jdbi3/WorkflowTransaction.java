@@ -20,7 +20,11 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
+import org.openmetadata.service.rdf.RdfTagUpdater;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
+import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.util.LineageUtil;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * The OpenMetadata transaction a workflow engine command and every write it causes commit in
@@ -76,16 +80,37 @@ public final class WorkflowTransaction {
 
   private static <R> R inSavepoint(final Handle handle, final Supplier<R> work) {
     final String savepoint = "om_step_" + SAVEPOINT_IDS.incrementAndGet();
+    final DeferredWork deferred = DeferredWork.mark();
     handle.savepoint(savepoint);
     final R result;
     try {
       result = work.get();
     } catch (RuntimeException failure) {
       rollBackToSavepoint(handle, savepoint, failure);
+      deferred.discardSinceMark();
       throw failure;
     }
     handle.releaseSavepoint(savepoint);
     return result;
+  }
+
+  // What a step queued to run at commit goes with its rolled back writes: a failed step's approval
+  // close or search write must not run when the transaction around it commits.
+  private record DeferredWork(int actions, int searchWrites, int lineageWrites, int rdfWrites) {
+    static DeferredWork mark() {
+      return new DeferredWork(
+          PostCommitActionQueue.checkpoint(),
+          SearchRepository.searchWriteCheckpoint(),
+          LineageUtil.checkpoint(),
+          RdfTagUpdater.checkpoint());
+    }
+
+    void discardSinceMark() {
+      PostCommitActionQueue.rollbackToCheckpoint(actions);
+      SearchRepository.rollbackSearchWriteToCheckpoint(searchWrites);
+      LineageUtil.rollbackToCheckpoint(lineageWrites);
+      RdfTagUpdater.rollbackToCheckpoint(rdfWrites);
+    }
   }
 
   private static void rollBackToSavepoint(

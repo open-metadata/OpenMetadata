@@ -48,6 +48,7 @@ import org.mockito.MockedStatic;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * The boundary every workflow command runs in, through the production {@link
@@ -128,6 +129,28 @@ class WorkflowTransactionTest {
     verify(connection).rollback(any(Savepoint.class));
     assertTrue(statements.stream().anyMatch(sql -> sql.startsWith("RELEASE SAVEPOINT om_step_")));
     verify(connection).commit();
+  }
+
+  @Test
+  void aFailedStepDropsTheActionsItQueuedForTheCommit() {
+    List<String> ran = new ArrayList<>();
+
+    WorkflowTransaction.run(
+        () -> {
+          PostCommitActionQueue.runOrDefer(() -> ran.add("before the step"));
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  WorkflowTransaction.inSavepoint(
+                      () -> {
+                        PostCommitActionQueue.runOrDefer(() -> ran.add("in the failed step"));
+                        throw new IllegalStateException("a step's write failed");
+                      }));
+          assertTrue(ran.isEmpty());
+          return null;
+        });
+
+    assertEquals(List.of("before the step"), ran);
   }
 
   @Test
