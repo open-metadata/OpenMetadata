@@ -153,6 +153,10 @@ describe('GenericProvider', () => {
     messageSchema: { schemaFields: [orderIdField] },
   } as Topic;
 
+  beforeEach(() => {
+    mockIsAiMode = false;
+  });
+
   it('saves a topic schema field through the column API and syncs the topic locally', async () => {
     const onEntitySync = jest.fn();
     const onUpdate = jest.fn();
@@ -281,8 +285,6 @@ describe('GenericProvider', () => {
         isAiMode ? 'ActivityThreadPanel' : 'ConversationDrawer'
       )
     ).not.toBeInTheDocument();
-
-    mockIsAiMode = false;
   });
 
   it('should update context values when props change', () => {

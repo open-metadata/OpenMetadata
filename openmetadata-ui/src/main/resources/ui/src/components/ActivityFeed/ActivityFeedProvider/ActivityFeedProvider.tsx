@@ -128,8 +128,8 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     if (!isDrawerOpen) {
       return null;
     }
-    // Classic mode keeps the tabbed feed drawer; AI mode has the one
-    // conversation drawer.
+    // Tasks, and everything in classic mode, keep the feed drawer; AI mode
+    // has the one conversation drawer.
     if (selectedTask || !isAiMode) {
       return <ActivityFeedDrawer open />;
     }

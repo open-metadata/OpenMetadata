@@ -695,7 +695,44 @@ describe('ActivityFeedProvider', () => {
     await waitFor(() => expect(listActivityReplies).toHaveBeenCalledTimes(2));
   });
 
-  // The drawer shows an activity ahead of a thread.
+  it.each([
+    [true, 'a task', 'task'],
+    [false, 'a task', 'task'],
+    [false, 'an activity', 'activity'],
+  ])(
+    'opens the feed drawer, not the conversation drawer, for %s (AI mode: %s)',
+    async (isAiMode, _label, kind) => {
+      mockIsAiMode = isAiMode;
+      const Opener = () => {
+        const { showTaskDrawer, showActivityDrawer } = useActivityFeedActions();
+
+        return (
+          <button
+            data-testid="open"
+            onClick={() =>
+              kind === 'task'
+                ? showTaskDrawer({ id: 'task-1' } as Task)
+                : showActivityDrawer(activity)
+            }>
+            open
+          </button>
+        );
+      };
+
+      renderWithQueryClient(
+        <ActivityFeedProvider>
+          <Opener />
+        </ActivityFeedProvider>
+      );
+      fireEvent.click(screen.getByTestId('open'));
+
+      expect(await screen.findByText('ActivityFeedDrawer')).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('conversation-drawer')
+      ).not.toBeInTheDocument();
+    }
+  );
+
   it('opens the classic feed drawer for a conversation outside AI mode', async () => {
     renderWithQueryClient(
       <ActivityFeedProvider>
@@ -711,6 +748,7 @@ describe('ActivityFeedProvider', () => {
     expect(screen.queryByTestId('conversation-drawer')).not.toBeInTheDocument();
   });
 
+  // The drawer shows an activity ahead of a thread.
   it('drops the selected activity when a conversation drawer opens', async () => {
     mockIsAiMode = true;
     renderWithQueryClient(
