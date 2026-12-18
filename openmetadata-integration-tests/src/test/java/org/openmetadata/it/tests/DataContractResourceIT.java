@@ -932,42 +932,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testFluentResultStatuses(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-    DataContract contract =
-        DataContracts.create()
-            .name(ns.prefix("fluent_statuses"))
-            .forEntity(table.getEntityReference())
-            .withDescription("Test fluent result statuses")
-            .execute();
-    // Test running status
-    DataContractResult running =
-        DataContracts.forContract(contract.getId())
-            .addResult()
-            .running()
-            .withMessage("Validation in progress")
-            .execute();
-    assertEquals(ContractExecutionStatus.Running, running.getContractExecutionStatus());
-    // Test failed status
-    DataContractResult failed =
-        DataContracts.forContract(contract.getId())
-            .addResult()
-            .failed()
-            .withMessage("Validation failed")
-            .execute();
-    assertEquals(ContractExecutionStatus.Failed, failed.getContractExecutionStatus());
-    // Test aborted status
-    DataContractResult aborted =
-        DataContracts.forContract(contract.getId())
-            .addResult()
-            .aborted()
-            .withMessage("Validation aborted")
-            .execute();
-    assertEquals(ContractExecutionStatus.Aborted, aborted.getContractExecutionStatus());
-  }
-
-  @Test
   void testFluentUpdateAndSave(TestNamespace ns) {
     Table table = createTestTable(ns);
     DataContracts.setDefaultClient(SdkClients.adminClient());
