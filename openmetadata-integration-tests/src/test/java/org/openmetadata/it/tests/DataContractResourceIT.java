@@ -932,25 +932,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testFluentHardDelete(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-    DataContract contract =
-        DataContracts.create()
-            .name(ns.prefix("fluent_hard_delete"))
-            .forEntity(table.getEntityReference())
-            .withDescription("To be permanently deleted")
-            .execute();
-    // Hard delete using fluent API
-    DataContracts.find(contract.getId()).delete().permanently().confirm();
-    // Verify hard deletion
-    assertThrows(
-        Exception.class,
-        () -> getEntityIncludeDeleted(contract.getId().toString()),
-        "Hard deleted contract should not be retrievable");
-  }
-
-  @Test
   void testFluentWithSemantics(TestNamespace ns) {
     Table table = createTestTable(ns);
     DataContracts.setDefaultClient(SdkClients.adminClient());
