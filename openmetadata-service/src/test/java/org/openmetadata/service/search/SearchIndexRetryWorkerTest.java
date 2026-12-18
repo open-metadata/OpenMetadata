@@ -251,6 +251,49 @@ class SearchIndexRetryWorkerTest {
     }
   }
 
+  /**
+   * A delete whose chunk refresh could not run is queued under the deleted entity, which no longer
+   * resolves; the retry still replays the refresh from the values the queued change names.
+   */
+  @Test
+  void aRetryOfADeletedEntityReplaysTheChunkRefreshItQueued() {
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(mock(CollectionDAO.class), searchRepository);
+    final UUID domainId = UUID.randomUUID();
+    final ChangeDescription removed =
+        new ChangeDescription()
+            .withFieldsDeleted(
+                List.of(
+                    new FieldChange()
+                        .withName(SearchRepository.DELETED_CHUNK_VALUE)
+                        .withOldValue("Sales")));
+    final SearchIndexRetryRecord queued =
+        new SearchIndexRetryRecord(
+            domainId.toString(),
+            "Sales",
+            SearchIndexRetryQueue.withPropagationContext(
+                ChildChunkAccessRefresh.REQUEUE_REASON, removed),
+            STATUS_PENDING,
+            Entity.DOMAIN,
+            0,
+            null);
+
+    retryWorker.replayChunkAccessAfterDelete(queued, domainId.toString());
+    retryWorker.replayChunkAccessAfterDelete(
+        new SearchIndexRetryRecord(
+            domainId.toString(), "Sales", "bulk failure", STATUS_PENDING, Entity.DOMAIN, 0, null),
+        domainId.toString());
+
+    final ArgumentCaptor<ChangeDescription> replayed =
+        ArgumentCaptor.forClass(ChangeDescription.class);
+    verify(searchRepository)
+        .replayChunkAccessAfterDelete(
+            eq(new SearchRepository.QueuedUnder(Entity.DOMAIN, domainId, "Sales")),
+            replayed.capture());
+    assertEquals("Sales", replayed.getValue().getFieldsDeleted().getFirst().getOldValue());
+  }
+
   /** A live chunk delete the cluster refused reaches the queue, and the retry replays it. */
   @Test
   void aRetryOfAnEntityThatIsGoneRemovesItsChunks() throws Exception {

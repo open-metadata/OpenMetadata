@@ -213,6 +213,7 @@ public class SearchIndexRetryWorker implements Managed {
       String entityId = normalize(record.getEntityId());
       if (!entityId.isEmpty()) {
         removeStaleEntityById(entityId, record.getEntityType());
+        replayChunkAccessAfterDelete(record, entityId);
         completeClaim(record);
         return;
       }
@@ -743,6 +744,23 @@ public class SearchIndexRetryWorker implements Managed {
       }
     }
     removeChunksOf(entityId, normalizedEntityType);
+  }
+
+  /**
+   * A hard-deleted entity no longer resolves, but a delete whose chunk refresh could not run was
+   * queued under it with the values it took off the chunks; those chunks are refreshed again.
+   */
+  void replayChunkAccessAfterDelete(SearchIndexRetryRecord record, String entityId) {
+    final ChangeDescription removed =
+        SearchIndexRetryQueue.getPropagationContext(record.getFailureReason());
+    if (removed != null && SearchIndexRetryQueue.isUuid(entityId)) {
+      searchRepository.replayChunkAccessAfterDelete(
+          new SearchRepository.QueuedUnder(
+              normalize(record.getEntityType()),
+              UUID.fromString(entityId),
+              normalize(record.getEntityFqn())),
+          removed);
+    }
   }
 
   /**

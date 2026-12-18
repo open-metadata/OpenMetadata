@@ -586,11 +586,10 @@ public class TagRepository extends EntityRepository<Tag> {
   @Override
   protected void postDelete(Tag entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    if (hardDelete) {
-      // Assets cache their tags by entity id, which tag_usage does not record. Look them up in
-      // search while their documents still carry the label: deleteFromSearch runs after this.
-      invalidateCacheForTaggedEntities(entity.getFullyQualifiedName());
-    }
+    // Assets cache their tags by entity id, which tag_usage does not record. Look them up in
+    // search while their documents still carry the label: deleteFromSearch runs after this. A soft
+    // delete removes the labels below as a hard delete does, so it evicts them too.
+    invalidateCacheForTaggedEntities(entity.getFullyQualifiedName());
     daoCollection
         .tagUsageDAO()
         .deleteTagLabels(TagSource.CLASSIFICATION.ordinal(), entity.getFullyQualifiedName());
@@ -907,7 +906,7 @@ public class TagRepository extends EntityRepository<Tag> {
             null,
             newFqn,
             Entity.TAG);
-        searchRepository.refreshChunkAccessAfterRename(Entity.TAG, oldFqn, newFqn);
+        searchRepository.refreshChunkAccessAfterRename(Entity.TAG, updated.getId(), oldFqn, newFqn);
         reindexRenamedDescendants(Entity.TAG, renamedTags, newFqn);
       }
 

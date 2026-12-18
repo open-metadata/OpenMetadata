@@ -29,6 +29,7 @@ final class ScrolledChildPages implements ChildChunkAccessRefresh.ChildPages {
   private static final String KEEP_ALIVE =
       ChildChunkAccessRefresh.PAGE_WAIT.plusMinutes(5).toMinutes() + "m";
   private static final String PARENT_ID = "parentId";
+  private static final String ENTITY_TYPE = "entityType";
 
   private final Supplier<VectorIndexService> search;
 
@@ -97,14 +98,14 @@ final class ScrolledChildPages implements ChildChunkAccessRefresh.ChildPages {
 
   static String firstPage(Children children, int pageSize) {
     ObjectNode body = MAPPER.createObjectNode().put("size", pageSize);
-    body.putArray("_source").add("id").add("entityType");
+    body.putArray("_source").add("id").add(ENTITY_TYPE);
     body.putArray("sort").add("_doc");
     ArrayNode filter = body.putObject("query").putObject("bool").putArray("filter");
     filter.add(parentMatch(children));
     filter
         .addObject()
         .putObject("terms")
-        .set("entityType", MAPPER.valueToTree(children.entityTypes()));
+        .set(ENTITY_TYPE, MAPPER.valueToTree(children.entityTypes()));
     return body.toString();
   }
 
@@ -125,20 +126,27 @@ final class ScrolledChildPages implements ChildChunkAccessRefresh.ChildPages {
   }
 
   /**
-   * Chunk 0 of each set whose fields hold the name or one below it. The name and the fields are
-   * keywords on the chunk index, so the match is exact and case sensitive, as the access filter's.
+   * Chunk 0 of each set whose fields hold the name, or one below it when the held name asks for
+   * that, of the held name's entity types when it names any. The name and the fields are keywords
+   * on the chunk index, so the match is exact and case sensitive, as the access filter's.
    */
   static String holderPage(HeldName heldName, int pageSize) {
-    ObjectNode body = MAPPER.createObjectNode().put("size", pageSize);
-    body.putArray("_source").add(PARENT_ID).add("entityType");
+    final ObjectNode body = MAPPER.createObjectNode().put("size", pageSize);
+    body.putArray("_source").add(PARENT_ID).add(ENTITY_TYPE);
     body.putArray("sort").add("_doc");
-    ArrayNode filter = body.putObject("query").putObject("bool").putArray("filter");
+    final ArrayNode filter = body.putObject("query").putObject("bool").putArray("filter");
     filter.addObject().putObject("term").put("chunkIndex", 0);
-    ObjectNode bool = filter.addObject().putObject("bool");
-    ArrayNode should = bool.putArray("should");
+    if (!heldName.entityTypes().isEmpty()) {
+      final ArrayNode types = filter.addObject().putObject("terms").putArray(ENTITY_TYPE);
+      heldName.entityTypes().forEach(types::add);
+    }
+    final ObjectNode bool = filter.addObject().putObject("bool");
+    final ArrayNode should = bool.putArray("should");
     for (String field : heldName.fields()) {
       should.addObject().putObject("term").put(field, heldName.value());
-      should.addObject().putObject("prefix").put(field, heldName.value() + ".");
+      if (heldName.orBelow()) {
+        should.addObject().putObject("prefix").put(field, heldName.value() + ".");
+      }
     }
     bool.put("minimum_should_match", 1);
     return body.toString();
@@ -176,7 +184,7 @@ final class ScrolledChildPages implements ChildChunkAccessRefresh.ChildPages {
     List<EntityReference> references = new ArrayList<>();
     for (JsonNode hit : response.path("hits").path("hits")) {
       JsonNode source = hit.path("_source");
-      String type = source.path("entityType").asText(null);
+      String type = source.path(ENTITY_TYPE).asText(null);
       String id = source.path(idField).asText(hit.path("_id").asText(null));
       if (type != null && id != null) {
         references.add(new EntityReference().withType(type).withId(UUID.fromString(id)));

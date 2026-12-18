@@ -4,10 +4,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import io.micrometer.core.instrument.Metrics;
 import java.time.Duration;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +19,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -97,49 +95,93 @@ public final class ChildChunkAccessRefresh {
       List<String> indices, List<String> entityTypes, String field, String parentId) {}
 
   /**
-   * The entities whose chunks hold {@code value}, or a name below it ({@code value} followed by a
-   * dot), in one of {@code fields}: after a rename the database holds the new name, and only the
-   * chunks still name the old one, so they are listed from the chunk index itself. One chunk of each
-   * entity is listed, its header.
+   * The entities whose chunks hold {@code value} in one of {@code fields}, or, when {@code orBelow},
+   * a name below it ({@code value} followed by a dot); of {@code entityTypes} only, when there are
+   * any. After a rename or a delete the database no longer holds the value, and only the chunks
+   * still do, so they are listed from the chunk index itself. One chunk of each entity is listed,
+   * its header.
    */
-  public record HeldName(List<String> fields, String value) {}
+  public record HeldName(
+      List<String> fields, String value, boolean orBelow, List<String> entityTypes) {
+    /** A renamed name, or one below it, held by any entity. */
+    public HeldName(List<String> fields, String value) {
+      this(fields, value, true, List.of());
+    }
+
+    /** {@code value} itself, not a name below it, held by an entity of {@code entityTypes}. */
+    public static HeldName exactly(List<String> fields, String value, List<String> entityTypes) {
+      return new HeldName(fields, value, false, entityTypes);
+    }
+  }
+
+  /** Lists entities a page at a time. */
+  @FunctionalInterface
+  public interface PageSource {
+    void forEachPage(int pageSize, Consumer<List<EntityReference>> page);
+  }
+
+  /**
+   * Entities listed a page at a time from {@code pages} rather than from an index, such as from the
+   * database, and for each of them the children {@code below} names, listed as soon as its page is
+   * refreshed. Only one page and one scroll are held at a time, whatever the number of entities.
+   */
+  public record Listing(
+      String subject, PageSource pages, Function<EntityReference, List<Children>> below) {
+    /**
+     * The entities of {@code entityType} whose ids {@code idsAfter} reads in id order, a page after
+     * the last id of the page before, starting from the empty id.
+     */
+    public static Listing ofIds(
+        String subject,
+        String entityType,
+        BiFunction<String, Integer, List<String>> idsAfter,
+        Function<EntityReference, List<Children>> below) {
+      return new Listing(subject, idPages(entityType, idsAfter), below);
+    }
+
+    private static PageSource idPages(
+        String entityType, BiFunction<String, Integer, List<String>> idsAfter) {
+      return (pageSize, page) -> {
+        List<String> ids = idsAfter.apply("", pageSize);
+        while (!ids.isEmpty()) {
+          page.accept(
+              ids.stream()
+                  .map(id -> new EntityReference().withId(UUID.fromString(id)).withType(entityType))
+                  .toList());
+          ids = ids.size() < pageSize ? List.of() : idsAfter.apply(ids.getLast(), pageSize);
+        }
+      };
+    }
+  }
 
   /**
    * One change to carry to chunks: {@code entities} are refreshed themselves, the {@code children}
-   * are listed and refreshed, and so are the entities whose chunks hold one of the {@code
-   * heldNames}. {@code nested} names more children for each child listed, such as the sub-domains
-   * of a sub-domain, so a change reaches every level below its parent. {@code requeue} puts the
-   * change on the durable search retry queue when it cannot be carried now; replaying it schedules
-   * the refresh again.
+   * and the {@code listings} are listed and refreshed, and so are the entities whose chunks hold one
+   * of the {@code heldNames}. {@code requeue} puts the change on the durable search retry queue when
+   * it cannot be carried now; replaying it schedules the refresh again.
    */
   public record Refresh(
       List<EntityReference> entities,
       List<Children> children,
       List<HeldName> heldNames,
-      Function<EntityReference, List<Children>> nested,
+      List<Listing> listings,
       Runnable requeue) {
     public Refresh(List<EntityReference> entities, List<Children> children, Runnable requeue) {
-      this(entities, children, List.of(), child -> List.of(), requeue);
+      this(entities, children, List.of(), List.of(), requeue);
     }
 
-    public static Refresh ofChildren(List<Children> children, Runnable requeue) {
-      return new Refresh(List.of(), children, requeue);
+    /** The children, and the entities the listings name with the children below each of them. */
+    public static Refresh ofListed(
+        List<Children> children, List<Listing> listings, Runnable requeue) {
+      return new Refresh(List.of(), children, List.of(), listings, requeue);
     }
 
-    /** The children, and for each child listed the children {@code nested} names, at any depth. */
-    public static Refresh ofNestedChildren(
-        List<Children> children,
-        Function<EntityReference, List<Children>> nested,
-        Runnable requeue) {
-      return new Refresh(List.of(), children, List.of(), nested, requeue);
-    }
-
-    public static Refresh ofHeldName(HeldName heldName, Runnable requeue) {
-      return new Refresh(List.of(), List.of(), List.of(heldName), child -> List.of(), requeue);
+    public static Refresh ofHeldNames(List<HeldName> heldNames, Runnable requeue) {
+      return new Refresh(List.of(), List.of(), heldNames, List.of(), requeue);
     }
 
     boolean isEmpty() {
-      return entities.isEmpty() && children.isEmpty() && heldNames.isEmpty();
+      return entities.isEmpty() && children.isEmpty() && heldNames.isEmpty() && listings.isEmpty();
     }
 
     String subject() {
@@ -147,7 +189,9 @@ public final class ChildChunkAccessRefresh {
       if (!children.isEmpty()) {
         subject = "the children of " + children.getFirst().parentId();
       } else if (!heldNames.isEmpty()) {
-        subject = "the entities whose chunks name " + heldNames.getFirst().value();
+        subject = "the entities whose chunks hold " + heldNames.getFirst().value();
+      } else if (!listings.isEmpty()) {
+        subject = listings.getFirst().subject();
       } else {
         subject = entities.size() + " entities from " + entities.getFirst().getId();
       }
@@ -402,31 +446,23 @@ public final class ChildChunkAccessRefresh {
 
   /**
    * Stops at an interrupt: the queued lane parts still run, the pages not yet listed do not. The
-   * children {@link Refresh#nested} names for a listed child are listed after it, each parent once.
+   * children a {@link Listing} names below an entity are listed right after that entity's page, so
+   * nothing but the current page is held, and one scroll is open at a time.
    */
   void refresh(Refresh refresh) {
-    List<EntityReference> entities = refresh.entities();
+    final List<EntityReference> entities = refresh.entities();
     for (int start = 0; start < entities.size(); start += PAGE_SIZE) {
       refreshPage(entities.subList(start, Math.min(start + PAGE_SIZE, entities.size())));
     }
     boolean everyChildListed = true;
-    Deque<Children> parents = new ArrayDeque<>(refresh.children());
-    Set<String> listedParents = new HashSet<>();
-    while (!parents.isEmpty()) {
-      Children parent = parents.poll();
-      if (listedParents.add(parent.field() + '|' + parent.parentId())) {
-        everyChildListed &=
-            listAndRefresh(
-                parent,
-                () ->
-                    childPages.forEachPage(
-                        parent,
-                        PAGE_SIZE,
-                        page -> {
-                          refreshPage(page);
-                          page.forEach(child -> parents.addAll(refresh.nested().apply(child)));
-                        }));
-      }
+    for (Children parent : refresh.children()) {
+      everyChildListed &= listAndRefresh(subjectOf(parent), () -> listChildren(parent));
+    }
+    for (Listing listing : refresh.listings()) {
+      everyChildListed &=
+          listAndRefresh(
+              listing.subject(),
+              () -> listing.pages().forEachPage(PAGE_SIZE, page -> refreshListed(page, listing)));
     }
     for (HeldName heldName : refresh.heldNames()) {
       everyChildListed &=
@@ -439,11 +475,21 @@ public final class ChildChunkAccessRefresh {
     }
   }
 
-  private boolean listAndRefresh(Children parent, Runnable listing) {
-    return listAndRefresh(parent.parentId() + " in " + parent.indices(), listing);
+  private void listChildren(Children parent) {
+    childPages.forEachPage(parent, PAGE_SIZE, this::refreshPage);
   }
 
-  private boolean listAndRefresh(Object subject, Runnable listing) {
+  // A listing failure below one entity throws, ending the listing, whose change is then requeued.
+  private void refreshListed(List<EntityReference> page, Listing listing) {
+    refreshPage(page);
+    page.forEach(entity -> listing.below().apply(entity).forEach(this::listChildren));
+  }
+
+  private static String subjectOf(Children parent) {
+    return parent.parentId() + " in " + parent.indices();
+  }
+
+  private boolean listAndRefresh(String subject, Runnable listing) {
     boolean listed = true;
     try {
       listing.run();

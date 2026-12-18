@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -127,7 +128,7 @@ class ScrolledChildPagesTest {
     assertEquals(List.of(List.of(holder)), listed);
     ArgumentCaptor<String> endpoints = ArgumentCaptor.forClass(String.class);
     ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
-    verify(chunks, org.mockito.Mockito.times(2))
+    verify(chunks, times(2))
         .executeGenericRequest(eq("POST"), endpoints.capture(), bodies.capture());
     assertEquals(
         "/vector_chunks/_search?scroll=15m&ignore_unavailable=true",
@@ -141,6 +142,30 @@ class ScrolledChildPagesTest {
     assertEquals("Cls.old.", should.at("/3/prefix/policyTags").asText());
     assertEquals(1, filter.at("/1/bool/minimum_should_match").asInt());
     verify(chunks).executeGenericRequest("DELETE", "/_search/scroll", clear("scroll-2"));
+  }
+
+  /**
+   * After a delete only the deleted value itself is listed, not the names below it, which each
+   * child's own delete lists; and only the entity types that inherit the value when the held name
+   * names them.
+   */
+  @Test
+  void aDeletedValueIsHeldExactlyAndByTheEntityTypesItNames() throws Exception {
+    JsonNode query =
+        MAPPER.readTree(
+            ScrolledChildPages.holderPage(
+                ChildChunkAccessRefresh.HeldName.exactly(
+                    List.of(VectorDocBuilder.REVIEWER_ID_FIELD),
+                    "user-1",
+                    List.of(Entity.TEST_CASE)),
+                500));
+
+    JsonNode filter = query.at("/query/bool/filter");
+    assertEquals(0, filter.at("/0/term/chunkIndex").asInt(-1));
+    assertEquals(Entity.TEST_CASE, filter.at("/1/terms/entityType/0").asText());
+    JsonNode should = filter.at("/2/bool/should");
+    assertEquals(1, should.size(), "no clause for a name below the deleted one");
+    assertEquals("user-1", should.at("/0/term/reviewers.id").asText());
   }
 
   /**

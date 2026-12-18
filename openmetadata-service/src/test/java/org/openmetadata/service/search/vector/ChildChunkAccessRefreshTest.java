@@ -21,6 +21,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -106,42 +107,102 @@ class ChildChunkAccessRefreshTest {
   }
 
   /**
-   * A sub-domain inherits its parent's owners, which inherits them from its own parent, so the
-   * listing descends: each listed child names its own children, and every level is refreshed, each
-   * parent listed once.
+   * A domain's sub-domains at every level are listed a page at a time, and the children of each
+   * listed sub-domain right after its page: nothing but the current page is held.
    */
   @Test
-  void nestedChildrenAreListedAtEveryLevelEachParentOnce() {
-    Table top = table();
+  void aListingRefreshesEachPageAndThenTheChildrenBelowEachOfItsEntities() {
     Table sub = table();
     Table subSub = table();
-    Map<UUID, EntityInterface<?>> database = byId(sub, subSub);
-    Map<String, List<EntityReference>> childrenOf =
-        Map.of(
-            top.getId().toString(), refs(sub),
-            sub.getId().toString(), refs(subSub),
-            subSub.getId().toString(), List.of());
+    Table product = table();
+    Map<UUID, EntityInterface<?>> database = byId(sub, subSub, product);
     List<String> listed = new ArrayList<>();
     ChildChunkAccessRefresh children =
         refresh(
             (parent, size, page) -> {
               listed.add(parent.parentId());
-              page.accept(childrenOf.get(parent.parentId()));
+              page.accept(
+                  parent.parentId().equals(sub.getId().toString()) ? refs(product) : List.of());
             },
             (type, ids) -> ids.stream().map(database::get).toList(),
             INLINE);
+    ChildChunkAccessRefresh.Listing subDomains =
+        new ChildChunkAccessRefresh.Listing(
+            "the sub-domains of top",
+            (size, page) -> {
+              page.accept(refs(sub));
+              page.accept(refs(subSub));
+            },
+            entity -> List.of(childrenNamed(entity.getId())));
+
+    children.schedule(Refresh.ofListed(List.of(), List.of(subDomains), requeued::incrementAndGet));
+
+    assertEquals(List.of(sub.getId().toString(), subSub.getId().toString()), listed);
+    assertEquals(
+        List.of(
+            List.of(sub.getId().toString()),
+            List.of(product.getId().toString()),
+            List.of(subSub.getId().toString())),
+        refreshed);
+    assertEquals(0, requeued.get());
+  }
+
+  /** Ids are read a page after the last id of the page before, until a short or empty page. */
+  @Test
+  void aListingOfIdsReadsEachPageAfterTheLastIdOfThePageBefore() {
+    List<String> ids =
+        List.of(
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000002",
+            "00000000-0000-0000-0000-000000000003");
+    List<String> askedAfter = new ArrayList<>();
+    ChildChunkAccessRefresh.Listing listing =
+        ChildChunkAccessRefresh.Listing.ofIds(
+            "the test cases of a suite",
+            Entity.TEST_CASE,
+            (afterId, limit) -> {
+              askedAfter.add(afterId);
+              return ids.stream().filter(id -> id.compareTo(afterId) > 0).limit(limit).toList();
+            },
+            entity -> List.of());
+    List<List<String>> pages = new ArrayList<>();
+
+    listing
+        .pages()
+        .forEachPage(
+            2,
+            page -> {
+              assertTrue(page.stream().allMatch(ref -> Entity.TEST_CASE.equals(ref.getType())));
+              pages.add(page.stream().map(ref -> ref.getId().toString()).toList());
+            });
+
+    assertEquals(List.of(ids.subList(0, 2), ids.subList(2, 3)), pages);
+    assertEquals(List.of("", ids.get(1)), askedAfter, "a short page is the last one");
+  }
+
+  @Test
+  void aListingThatFailsBelowAnEntityGoesToTheRetryQueue() {
+    Table sub = table();
+    ChildChunkAccessRefresh children =
+        refresh(
+            (parent, size, page) -> {
+              throw new IllegalStateException("the engine is unavailable");
+            },
+            (type, ids) -> List.of(),
+            INLINE);
 
     children.schedule(
-        Refresh.ofNestedChildren(
-            List.of(childrenNamed(top.getId())),
-            child -> List.of(childrenNamed(child.getId()), childrenNamed(top.getId())),
+        Refresh.ofListed(
+            List.of(),
+            List.of(
+                new ChildChunkAccessRefresh.Listing(
+                    "the sub-domains of top",
+                    (size, page) -> page.accept(refs(sub)),
+                    entity -> List.of(childrenNamed(entity.getId())))),
             requeued::incrementAndGet));
 
-    assertEquals(
-        List.of(top.getId().toString(), sub.getId().toString(), subSub.getId().toString()), listed);
-    assertEquals(
-        List.of(List.of(sub.getId().toString()), List.of(subSub.getId().toString())), refreshed);
-    assertEquals(0, requeued.get());
+    assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
+    assertEquals(1, missed("listing_failed"));
   }
 
   /**
@@ -158,9 +219,7 @@ class ChildChunkAccessRefreshTest {
             new ChildChunkAccessRefresh.ChildPages() {
               @Override
               public void forEachPage(
-                  Children parent,
-                  int size,
-                  java.util.function.Consumer<List<EntityReference>> page) {
+                  Children parent, int size, Consumer<List<EntityReference>> page) {
                 throw new AssertionError("a rename lists no children");
               }
 
@@ -168,7 +227,7 @@ class ChildChunkAccessRefreshTest {
               public void forEachHolderPage(
                   ChildChunkAccessRefresh.HeldName heldName,
                   int size,
-                  java.util.function.Consumer<List<EntityReference>> page) {
+                  Consumer<List<EntityReference>> page) {
                 asked.add(heldName);
                 page.accept(refs(tagged));
               }
@@ -178,7 +237,7 @@ class ChildChunkAccessRefreshTest {
     ChildChunkAccessRefresh.HeldName renamed =
         new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN", "policyTags"), "Cls.old");
 
-    children.schedule(Refresh.ofHeldName(renamed, requeued::incrementAndGet));
+    children.schedule(Refresh.ofHeldNames(List.of(renamed), requeued::incrementAndGet));
 
     assertEquals(List.of(renamed), asked);
     assertEquals(List.of(List.of(tagged.getId().toString())), refreshed);
@@ -196,12 +255,18 @@ class ChildChunkAccessRefreshTest {
             INLINE);
 
     children.schedule(
-        Refresh.ofHeldName(
-            new ChildChunkAccessRefresh.HeldName(List.of("domains.fullyQualifiedName"), "Sales"),
+        Refresh.ofHeldNames(
+            List.of(
+                new ChildChunkAccessRefresh.HeldName(
+                    List.of("domains.fullyQualifiedName"), "Sales")),
             requeued::incrementAndGet));
 
     assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
     assertEquals(1, missed("listing_failed"));
+  }
+
+  private static Refresh childrenOnly(List<Children> children, Runnable requeue) {
+    return new Refresh(List.of(), children, requeue);
   }
 
   private static Children childrenNamed(UUID parentId) {
@@ -292,8 +357,7 @@ class ChildChunkAccessRefreshTest {
             (type, ids) -> List.of(orders),
             INLINE);
 
-    children.schedule(
-        Refresh.ofChildren(List.of(SCHEMA_CHILDREN, other), requeued::incrementAndGet));
+    children.schedule(childrenOnly(List.of(SCHEMA_CHILDREN, other), requeued::incrementAndGet));
 
     assertEquals(List.of(List.of(orders.getId().toString())), refreshed);
     assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
@@ -335,7 +399,7 @@ class ChildChunkAccessRefreshTest {
     try {
       assertThrows(
           ChildChunkAccessRefresh.RefreshInterrupted.class,
-          () -> children.refresh(Refresh.ofChildren(List.of(SCHEMA_CHILDREN, other), () -> {})));
+          () -> children.refresh(childrenOnly(List.of(SCHEMA_CHILDREN, other), () -> {})));
       assertTrue(Thread.currentThread().isInterrupted(), "the flag is kept");
     } finally {
       Thread.interrupted();
@@ -604,7 +668,7 @@ class ChildChunkAccessRefreshTest {
             (type, ids) -> List.of(),
             pool);
     children.schedule(
-        Refresh.ofChildren(
+        childrenOnly(
             List.of(SCHEMA_CHILDREN),
             () -> {
               awaitQuietly(neverReleased, Duration.ofMillis(300));
@@ -637,7 +701,7 @@ class ChildChunkAccessRefreshTest {
             ChildChunkAccessRefresh.PAGE_WAIT,
             Duration.ofMillis(50));
     children.schedule(
-        Refresh.ofChildren(
+        childrenOnly(
             List.of(SCHEMA_CHILDREN),
             () -> {
               awaitQuietly(release, Duration.ofSeconds(30));
@@ -686,7 +750,7 @@ class ChildChunkAccessRefreshTest {
   }
 
   private Refresh ofSchemaChildren() {
-    return Refresh.ofChildren(List.of(SCHEMA_CHILDREN), requeued::incrementAndGet);
+    return childrenOnly(List.of(SCHEMA_CHILDREN), requeued::incrementAndGet);
   }
 
   private double missed(String reason) {
