@@ -14,6 +14,8 @@ package org.openmetadata.service.cache;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -115,7 +117,7 @@ public class InMemoryCacheProvider implements CacheProvider {
   @Override
   public long scanDelete(String pattern) {
     String prefix = patternPrefix(pattern);
-    java.util.List<String> matching = new java.util.ArrayList<>();
+    List<String> matching = new ArrayList<>();
     values.keySet().stream().filter(k -> k.startsWith(prefix)).forEach(matching::add);
     hashes.keySet().stream().filter(k -> k.startsWith(prefix)).forEach(matching::add);
     for (String key : matching) {

@@ -21,6 +21,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -265,6 +266,36 @@ class RedisLineageGraphCacheTest {
       assertFalse(cache.get(key).isPresent());
     }
     assertFalse(cache.get(key).isPresent());
+
+    CacheProvider spyProvider = mock(CacheProvider.class);
+    CacheConfig noneConfig = new CacheConfig();
+    noneConfig.provider = CacheConfig.Provider.none;
+    noneConfig.lineageTtlSeconds = 60;
+    RedisLineageGraphCache noneCache =
+        new RedisLineageGraphCache(lineageConfig, () -> spyProvider, () -> noneConfig);
+    noneCache.put(key, createResult(5));
+    assertFalse(noneCache.get(key).isPresent());
+    noneCache.invalidate(key);
+    noneCache.invalidateIfGraphContains("svc.db.orders");
+    verify(spyProvider, never()).hdel(anyString(), anyString());
+    verify(spyProvider, never()).del(anyString());
+  }
+
+  @Test
+  void ignoresEmptyOrMalformedFqnWithoutThrowing() {
+    LineageCacheKey emptyKey = LineageCacheKey.fromRequest(new SearchLineageRequest().withFqn(""));
+    cache.put(emptyKey, createResult(2));
+    assertFalse(cache.get(emptyKey).isPresent());
+    assertEquals(0L, cache.size());
+
+    // EntityLink strings throw IllegalArgumentException in FullyQualifiedName.buildHash;
+    // cache methods must absorb that so callers' invalidation pipelines are not aborted.
+    LineageCacheKey linkKey =
+        LineageCacheKey.fromRequest(new SearchLineageRequest().withFqn("<#E::table::svc.db.t>"));
+    cache.put(linkKey, createResult(2));
+    assertFalse(cache.get(linkKey).isPresent());
+    cache.invalidate(linkKey);
+    cache.invalidateIfGraphContains("<#E::table::svc.db.t>");
   }
 
   @Test
@@ -300,6 +331,9 @@ class RedisLineageGraphCacheTest {
 
     outageCache.invalidateIfGraphContains("svc.db.orders");
     verify(unavailable).del(hashKey);
+
+    outageCache.invalidateAll();
+    verify(unavailable, never()).scanDelete(anyString());
 
     try (MockedStatic<CacheBundle> bundle = mockStatic(CacheBundle.class)) {
       bundle.when(CacheBundle::getCacheProvider).thenReturn(unavailable);

@@ -306,16 +306,14 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
    * FQN is added or deleted.
    */
   public void invalidateLineageCacheForFqn(String fqn) {
-    if (config.isEnableCaching() && !nullOrEmpty(fqn)) {
+    if (!nullOrEmpty(fqn)) {
       cache.invalidateIfGraphContains(fqn);
     }
   }
 
   /** Drops the entire lineage graph cache. */
   public void invalidateAllLineageCache() {
-    if (config.isEnableCaching()) {
-      cache.invalidateAll();
-    }
+    cache.invalidateAll();
   }
 
   protected SearchLineageResult applyEntityCountPagination(

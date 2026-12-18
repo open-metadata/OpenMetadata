@@ -28,6 +28,7 @@ import static org.mockito.Mockito.when;
 import io.dropwizard.core.setup.Environment;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
@@ -156,7 +157,7 @@ class CacheBundleTest {
     LineageCacheKey key =
         LineageCacheKey.fromRequest(
             new SearchLineageRequest().withFqn("svc.db.orders").withDownstreamDepth(2));
-    searchLineageCache.put(key, new SearchLineageResult().withNodes(java.util.Map.of()));
+    searchLineageCache.put(key, new SearchLineageResult().withNodes(Map.of()));
     assertTrue(searchLineageCache.get(key).isPresent());
 
     CacheBundle.invalidateEntity(Entity.TABLE, UUID.randomUUID(), "svc.db.orders");
@@ -182,7 +183,7 @@ class CacheBundleTest {
     LineageCacheKey key =
         LineageCacheKey.fromRequest(
             new SearchLineageRequest().withFqn("svc.db.orders").withDownstreamDepth(2));
-    searchLineageCache.put(key, new SearchLineageResult().withNodes(java.util.Map.of()));
+    searchLineageCache.put(key, new SearchLineageResult().withNodes(Map.of()));
     assertTrue(searchLineageCache.get(key).isPresent());
 
     EntityRepository.invalidateCacheForEntity(Entity.TABLE, UUID.randomUUID(), "svc.db.orders");
@@ -208,7 +209,7 @@ class CacheBundleTest {
     LineageCacheKey domainKey =
         LineageCacheKey.fromRequest(
             new SearchLineageRequest().withFqn("finance.domain").withDownstreamDepth(2));
-    searchLineageCache.put(domainKey, new SearchLineageResult().withNodes(java.util.Map.of()));
+    searchLineageCache.put(domainKey, new SearchLineageResult().withNodes(Map.of()));
     assertTrue(searchLineageCache.get(domainKey).isPresent());
 
     // Relationship cascades pass fqn=null and must remain a no-op for non-cacheable types.
@@ -240,8 +241,8 @@ class CacheBundleTest {
     LineageCacheKey osKey =
         LineageCacheKey.fromRequest(
             new SearchLineageRequest().withFqn("svc.db.customers").withDownstreamDepth(2));
-    searchLineageCache.put(esKey, new SearchLineageResult().withNodes(java.util.Map.of()));
-    searchLineageCache.put(osKey, new SearchLineageResult().withNodes(java.util.Map.of()));
+    searchLineageCache.put(esKey, new SearchLineageResult().withNodes(Map.of()));
+    searchLineageCache.put(osKey, new SearchLineageResult().withNodes(Map.of()));
 
     // Passing null config leaves lineageGraphBuilder uninitialized (same state as a freshly
     // started pod before its first lineage read).

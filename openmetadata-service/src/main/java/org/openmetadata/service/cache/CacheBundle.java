@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.config.source.SettingsChangeWatcher;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.security.credentials.Credentials;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
@@ -243,8 +244,7 @@ public class CacheBundle implements ConfiguredBundle<OpenMetadataApplicationConf
     // their existing wiring for now — see .context/cache-improvements-design.md P1.3 for
     // the full audit and the planned migration of those layers to the registry.
     registerInvalidatable(cachedLineage);
-    registerInvalidatable(
-        org.openmetadata.service.search.lineage.RedisLineageGraphCache.invalidator());
+    registerInvalidatable(RedisLineageGraphCache.invalidator());
     registerInvalidatable(notFoundCache);
     // The email->username mapping decides which principal a request runs as, so it has to drop
     // on a user write made by any replica, not just this one.

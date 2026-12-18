@@ -105,10 +105,8 @@ public class RedisLineageGraphCache implements LineageGraphCache {
   public Optional<SearchLineageResult> get(LineageCacheKey key) {
     Optional<SearchLineageResult> result = Optional.empty();
     ActiveCache active = resolveActiveCache();
-    if (key != null && !EntityCacheBypass.isSkipped() && active != null) {
-      String hashKey = active.keys().searchLineageGraphHash(key.getFqn());
-      String field = fieldForKey(key);
-      result = readEntry(active.provider(), hashKey, field, key);
+    if (hasValidFqn(key) && !EntityCacheBypass.isSkipped() && active != null) {
+      result = readEntry(active, key);
     }
     return result;
   }
@@ -116,7 +114,7 @@ public class RedisLineageGraphCache implements LineageGraphCache {
   @Override
   public void put(LineageCacheKey key, SearchLineageResult result) {
     ActiveCache active = resolveActiveCache();
-    if (key != null && result != null && !EntityCacheBypass.isSkipped() && active != null) {
+    if (hasValidFqn(key) && result != null && !EntityCacheBypass.isSkipped() && active != null) {
       int nodeCount = result.getNodes() != null ? result.getNodes().size() : 0;
       if (nodeCount > config.getMediumGraphThreshold()) {
         LOG.warn(
@@ -133,14 +131,14 @@ public class RedisLineageGraphCache implements LineageGraphCache {
   @Override
   public void invalidate(LineageCacheKey key) {
     ActiveCache configured = resolveConfiguredCache();
-    if (key != null && configured != null) {
-      String hashKey = configured.keys().searchLineageGraphHash(key.getFqn());
-      String field = fieldForKey(key);
+    if (hasValidFqn(key) && configured != null) {
       try {
+        String hashKey = configured.keys().searchLineageGraphHash(key.getFqn());
+        String field = fieldForKey(key);
         configured.provider().hdel(hashKey, field);
         LOG.debug("Search lineage cache HDEL key={} field={}", hashKey, field);
       } catch (Exception e) {
-        LOG.debug("Search lineage cache HDEL failed key={} field={}", hashKey, field, e);
+        LOG.debug("Search lineage cache HDEL failed fqn={}", key.getFqn(), e);
         recordError();
       }
     }
@@ -199,23 +197,24 @@ public class RedisLineageGraphCache implements LineageGraphCache {
   }
 
   static void invalidateRootHash(CacheProvider provider, CacheKeys keys, String fqn) {
-    String hashKey = keys.searchLineageGraphHash(fqn);
     try {
+      String hashKey = keys.searchLineageGraphHash(fqn);
       provider.del(hashKey);
       LOG.debug("Search lineage cache invalidated root fqn={} key={}", fqn, hashKey);
     } catch (Exception e) {
-      LOG.debug("Search lineage cache invalidate failed fqn={} key={}", fqn, hashKey, e);
+      LOG.debug("Search lineage cache invalidate failed fqn={}", fqn, e);
       recordError();
     }
   }
 
-  private Optional<SearchLineageResult> readEntry(
-      CacheProvider provider, String hashKey, String field, LineageCacheKey key) {
+  private Optional<SearchLineageResult> readEntry(ActiveCache active, LineageCacheKey key) {
     Optional<SearchLineageResult> result = Optional.empty();
     try {
-      Optional<String> stored = provider.hget(hashKey, field);
+      String hashKey = active.keys().searchLineageGraphHash(key.getFqn());
+      String field = fieldForKey(key);
+      Optional<String> stored = active.provider().hget(hashKey, field);
       if (stored.isPresent()) {
-        result = decodeEntry(provider, hashKey, field, stored.get(), key);
+        result = decodeEntry(active.provider(), hashKey, field, stored.get(), key);
       } else {
         missCount.incrementAndGet();
         recordMiss();
@@ -223,7 +222,7 @@ public class RedisLineageGraphCache implements LineageGraphCache {
     } catch (Exception e) {
       missCount.incrementAndGet();
       recordError();
-      LOG.debug("Search lineage cache HGET failed key={} field={}", hashKey, field, e);
+      LOG.debug("Search lineage cache HGET failed fqn={}", key.getFqn(), e);
     }
     return result;
   }
@@ -255,9 +254,9 @@ public class RedisLineageGraphCache implements LineageGraphCache {
 
   private void writeEntry(
       ActiveCache active, LineageCacheKey key, SearchLineageResult result, int nodeCount) {
-    String hashKey = active.keys().searchLineageGraphHash(key.getFqn());
-    String field = fieldForKey(key);
     try {
+      String hashKey = active.keys().searchLineageGraphHash(key.getFqn());
+      String field = fieldForKey(key);
       String json = JsonUtils.pojoToJson(result);
       String encoded = CacheValueCodec.encode(json, active.cacheConfig().compressionThresholdBytes);
       if (CacheValueCodec.exceedsMaxEntrySize(encoded, active.cacheConfig().maxEntrySizeBytes)) {
@@ -277,8 +276,12 @@ public class RedisLineageGraphCache implements LineageGraphCache {
       }
     } catch (Exception e) {
       recordError();
-      LOG.debug("Search lineage cache HSET failed key={} field={}", hashKey, field, e);
+      LOG.debug("Search lineage cache HSET failed fqn={}", key.getFqn(), e);
     }
+  }
+
+  private static boolean hasValidFqn(LineageCacheKey key) {
+    return key != null && key.getFqn() != null && !key.getFqn().isEmpty();
   }
 
   private void evictCorruptField(CacheProvider provider, String hashKey, String field) {
