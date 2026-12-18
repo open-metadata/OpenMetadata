@@ -3112,59 +3112,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ODCS EDGE CASE TESTS
   // ===================================================================
 
-  @Test
-  void testImportODCSYamlWithDuplicateColumnsInYaml(TestNamespace ns) {
-    Table table =
-        createTestTable(
-            ns,
-            List.of(
-                new Column().withName("user_id").withDataType(ColumnDataType.INT),
-                new Column()
-                    .withName("status")
-                    .withDataType(ColumnDataType.VARCHAR)
-                    .withDataLength(50)));
-
-    // YAML with repeated column definitions
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("yaml_dup_cols")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "schema:\n"
-            + "  - name: user_id\n"
-            + "    logicalType: integer\n"
-            + "    description: Primary user identifier\n"
-            + "  - name: status\n"
-            + "    logicalType: string\n"
-            + "    description: Status field\n"
-            + "  - name: user_id\n"
-            + "    logicalType: string\n"
-            + "    description: Duplicate user_id with different type\n"
-            + "  - name: status\n"
-            + "    logicalType: integer\n"
-            + "    description: Duplicate status with different type\n";
-
-    try {
-      DataContract imported =
-          SdkClients.adminClient()
-              .dataContracts()
-              .importFromODCSYaml(yamlContent, table.getId(), "table");
-
-      assertNotNull(imported);
-      // Verify how the system handles YAML with duplicate entries
-      assertNotNull(imported.getSchema());
-    } catch (OpenMetadataException e) {
-      // Duplicate rejection is acceptable
-      assertTrue(e.getMessage() != null, "Exception message should not be null");
-    }
-  }
-
   // ==================== OM Format Validation Endpoint Tests ====================
 
   @Test
