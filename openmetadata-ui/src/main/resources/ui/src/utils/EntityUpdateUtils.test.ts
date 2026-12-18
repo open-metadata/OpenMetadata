@@ -355,6 +355,12 @@ describe('EntityUpdateUtils', () => {
       ).toEqual([label('B.Name')]);
     });
 
+    it('still removes an empty list', () => {
+      expect(compareGuardingTags({ id: '1', tags: [] }, { id: '1' })).toEqual([
+        { op: 'remove', path: '/tags' },
+      ]);
+    });
+
     it('is refused when a label the whole-list removal saw has changed', () => {
       const patch = compareGuardingTags(entity('A.PII'), { id: '1' });
 

@@ -82,7 +82,7 @@ export const compareGuardingTags = (
         ? asTagList(valueAt(original, operation.path))
         : undefined;
 
-    return list
+    return list?.length
       ? list
           .map((_, index) => ({
             op: 'remove' as const,
