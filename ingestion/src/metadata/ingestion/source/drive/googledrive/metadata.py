@@ -546,14 +546,20 @@ class GoogleDriveSource(DriveServiceSource):
                         directory_path=path_components,
                     )
 
-                    # Check if parent directory actually exists in OpenMetadata
+                    # A parent sent this run may still wait in the sink's bulk buffer, which stores
+                    # parents before children: only a parent from an earlier run is looked up
                     try:
-                        existing_parent = self.metadata.get_by_name(entity=Directory, fqn=parent_reference)
-                        if not existing_parent:
-                            logger.warning(
-                                f"Skipping '{directory_info.name}': parent '{parent_info.path}' missing in OpenMetadata"
+                        if parent_id not in self._directory_fqn_cache:
+                            existing_parent = (
+                                self.metadata.get_by_name(entity=Directory, fqn=parent_reference)
+                                if parent_reference
+                                else None
                             )
-                            return
+                            if not existing_parent:
+                                logger.warning(
+                                    f"Skipping '{directory_info.name}': parent '{parent_info.path}' missing in OpenMetadata"
+                                )
+                                return
                     except Exception as e:
                         logger.warning(
                             f"Skipping directory '{directory_info.name}' because parent directory "
