@@ -29,12 +29,12 @@ import { useTranslation } from 'react-i18next';
 import {
   AuthenticationConfiguration,
   AuthorizerConfiguration,
+  getPublicClientUISchema,
   getSSOUISchema,
   GOOGLE_SSO_DEFAULTS,
   MAX_XML_SIZE,
   NON_OIDC_SPECIFIC_FIELDS,
   OIDC_SPECIFIC_FIELDS,
-  getPublicClientUISchema,
   VALIDATION_STATUS,
 } from '../../constants/SSO.constant';
 import { User } from '../../generated/entity/teams/user';
