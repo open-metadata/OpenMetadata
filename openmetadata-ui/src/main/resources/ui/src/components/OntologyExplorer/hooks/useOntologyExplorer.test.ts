@@ -428,6 +428,87 @@ describe('useOntologyExplorer', () => {
     );
   });
 
+  it('loads the rest of a glossary the first page cut off when it is filtered', async () => {
+    const allTerms = createLoadedTerms();
+    const firstPage = { data: allTerms.slice(0, 50), paging: { after: 'p2' } };
+    mockGetGlossaryTerms.mockImplementation(({ glossary, limit }) => {
+      const terms = limit === 50 ? firstPage : { data: allTerms, paging: {} };
+
+      return Promise.resolve(
+        glossary === loadedGlossary.id ? terms : { data: [], paging: {} }
+      );
+    });
+    const { result } = renderHook(() =>
+      useOntologyExplorer({ scope: 'global' })
+    );
+    await waitFor(() =>
+      expect(result.current.filteredGraphData?.nodes).toHaveLength(50)
+    );
+
+    act(() => {
+      result.current.setFilters((previous) => ({
+        ...previous,
+        glossaryIds: [loadedGlossary.id],
+      }));
+    });
+
+    await waitFor(() =>
+      expect(result.current.filteredGraphData?.nodes).toHaveLength(300)
+    );
+  });
+
+  it('keeps relationships between two glossaries filtered together', async () => {
+    const thirdGlossary: Glossary = {
+      ...filteredGlossary,
+      fullyQualifiedName: 'ThirdGlossary',
+      id: '00000000-0000-0000-0000-000000000004',
+      name: 'ThirdGlossary',
+    };
+    const thirdTerm: GlossaryTerm = {
+      description: 'Third term',
+      fullyQualifiedName: 'ThirdGlossary.ThirdTerm',
+      glossary: { id: thirdGlossary.id, type: 'glossary' },
+      id: '00000000-0000-0000-0000-000000000005',
+      name: 'ThirdTerm',
+    };
+    const linkedTerm: GlossaryTerm = {
+      ...filteredTerm,
+      relatedTerms: [{ term: { id: thirdTerm.id, type: 'glossaryTerm' } }],
+    };
+    mockGetGlossariesList.mockResolvedValue({
+      data: [loadedGlossary, filteredGlossary, thirdGlossary],
+      paging: { total: 3 },
+    });
+    const termsByGlossary: Record<string, GlossaryTerm[]> = {
+      [loadedGlossary.id]: createLoadedTerms().slice(0, 50),
+      [filteredGlossary.id]: [linkedTerm],
+      [thirdGlossary.id]: [thirdTerm],
+    };
+    mockGetGlossaryTerms.mockImplementation(({ glossary }) =>
+      Promise.resolve({
+        data: termsByGlossary[glossary ?? ''] ?? [],
+        paging: glossary === loadedGlossary.id ? { after: 'page-2' } : {},
+      })
+    );
+    const { result } = renderHook(() =>
+      useOntologyExplorer({ scope: 'global' })
+    );
+    await waitFor(() => expect(result.current.hasMoreTerms).toBe(true));
+
+    act(() => {
+      result.current.setFilters((previous) => ({
+        ...previous,
+        glossaryIds: [filteredGlossary.id, thirdGlossary.id],
+      }));
+    });
+
+    await waitFor(() =>
+      expect(result.current.filteredGraphData?.edges).toContainEqual(
+        expect.objectContaining({ from: linkedTerm.id, to: thirdTerm.id })
+      )
+    );
+  });
+
   it('hydrates a bounded isolated-term preview when the summary is unavailable', async () => {
     const isolatedIds = [
       '002e5485-0c59-45cc-912e-15fbc7e350bf',
