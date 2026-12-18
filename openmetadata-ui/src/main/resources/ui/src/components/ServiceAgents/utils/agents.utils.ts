@@ -53,14 +53,22 @@ export const isAgentActive = (status?: AgentStatus): boolean =>
 // running or queued must not be triggerable again — a second trigger would
 // queue a duplicate run behind the one still waiting. A paused agent is not
 // triggerable either; `enabled` defaults to true in the IngestionPipeline
-// schema, so only an explicit false means paused.
+// schema, so only an explicit false means paused. Nor is an agent that was
+// never deployed: the pipeline service has nothing to run until it is.
 export const canRunAgent = (
   agent: Agent,
   permissions: AgentActionPermissions = NO_AGENT_PERMISSIONS
 ): boolean =>
   permissions.trigger &&
   agent.enabled !== false &&
+  agent.deployed !== false &&
   !isAgentActive(agent.status);
+
+// Deploy takes Run's place on an agent that was never deployed.
+export const canDeployAgent = (
+  agent: Agent,
+  permissions: AgentActionPermissions = NO_AGENT_PERMISSIONS
+): boolean => permissions.edit && agent.deployed === false;
 
 export const fmtNum = (n: number): string => n.toLocaleString();
 
