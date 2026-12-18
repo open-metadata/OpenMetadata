@@ -32,7 +32,7 @@ export const TestSuites = () => {
   const { createActions } = useDataQualityProvider();
   const {
     subTab,
-    params,
+    filterParams,
     searchValue,
     selectedOwner,
     ownerFilterValue,
@@ -111,7 +111,7 @@ export const TestSuites = () => {
           currentPage={currentPage}
           data={sortedData}
           emptyStateAction={emptyStateAction}
-          hasActiveFilters={!isEmpty(params)}
+          hasActiveFilters={!isEmpty(filterParams)}
           isLoading={isLoading}
           pageSize={pageSize}
           paging={paging}

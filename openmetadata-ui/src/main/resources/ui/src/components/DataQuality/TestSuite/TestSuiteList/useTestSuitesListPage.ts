@@ -46,6 +46,7 @@ export const useTestSuitesListPage = () => {
 
   const {
     params,
+    filterParams,
     searchValue,
     owner,
     selectedOwner,
@@ -80,6 +81,7 @@ export const useTestSuitesListPage = () => {
     tab,
     subTab,
     params,
+    filterParams,
     searchValue,
     selectedOwner,
     ownerFilterValue,

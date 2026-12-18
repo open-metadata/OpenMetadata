@@ -180,6 +180,7 @@ const handleSubTabChange = jest.fn();
 const baseHookReturn = {
   subTab: 'table-suites',
   params: {},
+  filterParams: {},
   searchValue: '',
   selectedOwner: undefined,
   ownerFilterValue: undefined,
@@ -267,10 +268,11 @@ describe('TestSuites', () => {
     expect(table).toHaveAttribute('data-sub-tab', 'table-suites');
   });
 
-  it('should mark active filters when params are non-empty', () => {
+  it('should mark active filters when filter params are non-empty', () => {
     mockUseTestSuitesListPage.mockReturnValue({
       ...baseHookReturn,
       params: { owner: 'someone' },
+      filterParams: { owner: 'someone' },
     });
 
     render(<TestSuites />);
@@ -281,7 +283,22 @@ describe('TestSuites', () => {
     );
   });
 
-  it('should mark no active filters when params are empty', () => {
+  it('should not mark filters active when only paging params are in the URL', () => {
+    mockUseTestSuitesListPage.mockReturnValue({
+      ...baseHookReturn,
+      params: { currentPage: '2', pageSize: '15' },
+      filterParams: {},
+    });
+
+    render(<TestSuites />);
+
+    expect(screen.getByTestId('test-suites-table')).toHaveAttribute(
+      'data-has-active-filters',
+      'false'
+    );
+  });
+
+  it('should mark no active filters when filter params are empty', () => {
     render(<TestSuites />);
 
     expect(screen.getByTestId('test-suites-table')).toHaveAttribute(
