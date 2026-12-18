@@ -24,6 +24,24 @@ import { waitForAggregation } from './searchAggregation';
  * legacy (non immediate-apply) consumers. Click it when present so shared
  * flows work in both modes.
  */
+/**
+ * Opens an Explore quick filter. Filters past the bar's cap wait under
+ * "More filters"; picking one there adds it to the bar and opens it.
+ */
+export const openExploreQuickFilter = async (
+  page: Page,
+  testIdLabel: string,
+  menuLabel = testIdLabel
+) => {
+  const trigger = page.getByTestId(`search-dropdown-${testIdLabel}`);
+  if (await trigger.isVisible()) {
+    await trigger.click();
+  } else {
+    await page.getByTestId('explore-more-filters').click();
+    await page.getByRole('menuitem', { name: menuLabel, exact: true }).click();
+  }
+};
+
 export const clickUpdateButtonIfVisible = async (page: Page) => {
   const updateButton = page.getByTestId('update-btn');
   if (await updateButton.isVisible().catch(() => false)) {
