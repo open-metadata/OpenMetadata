@@ -10,6 +10,14 @@
       "description": "Identifier of the glossary term.",
       "$ref": "../../type/basic.json#/definitions/uuid"
     },
+    "glossaryId": {
+      "description": "Identifier of the glossary containing the term.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "glossaryName": {
+      "description": "Display label for grouping terms by glossary.",
+      "type": "string"
+    },
     "name": {
       "description": "Name of the glossary term.",
       "type": "string"
