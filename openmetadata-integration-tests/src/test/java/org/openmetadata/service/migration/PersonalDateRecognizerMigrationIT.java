@@ -73,14 +73,7 @@ class PersonalDateRecognizerMigrationIT {
       createTagTable(handle, dialect);
       createNativeMigrationTables(handle, dialect);
       final MigrationDAO migrationDAO = handle.attach(MigrationDAO.class);
-      migrationDAO.upsertServerMigrationSQL(
-          VERSION, "original step completed", ORIGINAL_STEP_MARKER);
-      // A prior build's opaque fingerprint must not suppress the changed migration class.
-      final String priorIdentity = "0".repeat(64);
-      migrationDAO.upsertServerMigrationSQL(
-          VERSION, "prior data migration completed", priorIdentity);
-      handle.execute("CREATE TABLE SERVER_CHANGE_LOG (version VARCHAR(32) PRIMARY KEY)");
-      handle.execute("INSERT INTO SERVER_CHANGE_LOG (version) VALUES (?)", VERSION);
+      seedPriorMigrationHistory(handle, migrationDAO);
       final MigrationWorkflow workflow = workflow(dialect);
       workflow.loadMigrations();
       final IllegalStateException pending =
@@ -136,6 +129,16 @@ class PersonalDateRecognizerMigrationIT {
       PersonalDateRecognizerMigration.migrate(handle, connectionType(dialect));
       assertEquals(deleted, stored(handle, TARGET));
     }
+  }
+
+  private static void seedPriorMigrationHistory(
+      final Handle handle, final MigrationDAO migrationDAO) {
+    migrationDAO.upsertServerMigrationSQL(VERSION, "original step completed", ORIGINAL_STEP_MARKER);
+    // A prior build's opaque fingerprint must not suppress the changed migration class.
+    final String priorIdentity = "0".repeat(64);
+    migrationDAO.upsertServerMigrationSQL(VERSION, "prior data migration completed", priorIdentity);
+    handle.execute("CREATE TABLE SERVER_CHANGE_LOG (version VARCHAR(32) PRIMARY KEY)");
+    handle.execute("INSERT INTO SERVER_CHANGE_LOG (version) VALUES (?)", VERSION);
   }
 
   private static void createTagTable(final Handle handle, final String dialect) {
