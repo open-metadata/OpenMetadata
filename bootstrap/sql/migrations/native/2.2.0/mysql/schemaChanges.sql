@@ -131,3 +131,16 @@ SET @task_entity_test_case_class_idx_ddl = (
 PREPARE task_entity_test_case_class_idx_stmt FROM @task_entity_test_case_class_idx_ddl;
 EXECUTE task_entity_test_case_class_idx_stmt;
 DEALLOCATE PREPARE task_entity_test_case_class_idx_stmt;
+
+-- Task numbers come from this auto-increment table, MySQL having no sequence: an insert takes the
+-- number in the creating transaction without holding a lock until it commits, and the row is
+-- deleted again. The one-row new_task_sequence counter it replaces stays for the 2.0.0 data
+-- migration that reads it; its value is kept here as a row, so the next number follows it.
+-- ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction
+CREATE TABLE IF NOT EXISTS task_number (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  PRIMARY KEY (id)
+);
+INSERT INTO task_number (id)
+  SELECT id FROM new_task_sequence
+  WHERE id > 0 AND NOT EXISTS (SELECT 1 FROM task_number);
