@@ -67,6 +67,7 @@ import org.openmetadata.schema.api.teams.CreatePersona;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.auth.ChangePasswordRequest;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.auth.LoginRequest;
@@ -3428,6 +3429,46 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
 
     assertEquals(200, response.statusCode(), response.body());
     assertFalse(JsonUtils.readTree(response.body()).path("accessToken").asText().isEmpty());
+  }
+
+  /**
+   * A person changing their own password must prove the current one: a wrong old password is
+   * refused and the stored password still signs them in.
+   */
+  @Test
+  void test_changePassword_wrongOldPassword_rejected(TestNamespace ns) throws Exception {
+    String userName = ns.shortPrefix("wrongold");
+    String password = "Keep!Passw0rd" + ns.uniqueShortId();
+    String newPassword = "NewUser@OMD456";
+    User user =
+        createEntity(
+            new CreateUser()
+                .withName(userName)
+                .withEmail(userName + "@example.com")
+                .withPassword(password)
+                .withConfirmPassword(password)
+                .withCreatePasswordType(CreateUser.CreatePasswordType.ADMIN_CREATE)
+                .withIsBot(false));
+    ChangePasswordRequest request =
+        new ChangePasswordRequest()
+            .withUsername(user.getName())
+            .withRequestType(ChangePasswordRequest.RequestType.SELF)
+            .withOldPassword("Wrong@OMD123")
+            .withNewPassword(newPassword)
+            .withConfirmPassword(newPassword);
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                clientFor(user)
+                    .getHttpClient()
+                    .executeForString(HttpMethod.PUT, "/v1/users/changePassword", request));
+
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    assertTrue(refused.getMessage().contains("Old Password is not correct"), refused.getMessage());
+    assertEquals(200, basicLogin(user.getEmail(), password).statusCode());
+    assertEquals(401, basicLogin(user.getEmail(), newPassword).statusCode());
   }
 
   /** A user created by an admin with a password, so its stored record carries the hash. */

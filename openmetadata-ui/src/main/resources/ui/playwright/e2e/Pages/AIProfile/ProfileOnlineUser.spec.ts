@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { performAdminLogin } from '../../../utils/admin';
 import {
   navigateToMembersPanel,
@@ -28,42 +29,52 @@ test.describe('AI Profile Online Users', () => {
     await afterAction();
   });
 
-  test('Should render the online users table with headers and default window', async ({
-    page,
-  }) => {
-    await navigateToMembersPanel(page);
-    await openOnlineUsersPanel(page);
+  test(
+    'Should render the online users table with headers and default window',
+    migratedTo.browser(
+      'src/test/browser/teams/ProfileMembers.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await navigateToMembersPanel(page);
+      await openOnlineUsersPanel(page);
 
-    await expect(page.getByTestId('online-users-table')).toBeVisible();
-    await expect(
-      page.getByRole('columnheader', { name: 'Name' })
-    ).toBeVisible();
-    await expect(
-      page.getByRole('columnheader', { name: 'Email' })
-    ).toBeVisible();
-    await expect(
-      page.getByRole('columnheader', { name: 'Last Activity' })
-    ).toBeVisible();
-    await expect(page.getByTestId('time-window-select')).toContainText(
-      'Last 24 hours'
-    );
-  });
+      await expect(page.getByTestId('online-users-table')).toBeVisible();
+      await expect(
+        page.getByRole('columnheader', { name: 'Name' })
+      ).toBeVisible();
+      await expect(
+        page.getByRole('columnheader', { name: 'Email' })
+      ).toBeVisible();
+      await expect(
+        page.getByRole('columnheader', { name: 'Last Activity' })
+      ).toBeVisible();
+      await expect(page.getByTestId('time-window-select')).toContainText(
+        'Last 24 hours'
+      );
+    }
+  );
 
-  test('Should filter online users by time window', async ({ page }) => {
-    await navigateToMembersPanel(page);
-    await openOnlineUsersPanel(page);
+  test(
+    'Should filter online users by time window',
+    migratedTo.browser(
+      'src/test/browser/teams/ProfileMembers.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await navigateToMembersPanel(page);
+      await openOnlineUsersPanel(page);
 
-    const filtered = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/users/online') &&
-        response.url().includes('timeWindow=60')
-    );
-    await page.getByTestId('time-window-select').click();
-    await page.getByRole('option', { name: 'Last hour' }).click();
-    await filtered;
+      const filtered = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/users/online') &&
+          response.url().includes('timeWindow=60')
+      );
+      await page.getByTestId('time-window-select').click();
+      await page.getByRole('option', { name: 'Last hour' }).click();
+      await filtered;
 
-    await expect(page.getByTestId('online-users-table')).toBeVisible();
-  });
+      await expect(page.getByTestId('online-users-table')).toBeVisible();
+    }
+  );
 
   // As in classic: Members opens to anyone who may view teams or users, but
   // Online users stays admin-only.
