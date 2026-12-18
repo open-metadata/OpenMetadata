@@ -116,10 +116,15 @@ def ingest_models(source, *, datasets=None, dataflows=None, datamarts=None):
     )
     source._prepare_workspace_data = lambda: iter([workspace])
     models = {}
-    for discovered in source.get_dashboard():
-        for result in source.yield_datamodel(discovered):
-            assert result.left is None
-            models[result.right.name.root] = result.right
+    # Source.run() attaches this handler, which counts every warning logged on the ingestion logger in the run summary.
+    source._activate_handler()
+    try:
+        for discovered in source.get_dashboard():
+            for result in source.yield_datamodel(discovered):
+                assert result.left is None
+                models[result.right.name.root] = result.right
+    finally:
+        source._deactivate_handler()
     return models
 
 
@@ -213,17 +218,6 @@ def test_unavailable_refresh_history_still_ingests_the_model(powerbi_over_http, 
     assert model.displayName == "Revenue"
     assert model.lifeCycle is None
     assert calls == [("GET", REFRESH_PATH, {"$top": 60})]
-
-
-def test_forbidden_refresh_history_logs_dataset_permission(powerbi_over_http, caplog):
-    source, _ = powerbi_over_http({REFRESH_PATH: (403, {"error": {"code": "PowerBINotAuthorizedException"}})})
-
-    with caplog.at_level(logging.WARNING):
-        ingest_models(source)
-
-    assert any(
-        WORKSPACE_ID in message and DATASET_ID in message and "write" in message.lower() for message in caplog.messages
-    )
 
 
 def test_rate_limited_history_skips_remaining_history_reads(powerbi_over_http, monkeypatch):
@@ -356,13 +350,40 @@ def test_member_mode_keeps_reading_a_workspace_after_not_found(powerbi_over_http
     [
         ((403, {"error": {"code": "PowerBINotAuthorizedException"}}), "write permission"),
         (NOT_FOUND, "member of the workspace"),
+    ],
+    ids=["forbidden", "workspace-unreachable"],
+)
+def test_history_the_identity_cannot_access_is_logged_without_a_run_summary_warning(
+    powerbi_over_http, caplog, response, advice
+):
+    source, _ = powerbi_over_http({REFRESH_PATH: response, refresh_path("costs"): response}, connection=ADMIN_APIS)
+
+    with caplog.at_level(logging.INFO, logger=METADATA_LOGGER):
+        ingest_models(
+            source,
+            datasets=[Dataset(id=DATASET_ID, name="Revenue"), Dataset(id="costs", name="Costs")],
+        )
+
+    assert source.status.warnings == []
+    assert any(
+        record.levelno == logging.INFO
+        and WORKSPACE_ID in record.getMessage()
+        and DATASET_ID in record.getMessage()
+        and advice in record.getMessage().lower()
+        for record in caplog.records
+    )
+
+
+@pytest.mark.parametrize(
+    ("response", "advice"),
+    [
         ((429, {"error": {"code": "TooManyRequests"}}), "throttled"),
         ((500, {"error": {"code": "InternalServerError"}}), "availability"),
         (Timeout("request timed out"), "availability"),
     ],
-    ids=["forbidden", "workspace-unreachable", "throttled", "server-error", "transport-error"],
+    ids=["throttled", "server-error", "transport-error"],
 )
-def test_each_refresh_history_problem_reaches_the_run_summary_once(powerbi_over_http, monkeypatch, response, advice):
+def test_history_read_failures_reach_the_run_summary(powerbi_over_http, monkeypatch, response, advice):
     source, _ = powerbi_over_http({REFRESH_PATH: response, refresh_path("costs"): response}, connection=ADMIN_APIS)
     monkeypatch.setattr("metadata.ingestion.ometa.client.time.sleep", lambda _: None)
 
@@ -371,9 +392,9 @@ def test_each_refresh_history_problem_reaches_the_run_summary_once(powerbi_over_
         datasets=[Dataset(id=DATASET_ID, name="Revenue"), Dataset(id="costs", name="Costs")],
     )
 
-    [warning] = source.status.warnings
-    [reason] = warning.values()
-    assert advice in reason.lower()
+    reasons = [reason for warning in source.status.warnings for reason in warning.values()]
+    assert any(DATASET_ID in reason for reason in reasons)
+    assert all(advice in reason.lower() for reason in reasons)
 
 
 def test_refresh_history_is_skipped_when_data_model_ingestion_is_disabled(powerbi_over_http):
