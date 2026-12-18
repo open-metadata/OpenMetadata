@@ -36,7 +36,11 @@ import { ColumnsType } from '../common/Table/Table.interface';
 import Table from '../common/Table/TableV2';
 import PageHeader from '../PageHeader/PageHeader.component';
 import './data-insight-detail.less';
-import { EmptyGraphPlaceholder } from './EmptyGraphPlaceholder';
+import {
+  EmptyGraphPlaceholder,
+  isChartRefused,
+  RefusedGraphPlaceholder,
+} from './EmptyGraphPlaceholder';
 
 interface Props {
   chartFilter: ChartFilter;
@@ -46,11 +50,13 @@ const TopActiveUsers: FC<Props> = ({ chartFilter }) => {
   const [mostActiveUsers, setMostActiveUsers] = useState<MostActiveUsers[]>();
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isRefused, setIsRefused] = useState<boolean>(false);
 
   const { t } = useTranslation();
 
   const fetchMostActiveUsers = async () => {
     setIsLoading(true);
+    setIsRefused(false);
     try {
       const params = {
         ...chartFilter,
@@ -61,7 +67,12 @@ const TopActiveUsers: FC<Props> = ({ chartFilter }) => {
 
       setMostActiveUsers(response.data ?? []);
     } catch (error) {
-      showErrorToast(error as AxiosError);
+      if (isChartRefused(error)) {
+        setMostActiveUsers([]);
+        setIsRefused(true);
+      } else {
+        showErrorToast(error as AxiosError);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -149,7 +160,11 @@ const TopActiveUsers: FC<Props> = ({ chartFilter }) => {
               dataSource={mostActiveUsers}
               loading={isLoading}
               locale={{
-                emptyText: <EmptyGraphPlaceholder />,
+                emptyText: isRefused ? (
+                  <RefusedGraphPlaceholder />
+                ) : (
+                  <EmptyGraphPlaceholder />
+                ),
               }}
               pagination={false}
               size="small"
