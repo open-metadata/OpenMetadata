@@ -114,6 +114,7 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.UsageDetails;
+import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.search.IndexMappingLoader;
@@ -154,6 +155,7 @@ import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.util.FullyQualifiedName;
 import org.slf4j.LoggerFactory;
 import os.org.opensearch.client.opensearch._types.ErrorResponse;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
@@ -4711,6 +4713,47 @@ class SearchRepositoryBehaviorTest {
 
     // Once for the request, and once more for an equal but separate request.
     verify(searchClient, times(2)).searchLineage(any(SearchLineageRequest.class));
+  }
+
+  @Test
+  void scopeAggregationToLineageEvaluatesNameWildcardsInMemory() {
+    SearchLineageResult lineage =
+        new SearchLineageResult()
+            .withNodes(
+                Map.of(
+                    "Prod.DW.View_Dim_Countries",
+                    new NodeInformation()
+                        .withEntity(
+                            Map.of(
+                                "fullyQualifiedName",
+                                "Prod.DW.View_Dim_Countries",
+                                "displayName",
+                                "View_Dim_Countries")),
+                    "Prod.DW.Orders",
+                    new NodeInformation()
+                        .withEntity(
+                            Map.of(
+                                "fullyQualifiedName", "Prod.DW.Orders", "displayName", "Orders"))));
+    AggregationRequest request =
+        new AggregationRequest()
+            .withIndex("all")
+            .withFieldName("fullyQualifiedName")
+            .withFieldValue(".*")
+            .withQuery(
+                "{\"query\":{\"bool\":{\"must\":[{\"bool\":{\"should\":["
+                    + "{\"wildcard\":{\"fullyQualifiedName\":{\"value\":\"*countries*\",\"case_insensitive\":true}}},"
+                    + "{\"wildcard\":{\"displayName.keyword\":{\"value\":\"*countries*\",\"case_insensitive\":true}}}],"
+                    + "\"minimum_should_match\":1}}]}}}");
+
+    AggregationRequest scoped = SearchRepository.scopeAggregationToLineage(request, lineage);
+    JsonNode parsed = JsonUtils.readTree(scoped.getQuery());
+    JsonNode must = parsed.path("query").path("bool").path("must");
+
+    assertEquals(1, must.size(), "Wildcard clause should be stripped after in-memory matching");
+    JsonNode hashes = must.get(0).path("terms").path("fqnHash.keyword");
+    assertEquals(1, hashes.size());
+    assertEquals(
+        FullyQualifiedName.buildHash("Prod.DW.View_Dim_Countries"), hashes.get(0).asText());
   }
 
   @Test
