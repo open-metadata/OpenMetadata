@@ -2336,7 +2336,8 @@
     {
       "_comment": "ChildFieldPageReader serves every paginated child endpoint (table columns, data model columns, topic fields, ...): these specs page, sort and search those children through the server. Dashboards.spec.ts, which opens the data model Model tab, is already in the smoke set.",
       "sources": [
-        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ChildFieldPageReader.java"
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ChildFieldPageReader.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ColumnSortOrder.java"
       ],
       "projects": ["chromium"],
       "specs": [

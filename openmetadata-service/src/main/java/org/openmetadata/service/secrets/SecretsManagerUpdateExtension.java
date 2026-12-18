@@ -31,4 +31,23 @@ public interface SecretsManagerUpdateExtension {
 
   /** Brings the extension's stored credentials up to date with the configured secrets manager. */
   void updateSecrets();
+
+  /** What an extension reports to {@code migrate-secret-paths}. */
+  enum PathMigration {
+    /** The extension cannot move its credentials, so the operator has to check them. */
+    UNSUPPORTED,
+    /** None of the extension's credentials is left under the old namespace. */
+    DONE,
+    /** Some of the extension's credentials are still under the old namespace. */
+    PENDING
+  }
+
+  /**
+   * Moves the credentials the extension wrote under {@code from} to the ids the configured
+   * namespace builds, keeping the old copies, which the operator removes separately. With {@code
+   * apply} false it only reports. ADR:2026-12-16-secrets-move-to-a-new-namespace-by-re-saving
+   */
+  default PathMigration migrateSecretPaths(SecretNamespace from, boolean apply) {
+    return PathMigration.UNSUPPORTED;
+  }
 }
