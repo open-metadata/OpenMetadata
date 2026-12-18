@@ -769,6 +769,127 @@ class AIContextMarkdownTest {
     assertTrue(markdown.contains("\u2026 |"), "a capped value must be marked as elided");
   }
 
+  @Test
+  void render_emitsLowCardinalityValuesInDataProfile() {
+    AIContext context =
+        sampleContext()
+            .withObservability(
+                new Observability()
+                    .withRowCount(500.0)
+                    .withColumnProfiles(
+                        List.of(
+                            new ColumnProfileSummary()
+                                .withName("status")
+                                .withNullProportion(0.0)
+                                .withDistinctCount(3.0)
+                                .withCardinalityDistribution(
+                                    new org.openmetadata.schema.type.CardinalityDistribution()
+                                        .withCategories(
+                                            List.of("Active", "Closed", "Pending", "Others"))),
+                            new ColumnProfileSummary()
+                                .withName("user_id")
+                                .withNullProportion(0.0)
+                                .withDistinctCount(500.0)
+                                .withCardinalityDistribution(
+                                    new org.openmetadata.schema.type.CardinalityDistribution()
+                                        .withCategories(List.of("U1", "U2"))))));
+
+    String markdown = AIContextMarkdown.render(context);
+
+    assertTrue(
+        markdown.contains("| Column | Null % | Distinct | Min | Max | Values |"),
+        "Data Profile should include Values column when low-cardinality enums exist");
+    assertTrue(
+        markdown.contains("`Active`, `Closed`, `Pending`"),
+        "Low-cardinality values should render without synthetic Others bucket");
+    assertFalse(markdown.contains("`Others`"), "Synthetic Others bucket must be omitted");
+    assertFalse(
+        markdown.contains("`U1`"), "High-cardinality columns (>15 distinct) must omit enum values");
+  }
+
+  @Test
+  void render_infersForeignKeyCardinalityOnlyWhenUndeclared() {
+    AIContext context = sampleContext();
+    context
+        .getAssetContext()
+        .getTable()
+        .withPrimaryKey(List.of("id"))
+        .withColumns(
+            List.of(
+                new FieldContext().withName("id").withConstraint("PRIMARY_KEY"),
+                new FieldContext().withName("badge_id").withConstraint("UNIQUE"),
+                new FieldContext().withName("profile_id"),
+                new FieldContext().withName("near_unique_id"),
+                new FieldContext().withName("customer_id")))
+        .withForeignKeys(
+            List.of(
+                new ForeignKey()
+                    .withColumns(List.of("badge_id"))
+                    .withReferredColumns(List.of("svc.db.sch.badges.id")),
+                new ForeignKey()
+                    .withColumns(List.of("profile_id"))
+                    .withReferredColumns(List.of("svc.db.sch.profiles.id")),
+                new ForeignKey()
+                    .withColumns(List.of("near_unique_id"))
+                    .withReferredColumns(List.of("svc.db.sch.items.id")),
+                new ForeignKey()
+                    .withColumns(List.of("customer_id"))
+                    .withReferredColumns(List.of("svc.db.sch.customers.id"))
+                    .withRelationshipType("MANY_TO_ONE")));
+    context.withObservability(
+        new Observability()
+            .withProfileSample(null)
+            .withColumnProfiles(
+                List.of(
+                    new ColumnProfileSummary().withName("profile_id").withUniqueProportion(1.0),
+                    new ColumnProfileSummary()
+                        .withName("near_unique_id")
+                        .withUniqueProportion(0.9995))));
+
+    String fullProfileMd = AIContextMarkdown.render(context);
+    assertTrue(fullProfileMd.contains("`badge_id` → `svc.db.sch.badges.id` [1:1]"));
+    assertTrue(
+        fullProfileMd.contains(
+            "`profile_id` → `svc.db.sch.profiles.id` [1:1 observed in profile]"));
+    assertTrue(fullProfileMd.contains("`near_unique_id` → `svc.db.sch.items.id` [N:1]"));
+    assertTrue(fullProfileMd.contains("`customer_id` → `svc.db.sch.customers.id` (MANY_TO_ONE)"));
+
+    // Sampled profile at 1.0 must degrade to [N:1], while UNIQUE constraint stays [1:1].
+    context.getObservability().withProfileSample(50.0);
+    String sampledProfileMd = AIContextMarkdown.render(context);
+    assertTrue(sampledProfileMd.contains("`badge_id` → `svc.db.sch.badges.id` [1:1]"));
+    assertTrue(sampledProfileMd.contains("`profile_id` → `svc.db.sch.profiles.id` [N:1]"));
+  }
+
+  @Test
+  void render_extractsObservedJsonKeysInSampleData() {
+    AIContext context = sampleContext();
+    context
+        .getAssetContext()
+        .getTable()
+        .withColumns(
+            List.of(
+                new FieldContext()
+                    .withName("metrics_json")
+                    .withDataType("jsonb")
+                    .withDataTypeEnum("JSON"),
+                new FieldContext().withName("name").withDataType("varchar")))
+        .withSampleData(
+            new TableData()
+                .withColumns(List.of("metrics_json", "name"))
+                .withRows(
+                    List.of(
+                        List.of("{\"techmeter\": 0.8, \"nested\": {\"whalemotion\": 1}}", "alpha"),
+                        List.of(java.util.Map.of("makermotion", 0.4), "beta"))));
+
+    String markdown = AIContextMarkdown.render(context);
+
+    assertTrue(markdown.contains("**Observed JSON keys (non-exhaustive):**"));
+    assertTrue(
+        markdown.contains(
+            "- `metrics_json`: `techmeter`, `nested`, `nested.whalemotion`, `makermotion`"));
+  }
+
   private String render() {
     return AIContextMarkdown.render(sampleContext());
   }
