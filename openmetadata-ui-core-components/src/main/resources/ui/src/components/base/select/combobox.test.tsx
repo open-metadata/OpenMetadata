@@ -178,9 +178,21 @@ describe('ComboBox – empty and loading states', () => {
   });
 
   it('names the entity in the empty state once loading ends', async () => {
-    renderEmpty({ allowsEmptyCollection: true, entityLabel: 'Owners' });
+    const renderList = (isLoading: boolean) => (
+      <ComboBox
+        aria-label="Owner"
+        entityLabel="Owners"
+        isLoading={isLoading}
+        items={[]}>
+        {(item) => <SelectItem id={item.id}>{item.label}</SelectItem>}
+      </ComboBox>
+    );
+    const { rerender } = render(renderList(true));
 
     await userEvent.click(screen.getByRole('combobox'));
+    await screen.findByRole('status');
+
+    rerender(renderList(false));
 
     expect(await screen.findByText('No Owners found')).toBeInTheDocument();
   });

@@ -102,7 +102,7 @@ export interface FieldPropsMap {
   filterOption?: (option: FormSelectItem, searchText: string) => boolean;
   fontSize?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   emptyStateLabel?: string;
-  /** Autocomplete types: names what the list holds for the "No {entityLabel} found" empty state. */
+  /** Autocomplete types: plural noun for what the list holds, read as "No {entityLabel} found". */
   entityLabel?: string;
   /** Autocomplete types: an async search is in flight, so an empty list shows loading. */
   isLoading?: boolean;

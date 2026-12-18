@@ -39,7 +39,7 @@ export interface SelectCommonProps {
   fontSize?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   placeholder?: string;
   emptyState?: ReactNode;
-  /** Names what the list holds; the default empty state reads "No {entityLabel} found". */
+  /** Plural noun for what the list holds (e.g. "owners"); the default empty state reads "No {entityLabel} found". */
   entityLabel?: string;
 }
 

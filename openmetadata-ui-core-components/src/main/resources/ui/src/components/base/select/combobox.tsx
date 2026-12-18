@@ -325,8 +325,12 @@ export const ComboBox = ({
         items={items}
         menuTrigger="focus"
         {...otherProps}
-        // Without this react-aria keeps an empty list closed, so loading never shows.
-        allowsEmptyCollection={otherProps.allowsEmptyCollection ?? isLoading}
+        // Without this react-aria keeps an empty list closed, so neither loading nor
+        // the named empty state would show.
+        allowsEmptyCollection={
+          otherProps.allowsEmptyCollection ??
+          (isLoading || entityLabel !== undefined)
+        }
         onInputChange={handleInputChange}
         onOpenChange={handleOpenChange}>
         {(state) => (

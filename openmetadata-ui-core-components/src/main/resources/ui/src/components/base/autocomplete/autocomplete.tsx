@@ -128,7 +128,7 @@ export interface AutocompleteProps
   popoverFooter?: ReactNode;
   /** Shown when the list is empty, in place of the default "no data" state. */
   emptyState?: ReactNode;
-  /** Names what the list holds; the default empty state reads "No {entityLabel} found". */
+  /** Plural noun for what the list holds (e.g. "owners"); the default empty state reads "No {entityLabel} found". */
   entityLabel?: string;
   /** An async search is in flight: an empty list shows loading instead of the empty state. */
   isLoading?: boolean;
