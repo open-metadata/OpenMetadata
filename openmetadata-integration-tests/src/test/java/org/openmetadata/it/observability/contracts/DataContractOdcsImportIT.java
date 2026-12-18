@@ -690,8 +690,8 @@ public class DataContractOdcsImportIT {
   }
 
   /**
-   * A merge-mode PUT keeps the contract's identity and everything the update omits (the schema and
-   * the SLA), and takes the update's description.
+   * A merge-mode PUT keeps the contract's identity and everything the update omits (the schema, its
+   * quality rules and the SLA), and takes the update's description.
    */
   @Test
   void testODCSYamlMergeKeepsWhatTheUpdateOmits(TestNamespace ns) {
@@ -712,6 +712,11 @@ public class DataContractOdcsImportIT {
             properties:
               - name: id
                 logicalType: integer
+                quality:
+                  - name: id_not_null
+                    type: library
+                    metric: nullValues
+                    mustBe: 0
         slaProperties:
           - property: freshness
             value: '12'
@@ -745,6 +750,9 @@ public class DataContractOdcsImportIT {
     assertEquals(created.getFullyQualifiedName(), merged.getFullyQualifiedName());
     assertEquals("Updated via merge mode", merged.getDescription());
     assertEquals(List.of("id"), merged.getSchema().stream().map(Column::getName).toList());
+    assertEquals(
+        List.of("id_not_null"),
+        listOrEmpty(merged.getOdcsQualityRules()).stream().map(ODCSQualityRule::getName).toList());
     assertEquals(
         new RefreshFrequency().withInterval(12).withUnit(RefreshFrequency.Unit.HOUR),
         SdkClients.adminClient()
