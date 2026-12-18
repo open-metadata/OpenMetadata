@@ -27,9 +27,9 @@ from metadata.generated.schema.entity.services.connections.testConnectionDefinit
 from metadata.generated.schema.metadataIngestion.workflow import OpenMetadataWorkflowConfig
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.models.barrier import Barrier
-from metadata.ingestion.source.database.saps4hanaapplication.client import SapClient
+from metadata.ingestion.source.database.saps4hanaapplication.client import RejectedService, SapClient, Service
 from metadata.ingestion.source.database.saps4hanaapplication.metadata import SapS4HanaApplicationSource
-from metadata.ingestion.source.database.saps4hanaapplication.parser import parse_metadata
+from metadata.ingestion.source.database.saps4hanaapplication.parser import Reference, parse_metadata
 
 
 @pytest.fixture
@@ -347,3 +347,161 @@ def test_application_connection_uses_api_routing():
     from metadata.utils.constants import NON_SQA_DATABASE_CONNECTIONS
 
     assert config().type.value in NON_SQA_DATABASE_CONNECTIONS
+
+
+def catalog(*entries):
+    return 200, json.dumps({"d": {"results": list(entries)}}).encode()
+
+
+def discovery_source(replies):
+    metadata = Mock()
+    path = (
+        Path(__file__).resolve().parents[5]
+        / "openmetadata-service/src/main/resources/json/data/testConnections/database/saps4hanaapplication.json"
+    )
+    metadata.get_by_name.return_value = ConnectionDefinition.model_validate_json(path.read_text())
+    replies.append(catalog({"TechnicalServiceName": "API_ORDER"}))
+    source = SapS4HanaApplicationSource.create(
+        {
+            "type": "SapS4HanaApplication",
+            "serviceName": "S4",
+            "serviceConnection": {
+                "config": {
+                    "type": "SapS4HanaApplication",
+                    "hostPort": HOST,
+                    "authType": {"username": "reader", "password": "test"},
+                }
+            },
+            "sourceConfig": {"config": {"type": "DatabaseMetadata"}},
+        },
+        metadata,
+    )
+    ctx = source.context.get()
+    ctx.upsert("database_service", "S4")
+    ctx.upsert("database", "Client_100")
+    return source
+
+
+@pytest.mark.parametrize(
+    "reported",
+    [
+        "https://sapgw-internal.corp:44300/sap/opu/odata/sap/API_ORDER/",
+        "http://sap.example.com/sap/opu/odata/sap/API_ORDER/",
+        "https://sap.example.com/sap/opu/odata/sap/API_ORDER/?sap-client=100",
+    ],
+)
+def test_gateway_url_from_another_host_is_read_from_the_configured_host(reported, http):
+    replies, transport = http
+    replies.extend([catalog({"TechnicalServiceName": "API_ORDER", "ServiceUrl": reported}), (200, XML)])
+    client = SapClient(config())
+    (service,) = client.services()
+    assert service.name == "API_ORDER"
+    (table,) = client.tables(service)
+    assert table.name == "Items"
+    assert transport.call_args_list[-1].args[0].url == URL + "?sap-client=100"
+
+
+def test_gateway_entry_outside_odata_is_skipped_not_fatal(http):
+    replies, _ = http
+    replies.append(
+        catalog(
+            {"TechnicalServiceName": "WEBGUI", "ServiceUrl": HOST + "/sap/bc/gui/sap/its/webgui"},
+            {"ServiceUrl": None},
+            {"TechnicalServiceName": "API_ORDER", "ServiceUrl": HOST + "/sap/opu/odata/sap/API_ORDER/"},
+        )
+    )
+    rejected_gui, rejected_blank, service = SapClient(config()).services()
+    assert isinstance(rejected_gui, RejectedService) and "webgui" in rejected_gui.entry
+    assert isinstance(rejected_blank, RejectedService)
+    assert service == Service("API_ORDER", "/sap/opu/odata/sap/API_ORDER")
+
+
+def test_explicit_service_on_another_host_still_fails(http):
+    with pytest.raises(ValueError):
+        list(SapClient(config(services=["https://sapgw-internal.corp/sap/opu/odata/sap/API_ORDER"])).services())
+
+
+def test_discovery_skips_bad_and_colliding_services_and_ingests_the_rest(http):
+    replies, _ = http
+    source = discovery_source(replies)
+    try:
+        replies.append(
+            catalog(
+                {"TechnicalServiceName": "WEBGUI", "ServiceUrl": HOST + "/sap/bc/gui/sap/its/webgui"},
+                {"TechnicalServiceName": "ZFOO", "ServiceUrl": HOST + "/sap/opu/odata/sap/ZFOO/"},
+                {"TechnicalServiceName": "ZFOO", "ServiceUrl": HOST + "/sap/opu/odata/MYNS/ZFOO/"},
+                {
+                    "TechnicalServiceName": "API_ORDER",
+                    "ServiceUrl": "https://internal:44300/sap/opu/odata/sap/API_ORDER/",
+                },
+            )
+        )
+        assert list(source.get_database_schema_names()) == ["API_ORDER"]
+        assert list(source.services) == ["API_ORDER"]
+        (warning,) = source.status.warnings
+        assert "webgui" in next(iter(warning))
+        (failure,) = source.status.failures
+        assert failure.name == "ZFOO"
+        assert "/sap/opu/odata/MYNS/ZFOO" in failure.error and "/sap/opu/odata/sap/ZFOO" in failure.error
+        # The colliding names are absent from the inventory, so deletion never visits their schemas.
+        assert "ZFOO" not in list(source.get_raw_database_schema_names())
+    finally:
+        source.close()
+
+
+V4 = b"""<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+<edmx:DataServices><Schema Namespace="com.sap.gateway.srvd_a2x.orders.v0001" Alias="SAP"
+ xmlns="http://docs.oasis-open.org/odata/ns/edm">
+<EntityType Name="HeaderType"><Key><PropertyRef Name="OrderID"/></Key>
+<Property Name="OrderID" Type="Edm.String" MaxLength="10" Nullable="false"/>
+<NavigationProperty Name="_Item" Type="Collection(SAP.ItemType)" Partner="_Header"/>
+</EntityType>
+<EntityType Name="ItemType"><Key><PropertyRef Name="OrderID"/><PropertyRef Name="ItemID"/></Key>
+<Property Name="OrderID" Type="Edm.String" MaxLength="10" Nullable="false"/>
+<Property Name="ItemID" Type="Edm.String" MaxLength="6" Nullable="false"/>
+<NavigationProperty Name="_Header" Type="SAP.HeaderType" Partner="_Item">
+<ReferentialConstraint Property="OrderID" ReferencedProperty="OrderID"/></NavigationProperty>
+<NavigationProperty Name="_Missing" Type="SAP.HeaderType">
+<ReferentialConstraint Property="NoSuchColumn" ReferencedProperty="OrderID"/></NavigationProperty>
+<NavigationProperty Name="_Unbound" Type="SAP.HeaderType">
+<ReferentialConstraint Property="OrderID" ReferencedProperty="OrderID"/></NavigationProperty>
+</EntityType>
+<EntityContainer Name="Container">
+<EntitySet Name="Header" EntityType="SAP.HeaderType"><NavigationPropertyBinding Path="_Item" Target="Item"/></EntitySet>
+<EntitySet Name="Item" EntityType="SAP.ItemType">
+<NavigationPropertyBinding Path="_Header" Target="Header"/>
+<NavigationPropertyBinding Path="_Missing" Target="Header"/>
+</EntitySet>
+</EntityContainer></Schema></edmx:DataServices></edmx:Edmx>"""
+
+
+def test_v4_navigation_constraints_become_foreign_keys():
+    header, item = parse_metadata(V4)
+    assert item.keys == ["OrderID", "ItemID"]
+    assert not header.references
+    # Only the bound constraint whose columns exist on both sides is kept.
+    assert item.references == [Reference(["OrderID"], "Header", ["OrderID"])]
+
+
+def test_v2_association_naming_a_missing_column_is_dropped(association_document):
+    document = association_document.replace(
+        b'<Dependent Role="Item"><PropertyRef Name="ID"/>', b'<Dependent Role="Item"><PropertyRef Name="Missing"/>'
+    )
+    items, _ = parse_metadata(document)
+    assert not items.references
+
+
+def test_deferred_foreign_keys_are_patched_once(http, association_document):
+    replies, _ = http
+    source = discovery_source(replies)
+    try:
+        replies.extend([catalog({"TechnicalServiceName": "API_ORDER"}), (200, association_document)])
+        (schema,) = source.get_database_schema_names()
+        source.context.get().upsert("database_schema", schema)
+        items, _ = source.get_tables_name_and_type()
+        source.metadata.get_by_name.return_value = None
+        list(source.yield_table(items))
+        assert len(list(source.yield_table_constraints())) == 2  # barrier + one missing-table error
+        assert not list(source.yield_table_constraints())
+    finally:
+        source.close()

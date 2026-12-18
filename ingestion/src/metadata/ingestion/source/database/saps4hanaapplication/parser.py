@@ -91,12 +91,36 @@ def _add_associations(root: _Element, tables: dict[str, EntitySet]) -> None:
         dependent = constraint.find("{*}Dependent")
         if principal is None or dependent is None:
             continue
-        target = ends.get(principal.attrib["Role"])
-        source = ends.get(dependent.attrib["Role"])
         columns = [p.attrib["Name"] for p in dependent.iterfind("{*}PropertyRef")]
         referred = [p.attrib["Name"] for p in principal.iterfind("{*}PropertyRef")]
-        if source in tables and target in tables and columns and len(columns) == len(referred):
-            tables[source].references.append(Reference(columns, target, referred))
+        _link(tables, ends.get(dependent.attrib["Role"]), ends.get(principal.attrib["Role"]), columns, referred)
+
+
+def _link(
+    tables: dict[str, EntitySet], source: str | None, target: str | None, columns: list[str], referred: list[str]
+) -> None:
+    # The server rejects a table whose foreign key names a column it does not have, so such keys are dropped.
+    if source not in tables or target not in tables or not columns or len(columns) != len(referred):
+        return
+    owned = {column.name.root for column in tables[source].columns}
+    available = {column.name.root for column in tables[target].columns}
+    if owned.issuperset(columns) and available.issuperset(referred):
+        tables[source].references.append(Reference(columns, target, referred))
+
+
+def _add_navigation_constraints(
+    navigation: list[tuple[str, dict[str, str], list[_Element]]], tables: dict[str, EntitySet]
+) -> None:
+    # OData V4 declares a key on the dependent's navigation property; the entity set binding names the target set.
+    for source, bindings, hierarchy in navigation:
+        for nav in (prop for base in hierarchy for prop in base.iterfind("{*}NavigationProperty")):
+            pairs = [
+                (c.get("Property", ""), c.get("ReferencedProperty", ""))
+                for c in nav.iterfind("{*}ReferentialConstraint")
+            ]
+            if not pairs or any("/" in column or not column for pair in pairs for column in pair):
+                continue
+            _link(tables, source, bindings.get(nav.attrib["Name"]), [c for c, _ in pairs], [r for _, r in pairs])
 
 
 def _entity_hierarchy(name: str, types: dict[str, _Element]) -> list[_Element]:
@@ -125,13 +149,21 @@ def parse_metadata(document: bytes) -> list[EntitySet]:
                 if prefix:
                     types[f"{prefix}.{entity.attrib['Name']}"] = entity
     tables = []
+    navigation = []
     for item in root.iterfind(".//{*}EntityContainer/{*}EntitySet"):
         hierarchy = _entity_hierarchy(item.attrib["EntityType"], types)
+        bindings = {
+            binding.attrib["Path"]: binding.attrib["Target"].rsplit("/", 1)[-1]
+            for binding in item.iterfind("{*}NavigationPropertyBinding")
+        }
+        navigation.append((item.attrib["Name"], bindings, hierarchy))
         entity = hierarchy[-1]
         keys = [key.attrib["Name"] for base in hierarchy for key in base.iterfind("{*}Key/{*}PropertyRef")]
         properties = (prop for base in hierarchy for prop in base.iterfind("{*}Property"))
         columns = [_column(prop, i) for i, prop in enumerate(properties, 1)]
         if columns:
             tables.append(EntitySet(item.attrib["Name"], columns, keys, entity.get(SAP_LABEL)))
-    _add_associations(root, {table.name: table for table in tables})
+    by_name = {table.name: table for table in tables}
+    _add_associations(root, by_name)
+    _add_navigation_constraints(navigation, by_name)
     return tables

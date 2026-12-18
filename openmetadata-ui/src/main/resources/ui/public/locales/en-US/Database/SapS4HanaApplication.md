@@ -6,7 +6,7 @@ Catalog logical business entities from SAP OData metadata. This connector reads 
 
 Grant read access to the approved services' `$metadata` documents. For automatic discovery, also grant access to the SAP Gateway catalog at `/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection`. Use an explicit list if catalog discovery is restricted.
 
-Each SAP client appears as a database. Each service appears as a schema, each entity set as an external table and each property as a column. The connector reads primary keys and explicit OData V2 association constraints. These constraints describe relationships between records. They do not show how one entity derives data from another, so the connector does not publish lineage. Physical tables, profiling and sampling are outside its scope.
+Each SAP client appears as a database. Each service appears as a schema, each entity set as an external table and each property as a column. The connector reads primary keys, OData V2 association constraints and OData V4 navigation property constraints. These constraints describe relationships between records. They do not show how one entity derives data from another, so the connector does not publish lineage. Physical tables, profiling and sampling are outside its scope.
 
 ## Connection Details
 
@@ -31,7 +31,7 @@ $$
 $$section
 ### OData Services $(id="services")
 
-Enter approved service names such as `API_BUSINESS_PARTNER` or paths such as `/sap/opu/odata/sap/API_SALES_ORDER_SRV/`. Omit the list to discover services through Gateway. The connection test checks every explicit service or checks catalog access in discovery mode. Schema and table filters apply during ingestion.
+Enter approved service names such as `API_BUSINESS_PARTNER` or paths such as `/sap/opu/odata/sap/API_SALES_ORDER_SRV/`. Omit the list to discover services through Gateway. Discovery reads the OData V2 catalog, so list OData V4 services explicitly. Discovered services are always read from the configured host, even when Gateway reports a different internal host name. Entries outside `/sap/opu/odata/` are skipped with a warning. Two services whose names would collide are skipped and reported as a failure. The connection test checks every explicit service or checks catalog access in discovery mode. Schema and table filters apply during ingestion.
 
 Keep deletion detection disabled until you have verified that discovery covers the intended assets.
 $$

@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from threading import Lock
 from time import monotonic
+from typing import cast
 from urllib.parse import parse_qsl, urljoin, urlsplit
 
 import requests
@@ -31,6 +32,12 @@ CATALOG = "/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection"
 class Service:
     name: str
     path: str
+
+
+@dataclass(frozen=True)
+class RejectedService:
+    entry: str
+    reason: str
 
 
 class SapClient:
@@ -104,7 +111,13 @@ class SapClient:
             identifier = f"{segments[-2]}_{identifier}"
         return Service(identifier, path)
 
-    def services(self) -> Iterator[Service]:
+    def _discovered(self, entry: dict) -> Service:
+        # Gateway reports each service under the SAP system's own host, which a Web Dispatcher or proxy can hide.
+        # Only the path is kept, so every request and credential stays on the configured origin.
+        url = entry.get("ServiceUrl")
+        return self._service(urlsplit(url).path if url else entry["TechnicalServiceName"])
+
+    def services(self) -> Iterator[Service | RejectedService]:
         if self.config.services is not None:
             for entry in self.config.services:
                 yield self._service(model_str(entry))
@@ -114,7 +127,10 @@ class SapClient:
         while True:
             page = self._get(CATALOG, params).json()["d"]
             for entry in page["results"]:
-                yield self._service(entry.get("ServiceUrl") or entry["TechnicalServiceName"])
+                try:
+                    yield self._discovered(entry)
+                except (KeyError, ValueError) as exc:
+                    yield RejectedService(str(entry.get("ServiceUrl") or entry.get("TechnicalServiceName")), str(exc))
             link = page.get("__next")
             if not link:
                 break
@@ -130,6 +146,6 @@ class SapClient:
     def check_access(self) -> None:
         if self.config.services is not None:
             for service in self.services():
-                self.tables(service)
-        elif next(self.services(), None) is None:
+                self.tables(cast("Service", service))
+        elif not any(isinstance(service, Service) for service in self.services()):
             raise ValueError("No OData services visible in SAP Gateway")

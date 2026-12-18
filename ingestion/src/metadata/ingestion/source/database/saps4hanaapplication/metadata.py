@@ -34,13 +34,14 @@ from metadata.ingestion.models.patch_request import PatchRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.connections import close_on_failure, create_connection
 from metadata.ingestion.source.database.database_service import DatabaseServiceSource
+from metadata.ingestion.source.database.saps4hanaapplication.client import RejectedService, Service
 from metadata.ingestion.source.database.saps4hanaapplication.parser import EntitySet
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_table
 
 if TYPE_CHECKING:
     from metadata.ingestion.models.topology import TopologyContext
-    from metadata.ingestion.source.database.saps4hanaapplication.client import SapClient, Service
+    from metadata.ingestion.source.database.saps4hanaapplication.client import SapClient
 
     class DatabaseContext(TopologyContext):
         database_service: str
@@ -100,14 +101,21 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
         yield from self.services
 
     def get_database_schema_names(self) -> Iterable[str]:
-        inventory = {}
+        candidates: dict[str, set[Service]] = {}
         for service in self._client.services():
-            if service.name in inventory and inventory[service.name] != service:
-                raise ValueError(f"Ambiguous SAP service name: {service.name}")
-            inventory[service.name] = service
-        if not inventory:
+            if isinstance(service, RejectedService):
+                self.status.warning(service.entry, f"Skipped SAP Gateway entry: {service.reason}")
+            else:
+                candidates.setdefault(service.name, set()).add(service)
+        # A schema name shared by different paths has no stable owner, so neither service is ingested.
+        # Skipped schemas are absent from the inventory, which also keeps their tables out of deletion.
+        for name, services in candidates.items():
+            if len(services) > 1:
+                paths = ", ".join(sorted(service.path for service in services))
+                self.status.failed(StackTraceError(name=name, error=f"SAP services share the schema name: {paths}"))
+        self.services = {name: next(iter(found)) for name, found in candidates.items() if len(found) == 1}
+        if not candidates:
             raise ValueError("No SAP services discovered")
-        self.services = inventory
         yield from self._get_filtered_schema_names()
 
     def yield_database_schema(self, schema_name: str) -> Iterable[Either[CreateDatabaseSchemaRequest]]:
@@ -220,10 +228,12 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
         return result
 
     def yield_table_constraints(self) -> Iterable[Either]:
+        with self._deferred_lock:
+            deferred, self._deferred = self._deferred, []
         # The server validates referenced columns before creating a table, even within the same bulk request.
-        if self._deferred:
+        if deferred:
             yield Either(left=None, right=Barrier(reason="sap_s4hana_deferred_foreign_keys"))
-        for name, constraints in self._deferred:
+        for name, constraints in deferred:
             try:
                 table = self.metadata.get_by_name(entity=Table, fqn=name, fields=["tableConstraints"])
                 if table is None:
