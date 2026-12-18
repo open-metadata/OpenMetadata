@@ -3437,6 +3437,7 @@
     "enter-test-case-name": "הזן שם ניסיון",
     "enter-test-suite-name": "הזן שם חבילת ניסויים",
     "enter-text-to-display-for-link": "הזן את הטקסט שיוצג עבור הקישור. לדוגמה, \"מסמכי החברה\".",
+    "enter-value-example-and-press-enter": "הזן ערך (לדוגמה {{value}}) ולחץ Enter",
     "enter-your-registered-email": "הזן את הדוא\"ל שנרשמת בו כדי לקבל קישור לאיפוס הסיסמה",
     "entities-matching-this-filter-will-not-trigger": "ישויות שתואמות למסנן זה לא יפעילו את זרימת העבודה.",
     "entity-already-exists": "{{entity}} כבר קיימת.",

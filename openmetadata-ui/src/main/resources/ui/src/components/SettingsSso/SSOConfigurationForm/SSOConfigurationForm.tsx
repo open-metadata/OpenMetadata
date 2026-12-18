@@ -35,6 +35,7 @@ import { compare } from 'fast-json-patch';
 import {
   AuthenticationConfiguration,
   AuthorizerConfiguration,
+  getPublicClientUISchema,
   getSSOUISchema,
   GOOGLE_SSO_DEFAULTS,
   MAX_XML_SIZE,
@@ -670,16 +671,7 @@ const SSOConfigurationFormRJSF = ({
         'ui:placeholder': 'e.g. https://myapp.com/auth/callback',
       } as UISchemaObject;
       // Ensure publicKeyUrls is visible for public clients (not auto-populated)
-      authConfig.publicKeyUrls = {
-        'ui:title': 'Public Key URLs',
-        'ui:placeholder':
-          'Enter value (e.g. https://www.googleapis.com/oauth2/v3/certs) and press ENTER',
-      } as UISchemaObject;
-      // Ensure authority is visible for public clients
-      authConfig.authority = {
-        'ui:title': 'Authority',
-        'ui:placeholder': 'e.g. https://accounts.google.com',
-      } as UISchemaObject;
+      Object.assign(authConfig, getPublicClientUISchema(currentProvider));
     } else if (currentClientType === ClientType.Confidential) {
       // The schema will be shown with OIDC prefixed labels from the constants
       authConfig['oidcConfiguration'] ??= {

@@ -3437,6 +3437,7 @@
     "enter-test-case-name": "Ingrese el nombre del test",
     "enter-test-suite-name": "Ingrese el nombre de la suite de pruebas",
     "enter-text-to-display-for-link": "Introduzca el texto que se mostrará para el enlace. Por ejemplo, «Documentos de la empresa».",
+    "enter-value-example-and-press-enter": "Introduzca un valor (p. ej. {{value}}) y presione Enter",
     "enter-your-registered-email": "Ingrese su correo electrónico registrado para recibir el enlace de restablecimiento de contraseña",
     "entities-matching-this-filter-will-not-trigger": "Las entidades que coincidan con este filtro no activarán el flujo de trabajo.",
     "entity-already-exists": "{{entity}} ya existe.",
