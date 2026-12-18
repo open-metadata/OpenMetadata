@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../constants/Schedular.constants';
 import type { ContextCardPill } from '@openmetadata/ui-core-components';
 import type { TFunction } from 'i18next';
 import {
@@ -57,6 +58,7 @@ import {
   ensureCronstrueLoaded,
   formatDate,
   getCronDescription,
+  withScheduleTimezone,
 } from '../../date-time/DateTimeUtils';
 import { getEntityName } from '../../EntityNameUtils';
 import { getColumnNameFromEntityLink } from '../../EntityPureUtils';
@@ -349,7 +351,13 @@ export const TEST_SUITE_HOVER_CARD_CONFIG: HoverCardConfig<TestSuite> = {
                   toPill(
                     'schedule',
                     t('label.schedule'),
-                    cron ? getCronDescription(cron) : undefined
+                    cron
+                      ? withScheduleTimezone(
+                          getCronDescription(cron),
+                          pipeline.airflowConfig?.pipelineTimezone ??
+                            DEFAULT_PIPELINE_TIMEZONE
+                        )
+                      : undefined
                   ),
                 ],
               };

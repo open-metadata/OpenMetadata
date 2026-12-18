@@ -28,11 +28,13 @@ import {
   AppType,
   ScheduleType,
 } from '../../../../generated/entity/applications/app';
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../../constants/Schedular.constants';
 import { getIngestionPipelineByFqn } from '../../../../rest/ingestionPipelineAPI';
 import {
   getAppCronExpression,
   getAppScheduleTimezone,
 } from '../../../../utils/ApplicationUtils';
+import { withScheduleTimezone } from '../../../../utils/date-time/DateTimeUtils';
 import Loader from '../../../common/Loader/Loader';
 import ScheduleInterval from '../../Services/AddIngestion/Steps/ScheduleInterval';
 import AppRunsHistory from '../AppRunsHistory/AppRunsHistory.component';
@@ -50,7 +52,10 @@ const AppScheduleSummary = ({
   cronString: string;
 }) => {
   const { t } = useTranslation();
-  const timezone = getAppScheduleTimezone(appSchedule);
+  // An app with no stored zone runs in the server's, which is UTC on the
+  // deployments we ship.
+  const timezone =
+    getAppScheduleTimezone(appSchedule) ?? DEFAULT_PIPELINE_TIMEZONE;
 
   if (!appSchedule) {
     return null;
@@ -73,18 +78,7 @@ const AppScheduleSummary = ({
             {t('label.schedule-interval')}
           </Typography>
           <Typography className="font-medium" data-testid="cron-string">
-            {cronString}
-          </Typography>
-        </Box>
-      )}
-
-      {!isEmpty(cronString) && timezone && (
-        <Box align="center" direction="row" gap={2}>
-          <Typography className="right-panel-label">
-            {t('label.timezone')}
-          </Typography>
-          <Typography className="font-medium" data-testid="schedule-timezone">
-            {timezone}
+            {withScheduleTimezone(cronString, timezone)}
           </Typography>
         </Box>
       )}

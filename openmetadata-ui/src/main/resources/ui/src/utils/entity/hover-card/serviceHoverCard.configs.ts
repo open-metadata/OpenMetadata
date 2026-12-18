@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../constants/Schedular.constants';
 import type { TFunction } from 'i18next';
 import { EntityType } from '../../../enums/entity.enum';
 import type { Database } from '../../../generated/entity/data/database';
@@ -38,6 +39,7 @@ import { getTableList } from '../../../rest/tableAPI';
 import {
   ensureCronstrueLoaded,
   getCronDescription,
+  withScheduleTimezone,
 } from '../../date-time/DateTimeUtils';
 import { getEntityName } from '../../EntityNameUtils';
 import entityUtilClassBase from '../../EntityUtilClassBase';
@@ -376,7 +378,13 @@ export const INGESTION_PIPELINE_HOVER_CARD_CONFIG: HoverCardConfig<IngestionPipe
           {
             id: 'schedule',
             label: t('label.schedule'),
-            value: schedule ? getCronDescription(schedule) : undefined,
+            value: schedule
+              ? withScheduleTimezone(
+                  getCronDescription(schedule),
+                  pipeline.airflowConfig?.pipelineTimezone ??
+                    DEFAULT_PIPELINE_TIMEZONE
+                )
+              : undefined,
           },
           {
             id: 'state',

@@ -312,8 +312,9 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
 
         await toastNotification(page, 'Schedule saved successfully');
 
-        await expect(page.getByTestId('schedule-timezone')).toHaveText(
-          'Asia/Tokyo'
+        // Tokyo has no daylight saving, so its offset is always +09:00.
+        await expect(page.getByTestId('cron-string')).toHaveText(
+          /\(UTC\+09:00\)$/
         );
       });
 
