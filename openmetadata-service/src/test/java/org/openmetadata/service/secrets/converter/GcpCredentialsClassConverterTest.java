@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.security.credentials.GCPCredentials;
+import org.openmetadata.schema.security.credentials.GCPCredentialsPath;
 import org.openmetadata.schema.security.credentials.GCPExternalAccount;
 import org.openmetadata.schema.security.credentials.GCPValues;
 import org.openmetadata.schema.services.connections.database.datalake.GCSConfig;
@@ -30,8 +31,9 @@ import org.openmetadata.schema.services.connections.database.datalake.GCSConfig;
  * {@link GcpCredentialsClassConverter} re-types the {@code gcpConfig} {@code oneOf}. The {@code
  * type} discriminator must keep the branch the user chose: an ADC payload used to bind into {@link
  * GCPValues} (violating its {@code const: "service_account"} and injecting four Google endpoint
- * defaults), and the {@code gcp_credential_path} / {@code external_account} branches stayed as
- * untyped {@link LinkedHashMap}s.
+ * defaults). The {@code gcp_adc} branch has no generated POJO, so it is left as the untyped {@link
+ * LinkedHashMap} the user submitted; {@code service_account}, {@code gcp_credential_path} and
+ * {@code external_account} each have a generated POJO and are typed into it.
  */
 class GcpCredentialsClassConverterTest {
 
@@ -88,13 +90,12 @@ class GcpCredentialsClassConverterTest {
   }
 
   /**
-   * The {@code gcp_credential_path} branch has no generated POJO, so it must stay an untyped {@link
-   * LinkedHashMap}; the old converter tried {@link GCPValues}, failed on the unknown {@code path}
-   * field and swallowed the exception, leaving it untyped -- but only by accident. The fix leaves
-   * it untyped by design.
+   * The {@code gcp_credential_path} branch has its own generated POJO ({@link GCPCredentialsPath}),
+   * so it is typed into it; the old converter tried {@link GCPValues} first, failed on the unknown
+   * {@code path} field and left it untyped by accident.
    */
   @Test
-  void convertCredentialsPathLeavesUntypedMap() {
+  void convertCredentialsPathTypesIntoGcpCredentialsPath() {
     Map<String, Object> gcpConfig =
         new LinkedHashMap<>(
             Map.of("type", "gcp_credential_path", "path", "/tmp/creds.json", "projectId", "p"));
@@ -102,13 +103,11 @@ class GcpCredentialsClassConverterTest {
     Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
 
     GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
-    assertFalse(credentials.getGcpConfig() instanceof GCPValues);
-    Map<?, ?> gcpConfigMap = assertInstanceOf(Map.class, credentials.getGcpConfig());
-    assertEquals(
-        Map.of("type", "gcp_credential_path", "path", "/tmp/creds.json", "projectId", "p"),
-        gcpConfigMap);
-    assertFalse(gcpConfigMap.containsKey("authUri"));
-    assertFalse(gcpConfigMap.containsKey("universeDomain"));
+    GCPCredentialsPath path =
+        assertInstanceOf(GCPCredentialsPath.class, credentials.getGcpConfig());
+    assertEquals("gcp_credential_path", path.getType());
+    assertEquals("/tmp/creds.json", path.getPath());
+    assertEquals("p", path.getProjectId());
   }
 
   /** The {@code external_account} branch has a generated POJO and must be typed into it. */
