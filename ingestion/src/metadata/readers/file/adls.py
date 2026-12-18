@@ -41,6 +41,8 @@ def return_azure_storage_options(config_source: AzureConfig) -> dict[str, str]:
     credential set.
     """
     connection_args = config_source.securityConfig
+    if connection_args is None:
+        return {}
     storage_options = {}
     if connection_args.tenantId:
         storage_options["tenant_id"] = connection_args.tenantId
