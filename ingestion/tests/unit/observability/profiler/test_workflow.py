@@ -496,7 +496,6 @@ def test_runtime_props_metrics_match_registry_names():
             f"RUNTIME_PROPS_METRICS entry {entry!r} does not match metric name() {metric.name()!r}"
         )
 
-    # Explicitly assert the originally-misspelled metric is present and matches
     assert "iLikeCount" in RUNTIME_PROPS_METRICS
     assert "ilikeCount" not in RUNTIME_PROPS_METRICS
     assert Metrics.iLikeCount.name == "iLikeCount"
@@ -561,11 +560,9 @@ def test_runtime_props_metrics_skipped_from_profiler(mock_context_entities, *_):
 
     profiler_obj_metrics = [metric.name() for metric in profiler_runner.metrics]
 
-    # Runtime-props metrics must be absent (skipped with a warning)
     assert "iLikeCount" not in profiler_obj_metrics
     assert "likeCount" not in profiler_obj_metrics
     assert "regexCount" not in profiler_obj_metrics
-    # Normal metrics must survive the filter
     assert "rowCount" in profiler_obj_metrics
     assert "nullCount" in profiler_obj_metrics
 
