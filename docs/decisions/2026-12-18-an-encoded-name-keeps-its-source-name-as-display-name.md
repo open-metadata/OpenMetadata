@@ -29,3 +29,6 @@ a readable name.
 - Tables ingested before this change get their display names on the next ingestion run.
 - A view that leads with `name` and shows `displayName` under it (the table Columns tab today)
   still shows the keywords on its first line.
+- If the UI also decodes the stored name for display, a view that shows both lines (the Columns
+  tab) shows the same text twice once a table is re-ingested; that view should then hide the
+  display-name line when it equals the decoded name.
