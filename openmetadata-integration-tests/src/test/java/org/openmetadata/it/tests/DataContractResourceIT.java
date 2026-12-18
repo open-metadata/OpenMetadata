@@ -1636,9 +1636,9 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   private static final long HOUR_MILLIS = Duration.ofHours(1).toMillis();
 
   /**
-   * A contract left pointing at another contract's suite, as a create could store before it cleared
-   * the field, gets a suite of its own on its next update. The other suite keeps its tests and
-   * stops linking back. ADR:2026-10-26-a-data-contract-only-acts-on-the-test-suite-named-after-it
+   * A contract left pointing at another contract's suite gets a suite of its own on its next
+   * update. The other suite keeps its tests and stops linking back.
+   * ADR:2026-10-26-a-data-contract-only-acts-on-the-test-suite-named-after-it
    */
   @Test
   void testUpdateReleasesAnotherContractsTestSuite(TestNamespace ns) {
@@ -1656,11 +1656,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     DataContract borrower = createEntity(borrowerRequest);
     TestCase borrowerTest = rowCountTest(client, ns, borrowerTable, "suite_borrower_tc");
     pointAtTestSuiteOf(borrower, owner, List.of(borrowerTest));
-    DataContractResult refused = client.dataContracts().validate(borrower.getId());
-    assertEquals(ContractExecutionStatus.Aborted, refused.getContractExecutionStatus());
-    assertTrue(
-        refused.getResult().contains("does not have a test suite defined"),
-        "validating must not run another contract's suite: " + refused.getResult());
     DataContract updated =
         client
             .dataContracts()
@@ -1938,5 +1933,33 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             document.toString(),
             DataContract.class,
             options);
+  }
+
+  /**
+   * A contract left pointing at another contract's suite, as a create could store before it cleared
+   * the field, is refused by validate rather than running that suite.
+   * ADR:2026-10-26-a-data-contract-only-acts-on-the-test-suite-named-after-it
+   */
+  @Test
+  void testValidateRefusesToRunAnotherContractsTestSuite(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table ownerTable = createTestTable(ns);
+    TestCase ownerTest = rowCountTest(client, ns, ownerTable, "refused_owner_tc");
+    DataContract owner =
+        contractWithExpectations(ns, ownerTable, "refused_owner", List.of(ownerTest));
+    Table borrowerTable = createTestTable(ns);
+    DataContract borrower =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("refused_borrower"))
+                .withEntity(borrowerTable.getEntityReference())
+                .withEntityStatus(EntityStatus.APPROVED));
+    TestCase borrowerTest = rowCountTest(client, ns, borrowerTable, "refused_borrower_tc");
+    pointAtTestSuiteOf(borrower, owner, List.of(borrowerTest));
+    DataContractResult refused = client.dataContracts().validate(borrower.getId());
+    assertEquals(ContractExecutionStatus.Aborted, refused.getContractExecutionStatus());
+    assertTrue(
+        refused.getResult().contains("does not have a test suite defined"),
+        "validating must not run another contract's suite: " + refused.getResult());
   }
 }
