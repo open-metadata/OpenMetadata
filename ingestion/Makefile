@@ -41,8 +41,9 @@ install_all: python_tools  ## Install the ingestion module with all dependencies
 	$(NOX) -s install -- all
 
 .PHONY: install_apis
-install_apis:  ## Install the REST APIs module to the current environment
-	python -m pip install $(ROOT_DIR)/openmetadata-airflow-apis/ "setuptools>=83"
+install_apis:  ## Install the REST APIs module in its locked project environment
+	"$$($(PYTHON) $(ROOT_DIR)/scripts/python_tools.py uv-path)" sync --locked --no-editable \
+		--project "$(ROOT_DIR)/openmetadata-airflow-apis" --python "$$($(PYTHON) -c 'import sys; print(sys.executable)')"
 
 .PHONY: static-checks
 static-checks: python_tools  ## Run basedpyright type checks (delegates to nox so local matches CI)
