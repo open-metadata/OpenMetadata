@@ -259,6 +259,7 @@ describe('UserTeamSelectableList Component Test', () => {
       fireEvent.click(within(beta).getByRole('button'));
     });
 
+    expect(screen.getByTestId('owner-count')).toHaveTextContent('0');
     expect(
       consoleError.mock.calls.some((args) =>
         args.join(' ').includes('Cannot update a component')

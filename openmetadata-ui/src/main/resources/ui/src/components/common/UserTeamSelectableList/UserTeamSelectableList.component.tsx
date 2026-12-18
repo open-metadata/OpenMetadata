@@ -111,6 +111,9 @@ export const UserTeamSelectableList = ({
   } | null>(null);
 
   const [selectedUsers, setSelectedUsers] = useState<EntityReference[]>([]);
+  // Latest list for onRemove, so removals batched before a re-render each see the previous one.
+  const selectedUsersRef = useRef(selectedUsers);
+  selectedUsersRef.current = selectedUsers;
 
   const ownerType = useMemo(() => {
     if (owner) {
@@ -317,11 +320,13 @@ export const UserTeamSelectableList = ({
   };
 
   const onRemove = (id: string) => {
-    const removedUser = selectedUsers.find((user) => user.id === id);
+    const currentUsers = selectedUsersRef.current;
+    const removedUser = currentUsers.find((user) => user.id === id);
     const isTeamId = removedUser && removedUser.type === 'team';
     const isUserId = removedUser && removedUser.type === 'user';
-    const updatedUsers = selectedUsers.filter((user) => user.id !== id);
+    const updatedUsers = currentUsers.filter((user) => user.id !== id);
 
+    selectedUsersRef.current = updatedUsers;
     setSelectedUsers(updatedUsers);
     // Called outside the state updater so the parent's onUpdate never runs during render.
     if ((isTeamId && !isMultiTeam) || (isUserId && !isMultiUser)) {
