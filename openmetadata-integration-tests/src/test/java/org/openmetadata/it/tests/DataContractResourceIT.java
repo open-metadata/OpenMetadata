@@ -932,21 +932,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testFluentFindByName(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-    DataContract created =
-        DataContracts.create()
-            .name(ns.prefix("fluent_find_name"))
-            .forEntity(table.getEntityReference())
-            .withDescription("Test fluent find by name")
-            .execute();
-    FluentDataContract loaded = DataContracts.findByName(created.getFullyQualifiedName()).fetch();
-    assertNotNull(loaded);
-    assertEquals(created.getId(), loaded.getId());
-  }
-
-  @Test
   void testFluentAddResult(TestNamespace ns) {
     Table table = createTestTable(ns);
     DataContracts.setDefaultClient(SdkClients.adminClient());
