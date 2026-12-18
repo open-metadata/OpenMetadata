@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-17T03:22:29Z",
+  "generatedAt": "2026-12-18T03:17:34Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "47599086011",
-      "sourceSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
-      "recordedAt": "2026-12-06T03:16:22Z"
-    },
     {
       "runId": "47736857843",
       "sourceSha": "419dcdb6bb642f602d6e69424b1017f587098ca6",
@@ -53,19 +48,14 @@
       "runId": "49960493957",
       "sourceSha": "3c3778d2633aec82c56c40b5f5c0d26895ef1fae",
       "recordedAt": "2026-12-17T03:22:29Z"
+    },
+    {
+      "runId": "50210547825",
+      "sourceSha": "5769fe57b756bec748378c106a04fd9d619ee595",
+      "recordedAt": "2026-12-18T03:17:34Z"
     }
   ],
   "entries": {
-    "Basic :: Features/EntitySuggestions.spec.ts :: Entity description suggestions \u203a accepting a description suggestion on topic updates the page without a reload": {
-      "observations": [
-        "47599086011"
-      ],
-      "project": "Basic",
-      "file": "Features/EntitySuggestions.spec.ts",
-      "title": "Entity description suggestions \u203a accepting a description suggestion on topic updates the page without a reload",
-      "lastSeenSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
-      "hardFailure": false
-    },
     "Basic :: Pages/Lineage/LineageLargeResponse.spec.ts :: Lineage tab with a very large lineage response \u203a keeps the page responsive while it processes 52,550 edges": {
       "observations": [
         "49960493957"
@@ -78,7 +68,6 @@
     },
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case": {
       "observations": [
-        "47599086011",
         "48458604872"
       ],
       "project": "Ingestion",
@@ -89,7 +78,6 @@
     },
     "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly": {
       "observations": [
-        "47599086011",
         "48458604872"
       ],
       "project": "Ingestion",
@@ -128,16 +116,6 @@
       "lastSeenSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
       "hardFailure": false
     },
-    "chromium :: Features/CuratedAssets.spec.ts :: Curated Assets Widget \u203a Multiple entity types with OR conditions": {
-      "observations": [
-        "47599086011"
-      ],
-      "project": "chromium",
-      "file": "Features/CuratedAssets.spec.ts",
-      "title": "Curated Assets Widget \u203a Multiple entity types with OR conditions",
-      "lastSeenSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
-      "hardFailure": false
-    },
     "chromium :: Pages/GlossaryTermProperties.spec.ts :: Glossary term properties \u203a markdown and entity reference values \u203a stores an entity reference picked from search": {
       "observations": [
         "49200277336"
@@ -169,9 +147,6 @@
       "hardFailure": false
     }
   },
-  "stableIds": [
-    "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case",
-    "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly"
-  ],
+  "stableIds": [],
   "hardFailureStableIds": []
 }
