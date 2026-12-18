@@ -31,10 +31,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
@@ -1794,47 +1797,104 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   /**
-   * A document missing its required {@code version} is blocked in the preview, rejected by every
-   * write route, and leaves no contract or test case behind. That every published version detects
-   * the missing field is covered by
-   * ODCSVersionedImportTest#documentWithoutItsVersionIsRejectedInEveryProfile.
+   * An invalid document is blocked in the preview, rejected by the parse route and every write
+   * route, and leaves no contract or test case behind. Detection in every published version is
+   * covered by ODCSVersionedImportTest.
    */
-  @Test
-  void testVersionedODCSInvalidDocumentsHaveNoSideEffects(TestNamespace ns) throws Exception {
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("invalidOdcsDocuments")
+  void testInvalidODCSDocumentsHaveNoSideEffects(InvalidOdcsDocument document, TestNamespace ns)
+      throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTestTable(ns);
-    String content =
-        """
-        apiVersion: v3.1.0
-        kind: DataContract
-        id: %s
-        name: %s
-        status: active
-        schema:
-          - name: %s
-            logicalType: object
-            properties:
-              - name: id
-                logicalType: integer
-            quality:
-              - name: must_not_exist
-                type: library
-                metric: rowCount
-                mustBeGreaterThan: 0
-        """
-            .formatted(UUID.randomUUID(), ns.prefix("invalid_profile"), table.getName());
+    String content = document.yaml().formatted(table.getName());
 
     ContractValidation preview =
         client.dataContracts().validateODCSYaml(content, table.getId(), "table");
+
     assertFalse(preview.getValid());
     assertFalse(preview.getOdcsImportReport().getCanImport());
-    assertEquals("v3.1.0", preview.getOdcsImportReport().getOdcsVersion());
+    assertEquals(document.odcsVersion(), preview.getOdcsImportReport().getOdcsVersion());
     assertTrue(
         preview.getOdcsImportReport().getIssues().stream()
-            .anyMatch(issue -> issue.getMessage().contains("version")),
+            .anyMatch(issue -> issue.getMessage().contains(document.issue())),
         () -> preview.getOdcsImportReport().getIssues().toString());
+    assertEquals(
+        400,
+        assertThrows(OpenMetadataException.class, () -> parseOdcsYaml(client, content))
+            .getStatusCode());
     assertEveryOdcsWriteRouteRejects(client, table, content);
-    assertNothingImported(client, table, table.getFullyQualifiedName() + ".odcs_must_not_exist");
+    assertNothingImported(client, table, table.getFullyQualifiedName() + document.testCase());
+  }
+
+  /** An invalid document, the issue its preview reports and the test case it must not create. */
+  private record InvalidOdcsDocument(
+      String name, String yaml, String issue, String odcsVersion, String testCase) {
+    @Override
+    public String toString() {
+      return name;
+    }
+  }
+
+  private static Stream<InvalidOdcsDocument> invalidOdcsDocuments() {
+    return Stream.of(
+        new InvalidOdcsDocument(
+            "missing version",
+            """
+            apiVersion: v3.1.0
+            kind: DataContract
+            id: 0b9f6a1e-7c2d-4f3a-9e8b-1d2c3b4a5f60
+            name: invalid_document
+            status: active
+            schema:
+              - name: %s
+                logicalType: object
+                properties:
+                  - name: id
+                    logicalType: integer
+                quality:
+                  - name: must_not_exist
+                    type: library
+                    metric: rowCount
+                    mustBeGreaterThan: 0
+            """,
+            "version",
+            "v3.1.0",
+            ".odcs_must_not_exist"),
+        new InvalidOdcsDocument(
+            "missing apiVersion",
+            """
+            kind: DataContract
+            id: 2d4e6f80-1a3b-4c5d-8e7f-9a0b1c2d3e4f
+            name: invalid_document
+            version: 1.0.0
+            status: active
+            schema:
+              - name: %s
+                logicalType: object
+                properties:
+                  - name: id
+                    logicalType: integer
+                quality:
+                  - name: must_not_exist
+                    type: library
+                    metric: rowCount
+                    mustBeGreaterThan: 0
+            """,
+            "apiVersion",
+            null,
+            ".odcs_must_not_exist"));
+  }
+
+  private static JsonNode parseOdcsYaml(OpenMetadataClient client, String content) {
+    return client
+        .getHttpClient()
+        .execute(
+            HttpMethod.POST,
+            "/v1/dataContracts/odcs/parse/yaml",
+            content,
+            JsonNode.class,
+            RequestOptions.builder().header("Content-Type", "application/yaml").build());
   }
 
   /**
