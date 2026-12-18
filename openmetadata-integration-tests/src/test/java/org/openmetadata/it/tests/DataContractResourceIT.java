@@ -6,16 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
-import jakarta.ws.rs.core.SecurityContext;
-import java.net.URI;
-import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -24,7 +15,6 @@ import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -43,47 +33,22 @@ import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
-import org.openmetadata.schema.api.data.CreateTableProfile;
-import org.openmetadata.schema.api.data.RefreshFrequency;
-import org.openmetadata.schema.api.domains.CreateDataProduct;
-import org.openmetadata.schema.api.domains.CreateDomain;
-import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
-import org.openmetadata.schema.api.policies.CreatePolicy;
-import org.openmetadata.schema.api.teams.CreateRole;
-import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
-import org.openmetadata.schema.entity.datacontract.odcs.ODCSAuthoritativeDefinition;
-import org.openmetadata.schema.entity.datacontract.odcs.ODCSDataContract;
-import org.openmetadata.schema.entity.datacontract.odcs.ODCSDescription;
-import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRule;
-import org.openmetadata.schema.entity.datacontract.odcs.ODCSSchemaElement;
-import org.openmetadata.schema.entity.domains.DataProduct;
-import org.openmetadata.schema.entity.domains.Domain;
-import org.openmetadata.schema.entity.policies.Policy;
-import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
-import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
-import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
-import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
-import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.tests.TestCase;
-import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
-import org.openmetadata.schema.type.ColumnProfile;
 import org.openmetadata.schema.type.ContractExecutionStatus;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
-import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.SemanticsRule;
-import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -93,15 +58,9 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
-import org.openmetadata.service.Entity;
-import org.openmetadata.service.datacontract.odcs.ODCSExportContext;
-import org.openmetadata.service.datacontract.odcs.ODCSExportService;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.resources.data.DataContractResource;
-import org.openmetadata.service.security.AuthRequest;
-import org.openmetadata.service.security.AuthorizationLogic;
-import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -138,10 +97,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   protected String getResourcePath() {
     return DataContractResource.COLLECTION_PATH;
   }
-
-  // ===================================================================
-  // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
-  // ===================================================================
 
   @Override
   protected CreateDataContract createMinimalRequest(TestNamespace ns) {
@@ -285,10 +240,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     return SdkClients.adminClient().dataContracts().getVersion(id.toString(), version);
   }
 
-  // ===================================================================
-  // OVERRIDDEN TESTS - DataContract FQN doesn't quote dots in names
-  // ===================================================================
-
   @Override
   @Test
   void post_entityWithDots_200(TestNamespace ns) {
@@ -303,10 +254,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         createRequest.getEntity().getFullyQualifiedName() + ".dataContract_" + nameWithDots,
         created.getFullyQualifiedName());
   }
-
-  // ===================================================================
-  // DATA CONTRACT-SPECIFIC TESTS
-  // ===================================================================
 
   static Stream<Arguments> governedAssets() {
     return Stream.of(
@@ -404,34 +351,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     DataContract effective =
         SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
     assertEquals("Rules specific to this table", effective.getDescription());
-  }
-
-  /** Waits for the table's stored contract to hold a result other than {@code previous}. */
-  private static String awaitLatestResultOf(Table table, String previous) {
-    return Awaitility.await("a new result on table " + table.getName())
-        .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(1))
-        .ignoreExceptions()
-        .until(() -> latestResultIdOf(table), id -> id != null && !id.equals(previous));
-  }
-
-  private static String latestResultIdOf(Table table) {
-    DataContract stored =
-        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
-    return SdkClients.adminClient()
-        .dataContracts()
-        .getLatestResult(stored.getId())
-        .getId()
-        .toString();
-  }
-
-  private static Table siblingTable(Table table, String suffix) {
-    CreateTable request =
-        new CreateTable()
-            .withName("dc_sibling_" + suffix)
-            .withDatabaseSchema(table.getDatabaseSchema().getFullyQualifiedName())
-            .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)));
-    return SdkClients.adminClient().tables().create(request);
   }
 
   private DataContract createApprovedSchemaContract(TestNamespace ns, Table table) {
@@ -638,14 +557,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertNotNull(contract.getUpdatedBy());
   }
 
-  // ===================================================================
-  // DATA CONTRACT RESULTS TESTS
-  // ===================================================================
-
-  // ===================================================================
-  // SEMANTICS TESTS
-  // ===================================================================
-
   /** One contract field a PATCH sets, and what a fresh GET must then read back. */
   private record PatchedField(
       String name,
@@ -708,38 +619,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         "the stored " + field.name());
   }
 
-  // ===================================================================
-  // SCHEMA TESTS
-  // ===================================================================
-
-  // ===================================================================
-  // ENTITY STATUS TESTS
-  // ===================================================================
-
-  // ===================================================================
-  // REVIEWER TESTS
-  // ===================================================================
-
-  // ===================================================================
-  // ENTITY TYPE TESTS
-  // ===================================================================
-
-  // ===================================================================
-  // SLA TESTS
-  // ===================================================================
-
-  // ===================================================================
-  // QUALITY EXPECTATION TESTS
-  // ===================================================================
-
-  // Note: Quality expectations in CreateDataContract are EntityReferences to TestCases
-  // This is set up via test suite creation, not directly through data contracts
-  // The tests below verify the field is present and works as expected
-
-  // ===================================================================
-  // COMBINED TESTS
-  // ===================================================================
-
   @Test
   void testDataContractWithAllFields(TestNamespace ns) {
     Table table = createTestTable(ns);
@@ -791,190 +670,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         List.of(shared.USER1_REF.getId()),
         contract.getReviewers().stream().map(EntityReference::getId).toList());
   }
-
-  // ===================================================================
-  // FLUENT API TESTS
-  // ===================================================================
-
-  // ===================================================================
-  // ODCS EXPORT/IMPORT TESTS
-  // ===================================================================
-
-  private static RequestOptions.Builder odcsYamlWrite(Table table) {
-    return RequestOptions.builder()
-        .queryParam("entityId", table.getId().toString())
-        .queryParam("entityType", "table")
-        .queryParam("createTestCases", "true")
-        .header("Content-Type", "application/yaml");
-  }
-
-  private static DataContract upsertOdcsYaml(
-      OpenMetadataClient client, Table table, String content, String mode) {
-    return client
-        .getHttpClient()
-        .execute(
-            HttpMethod.PUT,
-            "/v1/dataContracts/odcs/yaml",
-            content,
-            DataContract.class,
-            odcsYamlWrite(table).queryParam("mode", mode).build());
-  }
-
-  private static List<UUID> sortedIds(List<EntityReference> references) {
-    return references.stream().map(EntityReference::getId).sorted().toList();
-  }
-
-  private static void assertEveryOdcsWriteRouteRejects(
-      OpenMetadataClient client, Table table, String yaml) throws Exception {
-    JsonNode json = new YAMLMapper().readTree(yaml);
-    String jsonType = "application/json";
-    String yamlType = "application/yaml";
-    assertOdcsWriteRejected(client, table, HttpMethod.POST, "/odcs", json, jsonType);
-    assertOdcsWriteRejected(client, table, HttpMethod.PUT, "/odcs", json, jsonType);
-    assertOdcsWriteRejected(client, table, HttpMethod.POST, "/odcs/yaml", yaml, yamlType);
-    assertOdcsWriteRejected(client, table, HttpMethod.PUT, "/odcs/yaml", yaml, yamlType);
-  }
-
-  private static void assertOdcsWriteRejected(
-      OpenMetadataClient client,
-      Table table,
-      HttpMethod method,
-      String route,
-      Object body,
-      String contentType) {
-    OpenMetadataException error =
-        assertThrows(
-            OpenMetadataException.class,
-            () ->
-                client
-                    .getHttpClient()
-                    .execute(
-                        method,
-                        "/v1/dataContracts" + route,
-                        body,
-                        DataContract.class,
-                        RequestOptions.builder()
-                            .queryParam("entityId", table.getId().toString())
-                            .queryParam("entityType", "table")
-                            .queryParam("createTestCases", "true")
-                            .header("Content-Type", contentType)
-                            .build()),
-            method + " " + route);
-    assertEquals(400, error.getStatusCode(), method + " " + route);
-  }
-
-  private static void assertNothingImported(
-      OpenMetadataClient client, Table table, String testCaseFqn) {
-    assertEquals(
-        404,
-        assertThrows(
-                OpenMetadataException.class,
-                () -> client.dataContracts().getByEntityId(table.getId(), "table"))
-            .getStatusCode());
-    assertEquals(
-        404,
-        assertThrows(OpenMetadataException.class, () -> client.testCases().getByName(testCaseFqn))
-            .getStatusCode());
-  }
-
-  /** The fixture as ODCS v2.2.1, children listed before parents, each array item annotated. */
-  private static ObjectNode childrenBeforeParentsV221(DataContract fixture) {
-    ObjectNode source =
-        (ObjectNode)
-            new ODCSExportService(ignored -> List.of())
-                .export(fixture, "v2.2.1", ODCSExportContext.EMPTY)
-                .requireValid();
-    ArrayNode columns = (ArrayNode) source.at("/dataset/0/columns");
-    ArrayNode reversed = source.arrayNode();
-    for (int index = columns.size() - 1; index >= 0; index--) {
-      ObjectNode column = (ObjectNode) columns.get(index);
-      if (column.path("logicalType").asText().equals("array")) {
-        column
-            .withObject("/items")
-            .withArray("customProperties")
-            .addObject()
-            .put("property", "itemMarker")
-            .put("value", column.path("column").asText());
-      }
-      reversed.add(column);
-    }
-    ((ObjectNode) source.at("/dataset/0")).set("columns", reversed);
-    return source;
-  }
-
-  private DataContract nestedArrayODCSFixture(TestNamespace ns) {
-    Column leaf =
-        new Column().withName("sku.code").withDataType(ColumnDataType.VARCHAR).withDataLength(30);
-    Column nested =
-        new Column()
-            .withName("nested")
-            .withDataType(ColumnDataType.ARRAY)
-            .withArrayDataType(ColumnDataType.STRUCT)
-            .withChildren(List.of(leaf));
-    Column outer =
-        new Column()
-            .withName("items")
-            .withDataType(ColumnDataType.ARRAY)
-            .withArrayDataType(ColumnDataType.STRUCT)
-            .withChildren(List.of(nested));
-    Table table = createTestTable(ns, List.of(outer));
-    return new DataContract()
-        .withId(UUID.randomUUID())
-        .withName(ns.prefix("legacy_nested_arrays"))
-        .withEntity(table.getEntityReference())
-        .withSchema(table.getColumns());
-  }
-
-  private static void assertNativeNestedArraySchema(DataContract contract) {
-    Column outer = contract.getSchema().getFirst();
-    Column nested = outer.getChildren().getFirst();
-    assertEquals("items", outer.getName());
-    assertEquals(ColumnDataType.ARRAY, outer.getDataType());
-    assertEquals(ColumnDataType.STRUCT, outer.getArrayDataType());
-    assertEquals("nested", nested.getName());
-    assertEquals(ColumnDataType.ARRAY, nested.getDataType());
-    assertEquals(ColumnDataType.STRUCT, nested.getArrayDataType());
-    assertEquals("sku.code", nested.getChildren().getFirst().getName());
-    assertEquals(ColumnDataType.VARCHAR, nested.getChildren().getFirst().getDataType());
-  }
-
-  private static void assertInvalidRefreshRequest(
-      OpenMetadataClient client, HttpMethod method, String path, String body, String contentType) {
-    RequestOptions options = RequestOptions.builder().header("Content-Type", contentType).build();
-    OpenMetadataException error =
-        assertThrows(
-            OpenMetadataException.class,
-            () -> client.getHttpClient().execute(method, path, body, DataContract.class, options));
-    assertEquals(400, error.getStatusCode());
-  }
-
-  private static DataContract reimportMinuteFreshness(
-      OpenMetadataClient client, Table table, String document) {
-    RequestOptions options =
-        RequestOptions.builder()
-            .queryParam("entityId", table.getId().toString())
-            .queryParam("entityType", "table")
-            .queryParam("createTestCases", "false")
-            .queryParam("mode", "replace")
-            .header("Content-Type", "application/yaml")
-            .build();
-    return client
-        .getHttpClient()
-        .execute(
-            HttpMethod.PUT, "/v1/dataContracts/odcs/yaml", document, DataContract.class, options);
-  }
-
-  private static RefreshFrequency minuteFrequency(int interval) {
-    return new RefreshFrequency().withInterval(interval).withUnit(RefreshFrequency.Unit.MINUTE);
-  }
-
-  // ===================================================================
-  // SECURITY AND PERMISSIONS TESTS
-  // ===================================================================
-
-  // ===================================================================
-  // ADDITIONAL ENTITY-SPECIFIC TESTS
-  // ===================================================================
 
   @Test
   void testListDataContractResultsLimitsBeforeDeserialization(TestNamespace ns) {
@@ -1068,358 +763,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 .withContractExecutionStatus(status));
   }
 
-  private DataContractResult getExecutionResult(UUID contractId, UUID resultId) {
-    return SdkClients.adminClient()
-        .getHttpClient()
-        .execute(
-            HttpMethod.GET,
-            "/v1/dataContracts/" + contractId + "/results/" + resultId,
-            null,
-            DataContractResult.class);
-  }
-
-  private DataContract editDescriptionAsNonODCSClient(Table table, DataContract imported) {
-    // A non-ODCS client (for example the UI contract editor) edits the contract. It has no
-    // knowledge of the ODCS passthrough fields, so its payload omits them.
-    CreateDataContract edit =
-        new CreateDataContract()
-            .withName(imported.getName())
-            .withEntity(table.getEntityReference())
-            .withDescription("Description edited outside of ODCS")
-            .withEntityStatus(imported.getEntityStatus())
-            .withSchema(imported.getSchema());
-    DataContract updated = SdkClients.adminClient().dataContracts().createOrUpdate(edit);
-    DataContract refetched = getEntity(updated.getId().toString());
-    assertEquals("Description edited outside of ODCS", refetched.getDescription());
-    return refetched;
-  }
-
-  private DataContract importODCSWithPassthrough(TestNamespace ns, Table table) {
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("odcs_passthrough"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-    ODCSDescription description = new ODCSDescription();
-    description.setPurpose("Contract imported from ODCS");
-    odcs.setDescription(description);
-    ODCSAuthoritativeDefinition glossaryLink = new ODCSAuthoritativeDefinition();
-    glossaryLink.setUrl(URI.create("http://localhost:8585/glossary/Finance-Glossary.Email"));
-    glossaryLink.setType("businessDefinition");
-    ODCSSchemaElement emailProperty = new ODCSSchemaElement();
-    emailProperty.setName("email");
-    emailProperty.setLogicalType(ODCSSchemaElement.LogicalType.STRING);
-    emailProperty.setAuthoritativeDefinitions(List.of(glossaryLink));
-    emailProperty.setTransformSourceObjects(List.of("[cdc.cds.CONTACT].[$.data.EMAIL]"));
-    ODCSQualityRule emailNotNull = new ODCSQualityRule();
-    emailNotNull.setName("email_not_null");
-    emailNotNull.setType(ODCSQualityRule.Type.LIBRARY);
-    emailNotNull.setMetric(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES);
-    emailNotNull.setMustBe(0.0);
-    emailProperty.setQuality(List.of(emailNotNull));
-    ODCSSchemaElement tableObject = new ODCSSchemaElement();
-    tableObject.setName(table.getName());
-    tableObject.setLogicalType(ODCSSchemaElement.LogicalType.OBJECT);
-    tableObject.setProperties(List.of(emailProperty));
-    tableObject.setPrimaryKey(null);
-    tableObject.setPrimaryKeyPosition(null);
-    tableObject.setRequired(null);
-    tableObject.setUnique(null);
-    tableObject.setPartitionKeyPosition(null);
-    odcs.setSchema(List.of(tableObject));
-    return SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-  }
-
-  private static List<ODCSQualityRule> exportedQualityRules(ODCSDataContract contract) {
-    List<ODCSQualityRule> rules = new ArrayList<>();
-    for (ODCSSchemaElement object : contract.getSchema()) {
-      collectExportedQualityRules(object, rules);
-    }
-    return rules;
-  }
-
-  private static void collectExportedQualityRules(
-      ODCSSchemaElement element, List<ODCSQualityRule> rules) {
-    if (element.getQuality() != null) {
-      rules.addAll(element.getQuality());
-    }
-    if (element.getProperties() != null) {
-      element.getProperties().forEach(child -> collectExportedQualityRules(child, rules));
-    }
-  }
-
-  private static ODCSSchemaElement findExportedProperty(ODCSDataContract odcs, String name) {
-    return nullOrEmpty(odcs.getSchema()) ? null : findExportedProperty(odcs.getSchema(), name);
-  }
-
-  private static ODCSSchemaElement findExportedProperty(
-      List<ODCSSchemaElement> elements, String name) {
-    ODCSSchemaElement found = null;
-    for (ODCSSchemaElement element : elements) {
-      if (name.equals(element.getName())) {
-        found = element;
-      } else if (element.getProperties() != null) {
-        found = findExportedProperty(element.getProperties(), name);
-      }
-      if (found != null) {
-        break;
-      }
-    }
-    return found;
-  }
-
-  // ===================================================================
-  // ODCS v3.1.0 SPECIFIC TESTS
-  // ===================================================================
-
-  // ODCS IMPORT -> OPENMETADATA FORMAT RETRIEVAL TESTS
-
-  // MERGE VS REPLACE MODE TESTS
-
-  // ==================== ODCS Validation Endpoint Tests ====================
-
-  // ===================================================================
-  // ODCS QUALITY RULES TESTS (v3.1.0 Feature)
-  // ===================================================================
-
-  // ===================================================================
-  // ODCS TEAM/OWNER RESOLUTION TESTS
-  // ===================================================================
-
-  // ===================================================================
-  // ODCS EDGE CASE TESTS
-  // ===================================================================
-
-  // ==================== OM Format Validation Endpoint Tests ====================
-
-  // ==================== ODCS v3.1.0 Compatibility Tests ====================
-
-  private void putPipelineStatus(
-      OpenMetadataClient client, IngestionPipeline pipeline, PipelineStatusType statusType) {
-    PipelineStatus status =
-        new PipelineStatus()
-            .withPipelineState(statusType)
-            .withRunId(UUID.randomUUID().toString())
-            .withTimestamp(System.currentTimeMillis());
-    String path =
-        "/v1/services/ingestionPipelines/" + pipeline.getFullyQualifiedName() + "/pipelineStatus";
-    client.getHttpClient().execute(HttpMethod.PUT, path, status, PipelineStatus.class);
-  }
-
-  // ---------------------------------------------------------------------------------------------
-  // ODCS quality rules -> OpenMetadata test cases
-  // ---------------------------------------------------------------------------------------------
-
-  private static final List<Column> QUALITY_RULE_COLUMNS =
-      List.of(
-          new Column().withName("id").withDataType(ColumnDataType.BIGINT),
-          new Column().withName("status").withDataType(ColumnDataType.VARCHAR).withDataLength(32),
-          new Column().withName("email").withDataType(ColumnDataType.VARCHAR).withDataLength(255),
-          new Column().withName("updated_at").withDataType(ColumnDataType.TIMESTAMP));
-
-  private static String odcsWithExportableQualityRules(String contractName, String tableName) {
-    return odcsWithQualityRules(contractName, tableName)
-            .replace(
-                "rule: validValues\n            validValues: [open, closed]",
-                "metric: invalidValues\n            arguments:\n              validValues: [open, closed]\n            mustBe: 0")
-            .replace(
-                "metric: freshness\n            mustBeLessOrEqualTo: 24\n            unit: hours",
-                "type: text\n            description: Freshness is defined by the contract SLA")
-        + "slaProperties:\n  - property: freshness\n    value: 24\n    unit: h\n    element: updated_at\n";
-  }
-
-  private static String odcsWithQualityRules(String contractName, String tableName) {
-    return """
-        apiVersion: v3.1.0
-        kind: DataContract
-        id: %s
-        name: %s
-        version: "1.0.0"
-        status: active
-        schema:
-          - name: %s
-            logicalType: object
-            quality:
-              - name: Row count range
-                metric: rowCount
-                mustBeBetween: [1, 1000]
-              - name: No blank emails
-                type: sql
-                query: SELECT COUNT(*) FROM ${object} WHERE email = ''
-                mustBe: 0
-            properties:
-              - name: id
-                logicalType: integer
-                quality:
-                  - name: Id is set
-                    metric: nullValues
-                    mustBe: 0
-                  - name: Id is unique
-                    metric: duplicateValues
-                    mustBe: 0
-              - name: status
-                logicalType: string
-                quality:
-                  - name: Known status
-                    type: library
-                    rule: validValues
-                    validValues: [open, closed]
-              - name: email
-                logicalType: string
-                quality:
-                  - name: Email format
-                    metric: invalidValues
-                    arguments:
-                      pattern: "^[^@]+@[^@]+$"
-                    mustBeLessOrEqualTo: 5
-                    unit: percent
-              - name: updated_at
-                logicalType: timestamp
-                quality:
-                  - name: Updated recently
-                    metric: freshness
-                    mustBeLessOrEqualTo: 24
-                    unit: hours
-        quality:
-          - name: Steward review
-            type: text
-          - name: GX check
-            type: custom
-            engine: greatExpectations
-            implementation: "type: expect_column_values_to_not_be_null"
-        """
-        .formatted(UUID.randomUUID(), contractName, tableName);
-  }
-
-  private static TestCase testCaseNamed(DataContract contract, String name) {
-    EntityReference reference =
-        contract.getQualityExpectations().stream()
-            .filter(candidate -> name.equals(candidate.getName()))
-            .findFirst()
-            .orElseThrow(() -> new AssertionError("No quality expectation named " + name));
-    return SdkClients.adminClient().testCases().get(reference.getId().toString(), "testDefinition");
-  }
-
-  private static String parameter(TestCase testCase, String name) {
-    return testCase.getParameterValues().stream()
-        .filter(parameter -> name.equals(parameter.getName()))
-        .map(TestCaseParameterValue::getValue)
-        .findFirst()
-        .orElse(null);
-  }
-
-  private static List<String> qualityExpectationNames(DataContract contract) {
-    return contract.getQualityExpectations().stream()
-        .map(EntityReference::getName)
-        .sorted()
-        .toList();
-  }
-
-  private static DefaultAuthorizer authorizerWithConcurrentTestEdit(
-      OpenMetadataClient admin, TestCase existing) {
-    return new DefaultAuthorizer() {
-      @Override
-      public void authorizeRequests(
-          SecurityContext context, List<AuthRequest> requests, AuthorizationLogic logic) {
-        super.authorizeRequests(context, requests, logic);
-        if (requests.stream()
-            .anyMatch(
-                request ->
-                    Entity.TEST_CASE.equals(request.operationContext().getResource())
-                        && existing
-                            .getId()
-                            .equals(request.resourceContext().getEntity().getId()))) {
-          String id = existing.getId().toString();
-          admin
-              .testCases()
-              .update(id, admin.testCases().get(id).withDescription("concurrent edit"));
-        }
-      }
-    };
-  }
-
-  private static void assertNoOdcsTestCasesOn(Table table) {
-    String tableFqn = table.getFullyQualifiedName();
-    for (String testCaseFqn :
-        List.of(
-            FullyQualifiedName.add(tableFqn, "odcs_row_count_range"),
-            FullyQualifiedName.add(FullyQualifiedName.add(tableFqn, "id"), "odcs_id_is_set"))) {
-      OpenMetadataException missing =
-          assertThrows(
-              OpenMetadataException.class,
-              () -> SdkClients.adminClient().testCases().getByName(testCaseFqn),
-              testCaseFqn);
-      assertEquals(404, missing.getStatusCode());
-    }
-  }
-
-  private static OpenMetadataClient contractAuthorWithoutTestPermissions(TestNamespace ns) {
-    return userAllowedTo(
-        ns,
-        "contract_author",
-        allow(
-            "contracts",
-            Entity.DATA_CONTRACT,
-            MetadataOperation.CREATE,
-            MetadataOperation.EDIT_ALL,
-            MetadataOperation.VIEW_ALL));
-  }
-
-  private static OpenMetadataClient testAuthorWithoutContractPermissions(TestNamespace ns) {
-    return userAllowedTo(
-        ns,
-        "test_author",
-        allow("tests", Entity.TABLE, MetadataOperation.CREATE_TESTS, MetadataOperation.EDIT_TESTS),
-        allow(
-            "test_cases", Entity.TEST_CASE, MetadataOperation.CREATE, MetadataOperation.EDIT_ALL));
-  }
-
-  private static Rule allow(String name, String resource, MetadataOperation... operations) {
-    return new Rule()
-        .withName(name)
-        .withResources(List.of(resource))
-        .withOperations(List.of(operations))
-        .withEffect(Rule.Effect.ALLOW);
-  }
-
-  /** A user whose only role allows viewing everything plus the given rules. */
-  private static OpenMetadataClient userAllowedTo(TestNamespace ns, String kind, Rule... rules) {
-    OpenMetadataClient admin = SdkClients.adminClient();
-    List<Rule> policyRules = new ArrayList<>(List.of(rules));
-    policyRules.add(allow("view", "all", MetadataOperation.VIEW_ALL));
-    Policy policy =
-        admin
-            .policies()
-            .create(
-                new CreatePolicy().withName(ns.prefix(kind + "_policy")).withRules(policyRules));
-    Role role =
-        admin
-            .roles()
-            .create(
-                new CreateRole()
-                    .withName(ns.prefix(kind + "_role"))
-                    .withPolicies(List.of(policy.getFullyQualifiedName())));
-    String userName = (kind + "_" + ns.uniqueShortId()).toLowerCase(Locale.ROOT);
-    String email = userName + "@test.openmetadata.org";
-    admin
-        .users()
-        .create(
-            new CreateUser().withName(userName).withEmail(email).withRoles(List.of(role.getId())));
-    return SdkClients.createClient(email, email, new String[] {});
-  }
-
-  // ---------------------------------------------------------------------------------------------
-  // ODCS import report
-  // ---------------------------------------------------------------------------------------------
-
-  // ---------------------------------------------------------------------------------------------
-  // Contract validation: SLA checks and semantics rule counts
-  // ---------------------------------------------------------------------------------------------
-
-  private static final long HOUR_MILLIS = Duration.ofHours(1).toMillis();
-
   /**
    * A contract left pointing at another contract's suite gets a suite of its own on its next
    * update. The other suite keeps its tests and stops linking back.
@@ -1506,14 +849,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                     .one());
   }
 
-  private static boolean suiteLinksTo(TestSuite suite, DataContract contract) {
-    return Entity.getCollectionDAO()
-        .relationshipDAO()
-        .findTo(suite.getId(), Entity.TEST_SUITE, Relationship.CONTAINS.ordinal())
-        .stream()
-        .anyMatch(link -> contract.getId().equals(link.getId()));
-  }
-
   /**
    * A PATCH that changes nothing still stores the suite a contract gets in place of another
    * contract's, so its next update does not try to create that suite again.
@@ -1564,12 +899,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             OpenMetadataException.class,
             () -> SdkClients.adminClient().dataContracts().createOrUpdate(request));
     assertEquals(400, error.getStatusCode());
-  }
-
-  private static int suitesOf(OpenMetadataClient client, TestCase test) {
-    List<TestSuite> suites =
-        client.testCases().get(test.getId().toString(), "testSuites").getTestSuites();
-    return suites == null ? 0 : suites.size();
   }
 
   private DataContract contractWithExpectations(
@@ -1648,125 +977,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     return TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
         ? "CAST(:json AS jsonb)"
         : "CAST(:json AS JSON)";
-  }
-
-  private static ContractSLA dailyRefresh() {
-    return new ContractSLA()
-        .withRefreshFrequency(
-            new RefreshFrequency().withInterval(1).withUnit(RefreshFrequency.Unit.DAY));
-  }
-
-  /** A profile of the table whose {@code updated_at} column's newest value is {@code newest}. */
-  private static void addUpdatedAtProfile(Table table, long profiledAt, String newest) {
-    CreateTableProfile profile =
-        new CreateTableProfile()
-            .withTableProfile(
-                new TableProfile()
-                    .withTimestamp(profiledAt)
-                    .withRowCount(10.0)
-                    .withColumnCount(4.0))
-            .withColumnProfile(
-                List.of(
-                    new ColumnProfile()
-                        .withName("updated_at")
-                        .withTimestamp(profiledAt)
-                        .withMax(newest)));
-    SdkClients.adminClient()
-        .getHttpClient()
-        .execute(
-            HttpMethod.PUT, "/v1/tables/" + table.getId() + "/tableProfile", profile, Table.class);
-  }
-
-  // ---------------------------------------------------------------------------------------------
-  // ODCS export: dataProduct and domain come from the governed asset (#38981)
-  // ---------------------------------------------------------------------------------------------
-
-  private record GovernedTable(
-      Domain domain, DataProduct product, DataContract productContract, Table table) {}
-
-  /** A table in one data product and domain whose approved contract has an SLA to inherit. */
-  private GovernedTable governedTable(TestNamespace ns, String tag) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Domain domain =
-        client
-            .domains()
-            .create(
-                new CreateDomain()
-                    .withName(ns.prefix("Marketing_" + tag))
-                    .withDescription("Marketing domain")
-                    .withDomainType(DomainType.AGGREGATE));
-    // Domain teardown also deletes its child data product.
-    ns.trackRoot(Entity.DOMAIN, domain);
-    DataProduct product =
-        client
-            .dataProducts()
-            .create(
-                new CreateDataProduct()
-                    .withName(ns.prefix("Sales_" + tag))
-                    .withDescription("Sales data product")
-                    .withDomains(List.of(domain.getFullyQualifiedName())));
-    DataContract productContract =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("sales_dp_contract_" + tag))
-                .withEntity(product.getEntityReference())
-                .withEntityStatus(EntityStatus.APPROVED)
-                .withSla(hourlyRefresh(24)));
-    Table table = createTestTable(ns);
-    Table governed = client.tables().get(table.getId().toString(), "domains,dataProducts");
-    governed.setDomains(List.of(domain.getEntityReference()));
-    governed.setDataProducts(List.of(product.getEntityReference()));
-    governed = client.tables().update(table.getId().toString(), governed);
-    return new GovernedTable(domain, product, productContract, governed);
-  }
-
-  private DataContract ownContract(TestNamespace ns, Table table, String tag) {
-    return createEntity(
-        new CreateDataContract()
-            .withName(ns.prefix("orders_" + tag))
-            .withEntity(table.getEntityReference())
-            .withEntityStatus(EntityStatus.APPROVED));
-  }
-
-  private static ContractSLA hourlyRefresh(int hours) {
-    return new ContractSLA()
-        .withRefreshFrequency(
-            new RefreshFrequency().withInterval(hours).withUnit(RefreshFrequency.Unit.HOUR));
-  }
-
-  // Every export route reaches the same label and view checks (DataContractResource#toODCS), and
-  // the labels of each ODCS version are covered by ODCSExportContextTest, so one route and one
-  // version is enough here.
-  private static String odcsPath(DataContract contract) {
-    return "/v1/dataContracts/" + contract.getId() + "/odcs";
-  }
-
-  private static JsonNode exportOdcs(OpenMetadataClient client, DataContract contract) {
-    return JsonUtils.readTree(
-        client.getHttpClient().executeForString(HttpMethod.GET, odcsPath(contract), null));
-  }
-
-  private static JsonNode exportOdcs(DataContract contract) {
-    return exportOdcs(SdkClients.adminClient(), contract);
-  }
-
-  private static DataContract importOdcs(EntityReference asset, JsonNode document) {
-    RequestOptions options =
-        RequestOptions.builder()
-            .queryParam("entityId", asset.getId().toString())
-            .queryParam("entityType", asset.getType())
-            .queryParam("createTestCases", "false")
-            .queryParam("mode", "merge")
-            .header("Content-Type", "application/json")
-            .build();
-    return SdkClients.adminClient()
-        .getHttpClient()
-        .execute(
-            HttpMethod.PUT,
-            "/v1/dataContracts/odcs",
-            document.toString(),
-            DataContract.class,
-            options);
   }
 
   /**
