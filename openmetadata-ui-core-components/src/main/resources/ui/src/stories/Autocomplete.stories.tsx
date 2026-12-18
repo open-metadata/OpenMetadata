@@ -374,8 +374,9 @@ export const Disabled: StoryObj = {
 };
 
 /**
- * A remote search: `isLoading` turns on at the keystroke and `entityLabel`
- * names the empty result. Try "ali", then "zzz".
+ * A remote search: `isLoading` turns on at the keystroke and hides the previous
+ * results until the new ones arrive; `entityLabel` names the empty result.
+ * Try "ali", then "zzz".
  */
 export const AsyncSearch: StoryObj = {
   render: () => {

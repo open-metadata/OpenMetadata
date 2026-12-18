@@ -14,9 +14,11 @@ previous page of results before the remote search answered. Each caller patched 
 (a swapped `emptyState`, `aria-busy`, fake "no data" items), so the fix belongs in the primitives.
 
 ## Decision
-1. **Loading is opt-in and only replaces the empty state.** `Autocomplete` and `Select.ComboBox`
-   take `isLoading`; while it is true an empty list shows the shared loading row. Results already
-   on screen stay visible. Sync (client-filtered) pickers do not pass it, and `Select` has none.
+1. **Loading is opt-in and replaces the list.** `Autocomplete` and `Select.ComboBox` take
+   `isLoading`; while it is true the list shows only the shared loading row, hiding earlier
+   results so the user sees the search start and cannot pick a result of the previous query.
+   `isLoading` means a new search is pending, never paging in more results. Sync
+   (client-filtered) pickers do not pass it, and `Select` has none.
 2. **Empty-state precedence:** a caller's `emptyState`, else `No {entityLabel} found` when
    `entityLabel` (a plural noun) is set, else `No data found`.
 3. **A ComboBox that passes `isLoading` (true or false) or `entityLabel` is async**, so
@@ -29,7 +31,7 @@ previous page of results before the remote search answered. Each caller patched 
    its debounce fires.
 
 ## Consequences
-Callers set `isLoading` before their debounce and drop hand-made loading markup. A `getField`
-field that both searches remotely and wants local filtering must pass its own `filterOption`.
-Revisit (1) if stale results under a new query prove misleading; the alternative is to show the
-loading row above or instead of them.
+Callers set `isLoading` before their debounce and drop hand-made loading markup; infinite-scroll
+callers keep a separate flag for the next page, or the list would blank while it loads. A
+`getField` field that both searches remotely and wants local filtering must pass its own
+`filterOption`.

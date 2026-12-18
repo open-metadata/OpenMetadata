@@ -130,7 +130,10 @@ export interface AutocompleteProps
   emptyState?: ReactNode;
   /** Plural noun for what the list holds (e.g. "owners"); the default empty state reads "No {entityLabel} found". */
   entityLabel?: string;
-  /** An async search is in flight: an empty list shows loading instead of the empty state. */
+  /**
+   * A new remote search is pending: the list shows only a loading row, hiding earlier results so
+   * none can be picked. Not for paging in more results.
+   */
   isLoading?: boolean;
   selectedItems: SelectItemType[] | ListData<SelectItemType>;
   icon?: IconComponentType | null;
@@ -793,7 +796,7 @@ export const AutocompleteBase = ({
       }
       selectionMode="multiple"
       onScroll={isVirtualized ? handleScroll : undefined}>
-      {visibleChildren}
+      {isLoading ? [] : visibleChildren}
     </AriaListBox>
   );
 
@@ -871,7 +874,8 @@ export const AutocompleteBase = ({
           <AriaComboBox
             allowsEmptyCollection
             inputValue={filterText}
-            items={visibleItems}
+            // A pending search hides the previous results, so none can be picked.
+            items={isLoading ? [] : visibleItems}
             menuTrigger={hideDropdown ? 'manual' : 'focus'}
             selectedKey={null}
             onInputChange={onInputChange}

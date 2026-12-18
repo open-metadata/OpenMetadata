@@ -177,6 +177,22 @@ describe('ComboBox – empty and loading states', () => {
     expect(screen.queryByText('No Owners found')).not.toBeInTheDocument();
   });
 
+  it('hides earlier results while a new search is loading', async () => {
+    render(
+      <ComboBox
+        isLoading
+        aria-label="Owner"
+        items={[{ id: 'alice', label: 'Alice' }]}>
+        {(item) => <SelectItem id={item.id}>{item.label}</SelectItem>}
+      </ComboBox>
+    );
+
+    await userEvent.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Alice')).not.toBeInTheDocument();
+  });
+
   it('keeps the empty state open after an async search returns nothing', async () => {
     const renderList = (isLoading: boolean) => (
       <ComboBox aria-label="Owner" isLoading={isLoading} items={[]}>

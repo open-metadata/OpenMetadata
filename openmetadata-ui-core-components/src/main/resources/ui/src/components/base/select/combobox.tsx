@@ -51,7 +51,10 @@ interface ComboBoxProps
   showSearchIcon?: boolean;
   /** Shows a button that clears the typed text and the selection. */
   allowClear?: boolean;
-  /** An async search is in flight: an empty list shows loading instead of the empty state. */
+  /**
+   * A new remote search is pending: the list shows only a loading row, hiding earlier results so
+   * none can be picked. Not for paging in more results.
+   */
   isLoading?: boolean;
   children: AriaListBoxProps<SelectItemType>['children'];
 }
@@ -322,7 +325,8 @@ export const ComboBox = ({
           controlled, callers that want client-side filtering must do it
           themselves before passing items in. */}
       <AriaComboBox
-        items={items}
+        // A pending search hides the previous results, so none can be picked.
+        items={isLoading ? [] : items}
         menuTrigger="focus"
         {...otherProps}
         // Without this react-aria keeps an empty list closed, so neither loading nor
@@ -378,7 +382,7 @@ export const ComboBox = ({
                 size={size}
                 virtualize={isVirtualized}
                 onScroll={isVirtualized ? handleScroll : undefined}>
-                {children}
+                {isLoading ? [] : children}
               </SelectListBox>
             </Popover>
 

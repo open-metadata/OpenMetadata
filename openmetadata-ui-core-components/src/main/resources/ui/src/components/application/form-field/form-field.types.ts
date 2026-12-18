@@ -104,7 +104,7 @@ export interface FieldPropsMap {
   emptyStateLabel?: string;
   /** Autocomplete types: plural noun for what the list holds, read as "No {entityLabel} found". */
   entityLabel?: string;
-  /** Autocomplete types: an async search is in flight, so an empty list shows loading. */
+  /** Autocomplete types: a new remote search is pending, so the list shows only a loading row. */
   isLoading?: boolean;
   initialValue?: string;
   items?: FormSelectItem[];

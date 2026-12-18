@@ -751,6 +751,28 @@ describe('Autocomplete – creatable tag field without a dropdown', () => {
     expect(screen.queryByText('Nothing here')).not.toBeInTheDocument();
   });
 
+  it('hides earlier results while a new search is loading', async () => {
+    render(
+      <Autocomplete
+        isLoading
+        filterOption={() => true}
+        items={[{ id: 'alice', label: 'Alice' }]}
+        placeholder="Select"
+        selectedItems={[]}>
+        {(item) => (
+          <Autocomplete.Item id={item.id} key={item.id}>
+            {item.label}
+          </Autocomplete.Item>
+        )}
+      </Autocomplete>
+    );
+
+    await userEvent.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Alice')).not.toBeInTheDocument();
+  });
+
   it('names the entity in the default empty state', async () => {
     render(
       <Autocomplete
