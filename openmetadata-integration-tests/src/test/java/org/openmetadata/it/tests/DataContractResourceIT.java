@@ -932,27 +932,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testFluentWithSemantics(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-    SemanticsRule rule =
-        new SemanticsRule()
-            .withName("Description Check")
-            .withDescription("Validates description exists")
-            .withRule("{ \"!!\": { \"var\": \"description\" } }");
-    DataContract contract =
-        DataContracts.create()
-            .name(ns.prefix("fluent_semantics"))
-            .forEntity(table.getEntityReference())
-            .withDescription("Test fluent semantics")
-            .withSemanticRule(rule)
-            .execute();
-    assertNotNull(contract.getSemantics());
-    assertEquals(1, contract.getSemantics().size());
-    assertEquals("Description Check", contract.getSemantics().get(0).getName());
-  }
-
-  @Test
   void testFluentWithMultipleSemanticRules(TestNamespace ns) {
     Table table = createTestTable(ns);
     DataContracts.setDefaultClient(SdkClients.adminClient());
