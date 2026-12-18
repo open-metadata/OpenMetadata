@@ -38,9 +38,10 @@ from metadata.mixins.sqalchemy.sqa_mixin import SQAInterfaceMixin
 from metadata.profiler.orm.converter.base import resolve_om_column
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.sampler.sampler_interface import SamplerInterface
+from metadata.sampler.sqlalchemy.sampler import ORIGINAL_COLUMN_NAME
 from metadata.utils.constants import TEN_MIN
 from metadata.utils.entity_link import get_decoded_column
-from metadata.utils.fqn import split_raw_name, unquote_name
+from metadata.utils.fqn import quote_name, split_raw_name, unquote_name
 from metadata.utils.logger import test_suite_logger
 from metadata.utils.ssl_manager import get_ssl_connection
 from metadata.utils.timeout import cls_timeout
@@ -83,6 +84,15 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
     def _with_nested_column(self, dataset: type | AliasedClass | FromClause, leaf: Column):
         """Project the requested leaf from the sampled STRUCT."""
         selectable = inspect(dataset, raiseerr=True).selectable
+        path = model_str(leaf.name)
+        segments = split_raw_name(path)
+        root = unquote_name(segments[0])
+        for parent in selectable.c:
+            if getattr(parent, "info", {}).get(ORIGINAL_COLUMN_NAME, parent.name) == root:
+                if parent.name != root:
+                    segments[0] = quote_name(parent.name)
+                    leaf = leaf.model_copy(update={"name": type(leaf.name)(root=".".join(segments))})
+                break
         column = self._nested_column(leaf)
         column.table = selectable
         alias = "_om_nested_0"
@@ -91,7 +101,7 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
         while alias in names:
             alias += "_"
         projected = select(*selectable.c, column.label(alias)).select_from(selectable).subquery()
-        cast("SAColumn", projected.c[alias]).info = {**column.info, "om_nested_path": model_str(leaf.name)}
+        cast("SAColumn", projected.c[alias]).info = {**column.info, "om_nested_path": path}
         return projected, alias
 
     def _runner_for_test(self, test_case: TestCase, entity_type: str) -> QueryRunner:

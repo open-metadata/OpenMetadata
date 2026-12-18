@@ -75,10 +75,9 @@ class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, SQAValidatorMixin):
         if len(link_path) > 1 or segments != link_path or (segments and "." in segments[0]):
             dialect = runner.session.connection().dialect
             preparer = dialect.identifier_preparer
-            if len(segments) == 1:
-                template_source = unwrap_quoted_column_placeholder(
-                    template_source, preparer.initial_quote, preparer.final_quote
-                )
+            template_source = unwrap_quoted_column_placeholder(
+                template_source, preparer.initial_quote, preparer.final_quote
+            )
             column_reference = ".".join(preparer.quote_identifier(segment) for segment in segments)
             # TextClause applies DBAPI percent escaping when it compiles the final query.
             if dialect.paramstyle in {"format", "pyformat"}:

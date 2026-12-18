@@ -11,6 +11,7 @@
 """Nested DQ paths retain types and compile against physical and sampled datasets."""
 
 import uuid
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -38,16 +39,25 @@ from metadata.data_quality.validations.column.pandas.columnRuleLibrarySqlExpress
 from metadata.data_quality.validations.mixins.failed_row_sampler_mixin import SQARowSamplerMixin
 from metadata.data_quality.validations.mixins.pandas_validator_mixin import PandasValidatorMixin
 from metadata.data_quality.validations.mixins.sqa_validator_mixin import SQAValidatorMixin
-from metadata.generated.schema.entity.data.table import Column, DataType, Table
+from metadata.generated.schema.entity.data.table import (
+    Column,
+    DataType,
+    PartitionIntervalTypes,
+    PartitionProfilerConfig,
+    Table,
+)
 from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.generated.schema.tests.basic import TestCaseStatus
 from metadata.generated.schema.tests.testCase import TestCase, TestCaseParameterValue
 from metadata.generated.schema.tests.testDefinition import EntityType, TestDefinition, TestPlatform
-from metadata.generated.schema.type.basic import FullyQualifiedEntityName
+from metadata.generated.schema.type.basic import FullyQualifiedEntityName, ProfileSampleType
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.generated.schema.type.staticSamplingConfig import StaticSamplingConfig
 from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.orm.converter.base import find_om_column, flatten_om_columns
-from metadata.profiler.processor.runner import PandasRunner
+from metadata.profiler.processor.runner import PandasRunner, QueryRunner
+from metadata.sampler.sqlalchemy.bigquery.sampler import BigQuerySampler
+from metadata.sampler.sqlalchemy.databricks.sampler import DatabricksSamplerInterface
 
 
 @pytest.fixture
@@ -141,6 +151,20 @@ def test_pandas_uses_catalog_boundaries_when_flat_label_collides(catalog):
     [
         ("address.details.select", "address.details.select", "`address.details.select`", None, DatabricksDialect),
         ("address.details.select", None, "`address`.`details`.`select`", None, DatabricksDialect),
+        (
+            "address.details.select",
+            None,
+            "`address`.`details`.`select`, `address`.`details`.`select`",
+            "SELECT `{{ column_name }}`, {{ column_name }} FROM {{ table_name }}",
+            DatabricksDialect,
+        ),
+        (
+            "address.details.select",
+            None,
+            '"address"."details"."select", "address"."details"."select"',
+            'SELECT "{{ column_name }}", {{ column_name }} FROM {{ table_name }}',
+            AthenaDialect,
+        ),
         ("customerid", "CustomerId", "`CustomerId`", None, DatabricksDialect),
         ("a.b", "a.b", '"a.b"', 'SELECT "{{ column_name }}" FROM {{ table_name }}', postgresql.dialect),
         (
@@ -245,6 +269,7 @@ def test_failed_row_sample_excludes_projected_leaf(catalog):
     dataset, _ = instance._with_nested_column(physical, leaf_definition)
     runner = MagicMock()
     runner.dataset = dataset
+    runner.raw_dataset = physical
     query = runner._select_from_sample.return_value
     query.limit.return_value.all.return_value = [("value", "1")]
 
@@ -417,3 +442,61 @@ def test_nested_metric_counts_each_sampled_row_once(catalog, monkeypatch):
         validator = interface._get_validator_builder(test_case, "COLUMN").validator
 
         assert validator._run_results(Metrics.nullCount, validator.get_column()) == 1
+
+
+def test_bigquery_nested_partition_alias_collision(catalog):
+    physical = SATable(
+        "users", MetaData(), SAColumn("1address", String), SAColumn("_1address", String), SAColumn("id", Integer)
+    )
+    sampler = BigQuerySampler.__new__(BigQuerySampler)
+    sampler._table = SimpleNamespace(__table__=physical, __tablename__="users")
+    sampler.partition_details = PartitionProfilerConfig(
+        enablePartitioning=True,
+        partitionColumnName="id",
+        partitionIntervalType=PartitionIntervalTypes.COLUMN_VALUE,
+        partitionValues=["1"],
+    )
+    sampled = sampler._partitioned_table()
+    instance = BigQueryTestSuiteInterface.__new__(BigQueryTestSuiteInterface)
+    leaf = flatten_om_columns(catalog.columns[0].children, "1address")[0]
+    dataset, alias = instance._with_nested_column(sampled, leaf)
+    sql = str(select(dataset.c[alias]).compile(dialect=BigQueryDialect()))
+    assert "`_1address_1`.`details`.`select`" in sql
+    assert dataset.c[alias].info["om_nested_path"] == "1address.details.select"
+
+
+@pytest.mark.parametrize("real_random", [False, True])
+def test_failed_row_sample_uses_physical_lineage(catalog, monkeypatch, real_random):
+    physical = SATable("users", MetaData(), SAColumn("address", String), SAColumn("id", Integer))
+    if real_random:
+        physical.append_column(SAColumn("random", Integer))
+    engine = create_engine("sqlite://")
+    physical.metadata.create_all(engine)
+    with Session(engine) as session:
+        values = {"address": "bad", "id": 1}
+        if real_random:
+            values["random"] = 42
+        session.execute(physical.insert(), values)
+        sampler = DatabricksSamplerInterface.__new__(DatabricksSamplerInterface)
+        sampler._table = SimpleNamespace(__table__=physical, __tablename__="users")
+        sampler.partition_details = None
+        sampler.sample_config = SimpleNamespace(randomizedSample=False)
+        sampler.session_factory = lambda: nullcontext(session)
+        sampled = sampler.get_sample_query(
+            StaticSamplingConfig(profileSample=100, profileSampleType=ProfileSampleType.PERCENTAGE)
+        )
+        sample = select(sampled.c.address.label("renamed"), *list(sampled.c)[1:]).cte()
+        instance = DatabricksTestSuiteInterface.__new__(DatabricksTestSuiteInterface)
+        monkeypatch.setattr(instance, "_nested_column", lambda leaf: SAColumn("renamed", String))
+        leaf = flatten_om_columns(catalog.columns[0].children, "address")[0]
+        dataset, alias = instance._with_nested_column(sample, leaf)
+
+        class Validator(SQARowSamplerMixin):
+            def filter(self):
+                return dataset.c[alias] == "bad"
+
+        validator = Validator()
+        validator.runner = QueryRunner(session=session, dataset=dataset, raw_dataset=physical)
+        columns, rows = validator._get_failed_rows_sample()
+        assert columns == list(values)
+        assert rows == [list(values.values())]

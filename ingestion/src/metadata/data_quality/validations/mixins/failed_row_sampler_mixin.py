@@ -69,7 +69,16 @@ class SQARowSamplerMixin:
     def _get_failed_rows_sample(self) -> tuple[list[str], list[list[Any]]]:
         # pylint: disable=protected-access
         self.runner = cast(QueryRunner, self.runner)  # noqa: TC006
-        cols = [col for col in inspect(self.runner.dataset, raiseerr=True).c if "om_nested_path" not in col.info]
+        physical_columns = inspect(self.runner.raw_dataset, raiseerr=True).c
+        cols = []
+        names = []
+        for col in inspect(self.runner.dataset, raiseerr=True).c:
+            if "om_nested_path" in getattr(col, "info", {}):
+                continue
+            physical = next((source for source in physical_columns if col.shares_lineage(source)), None)
+            if physical is not None:
+                cols.append(col)
+                names.append(physical.name)
         _filter = self.filter()
         if isinstance(_filter, dict):
             query = self.runner._select_from_sample(*cols, query_filter_=_filter)
@@ -80,4 +89,4 @@ class SQARowSamplerMixin:
         self._inspection_query = str(query.statement.compile(compile_kwargs={"literal_binds": True}))
 
         rows = query.limit(FAILED_ROW_SAMPLE_SIZE).all()
-        return [col.name for col in cols], [list(row) for row in rows]
+        return names, [list(row) for row in rows]
