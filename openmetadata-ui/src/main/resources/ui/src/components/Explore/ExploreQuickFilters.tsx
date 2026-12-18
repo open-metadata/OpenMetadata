@@ -14,7 +14,7 @@
 import { FilterSelect } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
-import { debounce, isEmpty, isEqual, noop, uniqWith } from 'lodash';
+import { debounce, isEmpty, isEqual, uniqWith } from 'lodash';
 import type { Bucket } from 'Models';
 import Qs from 'qs';
 import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -52,24 +52,17 @@ import { SearchDropdownOption } from '../SearchDropdown/SearchDropdown.interface
 import { useAdvanceSearch } from './AdvanceSearchProvider/useAdvanceSearch';
 import ExploreMoreFilters from './ExploreMoreFilters';
 import { ExploreQuickFilterField } from './ExplorePage.interface';
-import { ExploreQuickFiltersProps } from './ExploreQuickFilters.interface';
+import { UNCONTROLLED_OPEN } from './ExploreQuickFilters.constants';
+import {
+  ExploreQuickFiltersProps,
+  FilterOpenState,
+} from './ExploreQuickFilters.interface';
 import { splitOverflowFields } from './ExploreQuickFilters.utils';
 
 const ENTITY_TYPE_FILTER_KEYS: ReadonlySet<string> = new Set([
   EntityFields.ENTITY_TYPE,
   EntityFields.ENTITY_TYPE_KEYWORD,
 ]);
-
-// Menu-added filters control their open state; bar filters keep their own.
-interface FilterOpenState {
-  controlProps: { isOpen?: boolean };
-  onOpenChange: (open: boolean) => void;
-}
-
-const UNCONTROLLED_OPEN: FilterOpenState = {
-  controlProps: {},
-  onOpenChange: noop,
-};
 
 const formatEntityTypeLabel = (value: string): string =>
   getEntityNameLabel(getCanonicalEntityType(value));

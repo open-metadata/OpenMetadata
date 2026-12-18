@@ -64,6 +64,12 @@ export interface ExploreQuickFiltersProps {
   moreFilterItems?: MoreFilterItem[];
 }
 
+// Menu-added filters control their open state; bar filters keep their own.
+export interface FilterOpenState {
+  controlProps: { isOpen?: boolean };
+  onOpenChange: (open: boolean) => void;
+}
+
 export interface MoreFilterItem {
   key: string;
   label: string;
