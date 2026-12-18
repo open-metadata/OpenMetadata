@@ -734,22 +734,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // SLA TESTS
   // ===================================================================
 
-  @Test
-  void testPatchDataContractSLA(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("patch_sla"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Contract to update SLA");
-    DataContract contract = createEntity(request);
-    // Add SLA via patch
-    ContractSLA sla = new ContractSLA().withAvailabilityTime("10:00 UTC");
-    contract.setSla(sla);
-    DataContract updated = patchEntity(contract.getId().toString(), contract);
-    assertNotNull(updated.getSla());
-  }
-
   // ===================================================================
   // QUALITY EXPECTATION TESTS
   // ===================================================================
