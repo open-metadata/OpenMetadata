@@ -153,7 +153,19 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     } else if (Boolean.TRUE.equals(stored.getDeleted())) {
       stopNewRuns(stored);
     } else {
-      WorkflowHandler.getInstance().deployIfChanged(stored, !WorkflowHandler.isMigrationContext());
+      deployAndTakeNewRuns(stored);
+    }
+  }
+
+  // A restored workflow takes new runs again unless it was suspended before it was deleted: its
+  // soft delete suspended the engine without the stored flag, and the restore resumes it in the
+  // same transaction that stores the definition.
+  private static void deployAndTakeNewRuns(WorkflowDefinition stored) {
+    WorkflowHandler handler = WorkflowHandler.getInstance();
+    handler.deployIfChanged(stored, !WorkflowHandler.isMigrationContext());
+    if (!Boolean.TRUE.equals(stored.getSuspended())
+        && handler.isMainWorkflowSuspended(stored.getName())) {
+      handler.resumeWorkflow(stored.getName());
     }
   }
 
@@ -192,7 +204,6 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
   protected void postRestore(WorkflowDefinition entity) {
     super.postRestore(entity);
     if (entity != null) {
-      startNewRunsAgain(entity);
       GovernanceApprovalRegistry.invalidate();
       EntityStatusWorkflows.invalidate();
     }
@@ -212,14 +223,6 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
       }
     } else {
       handler.deleteWorkflowDefinition(entity);
-    }
-  }
-
-  // A restored workflow takes new runs again unless it was suspended before it was deleted. The
-  // restore's flush has deployed it again if its soft delete undeployed it.
-  private static void startNewRunsAgain(WorkflowDefinition entity) {
-    if (!Boolean.TRUE.equals(entity.getSuspended())) {
-      WorkflowHandler.getInstance().resumeWorkflow(entity.getName());
     }
   }
 
