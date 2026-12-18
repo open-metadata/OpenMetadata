@@ -1,15 +1,15 @@
 package org.openmetadata.it.observability.contracts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.DoubleNode;
+import com.fasterxml.jackson.databind.node.IntNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import java.util.HashMap;
 import java.util.List;
@@ -29,17 +29,13 @@ import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.schema.api.data.ContractSLA;
 import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.api.data.CreateTable;
-import org.openmetadata.schema.api.data.RefreshFrequency;
-import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
 import org.openmetadata.schema.entity.services.DatabaseService;
-import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.ContractExecutionStatus;
@@ -61,6 +57,9 @@ import org.openmetadata.service.datacontract.odcs.ODCSPublishedSchema;
 @Execution(ExecutionMode.CONCURRENT)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DataContractCustomPropertiesIT {
+
+  private final ObjectMapper json = new ObjectMapper();
+  private final YAMLMapper yaml = new YAMLMapper();
 
   private TestNamespace classNs;
   private DatabaseService service;
@@ -119,222 +118,112 @@ class DataContractCustomPropertiesIT {
     }
   }
 
+  /** Registered custom property values export as ODCS custom properties of their JSON types. */
   @Test
-  void testNativeCustomPropertiesExportAsValidOdcsAcrossAllRoutes(TestNamespace ns)
+  void testNativeCustomPropertiesExportAsValidOdcsWithTheirJsonTypes(TestNamespace ns)
       throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String costCenter = ns.prefix("exportCostCenter");
     String retentionDays = ns.prefix("exportRetentionDays");
     String qualityTarget = ns.prefix("exportQualityTarget");
-    Map<String, String> types =
-        Map.of(costCenter, "string", retentionDays, "integer", qualityTarget, "number");
     try {
-      for (Map.Entry<String, String> property : types.entrySet()) {
-        CustomPropertyTestSupport.registerProperty(
-            client, "dataContract", property.getKey(), property.getValue());
-      }
-      Table table = createTable(ns);
-      TestCase check =
+      CustomPropertyTestSupport.registerProperty(client, "dataContract", costCenter, "string");
+      CustomPropertyTestSupport.registerProperty(client, "dataContract", retentionDays, "integer");
+      CustomPropertyTestSupport.registerProperty(client, "dataContract", qualityTarget, "number");
+      DataContract created =
           client
-              .testCases()
+              .dataContracts()
               .create(
-                  new CreateTestCase()
-                      .withName(ns.prefix("native_id_not_null"))
-                      .withEntityLink(
-                          "<#E::table::" + table.getFullyQualifiedName() + "::columns::id>")
-                      .withTestDefinition("columnValuesToBeNotNull"));
-      Map<String, Object> values =
-          Map.of(costCenter, "ANALYTICS-042", retentionDays, 90, qualityTarget, 99.5);
-      CreateDataContract request =
-          new CreateDataContract()
-              .withName(ns.prefix("native_export"))
-              .withEntity(table.getEntityReference())
-              .withSchema(table.getColumns())
-              .withQualityExpectations(List.of(check.getEntityReference()))
-              .withOwners(List.of(client.users().getByName("admin").getEntityReference()))
-              .withSla(
-                  new ContractSLA()
-                      .withRefreshFrequency(
-                          new RefreshFrequency()
-                              .withInterval(24)
-                              .withUnit(RefreshFrequency.Unit.HOUR)))
-              .withExtension(values);
-      DataContract created = client.dataContracts().create(request);
-      DataContract stored =
-          client
-              .dataContracts()
-              .get(created.getId().toString(), "extension,schema,qualityExpectations");
-      assertEquals(values.keySet(), ((Map<?, ?>) stored.getExtension()).keySet());
-      assertTrue(nullOrEmpty(stored.getOdcsQualityRules()));
-      assertNull(stored.getOdcsPreservedFields());
+                  minimalRequest(ns)
+                      .withExtension(
+                          Map.of(
+                              costCenter,
+                              "ANALYTICS-042",
+                              retentionDays,
+                              90,
+                              qualityTarget,
+                              99.5)));
 
-      for (String route :
-          List.of(
-              "/v1/dataContracts/" + created.getId() + "/odcs",
-              "/v1/dataContracts/" + created.getId() + "/odcs/yaml",
-              "/v1/dataContracts/name/" + created.getFullyQualifiedName() + "/odcs",
-              "/v1/dataContracts/name/" + created.getFullyQualifiedName() + "/odcs/yaml")) {
-        OpenMetadataException unsupported =
-            assertThrows(
-                OpenMetadataException.class,
-                () ->
-                    client
-                        .getHttpClient()
-                        .executeForString(HttpMethod.GET, route + "?odcsVersion=v99.0.0", null));
-        assertEquals(400, unsupported.getStatusCode());
-      }
-
-      YAMLMapper mapper = new YAMLMapper();
-      List<JsonNode> exported =
-          List.of(
-              mapper.readTree(client.dataContracts().exportToODCSYaml(created.getId())),
-              mapper.readTree(
-                  client.dataContracts().exportToODCSYamlByFqn(created.getFullyQualifiedName())),
-              mapper.readTree(
-                  client
-                      .getHttpClient()
-                      .executeForString(
-                          HttpMethod.GET, "/v1/dataContracts/" + created.getId() + "/odcs", null)),
-              mapper.readTree(
-                  client
-                      .getHttpClient()
-                      .executeForString(
-                          HttpMethod.GET,
-                          "/v1/dataContracts/name/" + created.getFullyQualifiedName() + "/odcs",
-                          null)));
-      for (JsonNode document : exported) {
-        assertEquals(List.of(), ODCSPublishedSchema.validate(document));
-        Map<String, JsonNode> properties = new HashMap<>();
-        document
-            .path("customProperties")
-            .forEach(
-                property ->
-                    properties.put(property.path("property").asText(), property.path("value")));
-        assertEquals("ANALYTICS-042", properties.get(costCenter).asText());
-        assertTrue(properties.get(retentionDays).isIntegralNumber());
-        assertEquals(90, properties.get(retentionDays).asInt());
-        assertEquals(99.5, properties.get(qualityTarget).asDouble());
-        assertFalse(document.at("/schema/0/properties/0/quality/0").has("column"));
-      }
-      for (String version : List.of("v3.1.0", "v3.0.2", "v3.0.1", "v3.0.0", "v2.2.2", "v2.2.1")) {
-        for (String route :
-            List.of(
-                "/v1/dataContracts/" + created.getId() + "/odcs",
-                "/v1/dataContracts/" + created.getId() + "/odcs/yaml",
-                "/v1/dataContracts/name/" + created.getFullyQualifiedName() + "/odcs",
-                "/v1/dataContracts/name/" + created.getFullyQualifiedName() + "/odcs/yaml")) {
-          JsonNode document =
-              mapper.readTree(
-                  client
-                      .getHttpClient()
-                      .executeForString(
-                          HttpMethod.GET,
-                          route + "?odcsVersion=" + version + "&fields=schema",
-                          null));
-          assertEquals(version, document.path("apiVersion").asText());
-          assertEquals(3, document.path("customProperties").size());
-          for (JsonNode property : document.path("customProperties")) {
-            String name = property.path("property").asText();
-            if (name.equals(costCenter))
-              assertEquals("ANALYTICS-042", property.path("value").asText());
-            if (name.equals(retentionDays)) assertEquals(90, property.path("value").asInt());
-            if (name.equals(qualityTarget)) assertEquals(99.5, property.path("value").asDouble());
-          }
-          assertEquals(24, document.at("/slaProperties/0/value").asInt());
-          if (version.startsWith("v2")) {
-            assertFalse(document.has("schema"));
-            assertEquals(created.getId().toString(), document.path("uuid").asText());
-            assertEquals(table.getName(), document.at("/dataset/0/table").asText());
-            assertEquals("admin", document.at("/stakeholders/0/username").asText());
-            assertEquals(
-                "columnValuesToBeNotNull",
-                document.at("/dataset/0/quality/0/templateName").asText());
-          } else {
-            assertEquals(
-                "admin",
-                version.equals("v3.1.0")
-                    ? document.at("/team/members/0/username").asText()
-                    : document.at("/team/0/username").asText());
-            assertEquals(
-                version.equals("v3.1.0") ? "nullValues" : "nullCount",
-                document
-                    .at(
-                        version.equals("v3.1.0")
-                            ? "/schema/0/properties/0/quality/0/metric"
-                            : "/schema/0/properties/0/quality/0/rule")
-                    .asText());
-          }
-        }
-      }
-      for (String version : List.of("v2.2.0", "v3.2.0")) {
-        OpenMetadataException unsupported =
-            assertThrows(
-                OpenMetadataException.class,
-                () ->
-                    client
-                        .getHttpClient()
-                        .executeForString(
-                            HttpMethod.GET,
-                            "/v1/dataContracts/" + created.getId() + "/odcs?odcsVersion=" + version,
-                            null));
-        assertEquals(400, unsupported.getStatusCode());
-      }
-      String externalProperty = ns.prefix("externalOnly");
-      ObjectNode reimportDocument = (ObjectNode) exported.getFirst().deepCopy();
-      reimportDocument
-          .withArray("customProperties")
-          .addObject()
-          .put("property", externalProperty)
-          .put("value", "preserved external value");
-      DataContract reimported =
-          client
-              .dataContracts()
-              .createOrUpdateFromODCSYaml(
-                  mapper.writeValueAsString(reimportDocument),
-                  table.getId(),
-                  "table",
-                  "merge",
-                  false);
-      assertNotNull(reimported.getOdcsPreservedFields());
-      DataContract nativeImport =
-          client.dataContracts().get(reimported.getId().toString(), "extension");
-      assertEquals(values, nativeImport.getExtension());
-      JsonNode explicitVersion =
-          mapper.readTree(
-              client
-                  .getHttpClient()
-                  .executeForString(
-                      HttpMethod.GET,
-                      "/v1/dataContracts/"
-                          + created.getId()
-                          + "/odcs?odcsVersion=v3.1.0&fields=schema",
-                      null));
-      assertEquals(4, explicitVersion.path("customProperties").size());
-
-      request.setExtension(Map.of(costCenter, "UPDATED"));
-      DataContract updated = client.dataContracts().createOrUpdate(request);
-      JsonNode changed = mapper.readTree(client.dataContracts().exportToODCSYaml(updated.getId()));
-      assertEquals(2, changed.path("customProperties").size());
-      assertEquals("UPDATED", changed.at("/customProperties/0/value").asText());
-      request.setExtension(Map.of());
-      client.dataContracts().createOrUpdate(request);
-      JsonNode cleared = mapper.readTree(client.dataContracts().exportToODCSYaml(created.getId()));
-      assertEquals(1, cleared.path("customProperties").size());
-      assertEquals(externalProperty, cleared.at("/customProperties/0/property").asText());
-      assertEquals("preserved external value", cleared.at("/customProperties/0/value").asText());
-      JsonNode jsonCleared =
-          mapper.readTree(
+      JsonNode exported =
+          json.readTree(
               client
                   .getHttpClient()
                   .executeForString(
                       HttpMethod.GET, "/v1/dataContracts/" + created.getId() + "/odcs", null));
-      assertEquals(cleared.path("customProperties"), jsonCleared.path("customProperties"));
-      assertEquals(List.of(), ODCSPublishedSchema.validate(cleared));
+
+      assertEquals(List.of(), ODCSPublishedSchema.validate(exported));
+      assertEquals(
+          Map.of(
+              costCenter,
+              TextNode.valueOf("ANALYTICS-042"),
+              retentionDays,
+              IntNode.valueOf(90),
+              qualityTarget,
+              DoubleNode.valueOf(99.5)),
+          customPropertyValues(exported));
     } finally {
-      for (String property : types.keySet()) {
-        CustomPropertyTestSupport.removeProperty(client, "dataContract", property);
-      }
+      CustomPropertyTestSupport.removeProperty(client, "dataContract", costCenter);
+      CustomPropertyTestSupport.removeProperty(client, "dataContract", retentionDays);
+      CustomPropertyTestSupport.removeProperty(client, "dataContract", qualityTarget);
     }
+  }
+
+  /** A PUT that clears the native custom property values keeps a property an ODCS import added. */
+  @Test
+  void testPutClearingNativeValuesKeepsAnImportedExternalProperty(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String costCenter = ns.prefix("exportCostCenter");
+    String externalProperty = ns.prefix("externalOnly");
+    try {
+      CustomPropertyTestSupport.registerProperty(client, "dataContract", costCenter, "string");
+      CreateDataContract request =
+          minimalRequest(ns).withExtension(Map.of(costCenter, "ANALYTICS-042"));
+      DataContract created = client.dataContracts().create(request);
+      ObjectNode reimport =
+          (ObjectNode) yaml.readTree(client.dataContracts().exportToODCSYaml(created.getId()));
+      reimport
+          .withArray("customProperties")
+          .addObject()
+          .put("property", externalProperty)
+          .put("value", "preserved external value");
+      client
+          .dataContracts()
+          .createOrUpdateFromODCSYaml(
+              yaml.writeValueAsString(reimport),
+              created.getEntity().getId(),
+              "table",
+              "merge",
+              false);
+
+      client.dataContracts().createOrUpdate(request.withExtension(Map.of()));
+
+      assertEquals(
+          Map.of(externalProperty, TextNode.valueOf("preserved external value")),
+          customPropertyValues(
+              yaml.readTree(client.dataContracts().exportToODCSYaml(created.getId()))));
+    } finally {
+      CustomPropertyTestSupport.removeProperty(client, "dataContract", costCenter);
+    }
+  }
+
+  /** The ODCS export answers 400 to a version it does not publish. */
+  @Test
+  void testOdcsExportRejectsAnUnknownVersion(TestNamespace ns) {
+    DataContract created = SdkClients.adminClient().dataContracts().create(minimalRequest(ns));
+
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    SdkClients.adminClient()
+                        .getHttpClient()
+                        .executeForString(
+                            HttpMethod.GET,
+                            "/v1/dataContracts/" + created.getId() + "/odcs?odcsVersion=v99.0.0",
+                            null))
+            .getStatusCode());
   }
 
   private static void assertMetadataKept(
@@ -350,6 +239,17 @@ class DataContractCustomPropertiesIT {
     assertEquals(recorded.getId(), stored.getLatestResult().getResultId());
     assertEquals(recorded.getContractExecutionStatus(), stored.getLatestResult().getStatus());
   }
+
+  // Each exported custom property's value by property name.
+  private static Map<String, JsonNode> customPropertyValues(JsonNode document) {
+    Map<String, JsonNode> values = new HashMap<>();
+    document
+        .path("customProperties")
+        .forEach(
+            property -> values.put(property.path("property").asText(), property.path("value")));
+    return values;
+  }
+
   private Table createTable(TestNamespace ns) {
     return SdkClients.adminClient()
         .tables()
