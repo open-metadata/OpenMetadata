@@ -1,0 +1,172 @@
+package org.openmetadata.service.search.vector;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.vector.ChildChunkAccessRefresh.Children;
+
+class ScrolledChildPagesTest {
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final Children SCHEMA_CHILDREN =
+      new Children(
+          List.of("table", "storedProcedure"),
+          List.of(Entity.TABLE, Entity.STORED_PROCEDURE),
+          "databaseSchema.id",
+          "schema-1");
+
+  private final VectorIndexService search = mock(VectorIndexService.class);
+  private final ScrolledChildPages pages = new ScrolledChildPages(() -> search);
+
+  /**
+   * The aliases of a child type also cover other documents that name the parent, such as columns
+   * behind {@code table}; only the child types are listed, a page at a time until one comes back
+   * empty, and the scroll is cleared at the end.
+   */
+  @Test
+  void listsOnlyTheChildTypesAPageAtATimeAndClearsTheScroll() throws Exception {
+    UUID first = UUID.randomUUID();
+    UUID second = UUID.randomUUID();
+    when(search.executeGenericRequest(eq("POST"), anyString(), anyString()))
+        .thenReturn(page("scroll-1", first))
+        .thenReturn(page("scroll-2", second))
+        .thenReturn(page("scroll-3"));
+    List<List<UUID>> listed = new ArrayList<>();
+
+    pages.forEachPage(SCHEMA_CHILDREN, 500, page -> listed.add(ids(page)));
+
+    assertEquals(List.of(List.of(first), List.of(second)), listed);
+    ArgumentCaptor<String> endpoints = ArgumentCaptor.forClass(String.class);
+    ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
+    verify(search, org.mockito.Mockito.times(3))
+        .executeGenericRequest(eq("POST"), endpoints.capture(), bodies.capture());
+    assertEquals(
+        List.of(
+            "/table,storedProcedure/_search?scroll=15m&ignore_unavailable=true",
+            "/_search/scroll",
+            "/_search/scroll"),
+        endpoints.getAllValues());
+    JsonNode filter = MAPPER.readTree(bodies.getAllValues().getFirst()).at("/query/bool/filter");
+    assertEquals("schema-1", filter.at("/0/bool/should/0/term/databaseSchema.id").asText());
+    assertEquals(
+        MAPPER.valueToTree(List.of(Entity.TABLE, Entity.STORED_PROCEDURE)),
+        filter.at("/1/terms/entityType"));
+    assertEquals(500, MAPPER.readTree(bodies.getAllValues().getFirst()).path("size").asInt());
+    assertEquals(
+        "scroll-1", MAPPER.readTree(bodies.getAllValues().get(1)).path("scroll_id").asText());
+    verify(search).executeGenericRequest("DELETE", "/_search/scroll", clear("scroll-3"));
+  }
+
+  /**
+   * Some parent fields are mapped dynamically, as text with a keyword subfield, where a term on the
+   * text field never matches an id. The listing matches either, as the update-by-query does.
+   */
+  @Test
+  void theParentMatchesOnTheFieldOrItsKeywordSubfield() throws Exception {
+    when(search.executeGenericRequest(eq("POST"), anyString(), anyString()))
+        .thenReturn(page("scroll-1"));
+    Children subDomains =
+        new Children(List.of("domain"), List.of(Entity.DOMAIN), "parent.id", "domain-1");
+
+    pages.forEachPage(subDomains, 500, page -> {});
+
+    ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
+    verify(search).executeGenericRequest(eq("POST"), anyString(), bodies.capture());
+    JsonNode parent = MAPPER.readTree(bodies.getValue()).at("/query/bool/filter/0/bool");
+    assertEquals(1, parent.path("minimum_should_match").asInt());
+    assertEquals("domain-1", parent.at("/should/0/term/parent.id").asText());
+    assertEquals("domain-1", parent.at("/should/1/term/parent.id.keyword").asText());
+  }
+
+  /**
+   * A page answered while a shard fails or the search times out holds only some of the children;
+   * the listing fails, so the change is retried instead of counted as carried.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"failed shard", "timed out"})
+  void aPageAnsweredWithoutEveryShardFailsTheListing(String answer) {
+    ObjectNode partial = (ObjectNode) readTree(page("scroll-1", UUID.randomUUID()));
+    if ("timed out".equals(answer)) {
+      partial.put("timed_out", true);
+    } else {
+      partial.putObject("_shards").put("total", 2).put("successful", 1).put("failed", 1);
+    }
+    when(search.executeGenericRequest(eq("POST"), anyString(), anyString()))
+        .thenReturn(partial.toString())
+        .thenReturn(page("scroll-2"));
+    List<List<UUID>> listed = new ArrayList<>();
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> pages.forEachPage(SCHEMA_CHILDREN, 500, page -> listed.add(ids(page))));
+
+    assertEquals(List.of(), listed, "no child of a partial page is taken as listed");
+    verify(search).executeGenericRequest("DELETE", "/_search/scroll", clear("scroll-1"));
+  }
+
+  @Test
+  void aPageThatFailsStillClearsTheScroll() {
+    when(search.executeGenericRequest(eq("POST"), anyString(), anyString()))
+        .thenReturn(page("scroll-1", UUID.randomUUID()));
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            pages.forEachPage(
+                SCHEMA_CHILDREN,
+                500,
+                page -> {
+                  throw new IllegalStateException("lanes refused");
+                }));
+
+    verify(search).executeGenericRequest("DELETE", "/_search/scroll", clear("scroll-1"));
+  }
+
+  private static String page(String scrollId, UUID... ids) {
+    ObjectNode response = MAPPER.createObjectNode().put("_scroll_id", scrollId);
+    ArrayNode hits = response.putObject("hits").putArray("hits");
+    for (UUID id : ids) {
+      hits.addObject()
+          .put("_id", id.toString())
+          .putObject("_source")
+          .put("id", id.toString())
+          .put("entityType", Entity.TABLE);
+    }
+    return response.toString();
+  }
+
+  private static JsonNode readTree(String json) {
+    try {
+      return MAPPER.readTree(json);
+    } catch (Exception e) {
+      throw new IllegalStateException("Unreadable test page", e);
+    }
+  }
+
+  private static String clear(String scrollId) {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.putArray("scroll_id").add(scrollId);
+    return body.toString();
+  }
+
+  private static List<UUID> ids(List<EntityReference> page) {
+    return page.stream().map(EntityReference::getId).toList();
+  }
+}

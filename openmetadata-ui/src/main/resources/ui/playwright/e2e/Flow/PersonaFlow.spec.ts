@@ -16,6 +16,7 @@ import { expect, test } from '../../support/fixtures/userPages';
 import { PersonaClass } from '../../support/persona/PersonaClass';
 import { UserClass } from '../../support/user/UserClass';
 import { selectOption } from '../../utils/advancedSearch';
+import { deleteFixtureEntity } from '../../utils/apiResponse';
 import {
   createNewPage,
   descriptionBox,
@@ -46,6 +47,13 @@ const PERSONA_DETAILS = {
   description: `Persona description ${uuid()}.`,
 };
 
+// Its own name: both serial groups can run in one worker, where a shared name is created twice (409).
+const DEFAULT_PERSONA_DETAILS = {
+  name: `persona-with-%-${uuid()}`,
+  displayName: `persona ${uuid()}`,
+  description: `Persona description ${uuid()}.`,
+};
+
 const persona1 = new PersonaClass();
 const persona2 = new PersonaClass();
 
@@ -66,7 +74,15 @@ test.describe.serial('Persona operations', () => {
   test.afterAll('cleanup', async ({ browser }) => {
     const { apiContext, afterAction } = await createNewPage(browser);
 
-    await user.delete(apiContext);
+    await Promise.all([
+      user.delete(apiContext),
+      deleteFixtureEntity(
+        apiContext,
+        `/api/v1/personas/name/${encodeURIComponent(
+          PERSONA_DETAILS.name
+        )}?hardDelete=true`
+      ),
+    ]);
     await afterAction();
   });
 
@@ -217,9 +233,10 @@ test.describe.serial('Default persona setting and removal flow', () => {
         user1.delete(apiContext),
         persona1.delete(apiContext),
         persona2.delete(apiContext),
-        apiContext.delete(
+        deleteFixtureEntity(
+          apiContext,
           `/api/v1/personas/name/${encodeURIComponent(
-            PERSONA_DETAILS.name
+            DEFAULT_PERSONA_DETAILS.name
           )}?hardDelete=true`
         ),
       ]);
@@ -246,7 +263,7 @@ test.describe.serial('Default persona setting and removal flow', () => {
 
         await validateFormNameFieldInput({
           page: adminPage,
-          value: PERSONA_DETAILS.name,
+          value: DEFAULT_PERSONA_DETAILS.name,
           fieldName: 'Name',
           fieldSelector: '[data-testid="name"]',
           errorDivSelector: '#name_help',
@@ -254,11 +271,11 @@ test.describe.serial('Default persona setting and removal flow', () => {
 
         await adminPage
           .getByTestId('displayName')
-          .fill(PERSONA_DETAILS.displayName);
+          .fill(DEFAULT_PERSONA_DETAILS.displayName);
 
         await adminPage
           .locator(descriptionBox)
-          .fill(PERSONA_DETAILS.description);
+          .fill(DEFAULT_PERSONA_DETAILS.description);
 
         const userListResponse = adminPage.waitForResponse(
           '/api/v1/users?limit=*&isBot=false*'
@@ -300,7 +317,7 @@ test.describe.serial('Default persona setting and removal flow', () => {
 
         await navigateToPersonaWithPagination(
           adminPage,
-          PERSONA_DETAILS.name,
+          DEFAULT_PERSONA_DETAILS.name,
           true
         );
 
@@ -311,18 +328,18 @@ test.describe.serial('Default persona setting and removal flow', () => {
         });
 
         await expect(adminPage.getByTestId('entity-header-name')).toContainText(
-          PERSONA_DETAILS.name
+          DEFAULT_PERSONA_DETAILS.name
         );
 
         await expect(
           adminPage.getByTestId('entity-header-display-name')
-        ).toContainText(PERSONA_DETAILS.displayName);
+        ).toContainText(DEFAULT_PERSONA_DETAILS.displayName);
 
         await expect(
           adminPage.locator(
             '[data-testid="viewer-container"] [data-testid="markdown-parser"]'
           )
-        ).toContainText(PERSONA_DETAILS.description);
+        ).toContainText(DEFAULT_PERSONA_DETAILS.description);
 
         await expect(
           adminPage.getByTestId(user1.responseData.name)
@@ -334,7 +351,10 @@ test.describe.serial('Default persona setting and removal flow', () => {
       await test.step('User refreshes and checks the default persona is applied', async () => {
         await userPage.reload();
         await waitForAllLoadersToDisappear(userPage);
-        await checkPersonaInProfile(userPage, PERSONA_DETAILS.displayName);
+        await checkPersonaInProfile(
+          userPage,
+          DEFAULT_PERSONA_DETAILS.displayName
+        );
         await redirectToHomePage(userPage);
       });
 

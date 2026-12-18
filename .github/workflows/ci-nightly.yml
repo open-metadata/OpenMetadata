@@ -23,7 +23,12 @@ on:
       connectors:
         description: CLI E2E connectors as a JSON array (subset of the default list)
         type: string
-        default: &default-connectors '["mysql", "postgres", "bigquery", "oracle", "snowflake", "mssql", "redshift", "exasol", "metabase", "redash", "powerbi", "tableau", "dbt_redshift", "hive", "dbt_cloud"]'
+        default: &default-connectors '["mysql", "postgres", "bigquery", "oracle", "snowflake", "mssql", "redshift", "exasol", "metabase", "redash", "powerbi", "tableau", "dbt_redshift", "hive", "dbt_cloud", "datalake_s3", "athena"]'
+      slack_notify:
+        description: "Alert on-duty on Slack: auto = only on main, always, never"
+        type: choice
+        options: [auto, always, never]
+        default: auto
 permissions:
   contents: read
   packages: read
@@ -304,6 +309,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      # Scheduled runs have no inputs, so they take `auto`: alert only for main, never for branch test runs.
+      SLACK_NOTIFY: ${{ inputs.slack_notify == 'always' || (inputs.slack_notify != 'never' && github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -318,7 +326,7 @@ jobs:
         run: python3 .github/scripts/nightly_summary.py
       # nightly_summary.py routes each failure to the team that owns the failed job.
       - name: Notify ingestion on-duty of nightly failures
-        if: ${{ steps.summary.outputs.slack_ingestion != '' }}
+        if: ${{ steps.summary.outputs.slack_ingestion != '' && env.SLACK_NOTIFY == 'true' }}
         continue-on-error: true
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa
         with:
@@ -327,7 +335,7 @@ jobs:
           errors: true
           payload-file-path: ${{ steps.summary.outputs.slack_ingestion }}
       - name: Notify Platform on-duty of nightly failures
-        if: ${{ steps.summary.outputs.slack_platform != '' }}
+        if: ${{ steps.summary.outputs.slack_platform != '' && env.SLACK_NOTIFY == 'true' }}
         continue-on-error: true
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa
         with:

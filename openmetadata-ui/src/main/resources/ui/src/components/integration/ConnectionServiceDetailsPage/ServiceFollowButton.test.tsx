@@ -45,6 +45,7 @@ const renderButton = (followers = [OTHER]) =>
   render(
     <ServiceFollowButton
       followers={followers}
+      serviceCategory="pipelineServices"
       serviceId="svc-1"
       serviceName="sales_db"
       onFollowersChange={onFollowersChange}
@@ -68,7 +69,11 @@ describe('ServiceFollowButton', () => {
       expect(onFollowersChange).toHaveBeenCalledWith([OTHER, ME])
     );
 
-    expect(addServiceFollower).toHaveBeenCalledWith('svc-1', 'me');
+    expect(addServiceFollower).toHaveBeenCalledWith(
+      'svc-1',
+      'me',
+      'pipelineServices'
+    );
   });
 
   it('unfollows a service the user follows', async () => {
@@ -83,7 +88,11 @@ describe('ServiceFollowButton', () => {
       expect(onFollowersChange).toHaveBeenCalledWith([OTHER])
     );
 
-    expect(removeServiceFollower).toHaveBeenCalledWith('svc-1', 'me');
+    expect(removeServiceFollower).toHaveBeenCalledWith(
+      'svc-1',
+      'me',
+      'pipelineServices'
+    );
   });
 
   it('keeps the followers and says why when following fails', async () => {

@@ -26,6 +26,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
@@ -1772,6 +1773,113 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     } catch (Exception e) {
       LOG.error("Failed to update chunk embeddings for {}: {}", entity.getId(), e.getMessage(), e);
     }
+  }
+
+  /**
+   * Writes the current access fields of the given entities over their chunks, see {@link
+   * #refreshChunkAccess(List, Function)}. Ontology terms have no access fields of their own.
+   */
+  @Override
+  public ChunkAccessRefresh refreshChunkAccess(List<? extends EntityInterface<?>> entities) {
+    List<EntityInterface<?>> dataAssets =
+        entities.stream()
+            .filter(entity -> !OntologyTermSearch.isTerm(entity.getEntityReference().getType()))
+            .<EntityInterface<?>>map(entity -> entity)
+            .toList();
+    List<UUID> ids = dataAssets.stream().map(EntityInterface::getId).toList();
+    return refreshChunkAccess(ids, read -> dataAssets);
+  }
+
+  /**
+   * Reads the chunk headers of {@code ids} in one request, then the entities, and writes the current
+   * access fields over the chunks of those whose header records other ones, see {@link
+   * ChunkSetStore#updateChunkFields}. The headers are read first: a writer that wrote a header
+   * before that read committed its entity before it, so the entity read sees it, and one that
+   * writes a header after it makes the version condition on chunk 0 fail. The staged generation of
+   * a recreate in flight gets the same, as {@link #mirrorToStagedGeneration} does for an edit, and
+   * its conflicts are reported with the live ones. A chunk index that cannot be written throws, so
+   * the caller's retry carries the change once it can.
+   */
+  @Override
+  public ChunkAccessRefresh refreshChunkAccess(
+      List<UUID> ids, Function<List<UUID>, List<? extends EntityInterface<?>>> read) {
+    ChunkAccessRefresh refreshed = ChunkAccessRefresh.NONE;
+    if (!ids.isEmpty()) {
+      requireChunkIndexForWrite();
+      List<String> parentIds = ids.stream().map(UUID::toString).toList();
+      String live = getChunkIndexName();
+      Map<String, StoredChunks> liveHeaders = chunkSets.readStoredChunks(live, parentIds);
+      StagedHeaders staged = readStagedHeaders(parentIds);
+      List<EntityInterface<?>> entities = List.copyOf(read.apply(ids));
+      refreshed = refreshChunkAccessIn(live, liveHeaders, entities);
+      refreshed = refreshed.withAlsoChanged(mirrorChunkAccessToStagedGeneration(staged, entities));
+    }
+    return refreshed;
+  }
+
+  /** The headers of the staged generation of a recreate in flight, read before the entities. */
+  private record StagedHeaders(String index, Map<String, StoredChunks> headers) {
+    static final StagedHeaders NONE = new StagedHeaders(null, Map.of());
+  }
+
+  private StagedHeaders readStagedHeaders(List<String> parentIds) {
+    String staged = resolveChunkSinkTarget();
+    StagedHeaders headers = StagedHeaders.NONE;
+    if (staged != null) {
+      try {
+        headers = new StagedHeaders(staged, chunkSets.readStoredChunks(staged, parentIds));
+      } catch (RuntimeException e) {
+        logMissedMirror(staged, parentIds.getFirst(), e);
+      }
+    }
+    return headers;
+  }
+
+  private ChunkAccessRefresh refreshChunkAccessIn(
+      String indexName, Map<String, StoredChunks> stored, List<EntityInterface<?>> entities) {
+    List<ChunkSetStore.ChunkFieldsUpdate> updates = new ArrayList<>();
+    int withChunks = 0;
+    for (EntityInterface<?> entity : entities) {
+      StoredChunks chunks = stored.getOrDefault(entity.getId().toString(), StoredChunks.NONE);
+      withChunks += chunks.header() == null ? 0 : 1;
+      if (chunks.header() != null && accessMetadataChanged(entity, chunks.header())) {
+        updates.add(
+            new ChunkSetStore.ChunkFieldsUpdate(
+                entity.getId().toString(),
+                chunks.header().chunkCount(),
+                chunks.headerVersion(),
+                VectorDocBuilder.accessFields(entity)));
+      }
+    }
+    Set<String> changedMeanwhile;
+    try {
+      changedMeanwhile = chunkSets.updateChunkFields(indexName, updates);
+    } catch (IOException e) {
+      throw new UncheckedIOException("Could not write chunk access fields into " + indexName, e);
+    }
+    return new ChunkAccessRefresh(
+        withChunks,
+        updates.size() - changedMeanwhile.size(),
+        changedMeanwhile.stream().map(UUID::fromString).toList());
+  }
+
+  /**
+   * Like a missed edit mirror, a missed one leaves the generation for the entities' next update.
+   * The entities whose staged chunk 0 a recreate rewrote meanwhile are returned, to be read again:
+   * their staged headers were cleared, so the set is not promoted reading as current.
+   */
+  private List<UUID> mirrorChunkAccessToStagedGeneration(
+      StagedHeaders staged, List<EntityInterface<?>> entities) {
+    List<UUID> changedMeanwhile = List.of();
+    if (staged.index() != null && !entities.isEmpty()) {
+      try {
+        changedMeanwhile =
+            refreshChunkAccessIn(staged.index(), staged.headers(), entities).changedMeanwhile();
+      } catch (RuntimeException e) {
+        logMissedMirror(staged.index(), entities.getFirst().getId().toString(), e);
+      }
+    }
+    return changedMeanwhile;
   }
 
   /**

@@ -23,6 +23,7 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import io.github.resilience4j.core.IntervalFunction;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
+import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -40,6 +41,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVParser;
+import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -108,6 +112,7 @@ import org.openmetadata.schema.type.BulkCreateItemResult;
 import org.openmetadata.schema.type.BulkCreateItemResult.Reason;
 import org.openmetadata.schema.type.BulkCreateItemResult.Status;
 import org.openmetadata.schema.type.BulkCreateResult;
+import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityHistory;
@@ -5556,6 +5561,46 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   @Test
+  void csvExportImport_roundTripKeepsOwnTagsWithoutPinningInheritedOnes(TestNamespace ns)
+      throws IOException {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    List<TagLabel> ownLabels =
+        List.of(shared.PII_SENSITIVE_TAG_LABEL, shared.GLOSSARY1_TERM1_LABEL);
+    Table table = createTable(ns, List.of(shared.PERSONAL_DATA_TAG_LABEL));
+    String fqn = table.getFullyQualifiedName();
+    CreateTestCase columnTest =
+        new CreateTestCase()
+            .withName(ns.prefix("csv_tags_column"))
+            .withEntityLink("<#E::table::" + fqn + "::columns::id>")
+            .withTestDefinition("columnValuesToBeNotNull");
+    List<String> names =
+        List.of(rowCountRequest(table, ns.prefix("csv_tags_table")), columnTest).stream()
+            .map(request -> admin.testCases().create(request.withTags(ownLabels)).getName())
+            .toList();
+
+    String exported = admin.testCases().exportCsv(fqn);
+    assertExportedOwnLabels(exported, names, ownLabels);
+
+    CsvImportResult result = importCsvAs(admin, fqn, exported, false);
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    assertExportedOwnLabels(admin.testCases().exportCsv(fqn), names, ownLabels);
+  }
+
+  /** The table's PersonalData tag must not appear: a test case only reads it back as inherited. */
+  private static void assertExportedOwnLabels(
+      String csv, List<String> names, List<TagLabel> ownLabels) throws IOException {
+    Map<String, CSVRecord> rows = new HashMap<>();
+    CSVParser.parse(csv, CSVFormat.DEFAULT).forEach(row -> rows.put(row.get(0), row));
+    for (String name : names) {
+      CSVRecord row = rows.get(name);
+      assertNotNull(row, () -> name + " missing from export:\n" + csv);
+      assertEquals(ownLabels.get(0).getTagFQN(), row.get(10), name + " tags");
+      assertEquals(ownLabels.get(1).getTagFQN(), row.get(11), name + " glossaryTerms");
+    }
+  }
+
+  @Test
   void putTestCase_rollsBackRestoreWhenTheUpdateFails(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Table table = createTable(ns);
@@ -9178,6 +9223,58 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertFalse(
         searchListTestCaseNames(client, unownedLink, mine).contains(unownedFailure.getName()),
         "a failing test on a table the user does not own is not theirs");
+  }
+
+  /**
+   * The landing page's Data Quality card, scoped to "Followed", lists tests with {@code
+   * followedBy=<user>}. A test's followers are its table's, so a follow lists the table's tests at
+   * once, however long ago they were indexed, and an unfollow takes them out.
+   */
+  @Test
+  void test_searchListByFollower_listsTestsOnFollowedTables(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    User follower = SharedEntities.get().USER1;
+    Table followed = createTable(ns);
+    Table unfollowed = createTable(ns);
+    TestCase followedTest =
+        createTestCaseWithStatus(client, ns, followed, "followed_failed", TestCaseStatus.Failed);
+    TestCase unfollowedTest =
+        createTestCaseWithStatus(
+            client, ns, unfollowed, "unfollowed_failed", TestCaseStatus.Failed);
+    String followedLink = String.format("<#E::table::%s>", followed.getFullyQualifiedName());
+    String unfollowedLink = String.format("<#E::table::%s>", unfollowed.getFullyQualifiedName());
+    String byFollower = "followedBy=" + follower.getName();
+
+    Awaitility.await("both tests are indexed")
+        .atMost(120, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertTrue(
+                  searchListTestCaseNames(client, followedLink, "")
+                      .contains(followedTest.getName()));
+              assertTrue(
+                  searchListTestCaseNames(client, unfollowedLink, "")
+                      .contains(unfollowedTest.getName()));
+            });
+
+    String followers = "/v1/tables/" + followed.getId() + "/followers";
+    client.getHttpClient().execute(HttpMethod.PUT, followers, follower.getId(), ChangeEvent.class);
+    assertTrue(
+        searchListTestCaseNames(client, followedLink, byFollower).contains(followedTest.getName()),
+        "a test on a table the user follows is followed");
+    assertFalse(
+        searchListTestCaseNames(client, unfollowedLink, byFollower)
+            .contains(unfollowedTest.getName()),
+        "a test on a table the user does not follow is not");
+
+    client
+        .getHttpClient()
+        .execute(HttpMethod.DELETE, followers + "/" + follower.getId(), null, ChangeEvent.class);
+    assertFalse(
+        searchListTestCaseNames(client, followedLink, byFollower).contains(followedTest.getName()),
+        "an unfollow takes the table's tests out");
   }
 
   @Test

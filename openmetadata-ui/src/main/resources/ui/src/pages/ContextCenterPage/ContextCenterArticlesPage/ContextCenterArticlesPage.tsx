@@ -645,11 +645,20 @@ const ContextCenterArticlesPage = () => {
     </ReflexContainer>
   );
 
+  const hasVersionTimeline = Boolean(version);
+
   return (
     <div
-      className={`tw:flex tw:flex-col tw:w-full tw:h-full ${contextCenterClassBase.getPageContainerClassName(
-        isAiMode
-      )}`}
+      className={classNames(
+        'tw:flex tw:flex-col tw:h-full',
+        contextCenterClassBase.getPageContainerClassName(isAiMode),
+        // The version history is fixed to the viewport edge; `version-data` narrows the page
+        // to keep it clear (it loses to `tw:w-full`, so the two are exclusive).
+        {
+          'version-data': hasVersionTimeline,
+          'tw:w-full': !hasVersionTimeline,
+        }
+      )}
       data-testid="context-center-articles-page">
       <PageLayout
         className={pageLayoutClassNames.root}
