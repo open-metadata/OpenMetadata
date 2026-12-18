@@ -62,6 +62,7 @@ import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -76,6 +77,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -137,9 +139,12 @@ import org.openmetadata.service.apps.bundles.searchIndex.IndexingFailureRecorder
 import org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.EsUtils;
@@ -3788,6 +3793,90 @@ class SearchRepositoryBehaviorTest {
     assertEquals(Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS), ran.getFirst().fields());
     assertEquals(0, claim.finished.get());
     assertEquals(1, claim.missed.get(), "the failed page is reported to the row");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+  void aReplayChunkFailureRetainsItsAttemptBudget(
+      final boolean hasDescendants, final boolean inlineRefresh) throws Exception {
+    final IndexMapping databaseMapping =
+        IndexMapping.builder()
+            .indexName(DATABASE_MAPPING.getIndexName())
+            .alias(Entity.DATABASE)
+            .childAliases(List.of(Entity.TABLE))
+            .indexMappingFile("/elasticsearch/%s/database_index_mapping.json")
+            .build();
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.DATABASE, databaseMapping, Entity.TABLE, TABLE_MAPPING), CLUSTER);
+    final AtomicInteger reconciles = new AtomicInteger();
+    setPrivateField(
+        repo,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(
+            reconcile -> reconciles.incrementAndGet(), Runnable::run, Duration.ZERO));
+    final List<Runnable> refreshTasks = new ArrayList<>();
+    final Executor executor = inlineRefresh ? Runnable::run : refreshTasks::add;
+    setPrivateField(
+        repo, "childChunkAccess", InlineChildChunkAccessRefresh.failingListing(executor));
+    final UUID databaseId = UUID.randomUUID();
+    final EntityInterface<?> database = mockEntity(Entity.DATABASE, databaseId, "db");
+    if (hasDescendants) {
+      when(Entity.getEntityRepository(Entity.TABLE)
+              .getDao()
+              .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
+          .thenReturn(List.of(new EntityDAO.EntityIdFqnPair(UUID.randomUUID(), "db.s.t", "h.t")));
+    }
+    final ChangeDescription change = ownersAdded();
+    final SearchIndexRetryRecord record =
+        new SearchIndexRetryRecord(
+            databaseId.toString(),
+            database.getFullyQualifiedName(),
+            SearchIndexRetryQueue.withPropagationContext("initial failure", change),
+            SearchIndexRetryQueue.STATUS_IN_PROGRESS,
+            Entity.DATABASE,
+            2,
+            null,
+            "replay-claim");
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.updateFailureAndRetryCount(
+            anyString(), anyString(), anyString(), anyString(), anyString()))
+        .thenReturn(1);
+    when(queue.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
+    final SearchIndexRetryWorker worker = new SearchIndexRetryWorker(collectionDAO, repo);
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entities.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      entities
+          .when(
+              () ->
+                  Entity.getEntity(
+                      eq(Entity.DATABASE), eq(databaseId), anyString(), eq(Include.ALL), eq(false)))
+          .thenReturn(database);
+      if (!worker.propagateAfterRetry(database, record)) {
+        worker.completeClaim(record);
+      }
+      refreshTasks.forEach(Runnable::run);
+    }
+
+    if (inlineRefresh) {
+      verify(queue)
+          .updateFailureAndRetryCount(
+              eq(record.getEntityId()),
+              eq(record.getEntityFqn()),
+              anyString(),
+              eq(SearchIndexRetryQueue.STATUS_FAILED),
+              eq(record.getClaimToken()));
+      verify(queue, never()).deleteClaimed(any(), any(), any());
+    } else {
+      verify(queue).enqueueRetry(eq(record), eq(SearchIndexRetryQueue.STATUS_FAILED), any());
+      verify(queue)
+          .deleteClaimed(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
+    }
+    assertEquals(hasDescendants ? 1 : 0, reconciles.get());
+    verify(queue, never()).enqueue(any(), any(), any(), any());
   }
 
   /** A replay with nothing to reconcile leaves the row for the retry worker to complete. */

@@ -87,7 +87,9 @@ domains then disagreed with what the API returns.
   replaced by a later domain change of the same parent; a replay therefore reconciles every
   reference list its level passes down, whatever its change names. The row stays claimed while the reconcile it queued waits and runs, and the retry worker
   renews held reconcile claims on an independent timer (every minute; a claim goes stale after 10).
-  The reconcile completes the row when it finishes unless a nested chunk refresh has failed.
+  The reconcile completes the row when it finishes unless a child chunk refresh has failed.
+  Every child chunk refresh scheduled by a replay reports to that replay's claim, including when
+  the replay has no descendants to reconcile.
   A failed page or chunk refresh consumes one attempt per replay, while a full reconcile queue or
   server stop defers the row with backoff without consuming an attempt unless work has failed.
   A fresh change can reset the row's retry count; repeated failed replays without a fresh change

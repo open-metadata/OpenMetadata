@@ -3299,8 +3299,8 @@ public class SearchRepository {
    * database just before it is sent; a change made after that read is caught when the replay's
    * tasks finish (ADR:2026-11-03-a-failed-background-propagation-is-replayed).
    *
-   * @param claim the retry row the change was read from, which the reconcile of inherited owners
-   *     and domains the replay queues reports to when it ends
+   * @param claim the retry row the change was read from, which its chunk refreshes and reconcile
+   *     report to
    * @return whether such a reconcile was queued and will report to {@code claim}; when not, the
    *     replay is done once this returns
    */
@@ -3345,7 +3345,13 @@ public class SearchRepository {
     if (requiresPropagation(replayed, entityType, parent)) {
       propagateEntitySearchChanges(
           new PropagatedChange(
-              entityType, parent.getId().toString(), parent, replayed, Origin.REPLAY, Set.of()),
+              entityType,
+              parent.getId().toString(),
+              parent,
+              replayed,
+              Origin.REPLAY,
+              Set.of(),
+              claim),
           indexMapping);
       reconcileQueued = reconcileReplayed(parent, claim);
     }
@@ -3888,7 +3894,18 @@ public class SearchRepository {
       EntityInterface<?> entity,
       ChangeDescription change,
       Origin origin,
-      Set<String> childAliasesWritten) {}
+      Set<String> childAliasesWritten,
+      InheritedReferenceReconciler.ReplayClaim claim) {
+    PropagatedChange(
+        final String entityType,
+        final String entityId,
+        final EntityInterface<?> entity,
+        final ChangeDescription change,
+        final Origin origin,
+        final Set<String> childAliasesWritten) {
+      this(entityType, entityId, entity, change, origin, childAliasesWritten, null);
+    }
+  }
 
   private void propagateInheritedFieldsToChildren(
       PropagatedChange propagated, IndexMapping indexMapping) throws IOException {
@@ -3903,10 +3920,7 @@ public class SearchRepository {
         if (hasScript(updates)) {
           propagateToDomainChildren(propagated.entityId(), indexMapping, updates);
         }
-        refreshChildChunkAccess(
-            propagated.entity(),
-            propagated.change(),
-            domainChildren(propagated.entityId(), indexMapping));
+        refreshChildChunkAccess(propagated, domainChildren(propagated.entityId(), indexMapping));
       } else {
         propagateToEntityChildren(propagated, indexMapping);
       }
@@ -3952,9 +3966,7 @@ public class SearchRepository {
       propagateTagChangesToTimeSeriesChildren(indexMapping, parentMatch, updates);
     }
     refreshChildChunkAccess(
-        entity,
-        changeDescription,
-        embeddedChildrenOf(entityType, propagated.entityId(), indexMapping));
+        propagated, embeddedChildrenOf(entityType, propagated.entityId(), indexMapping));
   }
 
   // Queued, not run: a wide change rewrites its descendants a page at a time for minutes. A parent
@@ -4035,18 +4047,19 @@ public class SearchRepository {
   }
 
   private void refreshChildChunkAccess(
-      EntityInterface<?> parent,
-      ChangeDescription changeDescription,
-      List<ChildChunkAccessRefresh.Children> children) {
-    List<ChildChunkAccessRefresh.Children> withIndices =
+      final PropagatedChange propagated, final List<ChildChunkAccessRefresh.Children> children) {
+    final List<ChildChunkAccessRefresh.Children> withIndices =
         children.stream().filter(child -> !child.indices().isEmpty()).toList();
-    if (ChildChunkAccessRefresh.changesChunkAccess(changeDescription)) {
-      childChunkAccess.schedule(
-          ChildChunkAccessRefresh.Refresh.ofChildren(
-              withIndices,
-              () ->
+    if (ChildChunkAccessRefresh.changesChunkAccess(propagated.change())) {
+      final Runnable requeue =
+          propagated.claim() != null
+              ? propagated.claim()::requeue
+              : () ->
                   SearchIndexRetryQueue.enqueueWithPropagation(
-                      parent, changeDescription, ChildChunkAccessRefresh.REQUEUE_REASON)));
+                      propagated.entity(),
+                      propagated.change(),
+                      ChildChunkAccessRefresh.REQUEUE_REASON);
+      childChunkAccess.schedule(ChildChunkAccessRefresh.Refresh.ofChildren(withIndices, requeue));
     }
   }
 

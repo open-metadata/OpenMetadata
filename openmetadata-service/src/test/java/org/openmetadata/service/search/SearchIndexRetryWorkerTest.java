@@ -515,8 +515,12 @@ class SearchIndexRetryWorkerTest {
   @Test
   void successfulRetryReplaysDurablePropagationContext() throws Exception {
     SearchRepository searchRepository = mock(SearchRepository.class);
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
     SearchIndexRetryWorker retryWorker =
-        new SearchIndexRetryWorker(mock(CollectionDAO.class), searchRepository);
+        new SearchIndexRetryWorker(collectionDAO, searchRepository);
     EntityInterface<?> entity = mock(EntityInterface.class);
     ChangeDescription changeDescription =
         new ChangeDescription()
@@ -532,7 +536,10 @@ class SearchIndexRetryWorkerTest {
     String failureReason =
         SearchIndexRetryQueue.withPropagationContext("bulk flush timed out", changeDescription);
 
-    assertFalse(retryWorker.propagateAfterRetry(entity, recordWithReason(failureReason)));
+    final SearchIndexRetryRecord record = recordWithReason(failureReason);
+    assertTrue(retryWorker.propagateAfterRetry(entity, record));
+    verify(queue)
+        .deleteClaimed(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
 
     ArgumentCaptor<ChangeDescription> changeCaptor =
         ArgumentCaptor.forClass(ChangeDescription.class);

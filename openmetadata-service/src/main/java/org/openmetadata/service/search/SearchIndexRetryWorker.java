@@ -590,27 +590,30 @@ public class SearchIndexRetryWorker implements Managed {
    * reconcile reports, the claim is renewed periodically. A server that dies leaves the claim to
    * go stale, and another worker replays it.
    *
-   * @return whether the record stays claimed for a queued reconcile; when not, the caller
+   * @return whether the propagation replay owns completion of the record; otherwise the caller
    *     completes it
    */
   boolean propagateAfterRetry(
       final EntityInterface<?> rootEntity, final SearchIndexRetryRecord record) throws IOException {
     final ChangeDescription propagationChangeDescription =
         SearchIndexRetryQueue.getPropagationContext(record.getFailureReason());
-    boolean held = false;
+    boolean replayed = false;
     if (rootEntity != null && propagationChangeDescription != null) {
+      final HeldClaim claim = new HeldClaim(record);
       heldClaims.add(record);
       try {
-        held =
-            searchRepository.propagateEntityAfterRetry(
-                rootEntity, propagationChangeDescription, new HeldClaim(record));
+        if (!searchRepository.propagateEntityAfterRetry(
+            rootEntity, propagationChangeDescription, claim)) {
+          claim.finished();
+        }
+        replayed = true;
       } finally {
-        if (!held) {
+        if (!replayed) {
           heldClaims.remove(record);
         }
       }
     }
-    return held;
+    return replayed;
   }
 
   /** A record that waits for the reconcile its replay queued. */
