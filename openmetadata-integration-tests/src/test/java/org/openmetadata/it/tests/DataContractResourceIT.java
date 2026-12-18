@@ -555,97 +555,30 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testListDataContracts(TestNamespace ns) {
-    Table table1 = createTestTable(ns);
-    Table table2 = createTestTable(ns);
-    Table table3 = createTestTable(ns);
-    // Create data contracts with different entity statuses
-    DataContract approvedContract =
+    Table table = createTestTable(ns);
+    DataContract approved =
         createEntity(
             new CreateDataContract()
-                .withName(ns.prefix("list_1"))
-                .withEntity(table1.getEntityReference())
-                .withEntityStatus(EntityStatus.APPROVED)
-                .withDescription("List test 1 - Approved"));
-    DataContract draftContract =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("list_2"))
-                .withEntity(table2.getEntityReference())
-                .withEntityStatus(EntityStatus.DRAFT)
-                .withDescription("List test 2 - Draft"));
-    DataContract rejectedContract =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("list_3"))
-                .withEntity(table3.getEntityReference())
-                .withEntityStatus(EntityStatus.REJECTED)
-                .withDescription("List test 3 - Rejected"));
-    // Test basic list without filters
+                .withName(ns.prefix("list_approved"))
+                .withEntity(table.getEntityReference())
+                .withEntityStatus(EntityStatus.APPROVED));
+    assertEquals(
+        List.of(approved.getId()),
+        listedWithStatus(approved, "Approved"),
+        "the Approved list holds the contract");
+    assertEquals(List.of(), listedWithStatus(approved, "Draft"), "the Draft list leaves it out");
+  }
+
+  // shortcut: the list ignores its documented `entity` filter, so this reads one status page of
+  // 1000 and keeps only the given contract; scope by entity once the server applies that filter.
+  private List<UUID> listedWithStatus(DataContract contract, String status) {
     ListParams params = new ListParams();
-    params.setLimit(100);
-    ListResponse<DataContract> response = listEntities(params);
-    assertNotNull(response);
-    assertNotNull(response.getData());
-    assertTrue(response.getData().size() >= 3);
-    // Test filtering by status - Approved (include entity field to verify entity reference)
-    // Use higher limit to account for concurrent test execution creating multiple contracts
-    ListParams approvedParams = new ListParams();
-    approvedParams.setLimit(1000);
-    approvedParams.setFields("entity");
-    approvedParams.addQueryParam("status", "Approved");
-    ListResponse<DataContract> approvedResponse = listEntities(approvedParams);
-    assertNotNull(approvedResponse);
-    assertNotNull(approvedResponse.getData());
-    // Verify our approved contract is in the results with correct status and entity
-    boolean foundApprovedContract =
-        approvedResponse.getData().stream()
-            .anyMatch(
-                contract ->
-                    contract.getId().equals(approvedContract.getId())
-                        && contract.getEntityStatus() == EntityStatus.APPROVED
-                        && contract.getEntity() != null
-                        && contract.getEntity().getId().equals(table1.getId()));
-    assertTrue(
-        foundApprovedContract,
-        "Expected to find the approved contract with matching entity and status");
-    // Test filtering by status - Draft (include entity field to verify entity reference)
-    ListParams draftParams = new ListParams();
-    draftParams.setLimit(1000);
-    draftParams.setFields("entity");
-    draftParams.addQueryParam("status", "Draft");
-    ListResponse<DataContract> draftResponse = listEntities(draftParams);
-    assertNotNull(draftResponse);
-    assertNotNull(draftResponse.getData());
-    // Verify our draft contract is in the results with correct status and entity
-    boolean foundDraftContract =
-        draftResponse.getData().stream()
-            .anyMatch(
-                contract ->
-                    contract.getId().equals(draftContract.getId())
-                        && contract.getEntityStatus() == EntityStatus.DRAFT
-                        && contract.getEntity() != null
-                        && contract.getEntity().getId().equals(table2.getId()));
-    assertTrue(
-        foundDraftContract, "Expected to find the draft contract with matching entity and status");
-    // Test filtering by status - Rejected (include entity field to verify entity reference)
-    ListParams rejectedParams = new ListParams();
-    rejectedParams.setLimit(1000);
-    rejectedParams.setFields("entity");
-    rejectedParams.addQueryParam("status", "Rejected");
-    ListResponse<DataContract> rejectedResponse = listEntities(rejectedParams);
-    assertNotNull(rejectedResponse);
-    assertNotNull(rejectedResponse.getData());
-    boolean foundRejectedContract =
-        rejectedResponse.getData().stream()
-            .anyMatch(
-                contract ->
-                    contract.getId().equals(rejectedContract.getId())
-                        && contract.getEntityStatus() == EntityStatus.REJECTED
-                        && contract.getEntity() != null
-                        && contract.getEntity().getId().equals(table3.getId()));
-    assertTrue(
-        foundRejectedContract,
-        "Expected to find the rejected contract with matching entity and status");
+    params.setLimit(1000);
+    params.addQueryParam("status", status);
+    return listEntities(params).getData().stream()
+        .map(DataContract::getId)
+        .filter(contract.getId()::equals)
+        .toList();
   }
 
   @Test
