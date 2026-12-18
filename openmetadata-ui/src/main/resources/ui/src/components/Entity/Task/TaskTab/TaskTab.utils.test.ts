@@ -73,6 +73,7 @@ describe('computeWorkflowTaskAccess', () => {
     computeWorkflowTaskAccess({
       isRequestApproval: true,
       hasChangeRequest: false,
+      isStatusRequest: false,
       isAssignee: false,
       isPartOfAssigneeTeam: false,
       hasEditAccess: true,
@@ -91,6 +92,19 @@ describe('computeWorkflowTaskAccess', () => {
       access({ isRequestApproval: false, hasChangeRequest: true })
         .showsWorkflowActions
     ).toBe(false);
+  });
+
+  it('shows a status request only to its assignees, not to an admin or the owner who raised it', () => {
+    const statusRequest = { isRequestApproval: false, isStatusRequest: true };
+
+    expect(access({ ...statusRequest, isCreator: true })).toEqual({
+      hasWorkflowAccess: false,
+      showsWorkflowActions: false,
+    });
+    expect(access({ ...statusRequest, isAssignee: true })).toEqual({
+      hasWorkflowAccess: true,
+      showsWorkflowActions: true,
+    });
   });
 
   it('keeps edit access for other workflow tasks', () => {

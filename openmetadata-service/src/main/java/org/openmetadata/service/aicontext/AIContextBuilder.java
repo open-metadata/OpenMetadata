@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,7 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.MetricExpression;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
+import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
@@ -82,10 +84,13 @@ import org.openmetadata.schema.type.aicontext.TableContext;
 import org.openmetadata.schema.type.aicontext.TableDataModel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.ContextFileRepository;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.MetricRepository;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
+import org.openmetadata.service.resources.drive.ContextFileVisibility;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.PageBodyTextContributor;
 import org.openmetadata.service.search.vector.VectorIndexService;
@@ -1059,9 +1064,132 @@ public class AIContextBuilder {
         items,
         capWithLog(findAttachedPages(entity), MAX_ARTICLES, "articles"),
         this::toArticleKnowledgeItem);
-    pillsForContext(loadPills(findAttachedPills(entity)), this::visibleToCaller)
+    final List<ContextMemory> attached =
+        withLinkedDocumentPills(
+            loadPills(findAttachedPills(entity)),
+            findLinkedDocuments(entity),
+            this::openableByCaller,
+            this::extractedPills);
+    pillsForContext(attached, this::visibleToCaller)
         .forEach(pill -> items.add(toPillKnowledgeItem(pill)));
     return items;
+  }
+
+  /**
+   * Adds, after the asset's own pills, the pills extracted from the documents linked to it that the
+   * caller may open; never a document's text. They share the asset's pill cap and knowledge budget
+   * (ADR:2026-12-08-linked-documents-reach-ai-context-as-their-approved-memories).
+   */
+  static List<ContextMemory> withLinkedDocumentPills(
+      final List<ContextMemory> attached,
+      final List<ContextFile> linkedDocuments,
+      final UnaryOperator<List<ContextFile>> openableByCaller,
+      final Function<List<UUID>, List<ContextMemory>> extractedPills) {
+    final List<ContextFile> live =
+        linkedDocuments.stream().filter(file -> !Boolean.TRUE.equals(file.getDeleted())).toList();
+    final List<UUID> documentIds =
+        openableByCaller.apply(live).stream().map(ContextFile::getId).toList();
+    final Map<UUID, ContextMemory> pills = new LinkedHashMap<>();
+    attached.forEach(pill -> pills.putIfAbsent(pill.getId(), pill));
+    if (!documentIds.isEmpty()) {
+      extractedPills.apply(documentIds).forEach(pill -> pills.putIfAbsent(pill.getId(), pill));
+    }
+    return new ArrayList<>(pills.values());
+  }
+
+  /**
+   * Documents linked to the asset ({@code asset --RELATED_TO--> contextFile}), read without their
+   * extracted text. Which documents a caller may open depends on who asks, so a build with no
+   * caller (persona materialization, whose shared documents drop pills anyway) reads none.
+   */
+  private List<ContextFile> findLinkedDocuments(final EntityInterface<?> entity) {
+    List<ContextFile> documents = List.of();
+    if (authorizer != null && securityContext != null) {
+      try {
+        final List<UUID> ids =
+            Entity.getEntityRepository(entityType)
+                .findToRecords(
+                    entity.getId(), entityType, Relationship.RELATED_TO, Entity.CONTEXT_FILE)
+                .stream()
+                .map(EntityRelationshipRecord::getId)
+                .distinct()
+                .toList();
+        documents = ids.isEmpty() ? List.of() : loadDocuments(ids);
+      } catch (Exception e) {
+        LOG.warn("AIContext: failed to list linked documents for {}: {}", fqn, e.getMessage());
+      }
+    }
+    return documents;
+  }
+
+  private List<ContextFile> loadDocuments(final List<UUID> ids) {
+    final ContextFileRepository files = contextFileRepository();
+    return files.getWithoutExtractedText(
+        capWithLog(ids, MAX_PILLS_SCANNED, "linked documents"),
+        ResourceContext.authorizationFields(
+            files, files.getFields(ContextFileVisibility.guardFields(null))),
+        Include.NON_DELETED);
+  }
+
+  /** The rule the Documents listing applies: the caller's row check, then the file's sharing. */
+  private List<ContextFile> openableByCaller(final List<ContextFile> documents) {
+    List<ContextFile> openable = List.of();
+    try {
+      openable =
+          documents.isEmpty()
+              ? documents
+              : contextFileRepository()
+                  .retainVisible(
+                      documents,
+                      securityContext,
+                      new ViewPermissionFilter(authorizer),
+                      List.of(MetadataOperation.VIEW_BASIC));
+    } catch (Exception e) {
+      // Fail closed: a document whose access could not be decided is left out.
+      LOG.warn("AIContext: failed to check linked documents for {}: {}", fqn, e.getMessage());
+    }
+    return openable;
+  }
+
+  /** The pills extracted from the documents, newest first, since the pill cap keeps the first ones. */
+  private List<ContextMemory> extractedPills(final List<UUID> documentIds) {
+    // The bulk read by id does not keep the query's order.
+    return loadPills(findExtractedPills(documentIds)).stream()
+        .sorted(Comparator.comparing(ContextMemory::getUpdatedAt).reversed())
+        .toList();
+  }
+
+  /**
+   * Approved, live pills extracted from the documents ({@code contextFile --MENTIONED_IN-->
+   * contextMemory}). The query filters the status, so unapproved candidates cannot fill the scan
+   * window.
+   */
+  private List<EntityReference> findExtractedPills(final List<UUID> documentIds) {
+    List<EntityReference> pills = new ArrayList<>();
+    try {
+      pills =
+          Entity.getCollectionDAO()
+              .contextMemoryDAO()
+              .listExtractedFromFiles(
+                  documentIds.stream().map(UUID::toString).toList(),
+                  Relationship.MENTIONED_IN.ordinal(),
+                  ContextMemoryStatus.APPROVED.value(),
+                  MAX_PILLS_SCANNED)
+              .stream()
+              .map(
+                  id ->
+                      new EntityReference()
+                          .withId(UUID.fromString(id))
+                          .withType(Entity.CONTEXT_MEMORY))
+              .toList();
+    } catch (Exception e) {
+      LOG.warn("AIContext: failed to list document pills for {}: {}", fqn, e.getMessage());
+    }
+    return pills;
+  }
+
+  private static ContextFileRepository contextFileRepository() {
+    return (ContextFileRepository) Entity.getEntityRepository(Entity.CONTEXT_FILE);
   }
 
   /**

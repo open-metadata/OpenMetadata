@@ -163,6 +163,16 @@ public final class MetadataCollectionService {
   }
 
   /**
+   * The lifecycle moved the asset off its onboarding path to {@code stage}: no task of another
+   * stage applies to it any more, so they all close.
+   */
+  public void closeTasksOutside(final EntityInterface<?> entity, final String stage) {
+    openTasksOf(entity).stream()
+        .filter(task -> isForOtherStage(payloadOf(task), stage))
+        .forEach(task -> finish(task, false));
+  }
+
+  /**
    * A soft-deleted asset can't be completed or resubmitted, so each of its open tasks, of every
    * stage, is cancelled. A restore needs nothing more: the next reconcile reopens the collection
    * task while fields are still missing.
@@ -181,11 +191,17 @@ public final class MetadataCollectionService {
   }
 
   private static boolean isRevisionOutside(final Task task, final String stage) {
-    final MetadataCompletionPayload payload =
-        JsonUtils.convertValue(task.getPayload(), MetadataCompletionPayload.class);
-    return payload.getRevision() != null
-        && payload.getStage() != null
-        && !payload.getStage().value().equals(stage);
+    final MetadataCompletionPayload payload = payloadOf(task);
+    return payload.getRevision() != null && isForOtherStage(payload, stage);
+  }
+
+  private static boolean isForOtherStage(
+      final MetadataCompletionPayload payload, final String stage) {
+    return payload.getStage() != null && !payload.getStage().value().equals(stage);
+  }
+
+  private static MetadataCompletionPayload payloadOf(final Task task) {
+    return JsonUtils.convertValue(task.getPayload(), MetadataCompletionPayload.class);
   }
 
   /** Resolving the task only re-checks it: it completes once nothing is missing. */
