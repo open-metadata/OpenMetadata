@@ -32,6 +32,7 @@ interface OntologyEntityPanelProps {
   readonly entityDetails: EntityDetailsObjectInterface;
   readonly panelPath: string;
   readonly sideDrawerOverviewOnly?: boolean;
+  readonly branchControls?: ReactNode;
   readonly ontologyRelationsSlot?: ReactNode;
   readonly onClose: () => void;
   readonly afterEntityUpdate?: (updatedData: EntityData) => void;
@@ -42,6 +43,7 @@ export const OntologyEntityPanel = ({
   entityDetails,
   panelPath,
   sideDrawerOverviewOnly = false,
+  branchControls,
   ontologyRelationsSlot,
   onClose,
   afterEntityUpdate,
@@ -86,6 +88,7 @@ export const OntologyEntityPanel = ({
       }}>
       {() => (
         <>
+          {branchControls}
           <EntitySummaryPanel
             isSideDrawer
             afterEntityUpdate={afterEntityUpdate}
