@@ -25,6 +25,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Select } from './select';
 import { SelectListBox } from './select-list-box';
 
+// The test env registers no i18n backend, so resolve the empty-state key to its
+// en-us text; every other key falls through as the raw key.
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { entity?: string }) =>
+      key === 'label.no-entity-found' ? `No ${options?.entity} found` : key,
+  }),
+}));
+
 describe('Select in a modal', () => {
   it.each(['pointer', 'keyboard'] as const)(
     'commits a selection from an unfocused trigger using %s',
@@ -231,6 +240,19 @@ describe('Select with no items', () => {
     await user.click(screen.getByRole('button', { name: /Teams/ }));
 
     expect(await screen.findByText('Nothing to map')).toBeInTheDocument();
+  });
+
+  it('names the entity in the default empty state', async () => {
+    const user = userEvent.setup();
+    render(
+      <Select aria-label="Teams" entityLabel="teams" items={[]}>
+        {(item) => <Select.Item id={item.id}>{item.label}</Select.Item>}
+      </Select>
+    );
+
+    await user.click(screen.getByRole('button', { name: /Teams/ }));
+
+    expect(await screen.findByText('No teams found')).toBeInTheDocument();
   });
 });
 

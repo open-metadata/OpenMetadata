@@ -37,7 +37,7 @@ describe('ManageMenu', () => {
     useLimitStore.setState({ config: null, resourceLimit: {} });
   });
 
-  it('should open on the trigger and run the chosen item with an antd-compatible event', async () => {
+  it('should open on the trigger and run the chosen item with a `{ key, keyPath, domEvent }` click payload', async () => {
     const onRename = jest.fn((info) => info.domEvent.stopPropagation());
 
     render(
@@ -87,7 +87,7 @@ describe('ManageMenu', () => {
     expect(screen.queryByTestId('manage-button')).not.toBeInTheDocument();
   });
 
-  it('should keep only item entries when adapting antd-shaped items', () => {
+  it('should keep only item entries when adapting plain menu-item objects', () => {
     const onClick = jest.fn();
 
     expect(

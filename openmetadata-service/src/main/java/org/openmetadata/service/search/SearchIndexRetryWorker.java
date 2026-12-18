@@ -692,12 +692,12 @@ public class SearchIndexRetryWorker implements Managed {
             .getSearchIndexFactory()
             .buildIndex(entityType, entity)
             .buildSearchIndexDoc();
-    searchRepository
-        .getSearchClient()
-        .createEntity(
-            searchRepository.getWriteIndexName(indexMapping),
-            entity.getId().toString(),
-            JsonUtils.pojoToJson(doc));
+    String docJson = JsonUtils.pojoToJson(doc);
+    for (String indexName : searchRepository.getWriteIndexNames(indexMapping)) {
+      searchRepository
+          .getSearchClient()
+          .createEntity(indexName, entity.getId().toString(), docJson);
+    }
   }
 
   private void addChildrenByRelation(

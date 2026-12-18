@@ -168,6 +168,7 @@ export const getDomainDetailTabs = ({
   feedCount,
   onFeedUpdate,
   onUpdateEntityDetails,
+  onUpdateFeedCount,
   onDeleteSubDomain,
   labelMap,
 }: DomainDetailPageTabProps) => {
@@ -261,6 +262,7 @@ export const getDomainDetailTabs = ({
                 urlFqn={domain.fullyQualifiedName}
                 onFeedUpdate={onFeedUpdate ?? noop}
                 onUpdateEntityDetails={onUpdateEntityDetails}
+                onUpdateFeedCount={onUpdateFeedCount}
               />
             ),
           },

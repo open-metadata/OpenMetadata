@@ -18,7 +18,7 @@ import os
 from unittest import TestCase
 
 import pytest
-from sqlalchemy import Column, MetaData, Table
+from sqlalchemy import Column, Integer, MetaData, Table
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
 
@@ -122,7 +122,7 @@ class ColumnTypeParseTest(TestCase):
 
 
 def test_check_datalake_type():
-    import pandas as pd
+    import pandas as pd  # pylint: disable=import-outside-toplevel
 
     assert_col_type_dict = {
         "column1": DataType.INT,
@@ -256,22 +256,22 @@ class TestDecimalPrecisionContract:
         assert parsed["arrayDataType"] == "DECIMAL"
 
 
-def test_create_sqlalchemy_type_accepts_reflection_arguments():
+def test_create_sqlalchemy_type_repr_ignores_reflection_arguments():
     """MetaData.reflect passes typmod args, e.g. GEOMETRY("Point", "4326") for
-    geometry(Point,4326); the placeholder type must accept and ignore them (#40870).
+    geometry(Point,4326); the placeholder type must accept them (#40870).
     """
-    from sqlalchemy import Column, Integer, MetaData, Table
-    from sqlalchemy.dialects import postgresql
-    from sqlalchemy.schema import CreateTable
-
     geometry = create_sqlalchemy_type("GEOMETRY")
 
     assert repr(geometry()) == "GEOMETRY()"
     assert repr(geometry("Point", "4326")) == "GEOMETRY()"
     assert repr(geometry("Point", "4326", collation="default")) == "GEOMETRY()"
 
+
+def test_create_sqlalchemy_type_reflects_geometry_with_typmod():
+    geometry = create_sqlalchemy_type("GEOMETRY")
     dialect = postgresql.dialect()
     dialect.ischema_names = {**dialect.ischema_names, "geometry": geometry}
+
     reflected = dialect._reflect_type(  # pylint: disable=protected-access
         format_type="geometry(Point,4326)",
         domains={},
@@ -279,18 +279,36 @@ def test_create_sqlalchemy_type_accepts_reflection_arguments():
         type_description="column b.g",
         collation="C",
     )
+
     assert isinstance(reflected, geometry)
 
-    reflected_array = dialect._reflect_type(  # pylint: disable=protected-access
+
+def test_create_sqlalchemy_type_reflects_geometry_array_with_typmod():
+    geometry = create_sqlalchemy_type("GEOMETRY")
+    dialect = postgresql.dialect()
+    dialect.ischema_names = {**dialect.ischema_names, "geometry": geometry}
+
+    reflected = dialect._reflect_type(  # pylint: disable=protected-access
         format_type="geometry(Point,4326)[]",
         domains={},
         enums={},
         type_description="column b.g",
         collation=None,
     )
-    assert isinstance(reflected_array.item_type, geometry)
 
-    table = Table("b", MetaData(), Column("id", Integer), Column("g", reflected), schema="public")
+    assert isinstance(reflected.item_type, geometry)
+
+
+def test_create_sqlalchemy_type_renders_in_ddl():
+    geometry = create_sqlalchemy_type("GEOMETRY")
+    table = Table(
+        "b",
+        MetaData(),
+        Column("id", Integer),
+        Column("g", geometry("Point", "4326")),
+        schema="public",
+    )
+
     assert "g GEOMETRY" in str(CreateTable(table))
 
 
