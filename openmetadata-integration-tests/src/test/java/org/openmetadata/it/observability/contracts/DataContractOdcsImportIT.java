@@ -1386,7 +1386,9 @@ public class DataContractOdcsImportIT {
     tableObject.setPartitionKeyPosition(null);
     odcs.setSchema(List.of(tableObject));
 
-    return SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
+    return SdkClients.adminClient()
+        .dataContracts()
+        .importFromODCS(odcs, table.getId(), "table", false);
   }
 
   private static String odcsWithQualityRules(String contractName, String tableName) {
