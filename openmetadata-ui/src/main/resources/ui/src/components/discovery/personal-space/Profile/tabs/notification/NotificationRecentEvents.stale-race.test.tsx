@@ -426,4 +426,54 @@ describe('NotificationRecentEvents staleness guard (out-of-order responses)', ()
       screen.getByTestId('event-collapse-evt-failed-p1')
     ).toBeInTheDocument();
   });
+
+  it('keeps skeletons visible when a stale request fails while a newer request is still pending', async () => {
+    await renderAndResolveMount(ALL_PAGE_1);
+
+    // Begin page-3 navigation (filter ALL) and keep it pending (stale).
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('goto-page-3'));
+    });
+
+    expect(pending[1]).toBeDefined();
+    expect(screen.getAllByTestId('skeleton').length).toBeGreaterThan(0);
+
+    // Switch filter to "failed" (pending[2]) which supersedes page-3, and keep
+    // it pending so the newer request has NOT yet resolved or cleared loading.
+    await act(async () => {
+      fireEvent.click(
+        screen.getByTestId(`filter-option-${filterOptions.FAILED}`)
+      );
+    });
+
+    expect(pending[2]).toBeDefined();
+
+    const { showErrorToast } = jest.requireMock(
+      '../../../../../../utils/ToastUtils'
+    );
+
+    // The stale page-3 request fails while the newer "failed" request is still
+    // in flight. Its `finally` must NOT clear loading, or skeletons would
+    // vanish before the newer response arrives. An unconditional
+    // `setLoading(false)` here would make the next assertion fail.
+    await act(async () => {
+      pending[1].reject(new AxiosError('stale page-3 fetch failed'));
+    });
+
+    expect(showErrorToast).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId('skeleton').length).toBeGreaterThan(0);
+
+    // Now the newer "failed" response resolves and its rows take over.
+    await act(async () => {
+      pending[2].resolve(FAILED_PAGE_1);
+    });
+
+    expect(screen.getByTestId('applied-filter-text')).toHaveTextContent(
+      'failed'
+    );
+    expect(
+      screen.getByTestId('event-collapse-evt-failed-p1')
+    ).toBeInTheDocument();
+    expect(screen.queryAllByTestId('skeleton')).toHaveLength(0);
+  });
 });
