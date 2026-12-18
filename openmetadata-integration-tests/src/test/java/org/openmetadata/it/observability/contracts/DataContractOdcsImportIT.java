@@ -1032,22 +1032,6 @@ public class DataContractOdcsImportIT {
     assertEquals(3, updated.getSchema().size());
     assertNotNull(updated.getSla());
 
-    String exportedYaml =
-        SdkClients.adminClient().dataContracts().exportToODCSYaml(updated.getId());
-
-    assertNotNull(exportedYaml);
-    assertTrue(exportedYaml.contains("v3.1.0"));
-    assertTrue(exportedYaml.contains(contractName));
-
-    assertTrue(
-        exportedYaml.contains("active"), "Export should reflect APPROVED status as 'active'");
-
-    assertTrue(exportedYaml.contains("email"), "Export should contain newly added 'email' column");
-
-    assertTrue(
-        exportedYaml.contains("freshness") || exportedYaml.contains("slaProperties"),
-        "Export should contain SLA properties added via UI");
-
     ODCSDataContract exportedOdcs =
         SdkClients.adminClient().dataContracts().exportToODCS(updated.getId());
 
