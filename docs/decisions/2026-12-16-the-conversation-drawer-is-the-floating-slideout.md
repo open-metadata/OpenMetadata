@@ -1,7 +1,7 @@
 # In AI mode, one conversation drawer, `ConversationDrawer`, on the floating SlideoutMenu with no tabs
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-18 (AI mode only; composer moved to the footer)
+- **Revisions:** v1 2026-12-16 (initial) · v2 2026-12-18 (AI mode only; composer moved to the footer)
 - **Deciders:** Rohit0301
 - **Guard:** `ConversationDrawer.test.tsx` (floating variant, title, no tablist); `reviewer` for the one-drawer rule
 - **Related:** open-metadata/openmetadata-collate#9696, open-metadata/openmetadata-collate#8891, ADR:2026-12-04-creation-drawers-are-slideout-menu-guide-variants, ADR:2026-10-24-conversation-drawers-are-40vw-wide-with-a-480px-floor
