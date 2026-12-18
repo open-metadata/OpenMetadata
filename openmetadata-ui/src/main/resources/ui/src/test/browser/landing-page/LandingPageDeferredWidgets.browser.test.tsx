@@ -48,6 +48,19 @@ describe('Landing page deferred widgets', suiteTimeout(120_000), () => {
       })
       .toBeVisible();
 
+    // The first card mounting shows the deferral has run its first check.
+    await expect
+      .poll(
+        () =>
+          page
+            .getByTestId(
+              `deferred-widget-${LandingPageWidgetKeys.PLATFORM_HEALTH}`
+            )
+            .element().childElementCount,
+        { timeout: scaled(30_000) }
+      )
+      .toBeGreaterThan(0);
+
     await networkIdle();
 
     // The grid places a card with top/left on its first render. With CSS
@@ -61,6 +74,7 @@ describe('Landing page deferred widgets', suiteTimeout(120_000), () => {
     expect(
       getComputedStyle(cell as HTMLElement).transitionProperty
     ).not.toContain('transform');
+    expect(kpiSlot().element().childElementCount).toBe(0);
     expect(kpiRequests).toBe(0);
 
     kpiSlot().element().scrollIntoView();
