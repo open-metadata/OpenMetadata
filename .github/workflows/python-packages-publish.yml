@@ -21,6 +21,8 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     environment: release
+    env:
+      TWINE_PYTHON: ${{ github.workspace }}/ingestion/.nox/release-publish/bin/python
     steps:
       - uses: actions/checkout@v7
       - name: Set up Python 3.10
@@ -35,12 +37,16 @@ jobs:
           sudo make install_antlr_cli
           make release_python_packages
       - name: Publish OpenMetadata Ingestion to PyPI
+        working-directory: ingestion
         env:
           TWINE_USERNAME: '${{ secrets.TWINE_OPENMETADATA_INGESTION_USERNAME }}'
           TWINE_PASSWORD: '${{ secrets.TWINE_OPENMETADATA_INGESTION_PASSWORD }}'
-        run: ingestion/.nox/release-publish/bin/python -I -m twine upload ingestion/dist/*.whl ingestion/dist/*.tar.gz --verbose
+        run: |
+          "$TWINE_PYTHON" -I -m twine upload dist/*.whl dist/*.tar.gz --verbose
       - name: Publish OpenMetadata Managed (Airflow) APIs to PyPI
+        working-directory: openmetadata-airflow-apis
         env:
           TWINE_USERNAME: '${{ secrets.TWINE_OPENMETADATA_AIRFLOW_MANAGED_APIS_USERNAME }}'
           TWINE_PASSWORD: '${{ secrets.TWINE_OPENMETADATA_AIRFLOW_MANAGED_APIS_PASSWORD }}'
-        run: ingestion/.nox/release-publish/bin/python -I -m twine upload openmetadata-airflow-apis/dist/*.whl openmetadata-airflow-apis/dist/*.tar.gz --verbose
+        run: |
+          "$TWINE_PYTHON" -I -m twine upload dist/*.whl dist/*.tar.gz --verbose

@@ -129,6 +129,7 @@ def distribution(project, pattern):
 def check(uv, pattern):
     sdk = distribution(SDK, pattern)
     airflow = distribution(AIRFLOW, pattern)
+    sdk_wheel = distribution(SDK, "*.whl")
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary)
         validate(
@@ -148,7 +149,7 @@ def check(uv, pattern):
             AIRFLOW,
             directory / "api",
             ["--group", "test"],
-            [("openmetadata-ingestion[airflow,pii-processor]", sdk), ("openmetadata-managed-apis", airflow)],
+            [("openmetadata-ingestion[airflow,pii-processor]", sdk_wheel), ("openmetadata-managed-apis", airflow)],
             "from importlib.metadata import entry_points, version\n"
             "from importlib.resources import files\n"
             "from airflow.plugins_manager import AirflowPlugin\n"
