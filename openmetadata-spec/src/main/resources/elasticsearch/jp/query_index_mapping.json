@@ -39,6 +39,25 @@
             "asciifolding",
             "flatten_graph"
           ]
+        },
+        "om_ngram": {
+          "type": "custom",
+          "tokenizer": "n_gram_tokenizer",
+          "filter": [
+            "lowercase",
+            "asciifolding"
+          ]
+        }
+      },
+      "tokenizer": {
+        "n_gram_tokenizer": {
+          "type": "ngram",
+          "min_gram": 1,
+          "max_gram": 2,
+          "token_chars": [
+            "letter",
+            "digit"
+          ]
         }
       },
       "filter": {
@@ -110,6 +129,10 @@
             "type": "keyword",
             "ignore_above": 256
           },
+          "ngram": {
+            "type": "text",
+            "analyzer": "om_ngram"
+          },
           "compound": {
             "type": "text",
             "analyzer": "om_compound_analyzer"
@@ -180,7 +203,26 @@
       },
       "displayName": {
         "type": "text",
-        "analyzer": "om_analyzer_jp"
+        "analyzer": "om_analyzer_jp",
+        "fields": {
+          "keyword": {
+            "type": "keyword",
+            "normalizer": "lowercase_normalizer",
+            "ignore_above": 256
+          },
+          "actualCase": {
+            "type": "keyword",
+            "ignore_above": 256
+          },
+          "ngram": {
+            "type": "text",
+            "analyzer": "om_ngram"
+          },
+          "compound": {
+            "type": "text",
+            "analyzer": "om_compound_analyzer"
+          }
+        }
       },
       "description": {
         "type": "text",

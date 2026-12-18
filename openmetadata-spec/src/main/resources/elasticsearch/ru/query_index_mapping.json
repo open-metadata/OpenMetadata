@@ -145,6 +145,10 @@
             "type": "keyword",
             "ignore_above": 256
           },
+          "ngram": {
+            "type": "text",
+            "analyzer": "om_ngram"
+          },
           "compound": {
             "type": "text",
             "analyzer": "om_compound_analyzer"
@@ -215,7 +219,26 @@
       },
       "displayName": {
         "type": "text",
-        "analyzer": "om_analyzer"
+        "analyzer": "om_analyzer",
+        "fields": {
+          "keyword": {
+            "type": "keyword",
+            "normalizer": "lowercase_normalizer",
+            "ignore_above": 256
+          },
+          "actualCase": {
+            "type": "keyword",
+            "ignore_above": 256
+          },
+          "ngram": {
+            "type": "text",
+            "analyzer": "om_ngram"
+          },
+          "compound": {
+            "type": "text",
+            "analyzer": "om_compound_analyzer"
+          }
+        }
       },
       "description": {
         "type": "text",
