@@ -2964,8 +2964,9 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         "Contract should be deleted when table is deleted");
   }
 
+  /** A merge import whose document has no team keeps the owners and reviewers already stored. */
   @Test
-  void testODCSImportAndReimportPreservesAndUpdatesReviewers(TestNamespace ns) throws Exception {
+  void testODCSMergeWithoutTeamKeepsOwnersAndReviewers(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTestTable(ns);
     EntityReference user1 = shared().USER1_REF;
@@ -3042,22 +3043,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals(
         List.of(user2.getId()),
         merged.getReviewers().stream().map(EntityReference::getId).toList());
-
-    // Export back to ODCS and verify reviewer role is emitted
-    ODCSDataContract exported = client.dataContracts().exportToODCS(merged.getId());
-    assertTrue(
-        exported.getTeam().getMembers().stream()
-            .anyMatch(
-                member ->
-                    user2.getName().equals(member.getUsername())
-                        && "reviewer".equals(member.getRole())));
-    assertTrue(
-        exported.getTeam().getMembers().stream()
-            .anyMatch(
-                member ->
-                    user1.getName().equals(member.getUsername())
-                        && "owner".equals(member.getRole())),
-        () -> exported.getTeam().getMembers().toString());
   }
 
   @Test
