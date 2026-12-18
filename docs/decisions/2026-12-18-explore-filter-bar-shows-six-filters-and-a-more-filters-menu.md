@@ -1,11 +1,11 @@
-# The Explore filter bar shows six quick filters and lists the rest under More filters
+# The AI-mode Explore filter bar shows six quick filters and lists the rest under More filters
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-18 (initial)
 - **Deciders:** shah-harshit, design team
 - **Guard:** `ExploreQuickFilters.test.tsx` (`More filters` block: cap, menu count, pick adds and
-  opens, a filter with a value stays on the bar); `ExploreV1.test.tsx` (Custom Properties hidden
-  until applied, shown from the URL, listed in the menu); `ExploreTree.browser.test.tsx` (Service
+  opens, a filter with a value stays on the bar); `ExploreV1.test.tsx` (AI mode: Custom Properties
+  hidden until applied, shown from the URL, listed in the menu; classic mode: on the bar, no menu); `ExploreTree.browser.test.tsx` (Service
   and Service Type are menu items)
 - **Related:** #40679, ADR:2026-12-09-explore-custom-property-filter-is-its-own-url-param
 
@@ -17,14 +17,15 @@ wider padding). Measured at 1512px: eight filters wrap; seven leave 9px of slack
 through Tier) plus the menu trigger stay on one row down to about 1380px.
 
 ## Decision
-- Explore passes `maxVisibleFields = EXPLORE_MAX_VISIBLE_FILTERS` (6) to `ExploreQuickFilters`.
-  The first six configured fields always show on the bar.
+- In AI mode, Explore passes `maxVisibleFields = EXPLORE_MAX_VISIBLE_FILTERS` (6) to
+  `ExploreQuickFilters`; the first six configured fields always show on the bar. Classic mode
+  passes no cap and keeps its full-width wrapping bar, with Custom Properties always on it.
 - Fields past the cap are listed under **More filters**, whose trigger counts the listed items.
   Picking one puts it on the bar and opens it. It stays on the bar while it is open or holds a
   value, and goes back to the menu when it closes empty.
-- Custom Properties is a menu item too, shown only when the search config has custom-property
-  fields. It sits on the bar while open or while `customPropertyFilter` is set.
-- Callers that pass no cap keep the old wrapping bar.
+- In AI mode, Custom Properties is a menu item too, shown only when the search config has
+  custom-property fields. It sits on the bar while open or while `customPropertyFilter` is set.
+- Callers that pass no cap (classic Explore, the asset drawer, lineage) keep the old wrapping bar.
 
 ## Consequences
 Certification, Service, Service Type, Status and Custom Properties take one more click when

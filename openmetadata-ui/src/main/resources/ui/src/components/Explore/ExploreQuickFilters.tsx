@@ -57,7 +57,12 @@ import {
   ExploreQuickFiltersProps,
   FilterOpenState,
 } from './ExploreQuickFilters.interface';
-import { splitOverflowFields } from './ExploreQuickFilters.utils';
+import {
+  focusFilterTrigger,
+  getFieldSelectOptions,
+  splitOverflowFields,
+  toFilterSelectOptions,
+} from './ExploreQuickFilters.utils';
 
 const ENTITY_TYPE_FILTER_KEYS: ReadonlySet<string> = new Set([
   EntityFields.ENTITY_TYPE,
@@ -144,6 +149,20 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   // The overflow filter just opened from "More filters"; it sits on the bar
   // while open and goes back to the menu if closed without a value.
   const [openOverflowKey, setOpenOverflowKey] = useState<string | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+
+  // Runs one frame later, after the menu's focus restore, so the opened
+  // filter's trigger keeps focus like a filter opened from the bar.
+  useEffect(() => {
+    if (!openOverflowKey) {
+      return;
+    }
+    const frame = requestAnimationFrame(() =>
+      focusFilterTrigger(barRef.current, openOverflowKey)
+    );
+
+    return () => cancelAnimationFrame(frame);
+  }, [openOverflowKey]);
   const { t } = useTranslation();
 
   // Every dropdown writes into this one `options` state, so only the newest
@@ -576,6 +595,13 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   // guard, repainting the shared options with the wrong field's values.
   useEffect(() => () => debouncedSearch.cancel(), [debouncedSearch]);
 
+  // Every filter without its own options reads the shared list, so map it
+  // once per update instead of once per rendered filter.
+  const sharedSelectOptions = useMemo(
+    () => toFilterSelectOptions(options ?? []),
+    [options]
+  );
+
   const renderFilter = (
     field: ExploreQuickFilterField,
     openState: FilterOpenState
@@ -638,13 +664,7 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
         {...openState.controlProps}
         label={label}
         nullOption={nullOption}
-        options={dropdownOptions.map((option) => ({
-          value: option.key,
-          label: option.label,
-          textValue: option.label,
-          count: option.count,
-          icon: option.icon,
-        }))}
+        options={getFieldSelectOptions(field.options, sharedSelectOptions)}
         resolveMissingLabel={(value) =>
           selectedOptions.find((option) => option.key === value)?.label ?? value
         }
@@ -712,7 +732,8 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
         'explore-quick-filters-container tw:flex tw:items-center tw:gap-2 tw:mt-1',
         singleLine ? 'tw:flex-nowrap' : 'tw:flex-wrap'
       )}
-      data-testid="explore-quick-filters">
+      data-testid="explore-quick-filters"
+      ref={barRef}>
       {primaryFields.map((field) => renderFilter(field, UNCONTROLLED_OPEN))}
       <ExploreMoreFilters items={menuItems} />
       {addedFields.map((field) =>

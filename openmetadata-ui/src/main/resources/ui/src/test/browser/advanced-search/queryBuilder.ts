@@ -387,14 +387,17 @@ export const openQuickFilter = async (
 ) => {
   const trigger = page.getByTestId(`search-dropdown-${testIdLabel}`);
   const moreFilters = page.getByTestId('explore-more-filters');
-  // Wait for the bar's filters (browse and tab search show different sets)
-  // before choosing: an instant check while Explore is still loading would
-  // send an on-bar filter to the menu.
+  // Wait for the bar's filter triggers (browse and tab search show different
+  // sets) before choosing: an instant check while Explore is still loading
+  // would send an on-bar filter to the menu. Only filter buttons count; the
+  // More filters trigger is a button too, and its label span has a
+  // search-dropdown- id.
   await expect
     .poll(
       () =>
-        page.getByTestId('explore-quick-filters').getByRole('button').elements()
-          .length
+        document.querySelectorAll(
+          '[data-testid="explore-quick-filters"] button[data-testid^="search-dropdown-"]'
+        ).length
     )
     .toBeGreaterThan(0);
   if (trigger.query()) {

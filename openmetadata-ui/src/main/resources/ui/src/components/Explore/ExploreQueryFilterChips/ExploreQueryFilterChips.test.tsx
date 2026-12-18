@@ -11,6 +11,10 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
+import {
+  useEnUsTranslations,
+  useKeyEchoTranslations,
+} from '../../../test/unit/enUsTranslation';
 import { ExploreQuickFilterField } from '../ExplorePage.interface';
 import ExploreQueryFilterChips from './ExploreQueryFilterChips.component';
 
@@ -36,6 +40,10 @@ const emptyField: ExploreQuickFilterField = {
 };
 
 describe('ExploreQueryFilterChips', () => {
+  afterEach(() => {
+    useKeyEchoTranslations();
+  });
+
   it('renders nothing when no filter has a selected value', () => {
     const { container } = render(
       <ExploreQueryFilterChips
@@ -225,7 +233,8 @@ describe('ExploreQueryFilterChips', () => {
     expect(onClearAll).toHaveBeenCalledTimes(1);
   });
 
-  it('renders the result count badge after the chips', () => {
+  it('renders the localised, locale-formatted result count after the chips', () => {
+    useEnUsTranslations();
     render(
       <ExploreQueryFilterChips
         fields={[dataAssetField]}
@@ -240,6 +249,7 @@ describe('ExploreQueryFilterChips', () => {
   });
 
   it('renders the row for the result count even with no chips or empty text', () => {
+    useEnUsTranslations();
     render(
       <ExploreQueryFilterChips
         fields={[emptyField]}

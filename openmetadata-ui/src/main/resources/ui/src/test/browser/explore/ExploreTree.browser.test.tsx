@@ -620,24 +620,18 @@ describe('Explore tree', suiteTimeout(120_000), () => {
     await expect.element(title('Tags')).toHaveTextContent('Tags');
     await expect.element(title('Metrics')).toHaveTextContent('Metrics');
 
-    for (const filter of ['Domains', 'Owners', 'Tag', 'Tier']) {
+    for (const filter of [
+      'Domains',
+      'Owners',
+      'Tag',
+      'Tier',
+      'Service',
+      'Service Type',
+    ]) {
       await expect
         .element(page.getByTestId(`search-dropdown-${filter}`))
         .toHaveTextContent(filter);
     }
-
-    // Filters past the bar's cap wait under "More filters".
-    await userEvent.click(page.getByTestId('explore-more-filters'));
-    for (const filter of ['Service', 'Service Type']) {
-      await expect
-        .element(page.getByRole('menuitem', { name: filter, exact: true }))
-        .toBeVisible();
-    }
-    await userEvent.keyboard('{Escape}');
-
-    await expect
-      .element(page.getByTestId('explore-more-filters'))
-      .toHaveAttribute('aria-expanded', 'false');
 
     for (const [leaf, key] of [
       ['Glossaries', 'glossaryterm'],

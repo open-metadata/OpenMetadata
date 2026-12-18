@@ -26,7 +26,6 @@ import { EntityFields } from '../../../enums/AdvancedSearch.enum';
 import { getEntityNameLabel } from '../../../utils/EntityNameUtils';
 import { getCanonicalEntityType } from '../../../utils/ExploreUtils';
 import { translateWithNestedKeys } from '../../../utils/i18next/LocalUtil';
-import { pluralize } from '../../../utils/StringUtils';
 import {
   ExploreQueryFilterChipsProps,
   QueryFilterChip,
@@ -50,14 +49,20 @@ const QueryEmptyText = ({ text }: { text?: string }) =>
     </Typography>
   ) : null;
 
-const ResultCountBadge = ({ count }: { count?: number }) =>
-  count === undefined ? null : (
+const ResultCountBadge = ({ count }: { count?: number }) => {
+  const { t } = useTranslation();
+
+  return count === undefined ? null : (
     <Badge color="blue" size="sm" type="color">
       <span data-testid="search-results-count">
-        {pluralize(count, 'result')}
+        {t('label.count-result', {
+          count,
+          formattedCount: count.toLocaleString(),
+        })}
       </span>
     </Badge>
   );
+};
 
 const ExploreQueryFilterChips = ({
   fields,

@@ -510,7 +510,28 @@ describe('ExploreV1', () => {
     expect(screen.getByText('ExploreTree')).toBeInTheDocument();
   });
 
-  it('keeps the Custom Properties filter off the bar until it is applied', () => {
+  it('keeps the Custom Properties filter on the bar in classic mode, with no More filters menu', () => {
+    (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: { extension: { subfields: { owner_note: {} } } } },
+      toggleModal: jest.fn(),
+      sqlQuery: '',
+      queryFilter: undefined,
+      onResetQueryFilter: jest.fn(),
+      onResetAllFilters: jest.fn(),
+    }));
+
+    render(<ExploreV1 {...props} />, { wrapper: Wrapper });
+
+    expect(
+      screen.getByTestId('custom-property-quick-filter-trigger')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('more-filters-item-extension')
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps the Custom Properties filter off the AI-mode bar until it is applied', () => {
+    mockIsAiMode.mockReturnValue(true);
     render(<ExploreV1 {...props} />, { wrapper: Wrapper });
 
     expect(
@@ -518,7 +539,8 @@ describe('ExploreV1', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('shows the Custom Properties filter on the bar once it is applied', () => {
+  it('shows the Custom Properties filter on the AI-mode bar once it is applied', () => {
+    mockIsAiMode.mockReturnValue(true);
     (useCustomLocation as jest.Mock).mockImplementation(() => ({
       search: `?customPropertyFilter=${encodeURIComponent(
         JSON.stringify({ query: { term: { entityType: 'table' } } })
@@ -532,7 +554,8 @@ describe('ExploreV1', () => {
     ).toBeInTheDocument();
   });
 
-  it('lists Custom Properties under More filters when properties exist', () => {
+  it('lists Custom Properties under AI-mode More filters when properties exist', () => {
+    mockIsAiMode.mockReturnValue(true);
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
       config: { fields: { extension: { subfields: { owner_note: {} } } } },
       toggleModal: jest.fn(),
@@ -987,7 +1010,7 @@ describe('ExploreV1', () => {
     render(<ExploreV1 {...props} />, { wrapper: Wrapper });
 
     expect(screen.getByTestId('search-results-count')).toHaveTextContent(
-      '15 results'
+      'label.count-result'
     );
   });
 
@@ -1027,7 +1050,7 @@ describe('ExploreV1', () => {
     });
 
     expect(screen.getByTestId('search-results-count')).toHaveTextContent(
-      '15 results'
+      'label.count-result'
     );
   });
 
@@ -1051,7 +1074,7 @@ describe('ExploreV1', () => {
     });
 
     expect(screen.getByTestId('search-results-count')).toHaveTextContent(
-      '15 results'
+      'label.count-result'
     );
   });
 });

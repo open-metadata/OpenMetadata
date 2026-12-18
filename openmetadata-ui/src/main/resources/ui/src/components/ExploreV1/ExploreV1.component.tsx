@@ -97,6 +97,7 @@ import CustomPropertyQuickFilter from '../discovery/explore/CustomPropertyQuickF
 import {
   getCustomPropertyFilterText,
   hasCustomPropertyFields,
+  isCustomPropertyFilterOnBar,
 } from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter.utils';
 import {
   ExploreProps,
@@ -526,6 +527,8 @@ const ExploreResultsListPanel = ({
   handleExplorePageChange,
   handleExplorePageSizeChange,
 }: ExploreResultsListPanelProps) => {
+  const isAiMode = useIsAiMode();
+
   return (
     <div className="h-full tw:flex tw:min-w-[300px] tw:flex-1 tw:flex-col tw:overflow-hidden tw:rounded-xl explore-main-card">
       <CoreCard className="tw:min-h-0 tw:flex-1 tw:rounded-b-none tw:border-b-0 tw:border-utility-gray-blue-100 tw:dark:border-subtle">
@@ -554,7 +557,7 @@ const ExploreResultsListPanel = ({
           pageSizeOptions={LIST_PAGE_SIZE_OPTIONS}
           // Two fewer page buttons keep page, pages and records on one row
           // in the AI-mode results column (~450px wide at 1512px).
-          siblingCount={0}
+          siblingCount={isAiMode ? 0 : 1}
           total={totalPages}
           onPageChange={handleExplorePageChange}
           onPageSizeChange={handleExplorePageSizeChange}
@@ -739,9 +742,12 @@ const ExploreV1: React.FC<ExploreProps> = ({
     : '';
   const [isCustomPropertyFilterOpen, setIsCustomPropertyFilterOpen] =
     useState(false);
-  // Custom Properties waits in "More filters" until it is opened or applied.
-  const showCustomPropertyFilter =
-    Boolean(customPropertyFilter) || isCustomPropertyFilterOpen;
+  const isAiMode = useIsAiMode();
+  const showCustomPropertyFilter = isCustomPropertyFilterOnBar({
+    isAiMode,
+    hasValue: Boolean(customPropertyFilter),
+    isOpen: isCustomPropertyFilterOpen,
+  });
   const moreFilterItems = useMemo(
     () =>
       !showCustomPropertyFilter && hasCustomPropertyFields(config)
@@ -1351,7 +1357,9 @@ const ExploreV1: React.FC<ExploreProps> = ({
               fields={quickFilterFields}
               fieldsWithNullValues={SUPPORTED_EMPTY_FILTER_FIELDS}
               index={activeTabKey}
-              maxVisibleFields={EXPLORE_MAX_VISIBLE_FILTERS}
+              maxVisibleFields={
+                isAiMode ? EXPLORE_MAX_VISIBLE_FILTERS : undefined
+              }
               moreFilterItems={moreFilterItems}
               showDeleted={showDeleted}
               onAdvanceSearch={() => toggleModal(true)}

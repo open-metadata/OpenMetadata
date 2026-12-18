@@ -90,7 +90,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     const searchKey = (testId ?? '').replace('search-dropdown-', '');
 
     return (
-      <div data-testid={testId}>
+      <div data-testid={testId} tabIndex={-1}>
         <span data-testid={`label-${searchKey}`}>{searchKey}</span>
         <span data-testid={`single-select-${searchKey}`}>
           {selectionMode === 'single' ? 'true' : 'false'}
@@ -1734,6 +1734,19 @@ describe('ExploreQuickFilters component', () => {
       expect(screen.getByTestId('explore-more-filters')).toHaveTextContent('1');
 
       await waitFor(() => expect(getAggregationOptions).toHaveBeenCalled());
+    });
+
+    it('moves focus to a filter picked from the menu', async () => {
+      render(<ExploreQuickFilters {...cappedProps} />);
+
+      fireEvent.click(screen.getByTestId('explore-more-filters'));
+      fireEvent.click(
+        await screen.findByTestId('more-filters-item-tags.tagFQN')
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId('search-dropdown-tags.tagFQN')).toHaveFocus()
+      );
     });
 
     it('returns a filter closed without a value to the menu', async () => {

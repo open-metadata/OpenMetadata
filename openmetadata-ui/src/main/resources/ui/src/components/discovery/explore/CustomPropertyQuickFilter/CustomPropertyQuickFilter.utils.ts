@@ -67,3 +67,17 @@ export const getCustomPropertyFilterText = (
     return '';
   }
 };
+
+/**
+ * In AI mode the Custom Properties filter waits in "More filters" until it is
+ * opened or applied; classic mode always keeps it on the bar.
+ */
+export const isCustomPropertyFilterOnBar = ({
+  isAiMode,
+  hasValue,
+  isOpen,
+}: {
+  isAiMode: boolean;
+  hasValue: boolean;
+  isOpen: boolean;
+}): boolean => !isAiMode || hasValue || isOpen;

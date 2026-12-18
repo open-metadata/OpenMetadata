@@ -12,6 +12,7 @@
  */
 
 import { isEmpty } from 'lodash';
+import { SearchDropdownOption } from '../SearchDropdown/SearchDropdown.interface';
 import { ExploreQuickFilterField } from './ExplorePage.interface';
 
 /**
@@ -39,3 +40,33 @@ export const splitOverflowFields = (
     menuFields: overflow.filter((field) => !isOnBar(field)),
   };
 };
+
+/**
+ * Focuses a filter's trigger inside the bar. The More filters menu returns
+ * focus to its own trigger when it closes, so a filter opened from it would
+ * otherwise leave focus behind on that trigger.
+ */
+export const focusFilterTrigger = (
+  container: HTMLElement | null,
+  fieldKey: string
+) => {
+  const testId = `search-dropdown-${fieldKey}`;
+  Array.from(container?.querySelectorAll<HTMLElement>('[data-testid]') ?? [])
+    .find((element) => element.dataset.testid === testId)
+    ?.focus();
+};
+
+export const toFilterSelectOptions = (options: SearchDropdownOption[]) =>
+  options.map((option) => ({
+    value: option.key,
+    label: option.label,
+    textValue: option.label,
+    count: option.count,
+    icon: option.icon,
+  }));
+
+/** A field with its own options maps them; the rest share the bar's list. */
+export const getFieldSelectOptions = (
+  fieldOptions: SearchDropdownOption[] | undefined,
+  sharedOptions: ReturnType<typeof toFilterSelectOptions>
+) => (fieldOptions ? toFilterSelectOptions(fieldOptions) : sharedOptions);

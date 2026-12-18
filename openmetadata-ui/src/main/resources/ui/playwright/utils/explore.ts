@@ -20,11 +20,6 @@ import { openEntitySummaryPanel } from './entityPanel';
 import { waitForAggregation } from './searchAggregation';
 
 /**
- * Explore quick filters apply immediately; the Update button only exists in
- * legacy (non immediate-apply) consumers. Click it when present so shared
- * flows work in both modes.
- */
-/**
  * Opens an Explore quick filter. Filters past the bar's cap wait under
  * "More filters"; picking one there adds it to the bar and opens it.
  */
@@ -35,13 +30,14 @@ export const openExploreQuickFilter = async (
 ) => {
   const trigger = page.getByTestId(`search-dropdown-${testIdLabel}`);
   const moreFilters = page.getByTestId('explore-more-filters');
-  // Wait for the bar's filters (browse and tab search show different sets)
-  // before choosing: an instant check right after navigation would send an
-  // on-bar filter to the menu.
+  // Wait for the bar's filter triggers (browse and tab search show different
+  // sets) before choosing: an instant check right after navigation would send
+  // an on-bar filter to the menu. Only filter buttons count; the More filters
+  // trigger is a button too, and its label span has a search-dropdown- id.
   await expect(
     page
       .getByTestId('explore-quick-filters')
-      .locator('[data-testid^="search-dropdown-"]')
+      .locator('button[data-testid^="search-dropdown-"]')
   ).not.toHaveCount(0);
   if (await trigger.isVisible()) {
     await trigger.click();
@@ -51,6 +47,11 @@ export const openExploreQuickFilter = async (
   }
 };
 
+/**
+ * Explore quick filters apply immediately; the Update button only exists in
+ * legacy (non immediate-apply) consumers. Click it when present so shared
+ * flows work in both modes.
+ */
 export const clickUpdateButtonIfVisible = async (page: Page) => {
   const updateButton = page.getByTestId('update-btn');
   if (await updateButton.isVisible().catch(() => false)) {
