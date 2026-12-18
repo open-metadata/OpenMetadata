@@ -64,3 +64,26 @@ SET json = jsonb_set(
 )
 WHERE json->>'name' = 'DataStewardPolicy'
   AND NOT (json->'rules') @> jsonb_build_array(jsonb_build_object('name', 'DataStewardPolicy-EditPropertyValuesRule'));
+
+-- SSO provider calls no longer read the MCP connect and read timeouts, which are deprecated and go
+-- in a later release (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). Strip them from
+-- the stored MCP setting, so it still loads once they go, and from its deployment snapshot, whose previousStored is written back
+-- when the setting leaves ENV mode. A snapshot whose appliedJsonHash matched the stored value gets
+-- the new value's hash, so servers still see the value as the reconciliation's.
+UPDATE openmetadata_settings
+SET json = json - 'connectTimeout' - 'readTimeout',
+    deployment_snapshot = (
+      CASE
+        WHEN deployment_snapshot #>> '{meta,appliedJsonHash}' = md5(json::text)
+        THEN jsonb_set(deployment_snapshot, '{meta,appliedJsonHash}',
+             to_jsonb(md5((json - 'connectTimeout' - 'readTimeout')::text)))
+        ELSE deployment_snapshot
+      END)
+      #- '{values,connectTimeout}' #- '{values,readTimeout}'
+      #- '{meta,previousStored,connectTimeout}' #- '{meta,previousStored,readTimeout}'
+WHERE configtype = 'mcpConfiguration'
+  AND (jsonb_exists(json, 'connectTimeout') OR jsonb_exists(json, 'readTimeout')
+       OR jsonb_exists(deployment_snapshot -> 'values', 'connectTimeout')
+       OR jsonb_exists(deployment_snapshot -> 'values', 'readTimeout')
+       OR jsonb_exists(deployment_snapshot #> '{meta,previousStored}', 'connectTimeout')
+       OR jsonb_exists(deployment_snapshot #> '{meta,previousStored}', 'readTimeout'));

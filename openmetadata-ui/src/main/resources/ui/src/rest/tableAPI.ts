@@ -280,12 +280,21 @@ export const importTableInCSVFormat = async (
   return res.data;
 };
 
+export type TableColumnSortBy =
+  | 'name'
+  | 'ordinalPosition'
+  | 'dataType'
+  | 'nullProportion'
+  | 'uniqueProportion'
+  | 'distinctProportion'
+  | 'valuesCount';
+
 export type GetTableColumnsParams = {
   limit?: number;
   offset?: number;
   fields?: string;
   include?: Include;
-  sortBy?: 'name' | 'ordinalPosition';
+  sortBy?: TableColumnSortBy;
   sortOrder?: 'asc' | 'desc';
 };
 

@@ -134,6 +134,17 @@ import {
 } from './DataAssetsHeader.interface';
 import { FollowStarIcon } from './FollowStarIcon.component';
 import { StatItem } from './StatItem.component';
+import { TableUsageStrip } from './TableUsageStrip';
+
+/** A table's usage summary when its viewer may see usage; else none, so no strip. */
+const getShownTableUsage = (
+  entityType: EntityType,
+  dataAsset: DataAssetsHeaderProps['dataAsset'],
+  showsUsage: boolean
+) =>
+  entityType === EntityType.TABLE && showsUsage
+    ? (dataAsset as Table).usageSummary
+    : undefined;
 
 const resolveEntityHeader = (
   isCustomizedView: boolean,
@@ -1056,7 +1067,8 @@ export const DataAssetsHeader = ({
   ];
 
   // Usage stays off the header for a viewer who may not see it, rather than
-  // showing as an empty cell. The customize page lists it for the persona.
+  // showing as an empty cell. The customize page lists it for the persona,
+  // except on tables, where usage is the TableUsageStrip and not a property.
   const showsUsage = isCustomizedView || flags.canViewUsage;
   const headerProperties: HeaderProperty[] = [
     ...getStandardProperties(),
@@ -1168,6 +1180,10 @@ export const DataAssetsHeader = ({
           personaName={personaName}
           properties={headerProperties}
           onEntityHeaderChange={onEntityHeaderChange}
+        />
+
+        <TableUsageStrip
+          usageSummary={getShownTableUsage(entityType, dataAsset, showsUsage)}
         />
       </div>
 

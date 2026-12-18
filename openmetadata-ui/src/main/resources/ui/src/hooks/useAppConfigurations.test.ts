@@ -12,8 +12,14 @@
  */
 import { renderHook, waitFor } from '@testing-library/react';
 import { getLimitConfig } from '../rest/limitsAPI';
+import { getNLPEnabledStatus } from '../rest/searchAPI';
 import { getSettingsByType } from '../rest/settingConfigAPI';
+import {
+  usePersistentStorage,
+  UserPreferences,
+} from './currentUserStore/useCurrentUserStore';
 import { useAppConfigurations } from './useAppConfigurations';
+import { useSearchStore } from './useSearchStore';
 
 const mockSetAppPreferences = jest.fn();
 const mockSetConfig = jest.fn();
@@ -23,7 +29,7 @@ let mockUserId: string | undefined;
 jest.mock('./useApplicationStore', () => ({
   useApplicationStore: jest.fn((selector) =>
     selector({
-      currentUser: mockUserId ? { id: mockUserId } : undefined,
+      currentUser: mockUserId ? { id: mockUserId, name: 'aaron' } : undefined,
       setAppPreferences: mockSetAppPreferences,
     })
   ),
@@ -37,6 +43,10 @@ jest.mock('./useLineageStore', () => ({
   useLineageStore: jest.fn(() => ({
     setSavedLineageConfig: mockSetSavedLineageConfig,
   })),
+}));
+
+jest.mock('../rest/searchAPI', () => ({
+  getNLPEnabledStatus: jest.fn(),
 }));
 
 jest.mock('../rest/limitsAPI', () => ({
@@ -57,6 +67,13 @@ describe('useAppConfigurations', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockUserId = 'user-1';
+    usePersistentStorage.setState({ preferences: {} });
+    useSearchStore.setState({
+      isNLPEnabled: false,
+      isNLPActive: false,
+      isNLPInitialized: false,
+    });
+    (getNLPEnabledStatus as jest.Mock).mockResolvedValue(true);
     (getLimitConfig as jest.Mock).mockResolvedValue({ enable: false });
     (getSettingsByType as jest.Mock).mockResolvedValue(LINEAGE_SETTINGS);
   });
@@ -83,5 +100,26 @@ describe('useAppConfigurations', () => {
 
     expect(getSettingsByType).not.toHaveBeenCalled();
     expect(getLimitConfig).not.toHaveBeenCalled();
+    expect(getNLPEnabledStatus).not.toHaveBeenCalled();
+  });
+
+  it('loads whether the server offers natural-language search once the user is known', async () => {
+    renderHook(() => useAppConfigurations());
+
+    await waitFor(() =>
+      expect(useSearchStore.getState().isNLPEnabled).toBe(true)
+    );
+
+    expect(getNLPEnabledStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies the saved natural-language search choice', () => {
+    usePersistentStorage.setState({
+      preferences: { aaron: { isNLPActive: true } as UserPreferences },
+    });
+
+    renderHook(() => useAppConfigurations());
+
+    expect(useSearchStore.getState().isNLPActive).toBe(true);
   });
 });

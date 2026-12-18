@@ -21,9 +21,9 @@ export const useElementInView = (
   const [isInView, setIsInView] = useState(false);
 
   const handleObserve = (entries: IntersectionObserverEntry[]) => {
-    const [entry] = entries;
-
-    setIsInView(entry.isIntersecting);
+    // A busy main thread can batch several changes into one callback, oldest
+    // first; only the last entry is the element's current state.
+    setIsInView(entries[entries.length - 1].isIntersecting);
   };
 
   useEffect(() => {

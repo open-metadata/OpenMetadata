@@ -10,6 +10,7 @@ import static org.openmetadata.service.util.AwsCredentialsUtil.isAwsIamAuthEnabl
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.security.KeyStoreException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -356,6 +357,11 @@ public class OpenSearchClient implements SearchClient {
   @Override
   public void updateIndexSettings(String indexName, String settingsJson) {
     indexManager.updateIndexSettings(indexName, settingsJson);
+  }
+
+  @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    return indexManager.waitForPrimaryShards(indexName, timeout);
   }
 
   @Override

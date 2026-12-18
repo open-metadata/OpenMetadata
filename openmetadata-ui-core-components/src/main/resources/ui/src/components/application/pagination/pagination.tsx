@@ -585,8 +585,8 @@ export const PaginationCardWithControls = ({
         </div>
 
         {onPageSizeChange && (
-          // A size picker with nothing wired to it is dead UI, and AntD
-          // hides its own unless the caller asks for it.
+          // A size picker with nothing wired to it is dead UI, so it
+          // stays hidden unless the caller asks for it.
           <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-[5px]">
             <span className={compactTextClassName}>
               {t('label.records', 'Records')}

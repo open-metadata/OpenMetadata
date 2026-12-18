@@ -43,8 +43,22 @@ public interface McpConnectionDAO {
   record LiveGrant(
       String userName, String clientId, String clientName, long signedInAt, long refreshedAt) {}
 
-  /** Recorded tool calls of one user through one client label in the window. */
-  record CallGroup(String userName, String clientName, long firstCall, long lastCall, int calls) {}
+  /**
+   * Recorded tool calls of one user through one client label and credential in the window. Rows
+   * written before the credential was recorded have no token kind, OAuth client or acting bot.
+   */
+  record CallGroup(
+      String userName,
+      String clientName,
+      String tokenKind,
+      String oauthClientId,
+      String actingBotUser,
+      long firstCall,
+      long lastCall,
+      int calls) {}
+
+  /** A registered client's name, for OAuth rows whose grant has ended. */
+  record ClientName(String clientId, String clientName) {}
 
   /** What the view shows about a user: bot or person, the bot owning it, and token holding. */
   record UserFacts(
@@ -96,18 +110,24 @@ public interface McpConnectionDAO {
   @ConnectionAwareSqlQuery(
       value =
           "SELECT json->>'$.userName' AS user_name, json->>'$.clientName' AS client_name, "
+              + "json->>'$.tokenKind' AS token_kind, json->>'$.oauthClientId' AS oauth_client_id, "
+              + "json->>'$.actingBotUser' AS acting_bot_user, "
               + "MIN(timestamp) AS first_call, MAX(timestamp) AS last_call, COUNT(*) AS calls "
               + "FROM apps_extension_time_series WHERE appName = :appName "
               + "AND extension = :extension AND timestamp >= :startTs AND timestamp < :endTs "
-              + "GROUP BY json->>'$.userName', json->>'$.clientName'",
+              + "GROUP BY json->>'$.userName', json->>'$.clientName', json->>'$.tokenKind', "
+              + "json->>'$.oauthClientId', json->>'$.actingBotUser'",
       connectionType = MYSQL)
   @ConnectionAwareSqlQuery(
       value =
           "SELECT json->>'userName' AS user_name, json->>'clientName' AS client_name, "
+              + "json->>'tokenKind' AS token_kind, json->>'oauthClientId' AS oauth_client_id, "
+              + "json->>'actingBotUser' AS acting_bot_user, "
               + "MIN(timestamp) AS first_call, MAX(timestamp) AS last_call, COUNT(*) AS calls "
               + "FROM apps_extension_time_series WHERE appName = :appName "
               + "AND extension = :extension AND timestamp >= :startTs AND timestamp < :endTs "
-              + "GROUP BY json->>'userName', json->>'clientName'",
+              + "GROUP BY json->>'userName', json->>'clientName', json->>'tokenKind', "
+              + "json->>'oauthClientId', json->>'actingBotUser'",
       connectionType = POSTGRES)
   @RegisterRowMapper(CallGroupMapper.class)
   List<CallGroup> listCallGroups(
@@ -115,6 +135,12 @@ public interface McpConnectionDAO {
       @Bind("extension") String extension,
       @Bind("startTs") long startTs,
       @Bind("endTs") long endTs);
+
+  @SqlQuery("SELECT client_id, client_name FROM oauth_clients WHERE client_id IN (<clientIds>)")
+  @RegisterRowMapper(ClientNameMapper.class)
+  List<ClientName> listClientNames(
+      @BindList(value = "clientIds", onEmpty = BindList.EmptyHandling.NULL_STRING)
+          List<String> clientIds);
 
   /**
    * For the given users: whether each is a bot, the bot owning it (a bot's name need not match its
@@ -251,9 +277,20 @@ public interface McpConnectionDAO {
       return new CallGroup(
           result.getString("user_name"),
           result.getString("client_name"),
+          result.getString("token_kind"),
+          result.getString("oauth_client_id"),
+          result.getString("acting_bot_user"),
           result.getLong("first_call"),
           result.getLong("last_call"),
           result.getInt("calls"));
+    }
+  }
+
+  class ClientNameMapper implements RowMapper<ClientName> {
+    @Override
+    public ClientName map(final ResultSet result, final StatementContext context)
+        throws SQLException {
+      return new ClientName(result.getString("client_id"), result.getString("client_name"));
     }
   }
 

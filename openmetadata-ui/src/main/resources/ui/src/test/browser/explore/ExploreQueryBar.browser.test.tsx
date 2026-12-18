@@ -19,8 +19,10 @@
  * (chips, `browsePath` and `quickFilter`); a picked asset type grays out the
  * tree categories that cannot hold it. Real page; only the network is mocked.
  */
+import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { useSearchStore } from '../../../hooks/useSearchStore';
 import {
   Explore,
   isResultsSearch,
@@ -30,6 +32,7 @@ import {
 } from '../advanced-search/queryBuilder';
 import { many, uid } from '../fixtures/entities';
 import { makeTable } from '../fixtures/table';
+import { worker } from '../msw';
 import { currentUrl } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 
@@ -196,5 +199,31 @@ describe('Explore query bar', suiteTimeout(90_000), () => {
     await expect
       .element(treeRow('Databases'))
       .not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  // Enter in the search modal with NLQ on opens the same Explore URL, so only
+  // the search mode changes; Explore must still run the query as NLQ.
+  test('turning NLQ on runs the same query as natural-language search', async () => {
+    const nlqQueries: string[] = [];
+    worker.use(
+      http.get('/api/v1/hybrid/nlq/search', ({ request }) => {
+        nlqQueries.push(new URL(request.url).searchParams.get('q') ?? '');
+
+        return HttpResponse.json({
+          hits: { hits: [], total: { value: 0 } },
+          aggregations: {},
+        });
+      })
+    );
+    const explore = serve();
+    await openExplore('/explore?search=qb_orders');
+
+    await expect
+      .poll(() => explore.searches.some((q) => q.get('q') === 'qb_orders'))
+      .toBe(true);
+
+    useSearchStore.setState({ isNLPEnabled: true, isNLPActive: true });
+
+    await expect.poll(() => nlqQueries).toContain('qb_orders');
   });
 });
