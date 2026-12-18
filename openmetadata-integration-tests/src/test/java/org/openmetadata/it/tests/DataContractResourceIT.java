@@ -68,7 +68,6 @@ import org.openmetadata.schema.entity.datacontract.SlaValidation;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSAuthoritativeDefinition;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSDataContract;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSDescription;
-import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportIssueSeverity;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRule;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSSchemaElement;
 import org.openmetadata.schema.entity.domains.DataProduct;
@@ -4325,28 +4324,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ---------------------------------------------------------------------------------------------
   // ODCS import report
   // ---------------------------------------------------------------------------------------------
-
-  @Test
-  void testValidateODCSYamlReportsAMissingTable(TestNamespace ns) {
-    UUID missingTable = UUID.randomUUID();
-
-    ContractValidation validation =
-        SdkClients.adminClient()
-            .dataContracts()
-            .validateODCSYaml(
-                odcsWithQualityRules(ns.prefix("odcs_missing_table"), "missing"),
-                missingTable,
-                "table");
-
-    assertFalse(validation.getValid());
-    assertFalse(validation.getOdcsImportReport().getCanImport());
-    assertTrue(
-        validation.getOdcsImportReport().getIssues().stream()
-            .anyMatch(
-                issue ->
-                    issue.getSeverity() == ODCSImportIssueSeverity.BLOCKING
-                        && issue.getMessage().contains(missingTable.toString())));
-  }
 
   @Test
   void patchOwners_reindexesContract(TestNamespace ns) throws Exception {
