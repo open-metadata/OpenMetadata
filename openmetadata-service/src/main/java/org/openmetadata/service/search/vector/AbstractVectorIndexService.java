@@ -2118,6 +2118,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         LinkedHashMap<String, List<Map<String, Object>>> byParent = new LinkedHashMap<>();
         int rawOffset = 0;
         long totalHits = -1L;
+        long failedShards = 0;
+        boolean partial = false;
         boolean rejectedMemoryCandidates = false;
         boolean exhausted = false;
         int requestedParents = from + size + 1; // Fetch one extra parent so hasMore is accurate.
@@ -2150,6 +2152,9 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
           String responseBody = executeGenericRequest("POST", endpoint, queryJson);
 
           JsonNode root = MAPPER.readTree(responseBody);
+          int pageFailedShards = root.path("_shards").path("failed").asInt();
+          failedShards += pageFailedShards;
+          partial |= root.path("timed_out").asBoolean() || pageFailedShards > 0;
           JsonNode hitsNode = root.path("hits").path("hits");
           totalHits = extractTotalHits(root);
 
@@ -2195,6 +2200,13 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         // A filled page can leave unchecked candidates behind, so the exact total is unknown.
         Long currentTotal = totalHits >= 0 && !rejectedMemoryCandidates ? totalHits : null;
         searchResponse = new VectorSearchResponse(tookMillis, results, currentTotal, hasMore);
+        if (partial) {
+          searchResponse.setPartial(true);
+          LOG.warn(
+              "Vector search on {} returned partial results (failed shards across pages: {})",
+              aliasName,
+              failedShards);
+        }
       }
       return searchResponse;
     } catch (Exception e) {

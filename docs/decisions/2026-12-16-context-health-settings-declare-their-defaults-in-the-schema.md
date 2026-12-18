@@ -1,7 +1,7 @@
 # Context Health settings declare their defaults in the schema
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial)
+- **Revisions:** v1 2026-12-16 (initial) · v2 2026-12-18 (conflict judging and search caps)
 - **Deciders:** Shreyansh Verma
 - **Guard:** `SystemResourceIT.contextHealthSettingsBelowTheSchemaMinimumAreRefusedWithoutAHook`
 - **Related:** open-metadata/openmetadata-collate#9386, ADR:2026-12-15-a-settings-type-can-register-a-validate-and-after-save-hook, ADR:openmetadata-collate/2026-12-10-context-health-analysis-runs-as-a-clustered-cron-job
@@ -23,6 +23,8 @@ live. The generated class starts with them, and Collate keeps no copy:
 | `schedule` | `0 2 * * *`: daily at 02:00, read in UTC | a valid cron, checked by Collate's validate hook |
 | `fixThresholds.minConversations` | 20 | at least 1 |
 | `fixThresholds.minUsers` | 3 | at least 1 |
+| `conflicts.maxJudgedPerRun` | 500 | 0–5000 |
+| `conflicts.maxSearchedPerRun` | 5000 | 0–100000 |
 | `privacy.sampleVisibility` | `ADMINS` | `ADMINS` or `NOBODY` |
 | `surfaces` | `[]` | names Collate defines |
 
@@ -46,3 +48,7 @@ threshold below 1 too.
   generated code.
 - A stored or submitted threshold of 0 is now refused. No release has shipped these settings, so
   no stored row needs a migration.
+
+## Amendment — 2026-12-18
+
+Each conflict cap applies to one run. A cap of 0 turns off that work.
