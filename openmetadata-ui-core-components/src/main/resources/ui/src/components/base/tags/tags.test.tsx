@@ -12,7 +12,7 @@
  */
 
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Tag, TagGroup, TagList } from './tags';
 
 describe('Tag — keyboard focus ring', () => {
@@ -103,6 +103,10 @@ describe('Tag — keyboard focus ring', () => {
 });
 
 describe('Tag — textValue', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('names a tag with element children by its textValue', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     render(
@@ -118,7 +122,6 @@ describe('Tag — textValue', () => {
 
     expect(screen.getByRole('row', { name: 'Jane Doe' })).toBeInTheDocument();
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('textValue'));
-    warn.mockRestore();
   });
 
   it('defaults textValue to a plain-text child', () => {
