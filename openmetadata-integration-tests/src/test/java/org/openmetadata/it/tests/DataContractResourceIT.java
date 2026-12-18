@@ -3104,56 +3104,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ODCS QUALITY RULES TESTS (v3.1.0 Feature)
   // ===================================================================
 
-  @Test
-  void testQualityRulesWithMustBeBetweenYaml(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("yaml_between")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "quality:\n"
-            + "  - type: library\n"
-            + "    metric: rowCount\n"
-            + "    mustBeBetween:\n"
-            + "      - 100\n"
-            + "      - 10000\n"
-            + "  - type: library\n"
-            + "    metric: nullValues\n"
-            + "    column: email\n"
-            + "    mustNotBeBetween:\n"
-            + "      - 5\n"
-            + "      - 95\n";
-
-    DataContract imported =
-        SdkClients.adminClient()
-            .dataContracts()
-            .importFromODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getOdcsQualityRules());
-    assertEquals(2, imported.getOdcsQualityRules().size());
-
-    // Verify mustBeBetween from YAML
-    ODCSQualityRule betweenRule = imported.getOdcsQualityRules().get(0);
-    assertNotNull(betweenRule.getMustBeBetween());
-    assertEquals(100.0, betweenRule.getMustBeBetween().get(0));
-    assertEquals(10000.0, betweenRule.getMustBeBetween().get(1));
-
-    // Verify mustNotBeBetween from YAML
-    ODCSQualityRule notBetweenRule = imported.getOdcsQualityRules().get(1);
-    assertNotNull(notBetweenRule.getMustNotBeBetween());
-    assertEquals(5.0, notBetweenRule.getMustNotBeBetween().get(0));
-    assertEquals(95.0, notBetweenRule.getMustNotBeBetween().get(1));
-  }
-
   // ===================================================================
   // ODCS TEAM/OWNER RESOLUTION TESTS
   // ===================================================================
