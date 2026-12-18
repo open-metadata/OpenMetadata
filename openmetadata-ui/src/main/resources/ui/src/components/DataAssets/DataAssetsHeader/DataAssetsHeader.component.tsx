@@ -115,6 +115,7 @@ import RetentionPeriod, {
 import ContractLatestResultBadge from '../../DataContract/ContractLatestResultBadge/ContractLatestResultBadge';
 import { EntityPageTitle } from '../../Entity/EntityPageTitle/EntityPageTitle';
 import { EntityStatusBadge } from '../../Entity/EntityStatusBadge/EntityStatusBadge.component';
+import { useLifecycleManageMenu } from '../../Entity/EntityStatusBadge/useLifecycleManageMenu';
 import { LearningIcon } from '../../Learning/LearningIcon/LearningIcon.component';
 import IconColorModal from '../../Modals/IconColorModal/IconColorModal';
 import ChangeRequestsIndicator from '../../PendingChanges/ChangeRequestsIndicator.component';
@@ -132,6 +133,11 @@ import {
   DataAssetsWithFollowersField,
   EntitiesWithDomainField,
 } from './DataAssetsHeader.interface';
+import {
+  lifecycleRequestsOrNone,
+  lifecycleStatusOf,
+  listOrEmpty,
+} from './DataAssetsHeader.utils';
 import { FollowStarIcon } from './FollowStarIcon.component';
 import { StatItem } from './StatItem.component';
 import { TableUsageStrip } from './TableUsageStrip';
@@ -181,6 +187,7 @@ export const DataAssetsHeader = ({
   onProfilerSettingUpdate,
   onUpdateRetentionPeriod,
   extraDropdownContent,
+  lifecycleRequests,
   badge,
   headerActions,
   isDqAlertSupported = false,
@@ -317,11 +324,21 @@ export const DataAssetsHeader = ({
         entityId={dataAsset.id}
         entityType={entityType}
         fqn={dataAsset.fullyQualifiedName}
+        requestTaskId={lifecycleRequests?.pending?.taskId}
+        requestedStage={lifecycleRequests?.pending?.stage}
         showDivider={false}
         status={entityStatus}
       />
     ) : null;
-  }, [entityType, dataAsset]);
+  }, [entityType, dataAsset, lifecycleRequests]);
+
+  // The menu closes itself on an action, so the hook has nothing to close.
+  const lifecycleMenu = useLifecycleManageMenu(
+    lifecycleStatusOf(dataAsset),
+    lifecycleRequestsOrNone(lifecycleRequests),
+    noop,
+    getEntityName(dataAsset)
+  );
 
   const dqFailureAlert = useMemo(() => {
     const shouldRender =
@@ -880,7 +897,10 @@ export const DataAssetsHeader = ({
       entityId={dataAsset.id}
       entityName={dataAsset.name}
       entityType={entityType}
-      extraDropdownContent={extraDropdownContent}
+      extraDropdownContent={[
+        ...listOrEmpty(extraDropdownContent),
+        ...lifecycleMenu.items,
+      ]}
       hardDeleteMessagePostFix={hardDeleteMessagePostFix}
       isRecursiveDelete={isRecursiveDelete}
       softDeleteMessagePostFix={softDeleteMessagePostFix}
@@ -1113,6 +1133,7 @@ export const DataAssetsHeader = ({
 
   return (
     <>
+      {lifecycleMenu.modals}
       <div
         className={classNames(
           'tw:relative tw:flex tw:flex-col tw:gap-5 tw:rounded-xl tw:border tw:border-border-secondary tw:bg-surface tw:p-5',
