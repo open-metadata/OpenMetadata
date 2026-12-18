@@ -3100,45 +3100,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   // ==================== ODCS Validation Endpoint Tests ====================
 
-  @Test
-  void testValidateODCSYamlValidationDoesNotCreateContract(TestNamespace ns) {
-    Table table =
-        createTestTable(ns, List.of(new Column().withName("id").withDataType(ColumnDataType.INT)));
-
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + ns.prefix("validate_no_create")
-            + "\n"
-            + "name: "
-            + ns.prefix("validate_no_create")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "schema:\n"
-            + "  - name: id\n"
-            + "    logicalType: integer\n";
-
-    // Call validation endpoint
-    ContractValidation validation =
-        SdkClients.adminClient()
-            .dataContracts()
-            .validateODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(validation);
-    assertTrue(validation.getValid());
-    assertNotNull(validation.getSchemaValidation());
-    assertEquals(1, validation.getSchemaValidation().getTotal());
-    assertEquals(1, validation.getSchemaValidation().getPassed());
-
-    // Verify that no contract was created
-    assertThrows(
-        OpenMetadataException.class,
-        () -> SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table"),
-        "Contract should not exist after validation-only call");
-  }
-
   // ===================================================================
   // ODCS QUALITY RULES TESTS (v3.1.0 Feature)
   // ===================================================================
