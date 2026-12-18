@@ -25,12 +25,12 @@ export interface MCPConnectionList {
  */
 export interface MCPConnection {
     /**
-     * For Bot rows, the bot that owns the user, resolved from the bot user. Absent when no bot
-     * owns it.
+     * For Bot rows, the bot that made the calls as the user, or else the bot that owns the
+     * user. Absent when no bot owns it.
      */
     botName?: string;
     /**
-     * Tool calls in the window. Not set for OAuth.
+     * Tool calls in the window. For OAuth, set only when the grant made calls in the window.
      */
     calls?: number;
     /**
@@ -43,21 +43,23 @@ export interface MCPConnection {
      */
     clientName?: string;
     /**
-     * For OAuth, when the user signed in to the client. For other kinds, the first call in the
-     * window.
+     * For a live OAuth grant, when the user signed in to the client. Otherwise, the first call
+     * in the window.
      */
     connectedSince?: number;
     /**
-     * For Unknown rows, whether the user currently holds a personal access token.
+     * For PersonalAccessToken and Unknown rows, whether the user currently holds a personal
+     * access token.
      */
     hasPersonalAccessTokens?: boolean;
     kind:                     ConnectionKind;
     /**
      * For OAuth, the grant's last token refresh, or its sign-in when it was never refreshed.
+     * Absent when the grant has ended, so there is nothing to revoke.
      */
     lastRefreshedAt?: number;
     /**
-     * Last tool call in the window. Not set for OAuth: calls are not attributed to a grant yet.
+     * Last tool call in the window. For OAuth, set only when the grant made calls in the window.
      */
     lastUsed?: number;
     /**
@@ -67,12 +69,15 @@ export interface MCPConnection {
 }
 
 /**
- * OAuth: a live MCP OAuth grant on one client. Bot: tool calls made as a bot user. Unknown:
- * tool calls made as a person; the token they used is not recorded yet.
+ * OAuth: an MCP OAuth grant on one client, with the calls made through it; a grant that has
+ * ended shows only its calls. PersonalAccessToken: tool calls made with a personal access
+ * token. Bot: tool calls made as a bot user, or by a bot as the user. Unknown: other tool
+ * calls made as a person, including calls recorded before the token was.
  */
 export enum ConnectionKind {
     Bot = "Bot",
     OAuth = "OAuth",
+    PersonalAccessToken = "PersonalAccessToken",
     Unknown = "Unknown",
 }
 
