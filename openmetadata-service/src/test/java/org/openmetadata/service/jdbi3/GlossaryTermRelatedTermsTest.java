@@ -14,6 +14,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,6 +34,8 @@ class GlossaryTermRelatedTermsTest {
 
   private static final RelationshipType BROADER = type("broader");
   private static final RelationshipType NARROWER = type("narrower");
+  private static final TermRelationMetadata METADATA =
+      new TermRelationMetadata().withId(UUID.randomUUID()).withRelationType("broader");
 
   @Test
   void keepsOneEdgePerStoredRowWhenBothTermsAreOnThePage() {
@@ -49,31 +52,72 @@ class GlossaryTermRelatedTermsTest {
   }
 
   @Test
-  void givesTheOtherTermTheInverseTypeAndSkipsAMissingReference() {
+  void aRowFoundFromItsSourceGivesTheSourceTheStoredTypeAndTheTargetItsInverse() {
+    final UUID source = UUID.randomUUID();
+    final UUID target = UUID.randomUUID();
+
+    final Map<UUID, List<TermRelation>> relations =
+        relationsOf(
+            GlossaryTermRepository.relatedTermEdge(
+                row(source, target), true, METADATA, BROADER, NARROWER));
+
+    assertRelation(relations, source, target, "broader");
+    assertRelation(relations, target, source, "narrower");
+  }
+
+  @Test
+  void aRowFoundFromItsTargetGivesTheSameTypesAsFromItsSource() {
+    final UUID source = UUID.randomUUID();
+    final UUID target = UUID.randomUUID();
+
+    final Map<UUID, List<TermRelation>> relations =
+        relationsOf(
+            GlossaryTermRepository.relatedTermEdge(
+                row(source, target), false, METADATA, BROADER, NARROWER));
+
+    assertRelation(relations, source, target, "broader");
+    assertRelation(relations, target, source, "narrower");
+  }
+
+  @Test
+  void skipsARelationWhoseOtherTermIsMissing() {
     final UUID term = UUID.randomUUID();
-    final UUID related = UUID.randomUUID();
-    final RelatedTermEdge edge = edge(term, related);
     final Map<UUID, List<TermRelation>> relations = new HashMap<>();
 
-    GlossaryTermRepository.addRelation(relations, edge, term, reference(related));
-    GlossaryTermRepository.addRelation(relations, edge, related, reference(term));
-    GlossaryTermRepository.addRelation(relations, edge(related, term), term, null);
+    GlossaryTermRepository.addRelation(relations, edge(term, UUID.randomUUID()), term, null);
 
-    assertEquals("broader", relations.get(term).getFirst().getRelationType());
-    assertEquals(related, relations.get(term).getFirst().getTerm().getId());
-    assertEquals("narrower", relations.get(related).getFirst().getRelationType());
-    assertEquals(term, relations.get(related).getFirst().getTerm().getId());
-    assertEquals(1, relations.get(term).size());
-    assertEquals(1, relations.get(related).size());
+    assertTrue(relations.isEmpty());
+  }
+
+  private static Map<UUID, List<TermRelation>> relationsOf(final RelatedTermEdge edge) {
+    final Map<UUID, List<TermRelation>> relations = new HashMap<>();
+    GlossaryTermRepository.addRelation(
+        relations, edge, edge.termId(), reference(edge.relatedTermId()));
+    GlossaryTermRepository.addRelation(
+        relations, edge, edge.relatedTermId(), reference(edge.termId()));
+    return relations;
+  }
+
+  private static void assertRelation(
+      final Map<UUID, List<TermRelation>> relations,
+      final UUID owner,
+      final UUID other,
+      final String relationType) {
+    final List<TermRelation> ownerRelations = relations.get(owner);
+    assertEquals(1, ownerRelations.size());
+    assertEquals(other, ownerRelations.getFirst().getTerm().getId());
+    assertEquals(relationType, ownerRelations.getFirst().getRelationType());
+  }
+
+  private static CollectionDAO.EntityRelationshipObject row(final UUID from, final UUID to) {
+    return CollectionDAO.EntityRelationshipObject.builder()
+        .fromId(from.toString())
+        .toId(to.toString())
+        .build();
   }
 
   private static RelatedTermEdge edge(final UUID termId, final UUID relatedTermId) {
-    return new RelatedTermEdge(
-        termId,
-        relatedTermId,
-        new TermRelationMetadata().withId(UUID.randomUUID()).withRelationType("broader"),
-        BROADER,
-        NARROWER);
+    return new RelatedTermEdge(termId, relatedTermId, METADATA, BROADER, NARROWER);
   }
 
   private static RelationshipType type(final String name) {
