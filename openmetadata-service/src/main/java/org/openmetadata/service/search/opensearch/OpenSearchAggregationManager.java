@@ -53,6 +53,8 @@ public class OpenSearchAggregationManager implements AggregationManagementClient
       new ContextMemorySearchVisibility(new OpenSearchQueryBuilderFactory());
   private static final String MATCH_ALL_TEXT = "*";
 
+  private static final String MATCH_ALL_INCLUDE = ".*";
+
   private final OpenSearchClient client;
   private final boolean isClientAvailable;
   private final ObjectMapper mapper;
@@ -305,17 +307,25 @@ public class OpenSearchAggregationManager implements AggregationManagementClient
       int size,
       AggregationRequest request,
       List<String> sourceExcludes) {
+    boolean applyInclude =
+        includePattern != null
+            && !includePattern.isEmpty()
+            && !MATCH_ALL_INCLUDE.equals(includePattern);
     if (request.getSourceFields() != null && !request.getSourceFields().isEmpty()) {
       List<String> topHitFields = request.getSourceFields();
       int topHitSize = request.getTopHits() != null ? request.getTopHits().getSize() : 10;
       return Aggregation.of(
           a ->
               a.terms(
-                      t ->
-                          t.field(field)
-                              .size(size)
-                              .order(Collections.singletonMap("_key", SortOrder.Asc))
-                              .include(tb -> tb.regexp(includePattern)))
+                      t -> {
+                        t.field(field)
+                            .size(size)
+                            .order(Collections.singletonMap("_key", SortOrder.Asc));
+                        if (applyInclude) {
+                          t.include(tb -> tb.regexp(includePattern));
+                        }
+                        return t;
+                      })
                   .aggregations(
                       "top",
                       Aggregation.of(
@@ -334,11 +344,13 @@ public class OpenSearchAggregationManager implements AggregationManagementClient
     return Aggregation.of(
         a ->
             a.terms(
-                t ->
-                    t.field(field)
-                        .size(size)
-                        .order(Collections.singletonMap("_key", SortOrder.Asc))
-                        .include(tb -> tb.regexp(includePattern))));
+                t -> {
+                  t.field(field).size(size).order(Collections.singletonMap("_key", SortOrder.Asc));
+                  if (applyInclude) {
+                    t.include(tb -> tb.regexp(includePattern));
+                  }
+                  return t;
+                }));
   }
 
   @Override
