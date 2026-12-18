@@ -5,7 +5,7 @@ runs:
   steps:
     - name: Install uv
       if: env.OM_UV_EXECUTABLE == ''
-      uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         version-file: ingestion/pyproject.toml
         enable-cache: false
