@@ -97,6 +97,8 @@ transaction-pooling proxies.
   entity of a batch run on the calling thread. A step that fails with a BPMN error takes its node's
   error path in the same transaction; its savepoint undoes every write it made and leaves the
   transaction usable (Postgres aborts it otherwise), so the run continues without any of them.
+  What it queued to run at the commit (post-commit actions, search, lineage and RDF writes) is
+  dropped with them, so a failed step's approval close never runs.
   Execution listeners take no error path and get none. Nested repository writes and joined engine
   commands join plainly: their failure fails the whole unit, and a bulk operation, such as an
   ontology change set of a thousand writes or a hard delete ending hundreds of runs, would
@@ -138,7 +140,8 @@ transaction-pooling proxies.
   locked: a run that cannot start fails the creation, and no task is left without a run. Writing a
   workflow definition (create, update, restore, soft or hard delete) then makes the engine match
   the row as stored, read under lock: no row, its deployment is deleted; soft-deleted, it starts
-  no new runs; otherwise it is deployed if its BPMN changed. Suspend and resume write the flag and
+  no new runs; otherwise it is deployed if its BPMN changed, and a restored one its soft delete
+  suspended takes new runs again unless its stored flag says suspended. Suspend and resume write the flag and
   the engine together, and AutoPilot suspends through the repository, so the flag never disagrees
   with the engine. The server's deploy on start runs each changed definition in its own
   transaction. Draining the old versions' timer jobs is the one step left after the commit: each
