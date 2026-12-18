@@ -1,6 +1,7 @@
 package org.openmetadata.mcp.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -54,19 +55,24 @@ class SearchMetadataCleanTest {
   }
 
   @Test
-  void aTableHitSaysWhenItsDataLastChangedAtTheSource() {
-    Map<String, Object> updated =
+  void aTableHitLeavesOutItsSourceUpdateTime() {
+    final Map<String, Object> accessed =
         Map.of(
             "timestamp",
             1763489941262L,
             "accessedBy",
             Map.of("type", "user", "id", "u-1", "fullyQualifiedName", "bob"));
     Map<String, Object> cleaned =
-        hit(Map.of("entityType", "table", "lifeCycle", Map.of("updated", updated)));
+        hit(
+            Map.of(
+                "entityType",
+                "table",
+                "lifeCycle",
+                Map.of("accessed", accessed, "updated", Map.of("timestamp", 1L))));
 
     assertEquals(
         Map.of(
-            "updated",
+            "accessed",
             Map.of(
                 "timestamp",
                 1763489941262L,
@@ -75,7 +81,11 @@ class SearchMetadataCleanTest {
                 "accessedBy",
                 "bob")),
         cleaned.get("lifeCycle"),
-        "an agent answers when the data last changed from this, and misreads raw epoch millis");
+        "incremental metadata runs leave updated out of date, and an agent misreads raw epoch millis");
+
+    final Map<String, Object> onlyUpdated =
+        hit(Map.of("entityType", "table", "lifeCycle", Map.of("updated", Map.of("timestamp", 1L))));
+    assertFalse(onlyUpdated.containsKey("lifeCycle"), "an empty lifeCycle reads as data");
   }
 
   @Test
