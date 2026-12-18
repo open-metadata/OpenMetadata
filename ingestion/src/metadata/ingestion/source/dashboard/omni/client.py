@@ -516,6 +516,11 @@ class OmniApiClient:
                     QueryPresentation(
                         name=query.get("name"),
                         chartType=query.get("chartType"),
+                        # ``modelId`` is reported per query; fall back to the
+                        # nested query object for servers that nest it. A tile
+                        # with no model id is left unresolved-ambiguous rather
+                        # than misrouted (see ``_resolve_topic``).
+                        modelId=query.get("modelId") or query_obj.get("modelId"),
                         query=OmniQuery(
                             table=query_obj.get("table"),
                             fields=query_obj.get("fields"),

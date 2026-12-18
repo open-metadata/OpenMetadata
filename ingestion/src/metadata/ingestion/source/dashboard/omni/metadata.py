@@ -244,13 +244,18 @@ class OmniSource(DashboardServiceSource):
         # not collide on the same data model FQN (and so lineage cannot misroute).
         return f"{topic.model_name or topic.model_id}.{topic.name}"
 
-    def _resolve_topic(self, table_ref: str | None) -> OmniTopic | None:
+    def _resolve_topic(self, table_ref: str | None, model_id: str | None = None) -> OmniTopic | None:
         """Resolve a tile's table/view reference to a single topic.
 
         Returns None when the reference is unknown or several data models share it
         (the same name in two models, or two topics of one model sitting on a base
         view that has no data model of its own), so we never attach lineage to the
         wrong data model.
+
+        When ``model_id`` is given (a tile carries its ``query.modelId``), the
+        match is scoped to that semantic model so a view name shared by a SHARED
+        model and its SHARED_EXTENSION resolves to the tile's own model instead of
+        being flagged ambiguous and dropping lineage.
         """
         if not table_ref:
             return None
@@ -262,6 +267,8 @@ class OmniSource(DashboardServiceSource):
         key = canonical_ref(table_ref)
         for index in (self._topic_name_index, self._topic_alias_index):
             matches: list[OmniTopic] = index.get(key) or []
+            if model_id is not None:
+                matches = [topic for topic in matches if topic.model_id == model_id]
             if len(matches) == 1:
                 return matches[0]
             if len(matches) > 1:
@@ -592,7 +599,7 @@ class OmniSource(DashboardServiceSource):
         # and its schema-qualified handle), so dedupe on what they resolve to.
         seen: set[str] = set()
         for ref in refs:
-            topic = self._resolve_topic(ref) if ref else None
+            topic = self._resolve_topic(ref, model_id=tile.modelId) if ref else None
             if not topic or self._datamodel_name(topic) in seen:
                 continue
             seen.add(self._datamodel_name(topic))

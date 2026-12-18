@@ -1553,11 +1553,13 @@ def test_prepare_ingests_extension_model_topics_and_resolves_extension_tiles(omn
     assert edges[0].edge.fromEntity.id == datamodel_entity.id
 
 
-def test_extension_topic_collides_with_parent_shared_model_topic_stays_ambiguous(omni_source, caplog):
-    """When an extension overrides a topic of the same name as the parent SHARED
-    model, both data models are ingested and the resolution treats the name as
-    ambiguous -- the same cross-model behaviour as for two SHARED models sharing
-    a topic name. The extension is not silently preferred over the parent."""
+def test_extension_tiles_resolve_to_their_own_model_via_model_id(omni_source):
+    """Regression: when a SHARED_EXTENSION overrides a topic of the same name as
+    the parent SHARED model, a dashboard tile's ``query.modelId`` scopes topic
+    resolution to the tile's own semantic model -- so two tiles that reference the
+    same view, one per model, each link to their own data model instead of being
+    flagged ambiguous and dropping lineage (the regression for dashboards that
+    already used the shared model)."""
     shared_model = OmniModel(id="m-shared", name="sales", modelKind="SHARED")
     ext_model = OmniModel(id="m-ext", name="sales_ext", modelKind="SHARED_EXTENSION")
     shared_topic = OmniTopic(
@@ -1580,15 +1582,85 @@ def test_extension_topic_collides_with_parent_shared_model_topic_stays_ambiguous
     omni_source.client.get_model_topics = lambda model: [ext_topic] if model.id == "m-ext" else [shared_topic]
     omni_source.prepare()
 
-    with caplog.at_level(logging.WARNING):
-        assert omni_source._resolve_topic("orders") is None
-    warnings = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
-    assert warnings == [
-        "Ambiguous tile reference 'orders' matches data models sales.orders, sales_ext.orders; skipping lineage"
+    # Both data models are ingested, qualified by their model name.
+    assert omni_source._datamodel_name(shared_topic) == "sales.orders"
+    assert omni_source._datamodel_name(ext_topic) == "sales_ext.orders"
+    # Without a model id the bare reference stays ambiguous (safe fallback: we
+    # never misroute lineage to the wrong model).
+    assert omni_source._resolve_topic("orders") is None
+    # With the tile's model id, each resolves to its own model's topic.
+    assert omni_source._resolve_topic("orders", model_id="m-shared") is shared_topic
+    assert omni_source._resolve_topic("orders", model_id="m-ext") is ext_topic
+
+    shared_datamodel = DashboardDataModel(
+        id="550e8400-e29b-41d4-a716-446655440080",
+        name="sales.orders",
+        dataModelType="OmniDataModel",
+        columns=[],
+    )
+    ext_datamodel = DashboardDataModel(
+        id="550e8400-e29b-41d4-a716-446655440081",
+        name="sales_ext.orders",
+        dataModelType="OmniDataModel",
+        columns=[],
+    )
+    omni_source._get_datamodel_entity = lambda topic: {
+        "m-shared": shared_datamodel,
+        "m-ext": ext_datamodel,
+    }.get(topic.model_id)
+    dashboard_entity = Dashboard(
+        id="550e8400-e29b-41d4-a716-446655440082",
+        name="doc-1",
+        service=EntityReference(id="550e8400-e29b-41d4-a716-446655440083", type="dashboardService"),
+    )
+    omni_source.metadata.get_by_name = MagicMock(return_value=dashboard_entity)
+
+    # Two tiles with the same view reference, one per model. Each carries its
+    # ``modelId`` from the document-queries response.
+    details = OmniDashboardDetails(
+        document=MOCK_DOCUMENT,
+        dashboard=OmniDashboardDocument(
+            identifier="doc-1",
+            queryPresentations=[
+                QueryPresentation(name="Shared Tile", modelId="m-shared", query=OmniQuery(table="orders")),
+                QueryPresentation(name="Extension Tile", modelId="m-ext", query=OmniQuery(table="orders")),
+            ],
+        ),
+    )
+
+    edges = [
+        r for r in _rights(omni_source.yield_dashboard_lineage_details(details)) if isinstance(r, AddLineageRequest)
     ]
-    assert warnings == [
-        "Ambiguous tile reference 'orders' matches data models sales.orders, sales_ext.orders; skipping lineage"
-    ]
+    # Each tile links to its own data model.
+    assert len(edges) == 2
+    assert {str(e.edge.fromEntity.id) for e in edges} == {
+        str(shared_datamodel.id),
+        str(ext_datamodel.id),
+    }
+    assert {(e.edge.fromEntity.type, e.edge.toEntity.type) for e in edges} == {("dashboardDataModel", "dashboard")}
+
+
+def test_get_dashboard_document_carries_query_model_id_through():
+    """``get_dashboard_document()`` must carry each query's ``modelId`` onto the
+    tile so ``_tile_topics`` can scope topic resolution to the tile's semantic
+    model. Without it, a SHARED/SHARED_EXTENSION view collision drops lineage."""
+    from metadata.generated.schema.entity.services.connections.dashboard.omniConnection import (
+        OmniConnection as OmniConnectionConfig,
+    )
+    from metadata.ingestion.source.dashboard.omni.client import OmniApiClient
+
+    client = OmniApiClient(OmniConnectionConfig(hostPort="https://acme.omniapp.co", token="t"))
+    client.client = MagicMock()
+    client.client.get.return_value = {
+        "queries": [
+            {"name": "Shared Tile", "chartType": "bar", "modelId": "m-shared", "query": {"table": "orders"}},
+            {"name": "Extension Tile", "chartType": "line", "query": {"table": "orders", "modelId": "m-ext"}},
+        ]
+    }
+
+    doc = client.get_dashboard_document("doc-x")
+    assert [tile.modelId for tile in doc.queryPresentations] == ["m-shared", "m-ext"]
+    assert [tile.query.table for tile in doc.queryPresentations] == ["orders", "orders"]
 
 
 # ---------------------------------------------------------------------------
