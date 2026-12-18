@@ -188,6 +188,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   private final List<String> expectedHeaders;
   protected final CsvImportResult importResult = new CsvImportResult();
   protected boolean processRecord; // When set to false record processing is discontinued
+  // Each row's entity by FQN, for later rows to look up. Once indexed it also carries the fields
+  // loaded for search (e.g. inherited owners), so never write one back.
   protected final Map<String, T> dryRunCreatedEntities = new HashMap<>();
   protected final String importedBy;
   // Whether a hook workflow gates each entity type, resolved once per import rather than per row.
