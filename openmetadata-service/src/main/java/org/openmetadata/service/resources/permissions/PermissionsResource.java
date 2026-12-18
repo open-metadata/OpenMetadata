@@ -203,7 +203,8 @@ public class PermissionsResource {
       description =
           "One call for the permissions a list view needs on each of its rows. Each entry is "
               + "evaluated exactly as `GET /v1/permissions/{resource}/name/{name}` would for the "
-              + "caller; a name no entity carries gets an `error` instead of failing the batch. "
+              + "caller; an entry the per-name endpoint would fail for (a task that does not "
+              + "exist, for example) carries an `error` instead of failing the batch. "
               + "At most 100 names.",
       responses = {
         @ApiResponse(
@@ -230,14 +231,14 @@ public class PermissionsResource {
   }
 
   /**
-   * Always the caller's own permissions: a batch never evaluates for another user. The entity is
-   * looked up first because evaluation alone answers for a name nothing carries.
+   * Always the caller's own permissions: a batch never evaluates for another user. No existence
+   * check of its own, so the batch reveals no more about which names exist than the per-name
+   * endpoint does.
    */
   private ResourcePermissionByName getPermissionByName(
       SecurityContext securityContext, String resource, String name) {
     final ResourcePermissionByName entry = new ResourcePermissionByName().withName(name);
     try {
-      Entity.getEntityReferenceByName(resource, name, Include.ALL);
       entry.setPermission(
           authorizer.getPermission(
               securityContext, null, buildResourceContext(resource, null, name)));

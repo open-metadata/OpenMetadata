@@ -762,8 +762,6 @@ public class PermissionsResourceIT {
     return wrapper.getData();
   }
 
-  private static final String PERMISSIONS_BY_NAME_PATH = "/v1/permissions/table/names";
-
   @Test
   void permissionsByName_adminBatchMatchesPerNameAnswers() throws Exception {
     final OpenMetadataClient adminClient = SdkClients.adminClient();
@@ -773,8 +771,10 @@ public class PermissionsResourceIT {
     try {
       assertBatchMatchesPerNameAnswers(
           adminClient,
-          List.of(first.getFullyQualifiedName(), second.getFullyQualifiedName()),
-          ns.prefix("no_such_table"));
+          List.of(
+              first.getFullyQualifiedName(),
+              second.getFullyQualifiedName(),
+              ns.prefix("no_such_table")));
     } finally {
       cleanupTable(adminClient, first);
       cleanupTable(adminClient, second);
@@ -822,8 +822,8 @@ public class PermissionsResourceIT {
               List.of(
                   owned.getFullyQualifiedName(),
                   tagged.getFullyQualifiedName(),
-                  plain.getFullyQualifiedName()),
-              ns.prefix("no_such_table"));
+                  plain.getFullyQualifiedName(),
+                  ns.prefix("no_such_table")));
 
       final ResourcePermission ownedPermission =
           batch.get(owned.getFullyQualifiedName()).getPermission();
@@ -860,7 +860,7 @@ public class PermissionsResourceIT {
               .getHttpClient()
               .executeForString(
                   HttpMethod.POST,
-                  PERMISSIONS_BY_NAME_PATH + "?user=admin",
+                  "/v1/permissions/table/names?user=admin",
                   new ResourcePermissionsByNameRequest()
                       .withNames(List.of(table.getFullyQualifiedName())));
       final ResourcePermission permission =
@@ -875,9 +875,28 @@ public class PermissionsResourceIT {
     }
   }
 
+  /** A task is loaded to evaluate it, so a missing one fails the per-name endpoint: an error entry. */
+  @Test
+  void permissionsByName_reportsAnEntryThePerNameEndpointFailsFor() throws Exception {
+    final OpenMetadataClient adminClient = SdkClients.adminClient();
+    final String missingTask = new TestNamespace("PermissionsResourceIT").prefix("no_such_task");
+    assertThrows(
+        OpenMetadataException.class,
+        () -> getPermissionForEntityByName(adminClient, Entity.TASK, missingTask));
+
+    final ResourcePermissionByName entry =
+        postPermissionsByName(adminClient, Entity.TASK, List.of(missingTask)).getData().getFirst();
+
+    assertNull(entry.getPermission());
+    assertNotNull(entry.getError());
+  }
+
   @Test
   void permissionsByName_emptyListAnswersNoEntries() throws Exception {
-    assertTrue(postPermissionsByName(SdkClients.adminClient(), List.of()).getData().isEmpty());
+    assertTrue(
+        postPermissionsByName(SdkClients.adminClient(), Entity.TABLE, List.of())
+            .getData()
+            .isEmpty());
   }
 
   @Test
@@ -887,42 +906,48 @@ public class PermissionsResourceIT {
     final OpenMetadataException error =
         assertThrows(
             OpenMetadataException.class,
-            () -> postPermissionsByName(SdkClients.adminClient(), names));
+            () -> postPermissionsByName(SdkClients.adminClient(), Entity.TABLE, names));
     assertEquals(400, error.getStatusCode());
   }
 
-  /**
-   * Each existing entity's entry is the per-name endpoint's answer; a name no entity carries gets an
-   * error and no permission.
-   */
+  /** Each entry carries what the per-name endpoint answers: its permission, or its failure. */
   private Map<String, ResourcePermissionByName> assertBatchMatchesPerNameAnswers(
-      OpenMetadataClient client, List<String> existing, String missing) throws Exception {
-    final List<String> names = Stream.concat(existing.stream(), Stream.of(missing)).toList();
+      OpenMetadataClient client, List<String> names) throws Exception {
     final Map<String, ResourcePermissionByName> batch =
-        postPermissionsByName(client, names).getData().stream()
+        postPermissionsByName(client, Entity.TABLE, names).getData().stream()
             .collect(Collectors.toMap(ResourcePermissionByName::getName, entry -> entry));
     assertEquals(Set.copyOf(names), batch.keySet());
-    for (String name : existing) {
-      assertEquals(
-          getPermissionForEntityByName(
-              client, Entity.TABLE, URLEncoder.encode(name, StandardCharsets.UTF_8)),
-          batch.get(name).getPermission(),
-          name);
-      assertNull(batch.get(name).getError(), name);
+    for (String name : names) {
+      final ResourcePermissionByName entry = batch.get(name);
+      final ResourcePermission perName = permissionByNameOrNull(client, name);
+      assertEquals(perName, entry.getPermission(), name);
+      assertEquals(perName == null, entry.getError() != null, name);
     }
-    assertNull(batch.get(missing).getPermission());
-    assertNotNull(batch.get(missing).getError());
     return batch;
   }
 
+  private ResourcePermission permissionByNameOrNull(OpenMetadataClient client, String name)
+      throws Exception {
+    ResourcePermission permission;
+    try {
+      permission =
+          getPermissionForEntityByName(
+              client, Entity.TABLE, URLEncoder.encode(name, StandardCharsets.UTF_8));
+    } catch (OpenMetadataException e) {
+      assertEquals(404, e.getStatusCode(), name);
+      permission = null;
+    }
+    return permission;
+  }
+
   private ResourcePermissionsByName postPermissionsByName(
-      OpenMetadataClient client, List<String> names) throws Exception {
+      OpenMetadataClient client, String resource, List<String> names) throws Exception {
     final String response =
         client
             .getHttpClient()
             .executeForString(
                 HttpMethod.POST,
-                PERMISSIONS_BY_NAME_PATH,
+                "/v1/permissions/" + resource + "/names",
                 new ResourcePermissionsByNameRequest().withNames(names));
     return OBJECT_MAPPER.readValue(response, ResourcePermissionsByName.class);
   }

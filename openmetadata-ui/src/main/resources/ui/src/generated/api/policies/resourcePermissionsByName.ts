@@ -24,8 +24,8 @@ export interface ResourcePermissionsByName {
  */
 export interface ResourcePermissionByName {
     /**
-     * Why the entity's permissions could not be evaluated, for example because it does not
-     * exist.
+     * Why the per-name endpoint would fail for this name, for example because the task it names
+     * does not exist.
      */
     error?: string;
     /**

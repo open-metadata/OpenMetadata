@@ -20,7 +20,7 @@
           "$ref": "../../entity/policies/accessControl/resourcePermission.json"
         },
         "error": {
-          "description": "Why the entity's permissions could not be evaluated, for example because it does not exist.",
+          "description": "Why the per-name endpoint would fail for this name, for example because the task it names does not exist.",
           "type": "string"
         }
       },

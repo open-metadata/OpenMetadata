@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-18 (initial)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `PermissionsResourceIT#permissionsByName_*`, `useBulkEntityPermissions.test.tsx`, `IncidentList.test.tsx`
+- **Guard:** `PermissionsResourceIT#permissionsByName_*` (each entry equals the per-name answer), `useBulkEntityPermissions.test.tsx`, `IncidentList.test.tsx`
 - **Related:** #30586, #31024
 
 ## Context
@@ -18,8 +18,11 @@ while the type-level answer is allow.
 ## Decision
 `POST /v1/permissions/{resource}/names` takes `ResourcePermissionsByNameRequest` (`names`, at most 100)
 and answers `ResourcePermissionsByName`: one entry per distinct name, each carrying either the
-`permission` `GET /v1/permissions/{resource}/name/{name}` gives the caller, or an `error` when no
-entity carries the name. It always evaluates for the caller; there is no `user` parameter. 100 is the
+`permission` `GET /v1/permissions/{resource}/name/{name}` gives the caller, or an `error` where that
+endpoint would fail (a task that does not exist, for example). It does no existence check of its
+own: the per-name endpoint answers for a name no entity carries, and a batch that reported missing
+names instead would let any caller test 100 names a request for existence. It always evaluates for
+the caller; there is no `user` parameter. 100 is the
 largest page size the UI lists with; a longer list is split into several calls by the client.
 
 `useBulkEntityPermissions` sends one request for the rows whose single-entity cache entry
