@@ -196,7 +196,12 @@ const QueryCard: FC<QueryCardProp> = ({
           data-testid="cancel-query-btn"
           key="cancel"
           size="xs"
-          onClick={() => setIsEditMode(false)}>
+          onClick={() => {
+            // Discard the picker draft so cancelled "Query used in" picks
+            // cannot survive the cancel and be committed by a later Save.
+            setSelectedTables(undefined);
+            setIsEditMode(false);
+          }}>
           {t('label.cancel')}
         </Button>
 
