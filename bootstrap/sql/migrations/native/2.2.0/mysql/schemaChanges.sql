@@ -131,3 +131,19 @@ SET @task_entity_test_case_class_idx_ddl = (
 PREPARE task_entity_test_case_class_idx_stmt FROM @task_entity_test_case_class_idx_ddl;
 EXECUTE task_entity_test_case_class_idx_stmt;
 DEALLOCATE PREPARE task_entity_test_case_class_idx_stmt;
+
+SET @change_revision_staging_bot_ddl = (
+  SELECT IF(
+    EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = DATABASE()
+        AND table_name = 'change_revision'
+        AND column_name = 'stagingBot'
+    ),
+    'SELECT 1',
+    'ALTER TABLE change_revision ADD COLUMN stagingBot VARCHAR(256) DEFAULT NULL'
+  )
+);
+PREPARE change_revision_staging_bot_stmt FROM @change_revision_staging_bot_ddl;
+EXECUTE change_revision_staging_bot_stmt;
+DEALLOCATE PREPARE change_revision_staging_bot_stmt;

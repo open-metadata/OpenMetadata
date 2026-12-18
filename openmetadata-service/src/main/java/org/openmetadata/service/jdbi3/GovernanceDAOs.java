@@ -506,29 +506,34 @@ public interface GovernanceDAOs {
   interface ChangeRevisionDAO {
     @ConnectionAwareSqlUpdate(
         value =
-            "INSERT INTO change_revision (id, changeRequestId, revisionNumber, status, json)"
-                + " VALUES (:id, :changeRequestId, :revisionNumber, :status, :json)",
+            "INSERT INTO change_revision (id, changeRequestId, revisionNumber, status, stagingBot, json)"
+                + " VALUES (:id, :changeRequestId, :revisionNumber, :status, :stagingBot, :json)",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
         value =
-            "INSERT INTO change_revision (id, changeRequestId, revisionNumber, status, json)"
-                + " VALUES (:id, :changeRequestId, :revisionNumber, :status, :json::jsonb)",
+            "INSERT INTO change_revision (id, changeRequestId, revisionNumber, status, stagingBot, json)"
+                + " VALUES (:id, :changeRequestId, :revisionNumber, :status, :stagingBot, :json::jsonb)",
         connectionType = POSTGRES)
     void insertRow(
         @Bind("id") String id,
         @Bind("changeRequestId") String changeRequestId,
         @Bind("revisionNumber") int revisionNumber,
         @Bind("status") String status,
+        @Bind("stagingBot") String stagingBot,
         @Bind("json") String json);
 
-    default void insert(ChangeRevision revision) {
+    default void insert(ChangeRevision revision, String stagingBot) {
       insertRow(
           revision.getId().toString(),
           revision.getChangeRequestId().toString(),
           revision.getRevisionNumber(),
           revision.getStatus().value(),
+          stagingBot,
           JsonUtils.pojoToJson(revision));
     }
+
+    @SqlQuery("SELECT stagingBot FROM change_revision WHERE id = :id")
+    String stagingBot(@BindUUID("id") UUID id);
 
     @ConnectionAwareSqlUpdate(
         value = "UPDATE change_revision SET status = :status, json = :json WHERE id = :id",

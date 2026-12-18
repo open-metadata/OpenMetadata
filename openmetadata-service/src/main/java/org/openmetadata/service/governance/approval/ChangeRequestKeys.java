@@ -14,9 +14,11 @@
 package org.openmetadata.service.governance.approval;
 
 import java.util.UUID;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestOrigin;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
+import org.openmetadata.schema.utils.JsonUtils;
 
 /** Stable identifiers derived from a change request. */
 public final class ChangeRequestKeys {
@@ -29,10 +31,18 @@ public final class ChangeRequestKeys {
     boolean active =
         request.getStatus() == ChangeRequestStatus.PENDING
             && request.getOrigin() == ChangeRequestOrigin.INTERCEPTED;
-    return active ? activeInterceptKey(request.getEntityId(), request.getRequestedBy()) : null;
+    return active
+        ? activeInterceptKey(
+            request.getEntityId(), request.getRequestedBy(), request.getImpersonatedBy())
+        : null;
   }
 
-  public static String activeInterceptKey(UUID entityId, String requestedBy) {
+  static String activeInterceptKey(UUID entityId, String requestedBy, String impersonatedBy) {
+    final String[] writer = {entityId.toString(), requestedBy, impersonatedBy};
+    return "v2:" + DigestUtils.sha256Hex(JsonUtils.pojoToJson(writer));
+  }
+
+  static String legacyActiveInterceptKey(UUID entityId, String requestedBy) {
     return "%s:%s".formatted(entityId, requestedBy);
   }
 

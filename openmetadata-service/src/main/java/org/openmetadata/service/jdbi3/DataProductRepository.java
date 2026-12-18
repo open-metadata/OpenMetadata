@@ -905,7 +905,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   public void applyStagedRelations(
       final UUID entityId,
       final List<MutationOp> ops,
-      final String requestedBy,
+      final ChangeActor actor,
       final boolean withFieldChanges) {
     validateStagedRelations(entityId, ops);
     final DataProduct dataProduct = get(null, entityId, getPutFields(), NON_DELETED, false);
@@ -915,7 +915,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     recordPortChange(
         dataProduct,
         portChangeDescription(dataProduct.getVersion(), changes),
-        new PortWriter(requestedBy, null),
+        new PortWriter(actor.userName(), actor.impersonatedBy()),
         withFieldChanges);
   }
 

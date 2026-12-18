@@ -14,6 +14,7 @@
 package org.openmetadata.service.governance.approval;
 
 import java.util.UUID;
+import org.openmetadata.service.security.ChangeActor;
 
 /**
  * Identifies the approved revision an apply is publishing. It authorizes nothing by itself: the
@@ -21,4 +22,4 @@ import java.util.UUID;
  * exactly this revision and entity.
  */
 public record ApprovedApplication(
-    UUID changeRequestId, UUID revisionId, UUID entityId, String requestedBy) {}
+    UUID changeRequestId, UUID revisionId, UUID entityId, ChangeActor actor) {}

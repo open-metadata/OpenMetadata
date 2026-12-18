@@ -38,7 +38,7 @@ import org.openmetadata.service.resources.feeds.MessageParser;
 /**
  * Hands a committed revision to its review workflow at least once. A lease-guarded claim makes
  * concurrent deliverers (request thread and recovery scanner) exclusive; a duplicate Flowable start
- * is tolerated because task creation supersedes per requester and decisions are unique per revision.
+ * is tolerated because task creation supersedes per request and decisions are unique per revision.
  */
 @Slf4j
 public final class ChangeRequestDelivery {

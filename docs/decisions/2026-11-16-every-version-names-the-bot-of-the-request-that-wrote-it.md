@@ -1,9 +1,9 @@
 # Every version names the bot of the request that wrote it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-16 (initial) · v2 2026-11-26 (port versions and legacy import display)
+- **Revisions:** v1 2026-11-16 (initial) · v2 2026-11-26 (port versions and legacy import display) · v3 2026-12-17 (approval writer attribution)
 - **Deciders:** Pere Miquel Brull
-- **Guard:** `BotImpersonationIT` (the `test_impersonated*`, `test_admin*`, `test_botDeleteThenAdminRestore*`, `test_editUndoneInItsSession*` and `test_botUndoingItsEditInItsSession*` cases, which read the versions and their change events), `ChangeRequestAdmissionIT#approvedMixedEditsLeaveBotAttributionUnset`, `ChangeRequestImportAndBulkIT#csvImportABotMakesForAUserIsStagedNamingTheBot`, `DataProductResourceIT#concurrentPortAddsKeepBothEditsAndVersions`, `ImpersonationContextTest`, `EntityUtilTest`, `SecurityUtilTest#testGetImpersonatingBot*`, `McpChangeEventUtilTest#publishChangeEvent_namesTheBotOfTheToolCall`
+- **Guard:** `BotImpersonationIT` (the `test_impersonated*`, `test_admin*`, `test_botDeleteThenAdminRestore*`, `test_editUndoneInItsSession*` and `test_botUndoingItsEditInItsSession*` cases, which read the versions and their change events), `ChangeRequestAdmissionIT#directAndImpersonatedEditsAwaitSeparateApprovals`, `ChangeRequestImportAndBulkIT#csvImportABotMakesForAUserIsStagedNamingTheBot`, `DataProductResourceIT#concurrentPortAddsKeepBothEditsAndVersions`, `ImpersonationContextTest`, `EntityUtilTest`, `SecurityUtilTest#testGetImpersonatingBot*`, `McpChangeEventUtilTest#publishChangeEvent_namesTheBotOfTheToolCall`
 - **Related:** #37869, #37892, #37893, open-metadata/ai-platform#2213,
   ADR:2026-11-13-the-status-badge-says-who-set-the-status-from-version-history (amended for the
   folding rule)
@@ -35,9 +35,18 @@ For every entity type whose schema declares `impersonatedBy`:
   `createOrUpdate`, `update`, `updateIfCurrent`, `patch` and import overloads read
   `ImpersonationContext`. A caller passes a bot explicitly only when it acts for another request:
   workflows writing as governance-bot.
-- Approval publication records the requester and leaves the bot unset for both field and relation
-  changes. A pending revision can combine edits from several actors. The pending request still
-  records the latest stager's bot. Actor-specific approval attribution is tracked in #37892.
+- Pending intercepted requests accumulate edits by asset and writer pair (`requestedBy` and
+  `impersonatedBy`). The active key hashes that tuple under a version prefix so it fits the
+  existing unique column regardless of name length. A submission can revise a request stored
+  under the legacy asset-and-requester key if its recorded stager matches. Each review task follows
+  its request ID through supersession.
+- Approval publication takes the requester and bot from the staged revision for both field and
+  relation changes. The bot stays unset for a legacy revision and when a new revision carries
+  forward legacy operations whose writer cannot be established.
+- The revision's bot is stored in a nullable database column. The revision JSON stays readable
+  by earlier servers, which omitted attribution on approval. Writer-specific admission assumes
+  all approval writers are upgraded. Earlier writers and recovery workers can recalculate the
+  legacy key. Stop all earlier servers and their recovery workers before starting the new writers.
 - Work handed to another thread runs with the submitting request's bot through
   `ImpersonationContext.propagate` (or `runAs` with a bot the job recorded), which clears it when
   the task ends.

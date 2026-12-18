@@ -96,6 +96,8 @@ import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.ChangeEventLog;
+import org.openmetadata.it.util.ChangeEventLog.EventAuthor;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -8912,7 +8914,14 @@ public class WorkflowDefinitionResourceIT {
     Table table = portTable(admin, ns, "portAdd");
     deployHookWorkflow(admin, DATA_PRODUCT, product.getFullyQualifiedName(), List.of(INPUT_PORTS));
 
-    BulkOperationResult held = admin.dataProducts().inputPorts(product.getId()).add(portsOf(table));
+    final var botUser = ChangeRequestITSupport.createBotUser(ns, "portApproval");
+    ChangeRequestITSupport.createBot(ns.prefix("portApprovalBot"), botUser, true);
+    final var writer =
+        ChangeRequestITSupport.impersonationClient(
+            ChangeRequestITSupport.generateBotToken(botUser), product.getUpdatedBy());
+    final long since = System.currentTimeMillis();
+    BulkOperationResult held =
+        writer.dataProducts().inputPorts(product.getId()).add(portsOf(table));
 
     assertEquals(1, held.getNumberOfRowsPendingApproval());
     assertTrue(
@@ -8935,6 +8944,10 @@ public class WorkflowDefinitionResourceIT {
     DataProduct applied = admin.dataProducts().get(product.getId().toString());
     assertEquals(EntityUtil.nextVersion(product.getVersion()), applied.getVersion());
     assertEquals(product.getUpdatedBy(), applied.getUpdatedBy());
+    assertEquals(botUser.getName(), applied.getImpersonatedBy());
+    assertEquals(
+        new EventAuthor(product.getUpdatedBy(), botUser.getName()),
+        ChangeEventLog.awaitUpdateAuthor(DATA_PRODUCT, product.getId(), INPUT_PORTS, since));
     assertEquals(
         product.getDescription(),
         admin.dataProducts().getVersion(product.getId(), product.getVersion()).getDescription());

@@ -43,9 +43,15 @@ public final class ChangeRequestTasks {
 
   /** A task that reviews a change request names the request in its payload. */
   public static boolean reviewsChangeRequest(Task task) {
-    return task.getPayload() != null
-        && JsonUtils.getMap(task.getPayload()).get(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY)
-            != null;
+    return changeRequestId(task) != null;
+  }
+
+  public static String changeRequestId(Task task) {
+    final Object id =
+        task.getPayload() == null
+            ? null
+            : JsonUtils.getMap(task.getPayload()).get(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY);
+    return id == null ? null : id.toString();
   }
 
   /** Adds a governance-bot comment to the review task, so its reviewers and requester see it. */

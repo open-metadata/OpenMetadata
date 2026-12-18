@@ -1064,36 +1064,26 @@ class CreateTaskTest {
   }
 
   @Test
-  void testIsNotSupersedableWhenRequesterDiffers() {
-    // Per-requester scoping (pending-change workflows): a prior task by a different requester must
-    // survive so each requester keeps their own approval task - the fix for cross-user supersede.
-    UUID workflowDefinitionId = UUID.randomUUID();
-    Task priorByAdmin =
+  void aTaskCanReplaceOnlyARevisionOfTheSameChangeRequest() {
+    final UUID workflowDefinitionId = UUID.randomUUID();
+    final UUID requestId = UUID.randomUUID();
+    final UUID replacementRunId = UUID.randomUUID();
+    final Task prior =
         new Task()
             .withId(UUID.randomUUID())
             .withWorkflowDefinitionId(workflowDefinitionId)
             .withWorkflowInstanceId(UUID.randomUUID())
-            .withUpdatedBy("admin");
-
-    assertFalse(
-        CreateTask.isSupersedablePriorApprovalTask(
-            priorByAdmin, workflowDefinitionId, UUID.randomUUID(), "karan"));
-  }
-
-  @Test
-  void testIsSupersedableWhenRequesterMatches() {
-    // A new edit by the same requester supersedes that requester's own prior task.
-    UUID workflowDefinitionId = UUID.randomUUID();
-    Task priorByKaran =
-        new Task()
-            .withId(UUID.randomUUID())
-            .withWorkflowDefinitionId(workflowDefinitionId)
-            .withWorkflowInstanceId(UUID.randomUUID())
-            .withUpdatedBy("karan");
+            .withPayload(Map.of(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY, requestId.toString()));
 
     assertTrue(
         CreateTask.isSupersedablePriorApprovalTask(
-            priorByKaran, workflowDefinitionId, UUID.randomUUID(), "karan"));
+            prior, workflowDefinitionId, replacementRunId, requestId));
+    assertFalse(
+        CreateTask.isSupersedablePriorApprovalTask(
+            prior, workflowDefinitionId, replacementRunId, UUID.randomUUID()));
+    assertFalse(
+        CreateTask.isSupersedablePriorApprovalTask(
+            prior, workflowDefinitionId, replacementRunId, null));
   }
 
   // ---- reviewsStaleRevision ----

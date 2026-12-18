@@ -5912,20 +5912,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   /**
    * Publishes an approved change request revision as its requester, in the caller's transaction.
    * The gate re-verifies the request is Approved for this revision inside the same transaction, so
-   * no caller-supplied flag can bypass admission. Bot attribution requires actor-specific pending
-   * requests (#37892).
+   * no caller-supplied flag can bypass admission.
    */
   public final PatchResponse<T> applyApprovedChange(ApprovedApplication approval, JsonPatch patch) {
     T original = get(null, approval.entityId(), patchFields, NON_DELETED, false);
     PatchResponse<T> response =
         patchCommonWithOptimisticLocking(
-            original,
-            patch,
-            ChangeActor.recorded(approval.requestedBy(), null),
-            null,
-            null,
-            false,
-            approval);
+            original, patch, approval.actor(), null, null, false, approval);
     createAndInsertChangeEvent(
         original,
         response.entity(),
@@ -7430,14 +7423,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
-   * Publishes approved changes of staged relations, as {@code requestedBy} would have. {@code
+   * Publishes approved changes of staged relations as the revision's writer. {@code
    * withFieldChanges}: the same approval has just published field changes, which the relation
    * changes join in the entity's change description.
    */
   public void applyStagedRelations(
       final UUID entityId,
       final List<MutationOp> ops,
-      final String requestedBy,
+      final ChangeActor actor,
       final boolean withFieldChanges) {
     throw new IllegalArgumentException(
         "%s has no relations an approval can hold".formatted(entityType));
