@@ -103,7 +103,8 @@ public class K8sPipelineClientConfig {
   private final int startingDeadlineSeconds;
   private final boolean skipInit;
 
-  private static <T> List<T> parsePodList(Map<String, Object> params, String key, Class<T[]> type) {
+  private static <T> List<T> parsePodList(
+      final Map<String, Object> params, final String key, final Class<T[]> type) {
     final Object value = params.get(key);
     List<T> result = List.of();
     if (value != null) {

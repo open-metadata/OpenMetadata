@@ -30,7 +30,7 @@ class K8sPipelineClientConfigTest {
 
   @Test
   void parsesStructuredVolumesAndMounts() {
-    var config =
+    final var config =
         new K8sPipelineClientConfig(
             Map.of(
                 "extraVolumes",
@@ -47,7 +47,7 @@ class K8sPipelineClientConfigTest {
                             "readOnly",
                             true))));
     assertEquals("krb5", config.getExtraVolumes().getFirst().getConfigMap().getName());
-    var mount = config.getExtraVolumeMounts().getFirst();
+    final var mount = config.getExtraVolumeMounts().getFirst();
     assertEquals("krb5.conf", mount.getSubPath());
     assertTrue(mount.getReadOnly());
   }

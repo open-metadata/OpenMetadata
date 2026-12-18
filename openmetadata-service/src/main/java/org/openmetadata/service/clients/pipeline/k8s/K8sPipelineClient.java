@@ -13,6 +13,8 @@
 
 package org.openmetadata.service.clients.pipeline.k8s;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.annotations.VisibleForTesting;
@@ -1723,8 +1725,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
         .build();
   }
 
-  private static <T> List<T> nullIfEmpty(List<T> values) {
-    return values.isEmpty() ? null : values;
+  private static <T> List<T> nullIfEmpty(final List<T> values) {
+    return nullOrEmpty(values) ? null : values;
   }
 
   private V1PodSecurityContext buildPodSecurityContext() {

@@ -197,7 +197,7 @@ class K8sPipelineClientTest {
     testService = createTestService();
   }
 
-  private K8sPipelineClient volumeClient(boolean operator) {
+  private K8sPipelineClient volumeClient(final boolean operator) {
     return createClientWithParams(
         Map.of(
             "useOMJobOperator",
@@ -214,14 +214,14 @@ class K8sPipelineClientTest {
 
   @Test
   void ingestionVolumesReachBothOperatorResources() throws Exception {
-    var configured = volumeClient(true);
-    var pipeline = createTestPipeline("volume-test", "0 * * * *");
-    OMJob job = buildVolumeTestJob(configured, "buildOMJob", pipeline);
-    var mapper = new ObjectMapper();
-    JsonNode scheduled =
+    final var configured = volumeClient(true);
+    final var pipeline = createTestPipeline("volume-test", "0 * * * *");
+    final OMJob job = buildVolumeTestJob(configured, "buildOMJob", pipeline);
+    final var mapper = new ObjectMapper();
+    final JsonNode scheduled =
         mapper.readTree(JSON.serialize(configured.buildCronOMJob(pipeline).toMap()));
-    JsonNode immediate = mapper.readTree(JSON.serialize(job.toMap()));
-    for (var spec : List.of(immediate.path("spec"), scheduled.at("/spec/omJobSpec"))) {
+    final JsonNode immediate = mapper.readTree(JSON.serialize(job.toMap()));
+    for (final var spec : List.of(immediate.path("spec"), scheduled.at("/spec/omJobSpec"))) {
       assertVolumeFields(spec.path("mainPodSpec"), spec.path("mainPodSpec"));
       assertFalse(spec.path("exitHandlerSpec").has("volumes"));
       assertFalse(spec.path("exitHandlerSpec").has("volumeMounts"));
@@ -230,20 +230,22 @@ class K8sPipelineClientTest {
 
   @Test
   void ingestionVolumesReachBothBatchResources() throws Exception {
-    var configured = volumeClient(false);
-    var pipeline = createTestPipeline("volume-test", "0 * * * *");
-    V1Job job = buildVolumeTestJob(configured, "buildJob", pipeline);
-    V1CronJob cron =
+    final var configured = volumeClient(false);
+    final var pipeline = createTestPipeline("volume-test", "0 * * * *");
+    final V1Job job = buildVolumeTestJob(configured, "buildJob", pipeline);
+    final V1CronJob cron =
         invokePrivate(
             configured, "buildCronJob", new Class<?>[] {IngestionPipeline.class}, pipeline);
-    for (var spec : List.of(job.getSpec(), cron.getSpec().getJobTemplate().getSpec())) {
-      JsonNode pod = new ObjectMapper().readTree(JSON.serialize(spec.getTemplate().getSpec()));
+    for (final var spec : List.of(job.getSpec(), cron.getSpec().getJobTemplate().getSpec())) {
+      final JsonNode pod =
+          new ObjectMapper().readTree(JSON.serialize(spec.getTemplate().getSpec()));
       assertVolumeFields(pod, pod.at("/containers/0"));
     }
   }
 
   private <T> T buildVolumeTestJob(
-      K8sPipelineClient configured, String builder, IngestionPipeline pipeline) throws Exception {
+      final K8sPipelineClient configured, final String builder, final IngestionPipeline pipeline)
+      throws Exception {
     return invokePrivate(
         configured,
         builder,
@@ -256,7 +258,7 @@ class K8sPipelineClientTest {
         testService);
   }
 
-  private static void assertVolumeFields(JsonNode pod, JsonNode container) {
+  private static void assertVolumeFields(final JsonNode pod, final JsonNode container) {
     assertEquals("ssl-secret", pod.at("/volumes/0/secret/secretName").asText());
     assertEquals("ca.crt", pod.at("/volumes/0/secret/items/0/path").asText());
     assertEquals("cert", container.at("/volumeMounts/0/name").asText());
@@ -1579,18 +1581,18 @@ class K8sPipelineClientTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void testConnectionAutomationReceivesIngestionMounts(boolean useOperator) throws Exception {
+  void testConnectionAutomationReceivesIngestionMounts(final boolean useOperator) throws Exception {
     when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
     when(createJobRequest.execute()).thenReturn(new V1Job());
 
-    var workflow =
+    final var workflow =
         createTestWorkflow("Test Connection").withWorkflowType(WorkflowType.TEST_CONNECTION);
     volumeClient(useOperator).runAutomationsWorkflow(workflow);
 
-    var job = ArgumentCaptor.forClass(V1Job.class);
+    final var job = ArgumentCaptor.forClass(V1Job.class);
     verify(batchApi).createNamespacedJob(eq(NAMESPACE), job.capture());
-    V1PodSpec spec = job.getValue().getSpec().getTemplate().getSpec();
-    JsonNode pod = new ObjectMapper().readTree(JSON.serialize(spec));
+    final V1PodSpec spec = job.getValue().getSpec().getTemplate().getSpec();
+    final JsonNode pod = new ObjectMapper().readTree(JSON.serialize(spec));
     assertVolumeFields(pod, pod.at("/containers/0"));
   }
 

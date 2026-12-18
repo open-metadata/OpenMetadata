@@ -183,7 +183,7 @@ class CronOMJobReconcilerTest {
                 .withTolerationSeconds(300L)
                 .build());
 
-    var main = cronOMJob.getSpec().getOmJobSpec().getMainPodSpec();
+    final var main = cronOMJob.getSpec().getOmJobSpec().getMainPodSpec();
     main.setVolumes(
         List.of(
             new VolumeBuilder()

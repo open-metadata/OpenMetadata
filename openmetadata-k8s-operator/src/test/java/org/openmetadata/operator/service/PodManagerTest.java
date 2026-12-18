@@ -314,8 +314,8 @@ class PodManagerTest {
 
   @Test
   void testCreateMainPodWithVolumes() {
-    var job = createOMJobWithTolerations();
-    var main = job.getSpec().getMainPodSpec();
+    final var job = createOMJobWithTolerations();
+    final var main = job.getSpec().getMainPodSpec();
     main.setVolumes(
         List.of(
             new VolumeBuilder()
@@ -331,12 +331,12 @@ class PodManagerTest {
                 .withMountPath("/etc/krb")
                 .withReadOnly(true)
                 .build()));
-    var pod = ArgumentCaptor.forClass(Pod.class);
+    final var pod = ArgumentCaptor.forClass(Pod.class);
     when(podOperations.inNamespace(anyString())).thenReturn(podOperations);
     when(podOperations.resource(pod.capture())).thenReturn(podResource);
     when(podResource.create()).thenAnswer(invocation -> pod.getValue());
 
-    var spec = podManager.createMainPod(job).getSpec();
+    final var spec = podManager.createMainPod(job).getSpec();
     assertEquals(main.getVolumes(), spec.getVolumes());
     assertEquals(main.getVolumeMounts(), spec.getContainers().getFirst().getVolumeMounts());
   }

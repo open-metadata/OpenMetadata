@@ -104,7 +104,7 @@ public class OMJobSpec {
       return volumes;
     }
 
-    public void setVolumes(List<Volume> volumes) {
+    public void setVolumes(final List<Volume> volumes) {
       this.volumes = volumes;
     }
 
@@ -112,7 +112,7 @@ public class OMJobSpec {
       return volumeMounts;
     }
 
-    public void setVolumeMounts(List<VolumeMount> volumeMounts) {
+    public void setVolumeMounts(final List<VolumeMount> volumeMounts) {
       this.volumeMounts = volumeMounts;
     }
 
