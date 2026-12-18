@@ -152,7 +152,7 @@ const SearchPreview = ({
           }) => (
             <ExploreSearchCard
               showEntityIcon
-              className="search-card tw:mb-3"
+              className="tw:mb-3"
               classNameForBreadcrumb="breadcrumb-width tw:max-w-100"
               data-testid="searched-data-card"
               highlight={highlight}
@@ -214,7 +214,7 @@ const SearchPreview = ({
   return (
     <div className="search-preview tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
       <Box
-        className="layout-row d-flex justify-between items-center m-b-sm search-preview-header tw:gap-3"
+        className="layout-row d-flex justify-between items-center m-b-sm tw:gap-3"
         wrap="wrap">
         <Box className="layout-column tw:block">
           <Typography
@@ -225,7 +225,7 @@ const SearchPreview = ({
             {t('label.preview')}
           </Typography>
         </Box>
-        <Box className="layout-column search-preview-actions tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-3">
+        <Box className="layout-column tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-3">
           <span className="ranking-details-control tw:inline-flex tw:items-center tw:gap-2 tw:whitespace-nowrap">
             <Typography>{t('label.ranking-detail-plural')}</Typography>
             <Toggle

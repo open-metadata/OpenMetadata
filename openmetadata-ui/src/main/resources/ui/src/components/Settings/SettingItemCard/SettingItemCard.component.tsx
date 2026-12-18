@@ -49,7 +49,7 @@ const SettingItemCard = ({
       onClick={handleOnClick}>
       <Card.Content>
         <Box align="center" gap={4}>
-          <div className="setting-card-icon tw:relative tw:flex-none">
+          <div className="tw:relative tw:flex-none">
             <Box
               align="center"
               className={classNames(
@@ -68,15 +68,13 @@ const SettingItemCard = ({
               </Badge>
             )}
           </div>
-          <div className="setting-card-content tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-2 tw:leading-5">
-            <Typography
-              className="setting-card-title tw:text-secondary"
-              weight="semibold">
+          <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-2 tw:leading-5">
+            <Typography className="tw:text-secondary" weight="semibold">
               {data.category ?? data.label}
             </Typography>
             <Typography
               as="p"
-              className="setting-card-description tw:mb-0 tw:text-secondary"
+              className="tw:mb-0 tw:text-secondary"
               ellipsis={{ rows: 2 }}
               size="text-sm"
               weight="regular">

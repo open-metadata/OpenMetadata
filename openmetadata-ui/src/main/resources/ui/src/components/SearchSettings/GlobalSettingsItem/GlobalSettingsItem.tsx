@@ -101,7 +101,7 @@ export const GlobalSettingItem = ({
   };
 
   return (
-    <div className="d-flex items-center justify-between p-y-xs global-settings-item tw:min-w-0 tw:flex-1 tw:text-(length:--tw-text-sm) tw:font-medium">
+    <div className="d-flex items-center justify-between p-y-xs tw:min-w-0 tw:flex-1 tw:text-(length:--tw-text-sm) tw:font-medium">
       <Typography data-testid="global-setting-label">{label}</Typography>
 
       {isEditing ? (
@@ -136,7 +136,7 @@ export const GlobalSettingItem = ({
           className="d-flex items-center justify-end tw:shrink-0"
           ref={valueContainerRef}>
           <span
-            className="m-l-md font-semibold p-x-xss global-settings-item-value tw:rounded-sm tw:bg-utility-brand-50 tw:text-utility-brand-700"
+            className="m-l-md font-semibold p-x-xss tw:rounded-sm tw:bg-utility-brand-50 tw:text-utility-brand-700"
             data-testid={`global-setting-value-${label}`}>
             {value}
           </span>

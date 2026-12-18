@@ -332,7 +332,7 @@ const ProfileSectionUserDetailsCard = ({
       )}
       {userData.deleted && (
         <Badge
-          className="user-profile-deleted-badge tw:mt-2"
+          className="tw:mt-2"
           color="error"
           data-testid="deleted-badge"
           size="md"

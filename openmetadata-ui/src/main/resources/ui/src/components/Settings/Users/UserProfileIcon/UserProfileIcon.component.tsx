@@ -309,9 +309,7 @@ export const UserProfileIcon = () => {
         </div>
         <ChevronDown size={12} />
       </AriaButton>
-      <Dropdown.Popover
-        className="user-profile-dropdown-overlay tw:w-68"
-        placement="bottom end">
+      <Dropdown.Popover className="tw:w-68" placement="bottom end">
         <Dropdown.Menu
           aria-label={getEntityName(currentUser)}
           className="profile-dropdown tw:max-h-72 tw:overflow-y-auto"

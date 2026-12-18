@@ -199,7 +199,7 @@ function MetadataAgentsWidget({
   ]);
 
   return (
-    <Card className="metadata-agents-widget tw:flex tw:h-full tw:flex-col tw:justify-between">
+    <Card className="tw:flex tw:h-full tw:flex-col tw:justify-between">
       <div className="p-md flex items-center justify-between">
         <div className="flex gap-4 items-center">
           <div className="agent-icon-container tw:flex tw:h-fit tw:items-center tw:justify-center tw:rounded-full tw:border tw:border-utility-gray-blue-100 tw:p-2.5">

@@ -154,11 +154,11 @@ const TeamsSubscription = ({
   return (
     <Box
       align="start"
-      className="layout-space layout-space-horizontal teams-subscription-container d-flex flex-col"
+      className="layout-space layout-space-horizontal d-flex flex-col"
       data-testid="teams-subscription"
       gap={2}
       itemClassName="layout-space-item">
-      <div className="d-flex gap-1 items-center teams-subscription-label-container">
+      <div className="d-flex gap-1 items-center">
         <Typography className="text-primary" weight="medium">
           {`${t('label.subscription')}`}
         </Typography>

@@ -182,7 +182,7 @@ const SchemaSidebarCard: FC<{
   onAddNew: () => void;
   t: (key: string) => string;
 }> = ({ loading, schemas, selectedSchema, onSelectSchema, onAddNew, t }) => (
-  <Card className="task-form-settings-sidebar-card">
+  <Card>
     <Card.Header title="Schemas" />
     <Card.Content>
       {loading ? (
@@ -190,7 +190,7 @@ const SchemaSidebarCard: FC<{
           <Loader size="small" />
         </div>
       ) : (
-        <div className="task-form-settings-schema-list tw:mb-4 tw:grid tw:max-h-[calc(100vh-280px)] tw:gap-3 tw:overflow-auto tw:pr-1">
+        <div className="tw:mb-4 tw:grid tw:max-h-[calc(100vh-280px)] tw:gap-3 tw:overflow-auto tw:pr-1">
           {schemas.length ? (
             schemas.map((schema) => {
               const isActive = schema.id === selectedSchema.id;
@@ -198,7 +198,7 @@ const SchemaSidebarCard: FC<{
               return (
                 <button
                   className={classNames(
-                    'task-form-settings-schema-item tw:grid tw:cursor-pointer tw:gap-1 tw:rounded-2xl tw:border tw:bg-surface tw:p-4 tw:text-left',
+                    'tw:grid tw:cursor-pointer tw:gap-1 tw:rounded-2xl tw:border tw:bg-surface tw:p-4 tw:text-left',
                     'tw:transition-[border-color,box-shadow,translate] tw:duration-200 tw:motion-safe:hover:-translate-y-px',
                     isActive
                       ? 'task-form-settings-schema-item--active tw:border-utility-blue-dark-600 tw:shadow-[inset_3px_0_0_var(--tw-color-utility-blue-dark-600)]'
@@ -209,13 +209,13 @@ const SchemaSidebarCard: FC<{
                   type="button"
                   onClick={() => onSelectSchema(schema)}>
                   <Typography
-                    className="task-form-settings-schema-item__title tw:leading-[1.3] tw:text-brand-primary"
+                    className="tw:leading-[1.3] tw:text-brand-primary"
                     size="text-lg"
                     weight="semibold">
                     {schema.displayName ?? schema.name}
                   </Typography>
                   <Typography
-                    className="task-form-settings-schema-item__meta not-prose tw:text-[13px]"
+                    className="not-prose tw:text-[13px]"
                     color="secondary">
                     {`${schema.taskType} / ${schema.taskCategory ?? '-'}`}
                   </Typography>
@@ -246,7 +246,7 @@ const TransitionFormsPane: FC<{
   syncTransitionDesigner: (transitions: TaskFormDesignerTransition[]) => void;
   t: (key: string) => string;
 }> = ({ transitionBuilders, syncTransitionDesigner, t }) => (
-  <div className="task-form-settings-transition-pane tw:grid tw:gap-5">
+  <div className="tw:grid tw:gap-5">
     <div className="task-form-settings-section-header tw:flex tw:items-start tw:justify-between tw:gap-4">
       <div>
         <Typography as="h5" className="m-b-xs" size="text-md" weight="semibold">
@@ -270,10 +270,9 @@ const TransitionFormsPane: FC<{
       </Button>
     </div>
     {transitionBuilders.length ? (
-      <div className="task-form-settings-transition-list tw:grid tw:gap-4">
+      <div className="tw:grid tw:gap-4">
         {transitionBuilders.map((transition, index) => (
           <Card
-            className="task-form-settings-transition-card"
             data-testid={`task-form-transition-card-${index}`}
             key={transition.key}>
             <Card.Header
@@ -391,7 +390,7 @@ const WorkflowStagesPane: FC<{
   syncStageMappings: (mappings: TaskFormDesignerStageMapping[]) => void;
   t: (key: string) => string;
 }> = ({ stageMappings, syncStageMappings, t }) => (
-  <div className="task-form-settings-stage-pane tw:grid tw:gap-5">
+  <div className="tw:grid tw:gap-5">
     <div className="task-form-settings-section-header tw:flex tw:items-start tw:justify-between tw:gap-4">
       <div>
         <Typography as="h5" className="m-b-xs" size="text-md" weight="semibold">
@@ -412,10 +411,9 @@ const WorkflowStagesPane: FC<{
       </Button>
     </div>
     {stageMappings.length ? (
-      <div className="task-form-settings-stage-grid tw:grid tw:grid-cols-[repeat(auto-fit,minmax(280px,1fr))] tw:gap-4">
+      <div className="tw:grid tw:grid-cols-[repeat(auto-fit,minmax(280px,1fr))] tw:gap-4">
         {stageMappings.map((mapping, index) => (
           <Card
-            className="task-form-settings-stage-card"
             data-testid={`task-form-stage-mapping-card-${index}`}
             key={mapping.key}
             size="sm">
@@ -869,10 +867,9 @@ const TaskFormSettingsPage = () => {
       key: 'designer',
       label: 'Designer',
       children: (
-        <div className="task-form-settings-designer-pane tw:grid tw:gap-6">
+        <div className="tw:grid tw:gap-6">
           <Alert
             showIcon
-            className="task-form-settings-designer-pane__alert"
             title={t('message.task-form-builder-title')}
             variant="brand">
             {t('message.task-form-builder-description')}
@@ -901,7 +898,7 @@ const TaskFormSettingsPage = () => {
       key: 'advanced',
       label: 'Advanced JSON',
       children: (
-        <div className="task-form-settings-json-pane tw:grid tw:gap-6">
+        <div className="tw:grid tw:gap-6">
           <Typography
             as="h5"
             className="m-b-sm"
@@ -1091,8 +1088,8 @@ const TaskFormSettingsPage = () => {
         data-testid="task-form-settings-page">
         <TitleBreadcrumb titleLinks={breadcrumbs} />
         <HookForm form={form} onSubmit={form.handleSubmit(handleSave)}>
-          <div className="task-form-settings-shell tw:mt-5 tw:grid tw:grid-cols-1 tw:items-start tw:gap-6 tw:min-[1121px]:grid-cols-[minmax(260px,300px)_minmax(0,1fr)]">
-            <aside className="task-form-settings-sidebar tw:min-[1441px]:sticky tw:min-[1441px]:top-6">
+          <div className="tw:mt-5 tw:grid tw:grid-cols-1 tw:items-start tw:gap-6 tw:min-[1121px]:grid-cols-[minmax(260px,300px)_minmax(0,1fr)]">
+            <aside className="tw:min-[1441px]:sticky tw:min-[1441px]:top-6">
               <SchemaSidebarCard
                 loading={loading}
                 schemas={schemas}
@@ -1103,34 +1100,32 @@ const TaskFormSettingsPage = () => {
               />
             </aside>
 
-            <section className="task-form-settings-main tw:grid tw:gap-6">
+            <section className="tw:grid tw:gap-6">
               <div
                 className={classNames(
-                  'task-form-settings-hero tw:flex tw:flex-col tw:items-start tw:justify-between tw:gap-6 tw:min-[1121px]:flex-row',
+                  'tw:flex tw:flex-col tw:items-start tw:justify-between tw:gap-6 tw:min-[1121px]:flex-row',
                   'tw:rounded-3xl tw:border tw:border-utility-indigo-100 tw:bg-utility-blue-dark-50 tw:px-8 tw:py-7'
                 )}>
-                <div className="task-form-settings-hero__copy tw:grid tw:gap-2">
+                <div className="tw:grid tw:gap-2">
                   <Typography
-                    className="task-form-settings-hero__eyebrow tw:tracking-[0.14em] tw:text-utility-blue-dark-600 tw:uppercase"
+                    className="tw:tracking-[0.14em] tw:text-utility-blue-dark-600 tw:uppercase"
                     size="text-xs"
                     weight="bold">
                     {t('label.form-builder')}
                   </Typography>
-                  <Typography
-                    as="h2"
-                    className="task-form-settings-hero__title tw:mb-0 tw:text-brand-primary">
+                  <Typography as="h2" className="tw:mb-0 tw:text-brand-primary">
                     {schemaHeading}
                   </Typography>
                   <Typography
                     as="p"
-                    className="task-form-settings-hero__description tw:mb-0 tw:max-w-190"
+                    className="tw:mb-0 tw:max-w-190"
                     color="secondary"
                     size="text-md">
                     {pageDescription}
                   </Typography>
                   {schemaSubtitle ? (
                     <Typography
-                      className="task-form-settings-hero__meta not-prose tw:text-[13px] tw:text-brand-primary"
+                      className="not-prose tw:text-[13px] tw:text-brand-primary"
                       weight="semibold">
                       {schemaSubtitle}
                     </Typography>
@@ -1139,7 +1134,7 @@ const TaskFormSettingsPage = () => {
                 <Box
                   inline
                   align="center"
-                  className="layout-space layout-space-horizontal task-form-settings-hero__actions tw:shrink-0"
+                  className="layout-space layout-space-horizontal tw:shrink-0"
                   gap={4}
                   itemClassName="layout-space-item">
                   <Button
@@ -1158,7 +1153,7 @@ const TaskFormSettingsPage = () => {
                 </Box>
               </div>
 
-              <div className="task-form-settings-config-grid tw:grid tw:grid-cols-1 tw:gap-6 tw:min-[1441px]:grid-cols-[minmax(0,2fr)_minmax(300px,360px)]">
+              <div className="tw:grid tw:grid-cols-1 tw:gap-6 tw:min-[1441px]:grid-cols-[minmax(0,2fr)_minmax(300px,360px)]">
                 <Card className="task-form-settings-card">
                   <Card.Header title="General Configuration" />
                   <Card.Content>
@@ -1174,7 +1169,7 @@ const TaskFormSettingsPage = () => {
                         'Display Name',
                         'task-form-display-name-input'
                       )}
-                      <div className="task-form-settings-form-grid__span-2 tw:col-span-full">
+                      <div className="tw:col-span-full">
                         <FormField control={form.control} name="description">
                           {({ field }) => (
                             <TextArea
@@ -1195,7 +1190,7 @@ const TaskFormSettingsPage = () => {
                 <Card className="task-form-settings-card task-form-settings-card--sidebar">
                   <Card.Header title="Classification" />
                   <Card.Content>
-                    <div className="task-form-settings-card__stack tw:grid tw:gap-4">
+                    <div className="tw:grid tw:gap-4">
                       {renderTextField(
                         'taskType',
                         'Task Type',
@@ -1238,7 +1233,7 @@ const TaskFormSettingsPage = () => {
                 </Card>
               </div>
 
-              <Card className="task-form-settings-card task-form-settings-workspace tw:overflow-hidden">
+              <Card className="task-form-settings-card tw:overflow-hidden">
                 <Card.Content>
                   <Tabs className="tw:gap-6" defaultSelectedKey="designer">
                     <Tabs.List type="underline">

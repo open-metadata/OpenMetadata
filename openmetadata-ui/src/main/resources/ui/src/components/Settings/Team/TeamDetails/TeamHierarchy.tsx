@@ -320,7 +320,7 @@ const TeamHierarchy: FC<TeamHierarchyProps> = ({
   );
 
   return (
-    <div className="team-list-container tw:pt-5 tw:pb-2.5">
+    <div className="tw:pt-5 tw:pb-2.5">
       {/* The react-aria root drop target is the grid body only; the old AntD
           flow also accepted a drop on the header/search area to move a team
           to the root. The DropZone restores that surface. */}
