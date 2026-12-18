@@ -566,7 +566,9 @@ class RecognizerFeedbackRepositoryTest {
         new Recognizer()
             .withName(ns.uniqueShortId() + "_pii-recognizer")
             .withRecognizerConfig(
-                new PredefinedRecognizer().withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER));
+                new PredefinedRecognizer()
+                    .withType("predefined")
+                    .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER));
 
     createTag.withRecognizers(Collections.singletonList(recognizer));
 
@@ -653,13 +655,17 @@ class RecognizerFeedbackRepositoryTest {
         new Recognizer()
             .withName(ns.shortPrefix("recognizer_1"))
             .withRecognizerConfig(
-                new PredefinedRecognizer().withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER));
+                new PredefinedRecognizer()
+                    .withType("predefined")
+                    .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER));
 
     Recognizer recognizer2 =
         new Recognizer()
             .withName(ns.shortPrefix("recognizer_2"))
             .withRecognizerConfig(
-                new PredefinedRecognizer().withName(PredefinedRecognizer.Name.US_SSN_RECOGNIZER));
+                new PredefinedRecognizer()
+                    .withType("predefined")
+                    .withName(PredefinedRecognizer.Name.US_SSN_RECOGNIZER));
 
     createTag.withRecognizers(Arrays.asList(recognizer1, recognizer2));
 

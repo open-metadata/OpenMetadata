@@ -1362,6 +1362,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withEnabled(true)
                 .withRecognizerConfig(
                     new PredefinedRecognizer()
+                        .withType("predefined")
                         .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER))));
 
     Tag tag = createEntity(createTag);
@@ -1412,6 +1413,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                         .withEnabled(true)
                         .withRecognizerConfig(
                             new PredefinedRecognizer()
+                                .withType("predefined")
                                 .withName(PredefinedRecognizer.Name.US_SSN_RECOGNIZER))));
     SdkClients.adminClient()
         .getHttpClient()
@@ -1451,6 +1453,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withEnabled(true)
                 .withRecognizerConfig(
                     new org.openmetadata.schema.type.PredefinedRecognizer()
+                        .withType("predefined")
                         .withName(
                             org.openmetadata.schema.type.PredefinedRecognizer.Name
                                 .EMAIL_RECOGNIZER))));
@@ -1568,6 +1571,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withEnabled(true)
                 .withRecognizerConfig(
                     new org.openmetadata.schema.type.PredefinedRecognizer()
+                        .withType("predefined")
                         .withName(
                             org.openmetadata.schema.type.PredefinedRecognizer.Name
                                 .EMAIL_RECOGNIZER))));
@@ -1658,6 +1662,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withEnabled(true)
                 .withRecognizerConfig(
                     new org.openmetadata.schema.type.PredefinedRecognizer()
+                        .withType("predefined")
                         .withName(
                             org.openmetadata.schema.type.PredefinedRecognizer.Name
                                 .EMAIL_RECOGNIZER))));
@@ -1870,6 +1875,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
                                     new PredefinedRecognizer()
+                                        .withType("predefined")
                                         .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
@@ -1919,6 +1925,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
                                     new PredefinedRecognizer()
+                                        .withType("predefined")
                                         .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
@@ -1957,6 +1964,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
                                     new PredefinedRecognizer()
+                                        .withType("predefined")
                                         .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
@@ -1992,6 +2000,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
                                     new PredefinedRecognizer()
+                                        .withType("predefined")
                                         .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
@@ -2057,6 +2066,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
                                     new PredefinedRecognizer()
+                                        .withType("predefined")
                                         .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
@@ -2087,6 +2097,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
                                     new PredefinedRecognizer()
+                                        .withType("predefined")
                                         .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
@@ -2118,6 +2129,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
                                     new PredefinedRecognizer()
+                                        .withType("predefined")
                                         .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
@@ -2148,6 +2160,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
                                     new PredefinedRecognizer()
+                                        .withType("predefined")
                                         .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
