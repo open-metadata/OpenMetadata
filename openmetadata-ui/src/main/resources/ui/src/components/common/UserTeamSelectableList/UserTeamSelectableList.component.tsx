@@ -452,7 +452,11 @@ export const UserTeamSelectableList = ({
         <TagGroup label={getEntityLabel()} size="sm">
           <TagList className="tw:flex tw:max-h-24 tw:flex-wrap tw:gap-1 tw:overflow-y-auto">
             {selectedUsers.map((user) => (
-              <Tag id={user.id} key={user.id} onClose={() => onRemove(user.id)}>
+              <Tag
+                id={user.id}
+                key={user.id}
+                textValue={getEntityName(user)}
+                onClose={() => onRemove(user.id)}>
                 <Avatar
                   initials={
                     user.type === EntityType.TEAM
