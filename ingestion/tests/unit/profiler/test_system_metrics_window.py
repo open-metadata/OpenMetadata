@@ -11,6 +11,7 @@
 """SQL sent to the history views with and without an explicit lookback."""
 
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from unittest.mock import Mock, create_autospec
 
 import pytest
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from metadata.generated.schema.metadataIngestion.databaseServiceProfilerPipeline import DatabaseServiceProfilerPipeline
 from metadata.ingestion.source.database.redshift.models import RedshiftInstanceType
+from metadata.profiler.interface.profiler_interface import ProfilerInterface
 from metadata.profiler.metrics.system.databricks.system import DatabricksSystemMetricsComputer
 from metadata.profiler.metrics.system.exasol.system import ExasolSystemMetricsComputer
 from metadata.profiler.metrics.system.redshift.system import RedshiftSystemMetricsComputer
@@ -57,6 +59,66 @@ def test_window_includes_the_run_date_in_utc(days: int):
     window = SystemMetricsWindow.for_run(STARTED, days)
     assert window.end == datetime(2026, 1, 3, tzinfo=timezone.utc)
     assert window.start == window.end - timedelta(days=days)
+
+
+@pytest.mark.parametrize(("settings", "expected_days"), [({}, 2), ({"systemMetricsLookbackDays": 7}, 7)])
+def test_profiler_interface_initializes_system_metrics_window(
+    settings: dict, expected_days: int, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(
+        "metadata.profiler.interface.profiler_interface.get_ssl_connection",
+        lambda config: config,
+    )
+
+    class _DummyProfilerInterface(ProfilerInterface):
+        @property
+        def table(self) -> Any:
+            return None
+
+        def _compute_table_metrics(self, *args: Any, **kwargs: Any) -> Any:
+            return None
+
+        def _compute_static_metrics(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            return {}
+
+        def _compute_query_metrics(self, *args: Any, **kwargs: Any) -> Any:
+            return None
+
+        def _compute_window_metrics(self, *args: Any, **kwargs: Any) -> Any:
+            return None
+
+        def _compute_system_metrics(self, *args: Any, **kwargs: Any) -> list[Any]:
+            return []
+
+        def _compute_custom_metrics(self, *args: Any, **kwargs: Any) -> Any:
+            return None
+
+        def get_all_metrics(self, metric_funcs: Any) -> dict[str, Any]:
+            return {}
+
+        def get_composed_metrics(self, column: Any, metric: Any, column_results: Any) -> dict[str, Any]:
+            return {}
+
+        def get_hybrid_metrics(self, column: Any, metric: Any, column_results: Any) -> dict[str, Any]:
+            return {}
+
+        def close(self) -> None:
+            return None
+
+        def get_columns(self) -> list[Any]:
+            return []
+
+    pipeline = DatabaseServiceProfilerPipeline.model_validate(settings)
+    interface = _DummyProfilerInterface(
+        service_connection_config=Mock(),
+        ometa_client=Mock(),
+        entity=Mock(fullyQualifiedName=None),
+        source_config=pipeline,
+        sampler=Mock(),
+    )
+    assert interface.system_metrics_window.end - interface.system_metrics_window.start == timedelta(days=expected_days)
+    assert interface.system_metrics_window.end.tzinfo == timezone.utc
+    assert interface.system_metrics_window.end.hour == 0
 
 
 @pytest.mark.parametrize("window", WINDOWS)

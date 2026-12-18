@@ -97,6 +97,7 @@ describe('IngestionWorkflowForm processing-engine extension', () => {
     DatabaseServiceType.BigQuery,
     DatabaseServiceType.Snowflake,
     DatabaseServiceType.Databricks,
+    DatabaseServiceType.UnityCatalog,
     DatabaseServiceType.Redshift,
     DatabaseServiceType.Exasol,
   ])('saves system history scope for %s', async (serviceType) => {

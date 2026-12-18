@@ -40,6 +40,7 @@ logger = profiler_logger()
 
 MAX_SIZE_IN_BYTES = 2 * 1024**3  # 2GB
 DEFAULT_SYSTEM_METRICS_BATCH_SIZE = 50
+DEFAULT_SYSTEM_METRICS_LOOKBACK_DAYS = 2
 
 
 def recursive_dic():

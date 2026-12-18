@@ -52,6 +52,7 @@ const SYSTEM_METRICS_SERVICES = new Set([
   'Exasol',
   'Redshift',
   'Snowflake',
+  'UnityCatalog',
 ]);
 
 export const getHiddenSystemMetricsFields = (

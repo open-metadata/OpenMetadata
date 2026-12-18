@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-26 (initial) · v2 2026-12-18 (profiler settings and project count)
 - **Deciders:** OpenMetadata contributors
-- **Guard:** BigQuery profiler SQL and system profile unit tests, plus the two-project BigQuery CLI profile test
+- **Guard:** BigQuery profiler SQL and system profile unit tests, `test_system_metrics_window.py`, `IngestionWorkflowForm.test.tsx`, and the two-project BigQuery CLI profile test
 - **Related:** [#37983](https://github.com/open-metadata/OpenMetadata/issues/37983), ADR:2026-11-03-bigquery-daily-shards-use-stable-logical-tables, ADR:2026-10-15-snowflake-system-metrics-scan-query-history-per-table-batch
 
 ## Context
@@ -24,6 +24,8 @@ A replay with the same scope can replace a bucket with newly visible jobs. Write
 
 ## Amendment — 2026-12-18
 
-The profiler pipeline owns the project list and lookback. The form lets users edit and save them before selecting `system`, since Scope & Behaviour appears before the metric selector. Only `system` uses these settings. BigQuery, Databricks, Exasol, Redshift and Snowflake default to two UTC calendar days.
+`systemMetricsJobProjectIds` and `systemMetricsLookbackDays` live on `DatabaseServiceProfilerPipeline` (`sourceConfig.config`), not on `BigQueryConnection` (which sets `additionalProperties: false`). Because #38936 only existed on `main` and never shipped in a release, there is no automatic migration; installations that stored those fields on `BigQueryConnection` must manually remove them and move them to the profiler pipeline before upgrading, or the stored BigQuery service will fail to load. The form lets users edit and save them before selecting `system`, since Scope & Behaviour appears before the metric selector. Only `system` uses these settings.
+
+Every system-metrics computer (BigQuery, Databricks, UnityCatalog, Exasol, Redshift and Snowflake) reads activity in the half-open UTC calendar-day interval `[start, end)` from `SystemMetricsWindow.for_run(run_started_at, days)`, ending at the next UTC midnight after the run starts. Pipelines can request 1–30 calendar days with a default of 2 (today and yesterday in UTC), subject to source retention.
 
 The BigQuery project list has no application-level count limit. A pipeline can cover more than ten execution projects without splitting writes to the same table across pipelines. Each additional distinct project increases query size and scan cost. BigQuery query limits and the collector's row and output limits still apply.

@@ -41,7 +41,10 @@ from metadata.profiler.api.models import (
 )
 from metadata.profiler.interface.profiler_interface import ProfilerInterface
 from metadata.profiler.metrics.core import add_props
-from metadata.profiler.metrics.system.system import SystemMetricsWindow
+from metadata.profiler.metrics.system.system import (
+    DEFAULT_SYSTEM_METRICS_LOOKBACK_DAYS,
+    SystemMetricsWindow,
+)
 from metadata.profiler.processor.core import Profiler
 from metadata.profiler.processor.default import DefaultProfiler, get_default_metrics
 from metadata.profiler.registry import MetricRegistry
@@ -89,7 +92,7 @@ class ProfilerSource(ProfilerSourceInterface):
     Base class for the profiler source
     """
 
-    default_system_metrics_lookback_days = 2
+    default_system_metrics_lookback_days = DEFAULT_SYSTEM_METRICS_LOOKBACK_DAYS
 
     @inject
     def __init__(
@@ -111,6 +114,7 @@ class ProfilerSource(ProfilerSourceInterface):
         self.ometa_client = ometa_client
         self._interface_type: str = config.source.type.lower()
         self._interface = None
+        self.run_started_at = datetime.now(timezone.utc)
 
         self.source_config = None
         self.global_profiler_configuration = global_profiler_configuration
