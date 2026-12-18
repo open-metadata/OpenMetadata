@@ -4436,6 +4436,65 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
+   * Fan out cache invalidation to every entity that references {@code fromId} on the FROM side of
+   * {@code relationship}. Mirrors {@code DomainRepository.invalidateDomainReferencers} and {@link
+   * #invalidateCacheForTaggedEntities}: when an owner (User/Team, FROM of {@link Relationship#OWNS})
+   * or a Domain (FROM of {@link Relationship#HAS}) is renamed, soft-deleted or hard-deleted, the
+   * {@code owners}/{@code domains} snapshots cached on the owned entities freeze the pre-change
+   * reference and keep being served on the NON_DELETED cache-hit path — including references to a
+   * deleted owner — diverging from the DB path which filters deleted referencers. This evicts
+   * those snapshots so the next read rebuilds from the DB.
+   *
+   * <p>{@code fromId}/{@code fromEntity} identify the relationship's FROM endpoint (the owner/domain
+   * that changed); the owned assets live on the TO side and are enumerated with {@code findTo}.
+   * Each one is routed through {@link #invalidateCacheForEntity}, which drops the entity hash, the
+   * read bundle, and the {@code owners}/{@code domains} relationship fields together, so the
+   * invariant backing {@link #getOwners} ("cache stores non-deleted data") is restored.
+   *
+   * <p>Hard delete removes the relationship rows in {@code cleanup} (via {@code deleteAll}); this
+   * must run <em>before</em> that, while the rows still exist. {@code beginDeleteLifecycle} is the
+   * safe hook — it opens before any row removal, for both soft and hard delete. The asset
+   * invalidations are deferred by {@link #deferOrInvalidateRedisL2} when a flush deferral scope is
+   * open (a pooled connection is held), so they never fire inline inside the transaction; they run
+   * post-commit on the request thread. Note that {@code USER}/{@code DOMAIN} sit in {@link
+   * #UNCACHED_ENTITY_TYPES}, so {@code deferOrInvalidateRedisL2} short-circuits for the changed
+   * owner's own entity — this fan-out targets the owned assets (cacheable types), so it is unaffected
+   * by that gate.
+   */
+  public static void invalidateCacheForReferencersOf(
+      UUID fromId, String fromEntity, Relationship relationship) {
+    if (fromId == null || fromEntity == null || relationship == null) {
+      return;
+    }
+    CollectionDAO collectionDAO = Entity.getCollectionDAO();
+    if (collectionDAO == null) {
+      return;
+    }
+    try {
+      List<CoreRelationshipDAOs.EntityRelationshipRecord> referencers =
+          collectionDAO.relationshipDAO().findTo(fromId, fromEntity, relationship.ordinal());
+      for (CoreRelationshipDAOs.EntityRelationshipRecord record : referencers) {
+        invalidateCacheForReferencedEntity(record);
+      }
+      if (!referencers.isEmpty()) {
+        LOG.debug(
+            "Fanned out cache invalidation to {} referencer(s) of {} {} ({})",
+            referencers.size(),
+            fromEntity,
+            fromId,
+            relationship);
+      }
+    } catch (Exception e) {
+      LOG.warn(
+          "Failed to fan out cache invalidation for referencers of {} {} ({})",
+          fromEntity,
+          fromId,
+          relationship,
+          e);
+    }
+  }
+
+  /**
    * Drop cached entity JSON, bundle, and relationship caches for every entity that carries the
    * given tag FQN. The {@code tag_usage} table only stores {@code targetFQNHash}, so we cannot
    * cheaply derive (type, id, fqn) from it; we lean on the search index instead — the same source
