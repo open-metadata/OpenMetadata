@@ -1,29 +1,37 @@
 package org.openmetadata.service.resources.ai;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import jakarta.json.JsonPatch;
+import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import java.security.Principal;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.GovernanceMetadata;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
@@ -65,39 +73,50 @@ class AIGovernanceResourceTest {
     }
   }
 
-  @Test
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   @SuppressWarnings("unchecked")
-  void submitForReviewAuthorizesPatchBeforePersisting() {
+  void submissionRequiresPatchPermissionBeforeCheckingForAnActiveWorkflow(boolean canPatch) {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       UUID id = UUID.randomUUID();
       EntityRepository<AIApplication> repository = mock(EntityRepository.class);
       Authorizer authorizer = mock(Authorizer.class);
       SecurityContext securityContext = securityContext("alice");
       AIApplication application =
-          new AIApplication().withId(id).withName("churnRisk").withFullyQualifiedName("churnRisk");
+          new AIApplication()
+              .withId(id)
+              .withName("churnRisk")
+              .withFullyQualifiedName("churnRisk")
+              .withReviewers(
+                  List.of(new EntityReference().withType(Entity.USER).withId(UUID.randomUUID())));
 
       entityMock
           .when(() -> Entity.getEntityRepository(Entity.AI_APPLICATION))
           .thenReturn(repository);
       when(repository.getFields(anyString())).thenReturn(EntityUtil.Fields.EMPTY_FIELDS);
       when(repository.get(any(), eq(id), any())).thenReturn(application);
-      when(repository.patch(any(), eq(id), eq("alice"), any(JsonPatch.class)))
-          .thenReturn(
-              new RestUtil.PatchResponse<>(
-                  Response.Status.OK, application, EventType.ENTITY_UPDATED));
-
       AIGovernanceResource resource = new AIGovernanceResource(authorizer, mock(Limits.class));
-      resource.submitForReview(null, securityContext, Entity.AI_APPLICATION, id.toString());
-
-      InOrder inOrder = inOrder(authorizer, repository);
-      inOrder.verify(repository).get(any(), eq(id), any());
-      inOrder
-          .verify(authorizer)
-          .authorize(
-              eq(securityContext),
-              any(OperationContext.class),
-              any(ResourceContextInterface.class));
-      inOrder.verify(repository).patch(any(), eq(id), eq("alice"), any(JsonPatch.class));
+      if (canPatch) {
+        ClientErrorException error =
+            assertThrows(
+                ClientErrorException.class,
+                () ->
+                    resource.submitForReview(
+                        null, securityContext, Entity.AI_APPLICATION, id.toString(), null, null));
+        assertEquals(409, error.getResponse().getStatus());
+      } else {
+        doThrow(new AuthorizationException("Edit permission denied"))
+            .when(authorizer)
+            .authorize(
+                eq(securityContext),
+                any(OperationContext.class),
+                any(ResourceContextInterface.class));
+        assertThrows(
+            AuthorizationException.class,
+            () ->
+                resource.submitForReview(
+                    null, securityContext, Entity.AI_APPLICATION, id.toString(), null, null));
+      }
     }
   }
 

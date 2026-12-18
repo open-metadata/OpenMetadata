@@ -8,6 +8,7 @@ import static org.openmetadata.service.search.SearchUtils.isTimeSeriesIndex;
 import static org.openmetadata.service.search.SearchUtils.mapEntityTypesToIndexNames;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,6 +28,13 @@ import org.openmetadata.service.Entity;
  * <F> The FunctionScoreQueryBuilder type
  */
 public interface SearchSourceBuilderFactory<S, Q, H, F> {
+  Set<String> REGISTRY_ASSET_TYPES =
+      Set.of(
+          Entity.AI_APPLICATION,
+          Entity.AI_SKILL,
+          Entity.LLM_MODEL,
+          Entity.MCP_SERVER,
+          Entity.PROMPT_TEMPLATE);
   Set<String> FUZZY_FIELDS =
       Set.of(
           "name",
@@ -102,9 +110,41 @@ public interface SearchSourceBuilderFactory<S, Q, H, F> {
           "user",
           "team_search_index",
           "team" -> buildUserOrTeamSearchBuilderV2(searchQuery, fromOffset, size);
-      default -> buildAggregateSearchBuilderV2(searchQuery, fromOffset, size, includeAggregations);
+      default -> buildMultiIndexSearchBuilder(
+          indexName, searchQuery, fromOffset, size, includeExplain, includeAggregations);
     };
   }
+
+  default S buildMultiIndexSearchBuilder(
+      String indexName,
+      String query,
+      int from,
+      int size,
+      boolean explain,
+      boolean includeAggregations) {
+    List<String> types = List.of();
+    if (indexName.contains(",")) {
+      final var repository = Entity.getSearchRepository();
+      types =
+          Arrays.stream(indexName.split(","))
+              .map(String::trim)
+              .map(repository::getIndexNameWithoutAlias)
+              .map(SearchUtils::mapEntityTypesToIndexNames)
+              .distinct()
+              .toList();
+    }
+    return !types.isEmpty() && REGISTRY_ASSET_TYPES.containsAll(types)
+        ? buildRegistrySearchBuilder(types, query, from, size, explain, includeAggregations)
+        : buildAggregateSearchBuilderV2(query, from, size, includeAggregations);
+  }
+
+  S buildRegistrySearchBuilder(
+      List<String> types,
+      String query,
+      int from,
+      int size,
+      boolean explain,
+      boolean includeAggregations);
 
   S buildServiceSearchBuilderV2(String query, int from, int size);
 
