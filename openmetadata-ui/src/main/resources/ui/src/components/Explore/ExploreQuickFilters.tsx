@@ -711,7 +711,8 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
       className={classNames(
         'explore-quick-filters-container tw:flex tw:items-center tw:gap-2 tw:mt-1',
         singleLine ? 'tw:flex-nowrap' : 'tw:flex-wrap'
-      )}>
+      )}
+      data-testid="explore-quick-filters">
       {primaryFields.map((field) => renderFilter(field, UNCONTROLLED_OPEN))}
       <ExploreMoreFilters items={menuItems} />
       {addedFields.map((field) =>

@@ -35,9 +35,14 @@ export const openExploreQuickFilter = async (
 ) => {
   const trigger = page.getByTestId(`search-dropdown-${testIdLabel}`);
   const moreFilters = page.getByTestId('explore-more-filters');
-  // Wait for the bar (Data Assets is always its first filter) before choosing:
-  // an instant check right after navigation would send an on-bar filter to the menu.
-  await expect(page.getByTestId('search-dropdown-Data Assets')).toBeVisible();
+  // Wait for the bar's filters (browse and tab search show different sets)
+  // before choosing: an instant check right after navigation would send an
+  // on-bar filter to the menu.
+  await expect(
+    page
+      .getByTestId('explore-quick-filters')
+      .locator('[data-testid^="search-dropdown-"]')
+  ).not.toHaveCount(0);
   if (await trigger.isVisible()) {
     await trigger.click();
   } else {

@@ -387,12 +387,16 @@ export const openQuickFilter = async (
 ) => {
   const trigger = page.getByTestId(`search-dropdown-${testIdLabel}`);
   const moreFilters = page.getByTestId('explore-more-filters');
-  // Wait for the bar (Data Assets is always its first filter) before choosing:
-  // an instant check while Explore is still loading would send an on-bar
-  // filter to the menu.
+  // Wait for the bar's filters (browse and tab search show different sets)
+  // before choosing: an instant check while Explore is still loading would
+  // send an on-bar filter to the menu.
   await expect
-    .element(page.getByTestId('search-dropdown-Data Assets'))
-    .toBeVisible();
+    .poll(
+      () =>
+        page.getByTestId('explore-quick-filters').getByRole('button').elements()
+          .length
+    )
+    .toBeGreaterThan(0);
   if (trigger.query()) {
     await userEvent.click(trigger.first());
 
