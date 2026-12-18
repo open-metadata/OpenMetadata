@@ -130,7 +130,8 @@ def tree_levels(entities: list) -> list[list]:
         return [entities]
     levels: dict[int, list] = {}
     for entity in entities:
-        depth = len(fqn.split(entity.parent.root)) if entity.parent else 0
+        # split_raw_name never raises: a parent that is not a valid FQN fails only its own row at the server
+        depth = len(fqn.split_raw_name(entity.parent.root)) if entity.parent else 0
         levels.setdefault(depth, []).append(entity)
     return [levels[depth] for depth in sorted(levels)]
 

@@ -84,3 +84,22 @@ def test_nested_directories_are_sent_in_bulk_one_tree_level_at_a_time(files, fil
 
     assert endpoint.calls == [["site"], ["library"], ["Release v1.2", "Reports"], ["notes", "2026"], *file_calls]
     assert len(endpoint.stored) == 6 + len(files)
+
+
+def test_a_directory_whose_parent_is_not_a_valid_fqn_fails_alone():
+    """The split must not fail the whole flush: the server rejects only that row, as before the split"""
+    endpoint = FakeBulkEndpoint()
+    ometa = OpenMetadata.__new__(OpenMetadata)
+    ometa._execute_bulk_operation = endpoint  # pyright: ignore[reportAttributeAccessIssue]
+    sink = MetadataRestSink(MetadataRestSinkConfig(), ometa)
+
+    for request in [
+        directory("site", None),
+        directory("broken", "svc..missing"),
+        CreateFileRequest(name="report.csv", service="svc", directory="svc.site"),
+    ]:
+        assert sink.write_create_request(request).left is None
+    sink.close()
+
+    assert endpoint.stored == ["svc.site", 'svc.site."report.csv"']
+    assert len(sink.status.failures) == 1 and "broken" in sink.status.failures[0].error

@@ -36,6 +36,7 @@ and 7.8 to 8.9 s to update one at a time, and 1.9 to 6.6 s and 1.1 to 1.4 s spli
 - A flush costs one bulk call per tree level it holds, not one call per folder.
 - A folder whose parent failed to store fails in the next level's call; Google Drive no longer skips
   it with a warning.
-- The level is read from the parent FQN, so the parent must be a valid FQN, as `fqn.build` makes it.
+- The level is the number of parts in the parent FQN, counted with `fqn.split_raw_name`, which never
+  raises: a parent that is not a valid FQN fails only its own row at the server, as before the split.
 - Revisit if the bulk endpoint learns to store the entities of one call in dependency order: the
   split could then go.
