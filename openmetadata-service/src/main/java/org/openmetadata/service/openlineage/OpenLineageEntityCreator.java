@@ -117,7 +117,15 @@ public class OpenLineageEntityCreator {
 
   public OpenLineageResolution createTable(
       TableLocation location, DatasetFacets facets, String createdBy) {
-    List<Column> columns = OpenLineageColumnMapper.toColumns(facets);
+    // Columns are mapped from the event's schema facet before the guarded create path runs, so a
+    // malformed facet (an unparseable type size, a null field element, ...) is turned into a
+    // per-dataset unresolved result here rather than aborting the whole event.
+    List<Column> columns;
+    try {
+      columns = OpenLineageColumnMapper.toColumns(facets);
+    } catch (RuntimeException e) {
+      return unresolved(INVALID_ENTITY, e.getMessage());
+    }
     OpenLineageResolution result;
     if (columns.isEmpty()) {
       result =
