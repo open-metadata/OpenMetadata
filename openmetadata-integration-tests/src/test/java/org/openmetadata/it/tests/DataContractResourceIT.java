@@ -2064,9 +2064,65 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   @Test
   void testLegacyODCSChildBeforeParentArraysRetainNativeTypes(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    DataContract fixture = nestedArrayODCSFixture(ns);
-    YAMLMapper mapper = new YAMLMapper();
-    String document = mapper.writeValueAsString(childrenBeforeParentsV221(fixture));
+    Column leaf =
+        new Column().withName("sku.code").withDataType(ColumnDataType.VARCHAR).withDataLength(30);
+    Column nested =
+        new Column()
+            .withName("nested")
+            .withDataType(ColumnDataType.ARRAY)
+            .withArrayDataType(ColumnDataType.STRUCT)
+            .withChildren(List.of(leaf));
+    Table table =
+        createTestTable(
+            ns,
+            List.of(
+                new Column()
+                    .withName("items")
+                    .withDataType(ColumnDataType.ARRAY)
+                    .withArrayDataType(ColumnDataType.STRUCT)
+                    .withChildren(List.of(nested))));
+    String document =
+        """
+        version: "0.1"
+        kind: DataContract
+        apiVersion: v2.2.1
+        type: Tables
+        status: development
+        datasetName: legacy
+        uuid: %s
+        quantumName: %s
+        dataset:
+          - table: %s
+            physicalType: table
+            logicalType: object
+            columns:
+              - column: 'items.nested."sku.code"'
+                physicalName: sku.code
+                logicalType: string
+                physicalType: VARCHAR
+                logicalTypeOptions:
+                  maxLength: 30
+                isNullable: true
+              - column: items.nested
+                physicalName: nested
+                logicalType: array
+                physicalType: ARRAY
+                isNullable: true
+                items:
+                  customProperties:
+                    - property: itemMarker
+                      value: items.nested
+              - column: items
+                physicalName: items
+                logicalType: array
+                physicalType: ARRAY
+                isNullable: true
+                items:
+                  customProperties:
+                    - property: itemMarker
+                      value: items
+        """
+            .formatted(UUID.randomUUID(), ns.prefix("legacy_nested_arrays"), table.getName());
 
     DataContract imported =
         client
@@ -2077,7 +2133,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 document,
                 DataContract.class,
                 RequestOptions.builder()
-                    .queryParam("entityId", fixture.getEntity().getId().toString())
+                    .queryParam("entityId", table.getId().toString())
                     .queryParam("entityType", "table")
                     .queryParam("createTestCases", "false")
                     .queryParam("mode", "replace")
