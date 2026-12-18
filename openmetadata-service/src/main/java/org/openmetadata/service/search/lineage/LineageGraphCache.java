@@ -6,11 +6,12 @@ import org.openmetadata.schema.api.lineage.SearchLineageResult;
 
 /**
  * Cache interface for lineage graph results.
- * Provides abstraction over different cache implementations (Guava, Redis, etc.).
+ * Provides abstraction over cache implementations (e.g., Redis via {@link
+ * org.openmetadata.service.cache.CacheProvider}).
  *
  * <p>Implementations must:
  * - Support TTL-based expiration
- * - Implement LRU or similar eviction policy
+ * - Implement bounded eviction or TTL expiration
  * - Provide cache statistics (hits, misses, evictions)
  * - Be thread-safe for concurrent access
  *
@@ -53,11 +54,11 @@ public interface LineageGraphCache {
   void invalidateAll();
 
   /**
-   * Invalidates every cached graph whose root FQN, nodes map, or edge endpoints reference
-   * the given FQN. Used after lineage edges touching the FQN are added or deleted so stale
-   * graphs are not served.
+   * Invalidates cached graphs affected by a mutation on the given FQN. Redis-backed
+   * implementations drop every cached variant rooted at {@code fqn} in O(1) and rely on short TTLs
+   * for transitive descendants (matching {@link org.openmetadata.service.cache.CachedLineage}).
    *
-   * @param fqn Fully qualified name of the entity whose graphs should be evicted
+   * @param fqn Fully qualified name of the entity whose cached graphs should be evicted
    */
   default void invalidateIfGraphContains(String fqn) {
     invalidateAll();
@@ -71,16 +72,14 @@ public interface LineageGraphCache {
   CacheStats getStats();
 
   /**
-   * Gets current number of entries in cache.
+   * Gets current number of entries in cache (for hash-backed implementations like Redis, the
+   * number of cached root hashes).
    *
-   * @return Cache size (number of entries)
+   * @return Cache size
    */
   long size();
 
-  /**
-   * Performs cleanup of expired entries if needed.
-   * Some implementations (like Guava) do this automatically.
-   */
+  /** Performs cleanup of expired entries if needed. Default is a no-op. */
   default void cleanUp() {
     // Default no-op, implementations can override if needed
   }

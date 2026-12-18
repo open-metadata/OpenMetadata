@@ -11,6 +11,7 @@ import type {
   ComboBoxProps as AriaComboBoxProps,
   GroupProps as AriaGroupProps,
   ListBoxProps as AriaListBoxProps,
+  PopoverProps as AriaPopoverProps,
 } from 'react-aria-components';
 import {
   Button as AriaButton,
@@ -47,6 +48,13 @@ interface ComboBoxProps
   shortcut?: boolean;
   items?: SelectItemType[];
   popoverClassName?: string;
+  /**
+   * Where the options open relative to the input. Defaults to `bottom`, which
+   * centres them: right while they are as wide as the input. A caller that
+   * widens them with `popoverClassName` passes `bottom start` so they keep the
+   * input's leading edge instead of overhanging it on both sides.
+   */
+  popoverPlacement?: AriaPopoverProps['placement'];
   shortcutClassName?: string;
   showSearchIcon?: boolean;
   /** Shows a button that clears the typed text and the selection. */
@@ -271,6 +279,7 @@ export const ComboBox = ({
   emptyState,
   entityLabel,
   isLoading,
+  popoverPlacement,
   ...otherProps
 }: ComboBoxProps) => {
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -360,6 +369,7 @@ export const ComboBox = ({
             />
 
             <Popover
+              {...(popoverPlacement && { placement: popoverPlacement })}
               className={cx(
                 isVirtualized && 'tw:overflow-hidden tw:py-0',
                 otherProps.popoverClassName

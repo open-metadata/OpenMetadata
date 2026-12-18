@@ -392,6 +392,37 @@ describe('useFeedConversations', () => {
       after: undefined,
     });
   });
+
+  it('keeps a conversation posted before the first page arrives', async () => {
+    const firstPage = { resolve: (_page: unknown) => undefined as void };
+    (listConversations as jest.Mock)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            firstPage.resolve = resolve;
+          })
+      )
+      .mockResolvedValueOnce({
+        data: [
+          { id: 'new', replyCount: 0 },
+          { id: 'c1', replyCount: 0 },
+        ],
+        paging: {},
+      });
+    renderWithQueryClient(<ConversationList entityLink="<#E::table::t>" />);
+    await waitFor(() => expect(listConversations).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByText('prepend'));
+    // The first read was sent before the post, so it does not have it.
+    firstPage.resolve({ data: [{ id: 'c1', replyCount: 0 }], paging: {} });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('rows')).toHaveTextContent(/^new,c1$/)
+    );
+
+    expect(listConversations).toHaveBeenCalledTimes(2);
+    expect(showErrorToast).not.toHaveBeenCalled();
+  });
 });
 
 describe('getFeedConversationParams', () => {

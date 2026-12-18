@@ -288,6 +288,9 @@ describe('Data Quality dashboard', suiteTimeout(150_000), () => {
   test('the Tag filter leaves out the Tier and Certification classifications', async () => {
     const { tagSearches } = await openDashboard();
 
+    // Options load when a dropdown opens, never on page load.
+    expect(tagSearches).toHaveLength(0);
+
     await userEvent.click(byTestId('search-dropdown-tag'));
 
     await expect.element(byTestId(TAG.fullyQualifiedName ?? '')).toBeVisible();

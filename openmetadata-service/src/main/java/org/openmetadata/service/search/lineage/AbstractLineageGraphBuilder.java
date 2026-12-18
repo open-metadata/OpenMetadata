@@ -66,9 +66,13 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   protected final LineageGraphCache cache;
 
   protected AbstractLineageGraphBuilder() {
-    this.config = LineageGraphConfiguration.fromSettings();
+    this(LineageGraphConfiguration.fromSettings(), null);
+  }
+
+  protected AbstractLineageGraphBuilder(LineageGraphConfiguration config, LineageGraphCache cache) {
+    this.config = config;
     this.strategySelector = new LineageStrategySelector(this);
-    this.cache = new GuavaLineageGraphCache(config);
+    this.cache = cache != null ? cache : new RedisLineageGraphCache(config);
   }
 
   protected final Map<String, Object> loadRootEntity(
@@ -298,21 +302,17 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   }
 
   /**
-   * Drops every cached lineage graph whose root, nodes, or edges reference the given FQN.
-   * Called when a lineage edge touching this FQN is added or deleted.
+   * Drops cached lineage graphs rooted at the given FQN. Called when a lineage edge touching this
+   * FQN is added or deleted.
    */
   public void invalidateLineageCacheForFqn(String fqn) {
-    if (!config.isEnableCaching() || nullOrEmpty(fqn)) {
-      return;
+    if (!nullOrEmpty(fqn)) {
+      cache.invalidateIfGraphContains(fqn);
     }
-    cache.invalidateIfGraphContains(fqn);
   }
 
   /** Drops the entire lineage graph cache. */
   public void invalidateAllLineageCache() {
-    if (!config.isEnableCaching()) {
-      return;
-    }
     cache.invalidateAll();
   }
 
@@ -543,7 +543,9 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
 
   /**
    * What a walk that also records its edges reads from each document: the walk's fields, plus each
-   * edge's id, which keys it, and the id and type that name the entity the edge points to.
+   * edge's id, which keys it, the id and type that name the entity the edge points to, and the
+   * domains and display name used by lineage filtering and search so filtered pages, reveals and
+   * aggregations share one cached walk.
    */
   public static final Set<String> GRAPH_WALK_FIELDS =
       Stream.concat(
@@ -552,7 +554,9 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
                   "upstreamLineage.docId",
                   "upstreamLineage.pipeline.fullyQualifiedName",
                   "id",
-                  Entity.FIELD_ENTITY_TYPE))
+                  Entity.FIELD_ENTITY_TYPE,
+                  "domains.fullyQualifiedName",
+                  "displayName"))
           .collect(Collectors.toUnmodifiableSet());
 
   /** The most documents one search returns: a walk level, or one batch of FQN hashes. */
@@ -566,7 +570,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
    */
   protected SearchLineageResult searchFilteredLineage(
       SearchLineageRequest request, LineageWalk lineageWalk) throws IOException {
-    SearchLineageResult walk = lineageWalk.walk(filteredWalkRequest(request));
+    SearchLineageResult walk = cachedOrWalk(filteredWalkRequest(request), lineageWalk);
     Set<String> matches = matchingFqns(walk, request);
     FilteredLineagePage page = FilteredLineagePage.of(walk, request.getFqn(), matches);
     String parentFqn = request.getParentFqn() == null ? request.getFqn() : request.getParentFqn();
@@ -576,6 +580,16 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
             : page.all();
     return filteredResult(
         page, selection, shownDocuments(selection.shown().keySet(), walk, request), request);
+  }
+
+  private SearchLineageResult cachedOrWalk(
+      SearchLineageRequest walkRequest, LineageWalk lineageWalk) throws IOException {
+    SearchLineageResult walk = checkCache(walkRequest).orElse(null);
+    if (walk == null) {
+      walk = lineageWalk.walk(walkRequest);
+      cacheResult(walkRequest, walk);
+    }
+    return walk;
   }
 
   /**
@@ -599,6 +613,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   private SearchLineageRequest filteredWalkRequest(SearchLineageRequest request) {
     return JsonUtils.deepCopy(request, SearchLineageRequest.class)
         .withQueryFilter(getStructuralFilterOnly(request.getQueryFilter()))
+        .withParentFqn(null)
+        .withColumnFilter(null)
         .withLayerFrom(0)
         .withLayerSize(MAX_SEARCH_HITS)
         .withIncludeSourceFields(new HashSet<>(GRAPH_WALK_FIELDS));
@@ -606,14 +622,31 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
 
   private Set<String> matchingFqns(SearchLineageResult walk, SearchLineageRequest request)
       throws IOException {
-    List<String> hashes =
-        walk.getNodes().keySet().stream()
-            .filter(fqn -> !fqn.equals(request.getFqn()))
-            .map(FullyQualifiedName::buildHash)
-            .toList();
+    LineageWalkQueryMatcher.FqnTermFilter fqnFilter =
+        LineageWalkQueryMatcher.extractRequiredFqnTerm(request.getQueryFilter()).orElse(null);
+    Set<String> matches;
+    if (fqnFilter != null) {
+      Set<String> candidates =
+          LineageWalkQueryMatcher.matchingWalkFqns(walk, request.getFqn(), fqnFilter.fqn());
+      matches =
+          fqnFilter.isSoleConstraint() || candidates.isEmpty()
+              ? candidates
+              : searchMatchingFqns(candidates, request.getQueryFilter());
+    } else {
+      Set<String> nonRootFqns =
+          walk.getNodes().keySet().stream()
+              .filter(fqn -> !fqn.equals(request.getFqn()))
+              .collect(Collectors.toSet());
+      matches = searchMatchingFqns(nonRootFqns, request.getQueryFilter());
+    }
+    return matches;
+  }
+
+  private Set<String> searchMatchingFqns(Set<String> fqns, String queryFilter) throws IOException {
+    List<String> hashes = fqns.stream().map(FullyQualifiedName::buildHash).toList();
     Set<String> matches = new HashSet<>();
     for (Set<String> batch : batches(hashes)) {
-      matches.addAll(searchFqnsByHash(batch, request.getQueryFilter()));
+      matches.addAll(searchFqnsByHash(batch, queryFilter));
     }
     return matches;
   }
