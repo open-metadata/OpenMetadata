@@ -52,6 +52,13 @@ const GOLD = 'Certification.PwGold';
 const SILVER = 'Certification.PwSilver';
 const TERM = 'PwCompositionGlossary.PwCompositionTerm';
 const ASSET_DOMAIN = 'PW Composition Domain';
+const ASSET_DOMAIN_REF = {
+  id: uid('d0c0a1e5', 1),
+  type: 'domain',
+  name: ASSET_DOMAIN,
+  fullyQualifiedName: ASSET_DOMAIN,
+  displayName: ASSET_DOMAIN,
+};
 const OWNER_NAME = 'PW Composition Owner';
 
 const PERSONAL = 'PersonalData.Personal';
@@ -94,7 +101,7 @@ const doc = (
   ...(certification && {
     certification: { tagLabel: { tagFQN: certification } },
   }),
-  ...(domain && { domains: [{ displayName: ASSET_DOMAIN }] }),
+  ...(domain && { domains: [ASSET_DOMAIN_REF] }),
   ...(owner && { ownerDisplayName: [OWNER_NAME] }),
 });
 
@@ -150,7 +157,7 @@ const BUCKETS: Record<string, FieldBucket[]> = {
   [DOMAIN]: [
     {
       key: lower(ASSET_DOMAIN),
-      source: { domains: [{ displayName: ASSET_DOMAIN }] },
+      source: { domains: [ASSET_DOMAIN_REF] },
     },
   ],
   [OWNER]: [

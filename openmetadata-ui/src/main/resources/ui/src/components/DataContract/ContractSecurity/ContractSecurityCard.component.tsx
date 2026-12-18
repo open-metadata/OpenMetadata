@@ -46,7 +46,9 @@ const getRowFilterName = (filter: RowFilter) => filter.columnName;
 
 const renderRowFilterValues = (filter: RowFilter) =>
   filter.values?.map((item, index) => (
-    <span className="row-filter-value tw:mr-1.5 tw:font-semibold">{`${item}${
+    <span
+      className="row-filter-value tw:mr-1.5 tw:font-semibold"
+      key={item}>{`${item}${
       filter.values?.length === index + 1 ? '' : ','
     }`}</span>
   ));

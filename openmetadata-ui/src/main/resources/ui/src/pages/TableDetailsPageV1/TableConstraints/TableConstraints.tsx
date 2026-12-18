@@ -18,7 +18,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Edit01, Plus } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, map } from 'lodash';
-import { ReactNode, useCallback, useMemo, useState } from 'react';
+import { Fragment, ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import WidgetCard from '../../../components/common/WidgetCard/WidgetCard';
@@ -104,6 +104,13 @@ const TableConstraints = ({
       itemClassName="layout-space-item">
       {data?.tableConstraints?.map(
         ({ constraintType, columns, referredColumns }) => {
+          // A table can have several constraints of one type, and constraints carry no id.
+          const constraintKey = [
+            constraintType,
+            columns?.join(),
+            referredColumns?.join(),
+          ].join('|');
+
           if (
             constraintType &&
             [
@@ -114,7 +121,11 @@ const TableConstraints = ({
               ConstraintType.Unique,
             ].includes(constraintType)
           ) {
-            return tableConstraintRendererBasedOnType(constraintType, columns);
+            return (
+              <Fragment key={constraintKey}>
+                {tableConstraintRendererBasedOnType(constraintType, columns)}
+              </Fragment>
+            );
           }
 
           if (constraintType === ConstraintType.ForeignKey) {
@@ -122,7 +133,7 @@ const TableConstraints = ({
               <div
                 className="d-flex gap-2 constraint-columns tw:bg-(--om-legacy-color-f8f8f8) tw:dark:bg-transparent"
                 data-testid={`${ConstraintType.ForeignKey}-container`}
-                key={ConstraintType.ForeignKey}>
+                key={constraintKey}>
                 <ForeignKeyConstraint />
                 <div className="d-flex flex-column gap-2">
                   <Typography data-testid="constraint-column-name">
@@ -133,6 +144,7 @@ const TableConstraints = ({
                       <Tooltip
                         arrow
                         excludeTriggerFromTabOrder
+                        key={referredColumn}
                         placement="top"
                         title={referredColumn}
                         triggerClassName="tw:inline-flex">
