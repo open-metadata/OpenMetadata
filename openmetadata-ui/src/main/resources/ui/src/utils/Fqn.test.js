@@ -56,10 +56,12 @@ describe('Test FQN', () => {
       .spyOn(console, 'error')
       .mockImplementation(() => undefined);
 
-    expect(Fqn.split('')).toStrictEqual([]);
-    expect(consoleError).not.toHaveBeenCalled();
-
-    consoleError.mockRestore();
+    try {
+      expect(Fqn.split('')).toStrictEqual([]);
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it('should quote names', () => {
