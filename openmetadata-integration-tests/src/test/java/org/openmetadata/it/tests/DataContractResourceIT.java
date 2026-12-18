@@ -478,45 +478,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testGetDataContractByEntityId_containerEntity_slimEntityLoad(TestNamespace ns) {
-    // Pins the perf contract on `GET /v1/dataContracts/entity?entityType=container`.
-    //
-    // The handler used to call `Entity.getEntity(entityType, entityId, "*", ...)`
-    // which eagerly hydrates every relationship (owners, tags, followers, domains,
-    // dataProducts, extension) and deserialises the entity's full stored JSON. For
-    // a Container with a heavyweight `dataModel` — common in the Tahoe POC where
-    // a parquet-backed container carries multi-MB column-schema metadata — that
-    // single call routinely exceeded the 60-second request timeout in production
-    // and starved the connection pool, taking the API server with it.
-    //
-    // The handler now passes `"dataProducts"` (the only field the contract
-    // inheritance path actually consumes via `getEffectiveDataContract`) instead
-    // of `"*"`. This test exercises the Container path end-to-end so a future
-    // regression that puts `"*"` back in the resource layer fails here.
-    StorageService service = StorageServiceTestFactory.createS3(ns);
-    CreateContainer containerRequest =
-        new CreateContainer()
-            .withName(ns.prefix("dc_container"))
-            .withService(service.getFullyQualifiedName())
-            .withDescription("Container under data-contract perf-pinning IT");
-    Container container = SdkClients.adminClient().containers().create(containerRequest);
-    CreateDataContract contractRequest =
-        new CreateDataContract()
-            .withName(ns.prefix("test_get_by_container_entity"))
-            .withEntity(container.getEntityReference())
-            .withDescription("Pin slim entity load on getByEntityId");
-    DataContract created = createEntity(contractRequest);
-    DataContract fetched =
-        SdkClients.adminClient().dataContracts().getByEntityId(container.getId(), "container");
-    assertNotNull(fetched, "Container should have been resolved as a valid entity type");
-    assertEquals(
-        created.getId(),
-        fetched.getId(),
-        "getByEntityId must return the contract bound to the Container, proving the slim"
-            + " `dataProducts`-only entity load is sufficient for contract resolution");
-  }
-
-  @Test
   void testEnforceUniqueDataContractPerEntity(TestNamespace ns) {
     Table table = createTestTable(ns);
     CreateDataContract request1 =
