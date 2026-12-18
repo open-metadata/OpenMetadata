@@ -295,6 +295,7 @@ const LineageSearchSelect = () => {
     return () => {
       debouncedSearchRemoteOptions.cancel();
       abortControllerRef.current?.abort();
+      setIsSearching(false);
     };
   }, [debouncedSearchRemoteOptions]);
 

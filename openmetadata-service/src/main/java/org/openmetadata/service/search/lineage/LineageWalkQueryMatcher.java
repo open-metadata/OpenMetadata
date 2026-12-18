@@ -162,8 +162,8 @@ public final class LineageWalkQueryMatcher {
       copy.remove(FIELD_MUST);
       // In ES/OS, a bool with must+should defaults minimum_should_match to 0, whereas
       // a bool with only should defaults to 1. Preserve optional-should semantics.
-      if (copy.has(FIELD_SHOULD)
-          && !copy.has(FIELD_FILTER)
+      if (!nullOrEmpty(copy.get(FIELD_SHOULD))
+          && nullOrEmpty(copy.get(FIELD_FILTER))
           && !copy.has(FIELD_MINIMUM_SHOULD_MATCH)) {
         copy.put(FIELD_MINIMUM_SHOULD_MATCH, 0);
       }

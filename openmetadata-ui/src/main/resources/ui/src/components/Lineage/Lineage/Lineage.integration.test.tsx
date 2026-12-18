@@ -447,12 +447,26 @@ describe('Lineage integration', () => {
     });
     (getLineageDataByFQN as jest.Mock).mockResolvedValueOnce({
       nodes: {
+        z: makeEntity('node-z', 'z'),
         a: makeEntity('node-a', 'a'),
         b: makeEntity('node-b', 'b'),
         c: makeEntity('node-c', 'c'),
+        e: makeEntity('node-e', 'e'),
         d: makeEntity('node-d', 'd'),
       },
       upstreamEdges: {
+        za: {
+          fromEntity: {
+            id: 'node-z',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.z',
+          },
+          toEntity: {
+            id: 'node-a',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.a',
+          },
+        },
         ab: {
           fromEntity: {
             id: 'node-a',
@@ -477,6 +491,18 @@ describe('Lineage integration', () => {
             id: 'node-c',
             type: 'table',
             fullyQualifiedName: 'svc.db.s.c',
+          },
+        },
+        ce: {
+          fromEntity: {
+            id: 'node-c',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.c',
+          },
+          toEntity: {
+            id: 'node-e',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.e',
           },
         },
       },
@@ -520,14 +546,14 @@ describe('Lineage integration', () => {
     );
 
     await waitFor(() => {
-      expect(useLineageStore.getState().nodes).toHaveLength(4);
-      expect(useLineageStore.getState().edges).toHaveLength(2);
+      expect(useLineageStore.getState().nodes).toHaveLength(6);
+      expect(useLineageStore.getState().edges).toHaveLength(4);
     });
 
     fireEvent.click(screen.getByTestId('click-middle-node'));
 
     expect(useLineageStore.getState().tracedNodes).toEqual(
-      new Set(['node-a', 'node-b', 'node-c'])
+      new Set(['node-z', 'node-a', 'node-b', 'node-c', 'node-e'])
     );
   });
 
