@@ -2154,7 +2154,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
           JsonNode root = MAPPER.readTree(responseBody);
           int pageFailedShards = root.path("_shards").path("failed").asInt();
           failedShards += pageFailedShards;
-          partial |= root.path("timed_out").asBoolean() || pageFailedShards > 0;
+          partial |= VectorSearchCompleteness.isPartial(root);
           JsonNode hitsNode = root.path("hits").path("hits");
           totalHits = extractTotalHits(root);
 

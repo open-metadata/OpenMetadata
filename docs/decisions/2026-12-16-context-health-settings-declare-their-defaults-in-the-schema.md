@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-16 (initial) · v2 2026-12-18 (conflict judging and search caps)
 - **Deciders:** Shreyansh Verma
-- **Guard:** `SystemResourceIT.contextHealthSettingsBelowTheSchemaMinimumAreRefusedWithoutAHook`
+- **Guard:** `SystemResourceIT.contextHealthSettingsBelowTheSchemaMinimumAreRefusedWithoutAHook`,
+  `SystemResourceIT.contextHealthConflictCapsAcceptZeroAndRefuseValuesOutsideTheirBounds`
 - **Related:** open-metadata/openmetadata-collate#9386, ADR:2026-12-15-a-settings-type-can-register-a-validate-and-after-save-hook, ADR:openmetadata-collate/2026-12-10-context-health-analysis-runs-as-a-clustered-cron-job
 
 ## Context
@@ -34,6 +35,11 @@ live. The generated class starts with them, and Collate keeps no copy:
 - **Sample visibility:** sample questions are users' own words, so only admins see them unless an
   admin turns them off for everyone.
 - **Schedule:** once a day, at a low-traffic hour.
+- **Conflict caps:** each bounds one run's conflict step, and 0 turns that work off. The judge
+  costs about 0.0125 to 0.0235 credits a pair, so 500 pairs is about 6 to 12 credits a night
+  while a backlog drains; 5,000 searches cover the design's scale of about 7,500 definitions in
+  two runs. The maxima, 5,000 pairs and 100,000 definitions, bound what an admin can ask of one run
+  (ADR:openmetadata-collate/2026-12-16-context-health-finds-conflicting-definitions-and-judges-each-pair-once).
 
 `sampleVisibility` is an inline enum without a `javaType`, because the Java generator starts a
 field at its default only for an enum it generates itself.
@@ -48,7 +54,3 @@ threshold below 1 too.
   generated code.
 - A stored or submitted threshold of 0 is now refused. No release has shipped these settings, so
   no stored row needs a migration.
-
-## Amendment — 2026-12-18
-
-Each conflict cap applies to one run. A cap of 0 turns off that work.

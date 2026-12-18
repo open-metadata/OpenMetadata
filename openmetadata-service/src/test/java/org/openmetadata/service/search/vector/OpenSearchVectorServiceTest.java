@@ -714,6 +714,21 @@ class OpenSearchVectorServiceTest {
   }
 
   @Test
+  void failedShardOnTheFirstPageStillReportsPartialAfterACompleteRefill() throws IOException {
+    String completePage = COMPLETE_VECTOR_PAGE.replace("\"value\": 1", "\"value\": 2");
+    mockOpenSearchResponses(
+        completePage.replace("\"failed\": 0", "\"failed\": 1"),
+        completePage.replace("\"p1\"", "\"p2\""));
+
+    DTOs.VectorSearchResponse response =
+        vectorService.search("test query", Map.of(), 2, 0, 100, 0.0);
+
+    assertEquals(Boolean.TRUE, response.getPartial());
+    assertEquals(
+        List.of("p1", "p2"), response.hits.stream().map(hit -> hit.get("parentId")).toList());
+  }
+
+  @Test
   void testParentGroupingLimitsDistinctParents() throws IOException {
     String openSearchResponse =
         """
