@@ -589,19 +589,19 @@ public class SystemRepository implements DeploymentSettingPreparer {
   }
 
   public Settings getEmailConfigInternal() {
+    Settings result = null;
     try {
       Settings setting = dao.getConfigWithKey(SettingsType.EMAIL_CONFIGURATION.value());
-      if (setting == null) {
-        return null;
+      if (setting != null) {
+        SmtpSettings emailConfig =
+            SystemRepository.decryptEmailSetting((SmtpSettings) setting.getConfigValue());
+        setting.setConfigValue(emailConfig);
+        result = setting;
       }
-      SmtpSettings emailConfig =
-          SystemRepository.decryptEmailSetting((SmtpSettings) setting.getConfigValue());
-      setting.setConfigValue(emailConfig);
-      return setting;
     } catch (Exception ex) {
       LOG.error("Error while trying fetch EMAIL Settings", ex);
     }
-    return null;
+    return result;
   }
 
   public Settings getOMBaseUrlConfigInternal() {
