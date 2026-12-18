@@ -160,6 +160,21 @@ describe('AddLineagePopover', () => {
     expect(screen.getAllByText('label.add-upstream').length).toBeGreaterThan(0);
   });
 
+  // The header's subtitle is one truncated line; the description must wrap so
+  // its last sentence, how the connection is saved, stays readable.
+  it('shows the direction description in the body, not the header', () => {
+    open(LineageDirection.Upstream);
+    const description = screen.getByTestId('add-lineage-description');
+
+    expect(description).toHaveTextContent(
+      'message.add-upstream-lineage-description'
+    );
+    expect(screen.getByRole('main')).toContainElement(description);
+    expect(screen.getByRole('banner')).not.toHaveTextContent(
+      'message.add-upstream-lineage-description'
+    );
+  });
+
   it('lists asset types with their counts', async () => {
     open();
     fireEvent.click(screen.getByTestId('add-lineage-type-select'));
