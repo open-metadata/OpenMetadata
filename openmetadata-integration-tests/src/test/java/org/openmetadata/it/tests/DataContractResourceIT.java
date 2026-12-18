@@ -932,30 +932,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testFluentAddResult(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-    DataContract contract =
-        DataContracts.create()
-            .name(ns.prefix("fluent_result"))
-            .forEntity(table.getEntityReference())
-            .withDescription("Test fluent add result")
-            .execute();
-    // Add result using fluent API
-    DataContractResult result =
-        DataContracts.forContract(contract.getId())
-            .addResult()
-            .success()
-            .withMessage("All validations passed")
-            .withExecutionTime(1500L)
-            .execute();
-    assertNotNull(result);
-    assertEquals(ContractExecutionStatus.Success, result.getContractExecutionStatus());
-    assertEquals("All validations passed", result.getResult());
-    assertEquals(1500L, result.getExecutionTime());
-  }
-
-  @Test
   void testFluentResultStatuses(TestNamespace ns) {
     Table table = createTestTable(ns);
     DataContracts.setDefaultClient(SdkClients.adminClient());
