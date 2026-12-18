@@ -48,6 +48,13 @@ import org.openmetadata.service.util.FullyQualifiedName;
  * first run — a hard-deleted reply no longer conflicts and is inserted again. The step therefore
  * runs at most once per database, through {@link
  * org.openmetadata.service.migration.utils.DataMigrationStep#runOnce}.
+ *
+ * <p>Row failures are best-effort and not retried: {@link #migrateRow} catches each row's error,
+ * tallies it in {@link MigrationSummary#errors()}, and logs the cause, so one bad legacy row never
+ * blocks the rest of the cutover. Because {@code runOnce} records the marker as soon as the step
+ * returns, those failed rows are skipped on the next run rather than retried automatically. A safe
+ * recovery path for a partial copy would need durable per-row progress and is tracked as a
+ * follow-up; for now the logged error count is the signal to an operator.
  */
 @Slf4j
 public final class ConversationMigration {
