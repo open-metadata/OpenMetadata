@@ -10,8 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, renderHook } from '@testing-library/react-hooks';
 import { fireEvent, render } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react-hooks';
 import { useState } from 'react';
 import { useElementInView } from './useElementInView';
 
