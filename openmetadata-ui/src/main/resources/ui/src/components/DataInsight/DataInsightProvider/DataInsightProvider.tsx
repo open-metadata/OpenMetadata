@@ -15,10 +15,7 @@ import { DateRangeObject } from 'Models';
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { WILD_CARD_CHAR } from '../../../constants/char.constants';
 import { PAGE_SIZE_BASE } from '../../../constants/constants';
-import {
-  DEFAULT_RANGE_DATA,
-  DEFAULT_SELECTED_RANGE,
-} from '../../../constants/profiler.constant';
+import { DEFAULT_SELECTED_RANGE } from '../../../constants/profiler.constant';
 import { EntityFields } from '../../../enums/AdvancedSearch.enum';
 import { SystemChartType } from '../../../enums/DataInsight.enum';
 import { TabSpecificField } from '../../../enums/entity.enum';
@@ -70,9 +67,13 @@ const DataInsightProvider = ({ children }: DataInsightProviderProps) => {
 
   // Computed on mount, not at import, so the default range follows the
   // current day when the app stays open past midnight.
-  const [chartFilter, setChartFilter] = useState<ChartFilter>(() => ({
+  const [initialRange] = useState<DateRangeObject>(() => ({
     startTs: getEpochMillisForPastDays(DEFAULT_SELECTED_RANGE.days),
     endTs: getCurrentMillis(),
+  }));
+  const [chartFilter, setChartFilter] = useState<ChartFilter>(() => ({
+    startTs: initialRange.startTs,
+    endTs: initialRange.endTs,
   }));
   const [kpiList, setKpiList] = useState<Array<Kpi>>([]);
   const [isKpiLoading, setIsKpiLoading] = useState(true);
@@ -80,7 +81,7 @@ const DataInsightProvider = ({ children }: DataInsightProviderProps) => {
     DEFAULT_SELECTED_RANGE.days
   );
   const [dateRangeObject, setDateRangeObject] =
-    useState<DateRangeObject>(DEFAULT_RANGE_DATA);
+    useState<DateRangeObject>(initialRange);
   const [tier, setTier] = useState<{ tags: Tag[]; isLoading: boolean }>({
     tags: [],
     isLoading: true,
