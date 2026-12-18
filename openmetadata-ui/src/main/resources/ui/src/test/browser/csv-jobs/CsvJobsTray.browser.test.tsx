@@ -258,6 +258,22 @@ describe('CSV jobs tray', suiteTimeout(120_000), () => {
       .toBeVisible();
   });
 
+  // An Explore export's job carries the search index it ran on, not an entity
+  // type, so the All tab's `all` must still read as data assets.
+  test('names an Explore export of every asset as data assets', async () => {
+    const searchJob: CsvAsyncJob = {
+      ...RUNNING_EXPORT,
+      entityType: 'all',
+      jobId: 'tray-search-export',
+    };
+    const server = serveJobs([searchJob]);
+    await mountTray(server);
+    await openTray();
+    refreshWith(server, [{ ...searchJob, status: 'COMPLETED', progress: 18 }]);
+
+    await expect.element(page.getByText(/Exported Data Assets/i)).toBeVisible();
+  });
+
   // The completion event only reaches sockets held by the server that ran the
   // job; the tray re-reads the jobs a moment after an action, so a job that
   // finishes just after it still completes without any socket event.
