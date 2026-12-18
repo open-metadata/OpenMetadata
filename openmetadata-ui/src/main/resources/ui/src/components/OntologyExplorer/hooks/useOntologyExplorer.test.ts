@@ -291,6 +291,90 @@ describe('useOntologyExplorer', () => {
     );
   });
 
+  it('pages the global graph without fetching related terms transitively', async () => {
+    const firstId = '00000000-0000-4000-8000-00000000000a';
+    const secondId = '00000000-0000-4000-8000-00000000000b';
+    const term = (name: string, id: string, relatedId: string) => ({
+      fullyQualifiedName: `LoadedGlossary.${name}`,
+      glossary: { id: loadedGlossary.id, type: 'glossary' },
+      id,
+      name,
+      description: name,
+      relatedTerms: [{ term: { id: relatedId, type: 'glossaryTerm' } }],
+    });
+    const first = term('First', firstId, secondId);
+    const second = term('Second', secondId, firstId);
+    mockGetGlossaryTerms.mockImplementation(({ glossary, after }) =>
+      Promise.resolve(
+        glossary === loadedGlossary.id && !after
+          ? { data: [first], paging: { after: 'page-2' } }
+          : { data: glossary === loadedGlossary.id ? [second] : [], paging: {} }
+      )
+    );
+    const { result } = renderHook(() =>
+      useOntologyExplorer({ scope: 'global' })
+    );
+
+    await waitFor(() => expect(result.current.hasMoreTerms).toBe(true));
+
+    expect(mockGetGlossaryTerms).toHaveBeenCalledWith(
+      expect.objectContaining({ glossary: loadedGlossary.id, limit: 50 })
+    );
+    expect(mockGetGlossaryTermsByIds).not.toHaveBeenCalled();
+
+    act(() => result.current.handleLoadMore());
+
+    await waitFor(() => expect(result.current.hasMoreTerms).toBe(false));
+    await waitFor(() =>
+      expect(result.current.filteredGraphData?.edges).toContainEqual(
+        expect.objectContaining({ from: second.id, to: first.id })
+      )
+    );
+
+    expect(mockGetGlossaryTermsByIds).not.toHaveBeenCalled();
+  });
+
+  it('swaps the global pages for a searched term and back on reset', async () => {
+    const pagedTerms = createLoadedTerms().slice(0, 2);
+    mockGetGlossaryTerms.mockImplementation(({ glossary }) =>
+      Promise.resolve({
+        data: glossary === loadedGlossary.id ? pagedTerms : [],
+        paging: {},
+      })
+    );
+    (getRelationPage as jest.Mock).mockResolvedValue({
+      nodes: [filteredTerm],
+      edges: [],
+      paging: {},
+    });
+    const { result } = renderHook(() =>
+      useOntologyExplorer({ scope: 'global' })
+    );
+    const nodeIds = () =>
+      result.current.combinedGraphData?.nodes.map((node) => node.id);
+    await waitFor(() =>
+      expect(nodeIds()).toEqual(pagedTerms.map((term) => term.id))
+    );
+
+    act(() => result.current.relationPages.recenter(filteredTerm.id));
+
+    await waitFor(() => expect(nodeIds()).toEqual([filteredTerm.id]));
+
+    expect(getRelationPage).toHaveBeenCalledWith(
+      expect.objectContaining({ termId: filteredTerm.id }),
+      expect.anything()
+    );
+
+    act(() => result.current.relationPages.recenter(undefined));
+
+    await waitFor(() =>
+      expect(nodeIds()).toEqual(pagedTerms.map((term) => term.id))
+    );
+
+    expect(result.current.loading).toBe(false);
+    expect(mockGetGlossaryTerms).toHaveBeenCalledTimes(2);
+  });
+
   it('projects metrics onto terms loaded by a glossary filter', async () => {
     const metricId = '00000000-0000-0000-0000-000000000009';
     mockGetMetrics.mockResolvedValue({

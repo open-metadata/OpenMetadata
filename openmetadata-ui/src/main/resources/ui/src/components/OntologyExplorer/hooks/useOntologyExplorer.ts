@@ -56,6 +56,7 @@ import {
   DEFAULT_GLOSSARY_TERM_RELATION_TYPES_FALLBACK,
   GLOSSARY_TERM_ASSET_COUNT_FETCH_CONCURRENCY,
   LayoutType,
+  ONTOLOGY_GRAPH_PAGE_SIZE,
   ONTOLOGY_HEALTH_PREVIEW_SIZE,
   ONTOLOGY_TERMS_PAGE_SIZE,
   withoutOntologyAutocompleteAll,
@@ -215,23 +216,6 @@ async function fetchAllGlossariesPaginated(): Promise<{
   return { glossaries: collected, complete: true };
 }
 
-function collectMissingRelatedTermIds(
-  accumulated: GlossaryTerm[],
-  loadedIds: Set<string>
-): Set<string> {
-  const missingIds = new Set<string>();
-  for (const term of accumulated) {
-    for (const relation of term.relatedTerms ?? []) {
-      const id = relation.term?.id;
-      if (id && !loadedIds.has(id)) {
-        missingIds.add(id);
-      }
-    }
-  }
-
-  return missingIds;
-}
-
 function ontologyAssetNode(asset: EntityReference): OntologyNode {
   const label =
     asset.displayName ?? asset.name ?? asset.fullyQualifiedName ?? asset.id;
@@ -246,57 +230,6 @@ function ontologyAssetNode(asset: EntityReference): OntologyNode {
     serviceLabel: asset.type,
     type: ASSET_NODE_TYPE,
   };
-}
-
-// Hydrates cross-glossary related terms referenced by the input array, in
-// place. Walks term.relatedTerms transitively up to MAX_RESOLUTION_DEPTH
-// levels, batching by Id (BATCH_SIZE matches the backend MAX_BATCH_BY_IDS).
-//
-// Failure semantics: if a single batch fails (network/5xx), its Ids are
-// remembered in a skip set so subsequent depth passes don't retry them,
-// but the rest of the loop still runs — best-effort hydration matches the
-// old per-Id Promise.allSettled behavior on the client.
-async function resolveRelatedTerms(terms: GlossaryTerm[]): Promise<void> {
-  // BATCH_SIZE matches the backend MAX_BATCH_BY_IDS (100), which is sized
-  // to keep the comma-encoded ids list well below Jetty's 8 KB
-  // request-header limit.
-  const BATCH_SIZE = 100;
-  const MAX_RESOLUTION_DEPTH = 5;
-  const loadedIds = new Set(terms.map((term) => term.id ?? ''));
-  const skippedIds = new Set<string>();
-
-  for (let depth = 0; depth < MAX_RESOLUTION_DEPTH; depth++) {
-    const allMissing = collectMissingRelatedTermIds(terms, loadedIds);
-    const missingIds = Array.from(allMissing).filter(
-      (id) => !skippedIds.has(id)
-    );
-    if (missingIds.length === 0) {
-      return;
-    }
-
-    for (let i = 0; i < missingIds.length; i += BATCH_SIZE) {
-      const batch = missingIds.slice(i, i + BATCH_SIZE);
-      try {
-        const fetched = await getGlossaryTermsByIds(batch, {
-          fields: [
-            TabSpecificField.RELATED_TERMS,
-            TabSpecificField.CHILDREN,
-            TabSpecificField.PARENT,
-            TabSpecificField.OWNERS,
-          ],
-        });
-        fetched.forEach((term) => {
-          terms.push(term);
-          loadedIds.add(term.id ?? '');
-        });
-      } catch {
-        // This batch is dead for the rest of the run. Remember the Ids so
-        // collectMissingRelatedTermIds doesn't hand them back next depth
-        // pass, but let the other batches in this pass still execute.
-        batch.forEach((id) => skippedIds.add(id));
-      }
-    }
-  }
 }
 
 const mergeIncomingGraphResults = (
@@ -353,17 +286,24 @@ const mergeLoadMorePage = (
   const existingEdgeKeys = new Set(
     prev.edges.map((e) => `${e.from}-${e.to}-${e.relationType}`)
   );
+  const nodes = [
+    ...prev.nodes,
+    ...newPageData.nodes.filter((n) => !existingNodeIds.has(n.id)),
+  ];
+  // The page was built against the graph drawn when it was requested; a
+  // refresh in between can remove the far end of one of its edges.
+  const nodeIds = new Set(nodes.map((n) => n.id));
 
   return {
     ...prev,
-    nodes: [
-      ...prev.nodes,
-      ...newPageData.nodes.filter((n) => !existingNodeIds.has(n.id)),
-    ],
+    nodes,
     edges: [
       ...prev.edges,
       ...newPageData.edges.filter(
-        (e) => !existingEdgeKeys.has(`${e.from}-${e.to}-${e.relationType}`)
+        (e) =>
+          nodeIds.has(e.from) &&
+          nodeIds.has(e.to) &&
+          !existingEdgeKeys.has(`${e.from}-${e.to}-${e.relationType}`)
       ),
     ],
   };
@@ -475,8 +415,31 @@ export function useOntologyExplorer({
     return () => controller.abort();
   }, [hasScopedTerms, scopedId]);
 
+  const graphDataRef = useRef<OntologyGraphData | null>(null);
+  const drawnNodeIds = () =>
+    new Set(graphDataRef.current?.nodes.map((node) => node.id));
+
+  // The global graph shows a searched term's neighbourhood in place of its
+  // pages; the pages are set aside meanwhile and come back on Reset view.
+  const globalFocus = scope === 'global' ? relationPages.focus : undefined;
+  const pagedGraphRef = useRef<OntologyGraphData | null>(null);
   useEffect(() => {
-    if (scope === 'global') {
+    if (globalFocus) {
+      pagedGraphRef.current ??= graphDataRef.current;
+    } else if (pagedGraphRef.current) {
+      setGraphData(pagedGraphRef.current);
+      pagedGraphRef.current = null;
+      setLoading(false);
+      setFetchError(false);
+      setIsLoadingMore(false);
+    }
+  }, [globalFocus]);
+
+  // Global Data mode draws its own graph over graphData.
+  const showsRelationPages =
+    scope !== 'global' || (Boolean(globalFocus) && explorationMode === 'model');
+  useEffect(() => {
+    if (!showsRelationPages) {
       return;
     }
     const rootFqn = scopedGraph?.nodes.find(
@@ -510,15 +473,29 @@ export function useOntologyExplorer({
       savedEdits.clear();
       setSelectedNode(null);
     }
-  }, [scope, scopedGraph, relatedMetrics, relationRoot, savedEdits, t]);
+  }, [
+    showsRelationPages,
+    scopedGraph,
+    relatedMetrics,
+    relationRoot,
+    savedEdits,
+    t,
+  ]);
 
   useEffect(() => {
-    if (scope !== 'global' && explorationMode === 'model') {
+    if ((scope !== 'global' || globalFocus) && explorationMode === 'model') {
       setLoading(scopedBusy && !scopedGraph);
       setFetchError(Boolean(scopedFailure && !scopedGraph));
       setIsLoadingMore(scopedBusy && Boolean(scopedGraph));
     }
-  }, [scope, scopedBusy, scopedGraph, scopedFailure, explorationMode]);
+  }, [
+    scope,
+    globalFocus,
+    scopedBusy,
+    scopedGraph,
+    scopedFailure,
+    explorationMode,
+  ]);
 
   useEffect(() => {
     if (!scopedId) {
@@ -541,7 +518,6 @@ export function useOntologyExplorer({
 
   // --- Refs ---
 
-  const graphDataRef = useRef<OntologyGraphData | null>(null);
   const explorationModeRef = useRef<ExplorationMode>('model');
   const filterFetchedGlossariesRef = useRef<Set<string>>(new Set());
   // Metrics are only projected onto terms already in the graph, so every later
@@ -819,13 +795,14 @@ export function useOntologyExplorer({
     async (
       glossary: Glossary,
       afterCursor?: string,
-      fields: TabSpecificField[] = MODEL_TERM_FIELDS
+      fields: TabSpecificField[] = MODEL_TERM_FIELDS,
+      limit = ONTOLOGY_GRAPH_PAGE_SIZE
     ): Promise<{ terms: GlossaryTerm[]; nextCursor?: string }> => {
       try {
         const response = await getGlossaryTerms({
           glossary: glossary.id,
           fields,
-          limit: ONTOLOGY_TERMS_PAGE_SIZE,
+          limit,
           after: afterCursor,
         });
 
@@ -865,7 +842,7 @@ export function useOntologyExplorer({
       }
 
       while (
-        accumulated.length < ONTOLOGY_TERMS_PAGE_SIZE &&
+        accumulated.length < ONTOLOGY_GRAPH_PAGE_SIZE &&
         pendingGlossariesRef.current.length > 0
       ) {
         const glossary = pendingGlossariesRef.current.shift();
@@ -875,7 +852,8 @@ export function useOntologyExplorer({
         const { terms, nextCursor } = await fetchTermsForGlossary(
           glossary,
           undefined,
-          fieldsToFetch
+          fieldsToFetch,
+          ONTOLOGY_GRAPH_PAGE_SIZE - accumulated.length
         );
         accumulated.push(...terms);
         if (nextCursor) {
@@ -890,18 +868,17 @@ export function useOntologyExplorer({
           partialGlossaryRef.current !== null
       );
 
-      if (!isDataMode) {
-        await resolveRelatedTerms(accumulated);
-      }
-
       return accumulated;
     },
     [fetchTermsForGlossary]
   );
 
   const buildGraphFromAllTermsCb = useCallback(
-    (terms: GlossaryTerm[], glossaryList: Glossary[]) =>
-      buildGraphFromAllTerms(terms, glossaryList, t),
+    (
+      terms: GlossaryTerm[],
+      glossaryList: Glossary[],
+      drawnNodeIds?: ReadonlySet<string>
+    ) => buildGraphFromAllTerms(terms, glossaryList, t, drawnNodeIds),
     [t]
   );
 
@@ -944,9 +921,12 @@ export function useOntologyExplorer({
     async (id: string) => {
       const glossary = glossariesRef.current.find((item) => item.id === id);
       const terms = glossary ? await fetchAllTermsForGlossary(glossary) : [];
-      await resolveRelatedTerms(terms);
 
-      return buildGraphFromAllTermsCb(terms, glossary ? [glossary] : []);
+      return buildGraphFromAllTermsCb(
+        terms,
+        glossary ? [glossary] : [],
+        drawnNodeIds()
+      );
     },
     [buildGraphFromAllTermsCb]
   );
@@ -1460,7 +1440,7 @@ export function useOntologyExplorer({
 
       return;
     }
-    if (scope === 'global') {
+    if (scope === 'global' && !globalFocus) {
       fetchAllGlossaryData();
     } else {
       refreshRelations();
@@ -1468,6 +1448,7 @@ export function useOntologyExplorer({
   }, [
     explorationMode,
     scope,
+    globalFocus,
     refreshRelations,
     fetchAllGlossaryData,
     loadAssetsForDataMode,
@@ -1534,7 +1515,11 @@ export function useOntologyExplorer({
     setIsLoadingMore(true);
     loadNextTermPage()
       .then((terms) => {
-        const newPageData = buildGraphFromAllTermsCb(terms, glossaries);
+        const newPageData = buildGraphFromAllTermsCb(
+          terms,
+          glossaries,
+          drawnNodeIds()
+        );
         setGraphData((prev) =>
           mergeMetricsIntoGraph(
             mergeLoadMorePage(prev, newPageData),
@@ -1671,8 +1656,14 @@ export function useOntologyExplorer({
         return applySavedEdit(node, updatedData);
       };
 
-      if (scope !== 'global') {
+      if (scope !== 'global' || globalFocus) {
         savedEdits.set(nodeId, updatedData);
+      }
+      if (pagedGraphRef.current) {
+        pagedGraphRef.current = {
+          ...pagedGraphRef.current,
+          nodes: pagedGraphRef.current.nodes.map(applyToNode),
+        };
       }
 
       setAssetGraphData((prev) =>
@@ -1685,7 +1676,7 @@ export function useOntologyExplorer({
 
       setSelectedNode((prev) => (prev ? applyToNode(prev) : prev));
     },
-    [scope, savedEdits]
+    [scope, globalFocus, savedEdits]
   );
 
   return {
