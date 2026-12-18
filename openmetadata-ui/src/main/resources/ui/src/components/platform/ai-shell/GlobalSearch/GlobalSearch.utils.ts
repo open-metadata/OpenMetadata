@@ -343,7 +343,7 @@ export const getContributedLabelKeys = ({
     (isScoped && scopedSource?.placeholderKey) ||
     'message.global-search-placeholder',
   recent: scopedSource?.recentLabelKey ?? scopedSource?.labelKey ?? '',
-  actionHint: queryAction?.hintLabelKey ?? '',
+  actionHint: queryAction?.hintLabelKey,
   emptyHint: queryAction?.emptyHintKey,
 });
 

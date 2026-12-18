@@ -421,6 +421,15 @@ type EntityActivityCounts = Pick<
   'conversationCount' | 'activityCount'
 >;
 
+export const ENTITY_FEED_COUNTS_QUERY_KEY = ['entityFeedCounts'];
+
+/** The React Query key an entity page keeps its task counts under. */
+export const getEntityTaskCountsQueryKey = (fqn: string | undefined) => [
+  ...ENTITY_FEED_COUNTS_QUERY_KEY,
+  'tasks',
+  fqn,
+];
+
 export const fetchEntityTaskCounts = async (
   entityFqn: string
 ): Promise<EntityTaskCounts> => {

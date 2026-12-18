@@ -40,10 +40,21 @@ install_test: python_tools  ## Install the ingestion module with test dependenci
 install_all: python_tools  ## Install the ingestion module with all dependencies
 	$(NOX) -s install -- all
 
+AIRFLOW_RUNTIME = "$(NOX_BOOTSTRAP)/bin/python" "$(INGESTION_ABS)/../scripts/airflow_runtime.py" --python "$(PYTHON)"
+
 .PHONY: install_apis
-install_apis:  ## Install the REST APIs module in its locked project environment
-	"$$($(PYTHON) $(ROOT_DIR)/scripts/python_tools.py uv-path)" sync --locked --no-editable \
-		--project "$(ROOT_DIR)/openmetadata-airflow-apis" --python "$$($(PYTHON) -c 'import sys; print(sys.executable)')"
+install_apis: python_tools  ## Install the SDK [all] and managed APIs into one environment
+	$(NOX) -s generate -- --python-only
+	$(AIRFLOW_RUNTIME) install
+
+.PHONY: refresh_apis_pins
+refresh_apis_pins: python_tools  ## Refresh the Airflow-owned runtime versions and hashes for review
+	$(NOX) -s generate -- --python-only
+	$(AIRFLOW_RUNTIME) refresh $(ARGS)
+
+.PHONY: validate_apis
+validate_apis: python_tools  ## Validate the SDK_WHEEL and APIS_WHEEL together in a fresh environment
+	$(AIRFLOW_RUNTIME) validate --sdk-wheel "$(SDK_WHEEL)" --apis-wheel "$(APIS_WHEEL)" $(ARGS)
 
 .PHONY: static-checks
 static-checks: python_tools  ## Run basedpyright type checks (delegates to nox so local matches CI)
