@@ -113,7 +113,6 @@ public final class DataContractInheritedResultsCleanup {
     } while (after != null);
   }
 
-  // Package-private for testing.
   static void forEachAssetOf(EntityReference dataProductRef, Consumer<EntityInterface<?>> action) {
     DataProductRepository dataProducts =
         (DataProductRepository) Entity.getEntityRepository(Entity.DATA_PRODUCT);

@@ -49,6 +49,7 @@ import org.openmetadata.schema.type.ContractExecutionStatus;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.SemanticsRule;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.DatabaseSchemas;
@@ -85,7 +86,6 @@ public class DataContractValidationAppIT {
   @Test
   void allAssetsInAMultiPageDataProductGetContracts(TestNamespace ns) {
     assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
-    // Create infrastructure: domain, data product, approved contract
     Domain domain =
         SdkClients.adminClient()
             .domains()
@@ -113,8 +113,8 @@ public class DataContractValidationAppIT {
                 .withEntityStatus(EntityStatus.APPROVED)
                 .withSemantics(List.of(HAS_ONE_OWNER)));
 
-    // Create 120 tables sharing one schema and attach each to the data product.
-    // Page size is 100, so 120 spans at least 2 search pages.
+    // 120 assets span at least 2 search pages of 100; checking every asset below forces the app
+    // onto the second page regardless of how search breaks equal scores.
     String tag = ns.uniqueShortId();
     PostgresConnection conn =
         DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
@@ -137,7 +137,7 @@ public class DataContractValidationAppIT {
               .inSchema(schemaFqn)
               .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.STRING)))
               .execute();
-      // Attach the table to the domain + data product, same as assetOfDataProductWithContract does
+      // Mirror assetOfDataProductWithContract so the asset is actually attached to the product.
       Table withProduct =
           SdkClients.adminClient().tables().get(table.getId().toString(), "domains,dataProducts");
       withProduct.setDomains(List.of(domainRef));
@@ -148,37 +148,34 @@ public class DataContractValidationAppIT {
 
     int totalAssets = assetIds.size();
 
-    // Wait for ES to index all assets as part of the data product (search returns total)
+    // The app reads assets through search, so wait until search reports them all indexed.
     Awaitility.await("all " + totalAssets + " assets indexed against the data product via search")
         .atMost(Duration.ofMinutes(5))
         .pollInterval(Duration.ofSeconds(2))
         .untilAsserted(
             () -> {
               @SuppressWarnings("unchecked")
-              org.openmetadata.schema.utils.ResultList<EntityReference> assets =
+              ResultList<EntityReference> assets =
                   SdkClients.adminClient()
                       .getHttpClient()
                       .execute(
                           HttpMethod.GET,
                           "/v1/dataProducts/" + dataProduct.getId() + "/assets?limit=1&offset=0",
                           null,
-                          org.openmetadata.schema.utils.ResultList.class);
+                          ResultList.class);
               assertNotNull(assets.getPaging(), "search returns paging");
               assertTrue(
                   assets.getPaging().getTotal() >= totalAssets,
                   "expected >= " + totalAssets + " assets, got " + assets.getPaging().getTotal());
             });
 
-    // Run the app
     AppRunRecord run = runApp();
     assertEquals(AppRunRecord.Status.SUCCESS, run.getStatus(), "run should succeed");
 
-    // Verify a table from the first page (index 0) and from the second page (index 110) both
-    // have a materialized data contract. Before the fix, tables on the second page would be
-    // skipped because the loop stopped after the first full page.
-    UUID firstPageAssetId = assetIds.get(0);
-    UUID secondPageAssetId = assetIds.get(110);
-    for (UUID assetId : List.of(firstPageAssetId, secondPageAssetId)) {
+    // Verify every asset got a materialized contract. Before the fix, the loop stopped on the
+    // first short or empty page (including the empty fallback search returns on error or past
+    // Elasticsearch's 10,000-hit max_result_window), so assets beyond that page were skipped.
+    for (UUID assetId : assetIds) {
       DataContract materialized =
           SdkClients.adminClient().dataContracts().getByEntityId(assetId, "table");
       assertNotNull(materialized, "asset " + assetId + " should have a materialized contract");
