@@ -1,6 +1,7 @@
 package org.openmetadata.service.rdf;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -54,6 +55,13 @@ final class RdfSourceNormalizer {
   private static final Set<String> MARKUP_DATATYPES =
       Set.of(RDF.HTML.getURI(), RDF.xmlLiteral.getURI());
   private static final String ENGLISH = "en";
+
+  /**
+   * A blank-node signature recurses into nested blank nodes; a deep chain (a pathological value an
+   * attacker could attach to a single-valued predicate) cannot be allowed to overflow the stack, so
+   * the recursion stops here and falls back to a fixed marker.
+   */
+  private static final int MAX_BLANK_SIGNATURE_DEPTH = 64;
 
   private final BiPredicate<Resource, Property> retained;
   private final Model model;
@@ -213,7 +221,7 @@ final class RdfSourceNormalizer {
       final List<Statement> values =
           new ArrayList<>(model.listStatements(subject, predicate, (RDFNode) null).toList());
       if (values.size() > 1 && !model.contains(subject, RDF.type, OWL2.Axiom)) {
-        values.sort(Comparator.comparing(RdfSourceNormalizer::sortKey));
+        values.sort(Comparator.comparing(this::sortKey));
         values.subList(1, values.size()).forEach(extra -> drop(extra));
       }
     }
@@ -224,14 +232,62 @@ final class RdfSourceNormalizer {
       ledger.skip(NativeOntologyImportSkipReason.EXTRA_VALUE, extra);
     }
     model.remove(extra);
+    // The dropped value's own blank-node structure is orphaned by the removal; drain it now so it
+    // is neither read nor counted again, the way a kept value's blank structure is consumed by the
+    // reader. Otherwise the skipped total would depend on the size of the dropped structure.
+    removeUnreferencedBlankStructure(extra.getObject());
   }
 
-  private static String sortKey(final Statement statement) {
+  /**
+   * The smallest value by lexical form, datatype, then kind. A blank-node object is keyed by its
+   * content rather than by Jena's per-parse anon label (which changes on every parse of the same
+   * bytes), so the kept value — and therefore the skipped report — is a pure function of the input.
+   */
+  private String sortKey(final Statement statement) {
     final RDFNode object = statement.getObject();
     if (object.isLiteral()) {
       final Literal literal = object.asLiteral();
       return "1|" + literal.getLexicalForm() + "|" + literal.getDatatypeURI();
     }
-    return (object.isURIResource() ? "0|" : "2|") + object;
+    if (object.isURIResource()) {
+      return "0|" + object.asResource().getURI();
+    }
+    return "2|" + blankSignature(object.asResource(), new HashSet<>(), 0);
+  }
+
+  /**
+   * A deterministic rendering of a blank node's statements, so two blank values of one
+   * single-valued predicate are ordered by content instead of by Jena's freshly generated anon
+   * label. Outgoing statements are sorted by predicate then value; a nested blank node is rendered
+   * the same way. {@code path} guards cycles (a revisited node has the same shape whatever it is
+   * labelled) and {@code depth} bounds the stack against a pathological chain.
+   */
+  private String blankSignature(final Resource node, final Set<Resource> path, final int depth) {
+    if (depth >= MAX_BLANK_SIGNATURE_DEPTH || !path.add(node)) {
+      return "*";
+    }
+    final List<String> entries = new ArrayList<>();
+    for (final Statement inner : model.listStatements(node, null, (RDFNode) null).toList()) {
+      entries.add(
+          inner.getPredicate().getURI() + "=" + signatureValue(inner.getObject(), path, depth));
+    }
+    path.remove(node);
+    Collections.sort(entries);
+    return "{" + String.join(";", entries) + "}";
+  }
+
+  private String signatureValue(final RDFNode value, final Set<Resource> path, final int depth) {
+    if (value.isLiteral()) {
+      final Literal literal = value.asLiteral();
+      return literal.getLexicalForm()
+          + "@"
+          + literal.getDatatypeURI()
+          + ":"
+          + literal.getLanguage();
+    }
+    if (value.isURIResource()) {
+      return value.asResource().getURI();
+    }
+    return blankSignature(value.asResource(), path, depth + 1);
   }
 }
