@@ -25,6 +25,7 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.mcp.util.IncrementalLifeCycle;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.mcp.util.PageCursor;
@@ -375,6 +376,7 @@ public class SearchMetadataTool implements McpTool {
             includeAggregations,
             maxAggregationBuckets);
     Map<String, Object> result = dropExcludedTypes(enhanced, excludedTypes);
+    IncrementalLifeCycle.withholdFromSearch(result, IncrementalLifeCycle::extractsIncrementally);
     personaScope.ifPresent(scope -> scope.annotate(result));
     return result;
   }

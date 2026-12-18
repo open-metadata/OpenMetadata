@@ -16,12 +16,14 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.mcp.util.IncrementalLifeCycle;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageType;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.AIContext;
@@ -397,6 +399,12 @@ public class GetEntityTool implements McpTool {
     // Clean response to optimize LLM context usage, then bound the columns array so a wide entity
     // stays under the dispatch-level size cap instead of being replaced by an empty stub.
     Map<String, Object> cleaned = cleanEntityResponse(entityType, entityData);
+    if (entity instanceof Table table && table.getService() != null) {
+      IncrementalLifeCycle.withholdFromTable(
+          cleaned,
+          table.getService().getFullyQualifiedName(),
+          IncrementalLifeCycle::extractsIncrementally);
+    }
     resolveCertification(cleaned);
     Map<String, Object> windowed = applyColumnWindow(cleaned, columnOffset, columnLimit);
     if (entity instanceof Metric metric) {

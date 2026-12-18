@@ -1,12 +1,14 @@
 # MCP returns an asset's source lifecycle times, and search can filter on them
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-01 (initial)
+- **Revisions:** v1 2026-12-01 (initial) · v2 2026-12-18 (`lifeCycle.updated` withheld when metadata
+  ingestion runs incrementally)
 - **Deciders:** Vishnu Jain
 - **Guard:** `SearchMetadataCleanTest#aTableHitSaysWhenItsDataLastChangedAtTheSource`,
   `GetEntityToolTest#sourceLifeCycleIsReturned`,
   `LifeCycleIndexMappingTest`,
-  `LifeCycleSearchIT#staleAndUnreportedTablesAreFoundByTheDocumentedFilters`
+  `LifeCycleSearchIT#staleAndUnreportedTablesAreFoundByTheDocumentedFilters`,
+  `IncrementalLifeCycleTest`
 - **Related:** #39413, ADR:2026-10-29-search-metadata-hits-show-their-place-in-a-hierarchy
 
 ## Context
@@ -56,3 +58,34 @@ range fails that shard while the search still answers 200 with the remaining sha
   gets them without any change.
 - A view may have no `lifeCycle.updated` of its own. The agent reads it from the view's upstream
   tables through lineage; a tool that does that walk itself would be a separate change.
+
+## Amendment: 2026-12-18, withheld when metadata ingestion runs incrementally
+
+An incremental metadata run reads only the tables whose definition changed (for example BigQuery
+audit-log table events, Snowflake `LAST_DDL`, Redshift DDL history). A table whose data changed but whose definition
+did not is skipped, so its `lifeCycle.updated` keeps the time from the last run that read it. A
+customer running incremental ingestion found the times out of date and asked for them to be hidden
+until incremental runs refresh them; the 2.0 and 2.1 entity headers no longer show the field.
+
+- For a table whose database service has an enabled metadata ingestion with `incremental.enabled`,
+  `get_entity_details` and `search_metadata` drop `lifeCycle.updated` (and `lifeCycle` when nothing
+  is left), and add a top-level `lifeCycleNote` naming those services. Other services, and
+  `created` and `accessed`, are unchanged.
+- Withheld rather than returned with a warning: an agent can repeat a stale time without the
+  caveat, and a user cannot tell it apart from a real one. The note tells the agent not to answer
+  with `updatedAt` instead, which was the original failure this record fixed.
+- A `range` filter on `lifeCycle.updated.timestamp` still runs on the indexed time, so it can still
+  return those tables. Dropping hits would break `totalFound` and paging, so the note and the
+  `queryFilter` description say the filter is not reliable for the services it names.
+- It can withhold a time that is correct: an incremental pipeline runs in full when it has no
+  successful run inside its lookback window, and the Usage Agent can move the time forward from
+  DML in the query history.
+- The check reads the service's pipelines without the caller's permissions. It reveals only that a
+  service the caller already sees in the response extracts incrementally. Each distinct service in a
+  response costs one service read plus one read per pipeline.
+- A pipeline whose stored config no longer reads (an enum value this version does not know) counts as
+  not incremental and is logged, so one bad pipeline cannot fail every search over its service.
+- It covers these two tools only. A tool that builds hits with `SearchMetadataTool.cleanSearchResult`
+  must call `IncrementalLifeCycle.withholdFromSearch` on its response itself. The knowledge graph
+  (`sparql_query`, and tools built on it) still carries `lifecycleUpdated`.
+- Remove this once incremental runs refresh `lifeCycle.updated` for every table.
