@@ -1423,6 +1423,43 @@ def test_get_models_paginates_each_kind_to_completion():
     ]
 
 
+def test_get_models_failure_for_one_kind_preserves_models_already_fetched(caplog):
+    """If a per-kind request raises (e.g. a timeout on the SHARED_EXTENSION
+    request after the SHARED request succeeded), models already fetched are
+    preserved -- `get_models` no longer discards the whole list. The failed
+    kind is reported in the error log so it can be diagnosed."""
+    client = _omni_api_client()
+    client.client.get.side_effect = [
+        _models_page({"id": "m-shared", "name": "shared", "modelKind": "SHARED"}),
+        RuntimeError("boom"),
+    ]
+
+    with caplog.at_level(logging.ERROR):
+        models = client.get_models()
+
+    assert [m.id for m in models] == ["m-shared"]
+    errors = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
+    assert any("SHARED_EXTENSION" in msg and "boom" in msg for msg in errors)
+
+
+def test_get_models_dedupes_models_returned_twice_when_server_ignores_modellkind():
+    """When a server ignores the `modelKind` filter, both per-kind requests
+    return the same model. `get_models` de-dupes by id so `prepare()` does not
+    fetch topics twice and `_exact_name_match()` does not flag the matching
+    pair as ambiguous (which would drop all dashboard lineage)."""
+    client = _omni_api_client()
+    same_record = {"id": "m-shared", "name": "shared", "modelKind": "SHARED"}
+    client.client.get.side_effect = [_models_page(same_record), _models_page(same_record)]
+
+    models = client.get_models()
+
+    assert [m.id for m in models] == ["m-shared"]
+    # Both per-kind requests still happened -- de-dupe happens after the fetches,
+    # so a server that genuinely has both kinds still returns both (covered by the
+    # single-valued-param test above).
+    assert client.client.get.call_count == 2
+
+
 # ---------------------------------------------------------------------------
 # End-to-end: SHARED_EXTENSION models are ingested and their tiles resolve
 # ---------------------------------------------------------------------------
