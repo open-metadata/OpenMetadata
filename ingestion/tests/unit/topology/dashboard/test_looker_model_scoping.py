@@ -211,6 +211,11 @@ explore: orders {}
 
     assert "main_orders_view" in created, f"created data models: {sorted(created)}"
     assert creates.index(created["main_orders_view"]) < barrier_index
+    # `_processed_view_names` is bare-view-name state read only by `yield_standalone_datamodels`,
+    # never by `_process_view`: the extends parent is recorded, yet `sandbox`'s own explore of
+    # `orders` still emits its model-scoped data model.
+    assert "orders" in looker._processed_view_names
+    assert "sandbox_orders_view" in created, f"created data models: {sorted(created)}"
 
     main_orders_columns = {column.name.root for column in created["main_orders_view"].columns}
     assert "vat_id" in main_orders_columns, "the main model's refinement must be applied"
@@ -362,3 +367,59 @@ def test_extends_lineage_ignores_other_model_view_named_like_the_parent_datamode
     assert len(lineage) == 1
     assert lineage[0].edge.fromEntity.id.root == main_parent.id.root
     assert lineage[0].edge.toEntity.id.root == child.id.root
+
+
+# ---------------------------------------------------------------------------
+# The standalone pass must not re-emit an `extends` parent the explore pass created
+# ---------------------------------------------------------------------------
+
+
+def test_extends_only_parent_is_emitted_once_across_explores_and_standalone_pass(looker, tmp_path):
+    """`_processed_view_names` (bare view names) only gates `yield_standalone_datamodels`.
+
+    `main` explores only `child`, so `orders` is emitted as `main_orders_view` by
+    `_yield_extends_parent_datamodels`. Recording the bare view name is what keeps the
+    standalone pass, which runs at the data-model lineage sentinel, from yielding a second
+    `main_orders_view` for the same view.
+    """
+    parser = parse(
+        tmp_path,
+        {
+            "views/orders.view.lkml": "view: orders { sql_table_name: raw.orders ;; }",
+            "views/child.view.lkml": "view: child { extends: [orders] }",
+            "models/main.model.lkml": """
+include: "/views/orders.view.lkml"
+include: "/views/child.view.lkml"
+explore: child {}
+""",
+        },
+    )
+
+    looker._project_parsers = {"my_project": parser}
+    looker._all_lookml_models = [SimpleNamespace(name="main", explores=[SimpleNamespace(name="child")])]
+    # The parse above populates the parser's view cache, as it would after the Barrier flush.
+    assert parser.find_view("orders", model_name="main") is not None
+
+    records = []
+    flushed = False
+
+    def build_data_model(name):
+        return data_model(name) if flushed else None
+
+    with (
+        patch.object(LookerSource, "register_record_datamodel", return_value=None),
+        patch.object(LookerSource, "_get_explore_sql", return_value=None),
+        patch.object(LookerSource, "_build_data_model", side_effect=build_data_model),
+        patch.object(LookerSource, "get_db_service_prefixes", return_value=[]),
+    ):
+        for node_entity in (explore("child", "main", "child"), DATAMODEL_LINEAGE_SENTINEL):
+            for either in looker.yield_bulk_datamodel(node_entity):
+                records.append(either)
+                if either.right is not None and isinstance(either.right, Barrier):
+                    flushed = True
+
+    created_names = [request.name.root for request in rights(records, CreateDashboardDataModelRequest)]
+
+    assert "orders" in looker._processed_view_names
+    assert created_names.count("main_orders_view") == 1, f"created data models: {created_names}"
+    assert created_names.count("main_child_view") == 1, f"created data models: {created_names}"
