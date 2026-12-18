@@ -725,14 +725,9 @@
           "matchType": "standard"
         },
         {
-          "field": "queryText",
+          "field": "query",
           "boost": 5.0,
           "matchType": "standard"
-        },
-        {
-          "field": "queryText.ngram",
-          "boost": 1.0,
-          "matchType": "fuzzy"
         }
       ],
       "aggregations": [
@@ -3185,12 +3180,8 @@
           "description": "Search on parts of the hierarchical name for flexible matching."
         },
         {
-          "name": "queryText",
+          "name": "query",
           "description": "Search within the actual SQL query text to find queries with specific SQL patterns, table references, or functions."
-        },
-        {
-          "name": "queryText.ngram",
-          "description": "Partial matching on query text to find queries containing specific SQL fragments."
         },
         {
           "name": "domains.displayName.keyword",

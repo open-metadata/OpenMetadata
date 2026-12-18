@@ -22,6 +22,7 @@ import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMig
 import org.openmetadata.service.migration.utils.v220.McpServerConnectionMaskMigration;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
+import org.openmetadata.service.migration.utils.v220.QuerySearchSettingsMigration;
 import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
 
 public class Migration extends MigrationProcessImpl {
@@ -42,6 +43,11 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         FileColumnSearchSettingsMigration.STEP_NAME,
         () -> FileColumnSearchSettingsMigration.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        QuerySearchSettingsMigration.STEP_NAME,
+        () -> QuerySearchSettingsMigration.migrate(handle, POSTGRES));
     // Seeded policies are created only when missing, so the ontology author and reviewer policies
     // of an installed catalog gain the shape resource here. Idempotent.
     runOnce(
