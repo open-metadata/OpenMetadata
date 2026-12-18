@@ -590,6 +590,32 @@ class K8sPipelineClientTest {
   }
 
   @Test
+  void testToggleIngestionSetsSuspendFromTheFlagSoARepeatedPauseKeepsItPaused() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    pipeline.setEnabled(true);
+
+    V1CronJob cronJob =
+        new V1CronJob()
+            .metadata(new V1ObjectMeta().name("om-cronjob-test-pipeline"))
+            .spec(new V1CronJobSpec().suspend(true));
+
+    when(batchApi.readNamespacedCronJob(any(), eq(NAMESPACE))).thenReturn(readCronJobRequest);
+    when(readCronJobRequest.execute()).thenReturn(cronJob);
+    when(batchApi.replaceNamespacedCronJob(any(), eq(NAMESPACE), any()))
+        .thenReturn(replaceCronJobRequest);
+    when(replaceCronJobRequest.execute()).thenReturn(cronJob);
+
+    client.toggleIngestion(pipeline);
+
+    ArgumentCaptor<V1CronJob> cronJobCaptor = ArgumentCaptor.forClass(V1CronJob.class);
+    verify(batchApi).replaceNamespacedCronJob(any(), eq(NAMESPACE), cronJobCaptor.capture());
+    assertTrue(
+        cronJobCaptor.getValue().getSpec().getSuspend(),
+        "Pausing an already paused CronJob must not resume it");
+    assertFalse(pipeline.getEnabled());
+  }
+
+  @Test
   void testDeletePipelineRemovesAllResources() throws Exception {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
 

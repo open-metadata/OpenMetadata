@@ -89,6 +89,7 @@ import org.openmetadata.sdk.exception.PipelineServiceClientException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.cache.ListCountCache;
+import org.openmetadata.service.clients.pipeline.noop.NoopClient;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -1093,10 +1094,8 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * itself is going away for good. A soft delete is reversible and {@code restoreEntity} has no way
    * to redeploy, so tearing the runner down there left a restored pipeline with no backing DAG —
    * and, with {@code allowUnavailableRunner=false}, failed the whole soft delete outright whenever
-   * the runner happened to be down. The accepted trade-off is that nothing pauses the DAG either,
-   * so a soft-deleted pipeline keeps running on schedule and recording statuses until it is
-   * restored or hard-deleted; pausing it would need a restore-time redeploy hook that does not
-   * exist yet.
+   * the runner happened to be down. A soft delete pauses the schedule instead and a restore resumes
+   * it (see {@link #softDeleteAdditionalChildren}).
    *
    * <p>The teardown stays here rather than moving to {@link #entitySpecificCleanup} (where the
    * pipeline's time series went) because it is a blocking remote call that must not run inside the
@@ -1134,6 +1133,92 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       wasRunnerCleanupSkipped = deleteDeployedPipeline(entity, allowUnavailableRunner);
     }
     return wasRunnerCleanupSkipped;
+  }
+
+  /**
+   * A soft-deleted pipeline keeps its DAG so a restore can bring it back, but its schedule is
+   * paused: its service is often deleted with it, so every run would fail. Both the direct soft
+   * delete and a service's cascade reach this hook; the call to the runner waits for the commit.
+   * ADR:2026-12-18-a-soft-deleted-pipeline-pauses-its-schedule
+   */
+  @Override
+  protected void softDeleteAdditionalChildren(UUID id, String updatedBy) {
+    super.softDeleteAdditionalChildren(id, updatedBy);
+    PostCommitActionQueue.runOrDefer(() -> syncSchedule(id, false));
+  }
+
+  @Override
+  protected void postRestore(IngestionPipeline entity) {
+    super.postRestore(entity);
+    UUID id = entity.getId();
+    PostCommitActionQueue.runOrDefer(() -> syncSchedule(id, true));
+  }
+
+  /**
+   * Loads the pipeline after the commit, so a restore that also disables it sees the committed
+   * flag, and with its service, which runners like Argo name the schedule after. A load that fails
+   * is logged and never fails the delete or the restore.
+   */
+  void syncSchedule(UUID id, boolean running) {
+    if (hasRunner()) {
+      try {
+        setScheduleRunning(
+            get(null, id, new Fields(Set.of(Entity.FIELD_SERVICE)), Include.ALL, false), running);
+      } catch (RuntimeException e) {
+        LOG.warn("Could not {} the schedule of ingestion pipeline {}: {}", verb(running), id, e);
+      }
+    }
+  }
+
+  /**
+   * Pauses or resumes the schedule of a deployed pipeline the user has enabled. The stored {@code
+   * enabled} flag is left as it is, so a restore knows to resume; a runner that is down or does not
+   * know the pipeline leaves the schedule as it was. A cascade calls this again for pipelines
+   * already paused or restored; every runner sets the schedule from the flag it is given, so a
+   * repeat changes nothing.
+   */
+  void setScheduleRunning(IngestionPipeline pipeline, boolean running) {
+    if (isPausable(pipeline)) {
+      String failure = toggleSchedule(pipeline, running);
+      if (failure != null) {
+        LOG.warn(
+            "Could not {} the schedule of ingestion pipeline [{}]: {}",
+            verb(running),
+            pipeline.getFullyQualifiedName(),
+            failure);
+      }
+    }
+  }
+
+  private boolean hasRunner() {
+    return pipelineServiceClient != null && !(pipelineServiceClient instanceof NoopClient);
+  }
+
+  private boolean isPausable(IngestionPipeline pipeline) {
+    return hasRunner()
+        && Boolean.TRUE.equals(pipeline.getEnabled())
+        && Boolean.TRUE.equals(pipeline.getDeployed())
+        && findDeployedNamesake(pipeline).isEmpty();
+  }
+
+  /** Returns why the runner did not take the change, or null when it did. */
+  private String toggleSchedule(IngestionPipeline pipeline, boolean running) {
+    String failure;
+    try {
+      // toggleIngestion sets the schedule from the enabled flag it is given, so give it a copy.
+      PipelineServiceClientResponse response =
+          pipelineServiceClient.toggleIngestion(
+              JsonUtils.deepCopy(pipeline, IngestionPipeline.class).withEnabled(!running));
+      boolean ok = response != null && Integer.valueOf(200).equals(response.getCode());
+      failure = ok ? null : "runner replied " + (response == null ? null : response.getReason());
+    } catch (RuntimeException e) {
+      failure = e.toString();
+    }
+    return failure;
+  }
+
+  private static String verb(boolean running) {
+    return running ? "resume" : "pause";
   }
 
   /**

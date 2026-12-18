@@ -1,0 +1,38 @@
+# A soft-deleted ingestion pipeline pauses its schedule and a restore resumes it
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-18 (initial)
+- **Deciders:** OpenMetadata maintainers
+- **Guard:** `IngestionPipelineRepositoryTest#softDeleteAndRestorePauseAndResumeTheScheduleButKeepTheStoredFlag`
+- **Related:** open-metadata/OpenMetadata#31842
+
+## Context
+
+Since #31842 a soft delete leaves a pipeline's DAG on the runner, because a restore has no way to
+redeploy it. Nothing paused the DAG either, so a soft-deleted pipeline kept running on schedule.
+Its service is usually soft-deleted with it, so every run failed looking up the service, about one
+in ten of all failed runs in a large fleet we measured.
+
+## Decision
+
+A soft delete pauses the pipeline's schedule and a restore resumes it, through the runner's
+existing pause (`toggleIngestion`), handed a copy of the pipeline so the stored `enabled` flag keeps
+saying whether the user wants it running. Only a deployed, enabled pipeline is touched, and never
+one whose runner name belongs to another deployed pipeline. Both the direct soft delete and a
+service's cascade reach `softDeleteAdditionalChildren`; restores reach `postRestore`. The runner
+call waits for the commit and is best effort: a runner that is down leaves the schedule as it was
+and never fails the delete or the restore.
+
+A cascade runs the hooks again for pipelines already deleted or restored, so every runner must set
+the schedule from the flag it is given. Airflow and Argo already did; the Kubernetes client flipped
+the CronJob's current state, so it now sets `suspend` from the flag too. The pipeline is loaded after the
+commit, so a restore that also disables it keeps it paused.
+
+## Consequences
+
+A soft-deleted pipeline stops running and stops recording failed statuses. A pipeline whose pause
+failed (runner down) keeps running as before, and its restore resumes a schedule that was never
+paused, which changes nothing. On Kubernetes, a toggle whose CronJob had drifted from the stored
+flag now follows the flag instead of flipping the CronJob. Deleting a service makes one runner call per
+pipeline on the request, as a hard delete already does; running them in the background would let a
+quick restore race the pause. A hybrid runner older than this change may still flip the schedule on a repeated call. A hard delete still removes the DAG.

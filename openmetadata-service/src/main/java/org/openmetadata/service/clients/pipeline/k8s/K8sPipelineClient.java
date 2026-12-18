@@ -766,8 +766,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
           spec = new HashMap<>(spec);
           cronOMJob.put("spec", spec);
         }
-        boolean currentlySuspended = Boolean.TRUE.equals(spec.getOrDefault("suspend", false));
-        spec.put("suspend", !currentlySuspended);
+        // Set from the flag given, not flipped from the job's state, so a repeat is a no-op.
+        boolean resume = !Boolean.TRUE.equals(ingestionPipeline.getEnabled());
+        spec.put("suspend", !resume);
 
         executeWithRetry(
             () ->
@@ -781,8 +782,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         cronOMJob)
                     .execute());
 
-        String newState = currentlySuspended ? "enabled" : "disabled";
-        ingestionPipeline.setEnabled(currentlySuspended);
+        String newState = resume ? "enabled" : "disabled";
+        ingestionPipeline.setEnabled(resume);
         LOG.info("Pipeline {} is now {} [correlationId={}]", pipelineName, newState, correlationId);
 
         return buildSuccessResponse("Pipeline " + newState);
@@ -793,8 +794,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
               () ->
                   batchApi.readNamespacedCronJob(cronJobName, k8sConfig.getNamespace()).execute());
 
-      boolean currentlySuspended = Boolean.TRUE.equals(cronJob.getSpec().getSuspend());
-      cronJob.getSpec().setSuspend(!currentlySuspended);
+      boolean resume = !Boolean.TRUE.equals(ingestionPipeline.getEnabled());
+      cronJob.getSpec().setSuspend(!resume);
 
       executeWithRetry(
           () ->
@@ -802,8 +803,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
                   .replaceNamespacedCronJob(cronJobName, k8sConfig.getNamespace(), cronJob)
                   .execute());
 
-      String newState = currentlySuspended ? "enabled" : "disabled";
-      ingestionPipeline.setEnabled(currentlySuspended);
+      String newState = resume ? "enabled" : "disabled";
+      ingestionPipeline.setEnabled(resume);
       LOG.info("Pipeline {} is now {} [correlationId={}]", pipelineName, newState, correlationId);
 
       return buildSuccessResponse("Pipeline " + newState);

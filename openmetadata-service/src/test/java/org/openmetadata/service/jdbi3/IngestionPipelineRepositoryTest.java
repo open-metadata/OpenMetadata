@@ -8,14 +8,17 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -78,11 +81,13 @@ import org.openmetadata.sdk.RunOptions;
 import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
 import org.openmetadata.sdk.exception.PipelineServiceClientException;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.clients.pipeline.noop.NoopClient;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.logstorage.LogStorageInterface;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.util.AsyncService;
+import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 import org.slf4j.LoggerFactory;
 
@@ -226,6 +231,107 @@ class IngestionPipelineRepositoryTest {
         IngestionRunnerUnavailableException.class,
         () -> cleanupRepository.postDelete(pipeline, true),
         "A hard delete must still remove the DAG from the orchestrator");
+  }
+
+  @Test
+  void softDeleteAndRestorePauseAndResumeTheScheduleButKeepTheStoredFlag() {
+    IngestionPipeline pipeline = createBasicPipeline().withEnabled(true).withDeployed(true);
+    PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    ArgumentCaptor<IngestionPipeline> sent = ArgumentCaptor.forClass(IngestionPipeline.class);
+
+    scheduleRepository.setScheduleRunning(pipeline, false);
+    scheduleRepository.setScheduleRunning(pipeline, true);
+
+    verify(runner, times(2)).toggleIngestion(sent.capture());
+    assertTrue(sent.getAllValues().get(0).getEnabled(), "an enabled copy is what pauses");
+    assertFalse(sent.getAllValues().get(1).getEnabled(), "a disabled copy is what resumes");
+    assertTrue(pipeline.getEnabled(), "the stored flag still says the user wants it running");
+  }
+
+  @Test
+  void aSoftDeleteHandsTheRunnerThePipelineWithItsService() {
+    PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    IngestionPipeline pipeline =
+        createBasicPipeline().withId(UUID.randomUUID()).withEnabled(true).withDeployed(true);
+    doReturn(pipeline)
+        .when(scheduleRepository)
+        .get(
+            isNull(),
+            eq(pipeline.getId()),
+            argThat((Fields fields) -> fields.contains(Entity.FIELD_SERVICE)),
+            any(Include.class),
+            anyBoolean());
+
+    scheduleRepository.softDeleteAdditionalChildren(pipeline.getId(), "admin");
+
+    ArgumentCaptor<IngestionPipeline> sent = ArgumentCaptor.forClass(IngestionPipeline.class);
+    verify(runner).toggleIngestion(sent.capture());
+    assertNotNull(sent.getValue().getService(), "Argo names the schedule after the service");
+  }
+
+  @Test
+  void aRestoreHandsTheRunnerThePipelineWithItsService() {
+    PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    IngestionPipeline pipeline =
+        createBasicPipeline().withId(UUID.randomUUID()).withEnabled(true).withDeployed(true);
+    doReturn(pipeline)
+        .when(scheduleRepository)
+        .get(
+            isNull(),
+            eq(pipeline.getId()),
+            argThat((Fields fields) -> fields.contains(Entity.FIELD_SERVICE)),
+            any(Include.class),
+            anyBoolean());
+
+    scheduleRepository.postRestore(new IngestionPipeline().withId(pipeline.getId()));
+
+    ArgumentCaptor<IngestionPipeline> sent = ArgumentCaptor.forClass(IngestionPipeline.class);
+    verify(runner).toggleIngestion(sent.capture());
+    assertNotNull(sent.getValue().getService(), "Argo names the schedule after the service");
+    assertFalse(sent.getValue().getEnabled(), "a disabled copy is what resumes");
+  }
+
+  @Test
+  void onlyADeployedEnabledPipelineIsPausedAndARunnerFailureNeverFailsTheDelete() {
+    PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+
+    scheduleRepository.setScheduleRunning(
+        createBasicPipeline().withEnabled(false).withDeployed(true), false);
+    scheduleRepository.setScheduleRunning(
+        createBasicPipeline().withEnabled(true).withDeployed(false), false);
+    verify(runner, never()).toggleIngestion(any());
+
+    IngestionPipeline deployed = createBasicPipeline().withEnabled(true).withDeployed(true);
+    doThrow(new IngestionRunnerUnavailableException("runner unavailable"))
+        .when(runner)
+        .toggleIngestion(any());
+    assertDoesNotThrow(() -> scheduleRepository.setScheduleRunning(deployed, false));
+  }
+
+  @Test
+  void aServerWithoutARunnerNeverTriesToPause() {
+    NoopClient noRunner = mock(NoopClient.class);
+    IngestionPipelineRepository scheduleRepository = repositoryWithClient(noRunner);
+
+    scheduleRepository.setScheduleRunning(
+        createBasicPipeline().withEnabled(true).withDeployed(true), false);
+
+    verify(noRunner, never()).toggleIngestion(any());
+  }
+
+  @Test
+  void aNamesakeOfADeployedPipelineIsNeverPaused() {
+    PipelineServiceClientInterface airflow = runnerAddressingPipelinesByName(true);
+    IngestionPipelineRepository namesakeRepository = repositoryWithDeployedPipeline(airflow);
+
+    namesakeRepository.setScheduleRunning(
+        namesakeOfTheDeployedPipeline().withEnabled(true).withDeployed(true), false);
+
+    verify(airflow, never()).toggleIngestion(any());
   }
 
   private PipelineServiceClientInterface unavailableRunnerClient(IngestionPipeline pipeline) {
