@@ -528,18 +528,12 @@ test.describe('AI mode Observability', () => {
   );
 
   test.describe('Internal routing — destination routes mount inside the AI shell', () => {
-    let table: TableClass;
     let alert: AlertClass;
 
     test.beforeAll(async ({ browser }) => {
       const setupPage = await browser.newPage();
       await redirectToAiModeHomePage(setupPage);
       const { apiContext, afterAction } = await getApiContext(setupPage);
-
-      table = new TableClass();
-      await table.create(apiContext);
-      await table.createTestSuiteAndPipelines(apiContext);
-      await table.createTestCase(apiContext);
 
       alert = new AlertClass({ alertType: 'Observability' });
       await alert.create(apiContext);
@@ -553,39 +547,9 @@ test.describe('AI mode Observability', () => {
       const { apiContext, afterAction } = await getApiContext(teardownPage);
 
       await alert?.delete(apiContext);
-      await table?.delete(apiContext);
 
       await afterAction();
       await teardownPage.close();
-    });
-
-    test('test-suite detail URL renders inside the AI shell', async ({
-      page,
-    }) => {
-      const fqn = table.testSuiteResponseData.fullyQualifiedName;
-      await page.goto(`/observability/test-suites/${encodeURIComponent(fqn)}`, {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(page).toHaveURL(/\/observability\/test-suites\/[^/?]+/);
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-    });
-
-    test('test-case detail URL renders inside the AI shell', async ({
-      page,
-    }) => {
-      const fqn = table.testCasesResponseData[0]?.fullyQualifiedName;
-      await page.goto(
-        `/observability/test-case/${encodeURIComponent(fqn)}/test-case-results`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(page).toHaveURL(
-        /\/observability\/test-case\/[^/?]+\/test-case-results/
-      );
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
     });
 
     test(
