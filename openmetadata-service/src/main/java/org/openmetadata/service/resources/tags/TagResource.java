@@ -597,6 +597,7 @@ public class TagResource extends EntityResource<Tag, TagRepository> {
       @Parameter(description = "Id of the Entity", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       @Valid AddTagToAssetsRequest request) {
+    repository.get(null, id, repository.getFields("id"));
     return bulkAddToAssetsAsync(securityContext, id, request);
   }
 
@@ -622,6 +623,7 @@ public class TagResource extends EntityResource<Tag, TagRepository> {
       @Parameter(description = "Id of the Entity", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       @Valid AddTagToAssetsRequest request) {
+    repository.get(null, id, repository.getFields("id"));
     return bulkRemoveFromAssetsAsync(securityContext, id, request);
   }
 
