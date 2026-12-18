@@ -2953,90 +2953,148 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   }
 
   private void fetchAndSetRelatedTerms(List<GlossaryTerm> entities, Fields fields) {
-    if (!fields.contains("relatedTerms") || entities.isEmpty()) {
-      return;
-    }
-    Set<String> termIdsSet =
-        entities.stream().map(GlossaryTerm::getId).map(UUID::toString).collect(Collectors.toSet());
-
-    List<CollectionDAO.EntityRelationshipObject> fromRecords =
-        findFromRecordsBatch(termIdsSet, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM);
-    List<CollectionDAO.EntityRelationshipObject> toRecords =
-        findToRecordsBatch(
-            termIdsSet, Entity.GLOSSARY_TERM, Relationship.RELATED_TO, Entity.GLOSSARY_TERM);
-
-    Map<UUID, List<TermRelation>> relatedTermsMap = new HashMap<>();
-    Set<String> processedPairs = new HashSet<>();
-
-    for (CollectionDAO.EntityRelationshipObject rec : fromRecords) {
-      UUID termId = UUID.fromString(rec.getFromId());
-      UUID relatedTermId = UUID.fromString(rec.getToId());
-      String relationType = termRelationMetadataCodec.decode(rec.getJson()).getRelationType();
-      String pairKey =
-          termId.compareTo(relatedTermId) < 0
-              ? termId + ":" + relatedTermId + ":" + relationType
-              : relatedTermId + ":" + termId + ":" + relationType;
-
-      if (processedPairs.add(pairKey)) {
-        EntityReference relatedRef =
-            Entity.getEntityReferenceById(Entity.GLOSSARY_TERM, relatedTermId, Include.ALL);
-        TermRelation relation = buildTermRelation(rec.getJson(), relatedRef, relationType);
-        relatedTermsMap.computeIfAbsent(termId, k -> new ArrayList<>()).add(relation);
-
-        String inverseType = getInverseRelationType(relationType);
-        String reverseType = inverseType != null ? inverseType : relationType;
-        EntityReference termRef =
-            Entity.getEntityReferenceById(Entity.GLOSSARY_TERM, termId, Include.ALL);
-        TermRelation reverseRelation = buildTermRelation(rec.getJson(), termRef, reverseType);
-        relatedTermsMap.computeIfAbsent(relatedTermId, k -> new ArrayList<>()).add(reverseRelation);
-      }
-    }
-
-    for (CollectionDAO.EntityRelationshipObject rec : toRecords) {
-      UUID termId = UUID.fromString(rec.getToId());
-      UUID relatedTermId = UUID.fromString(rec.getFromId());
-      String relationType = termRelationMetadataCodec.decode(rec.getJson()).getRelationType();
-      String pairKey =
-          termId.compareTo(relatedTermId) < 0
-              ? termId + ":" + relatedTermId + ":" + relationType
-              : relatedTermId + ":" + termId + ":" + relationType;
-
-      if (processedPairs.add(pairKey)) {
-        String inverseType = getInverseRelationType(relationType);
-        String termRelType = inverseType != null ? inverseType : relationType;
-        EntityReference relatedRef =
-            Entity.getEntityReferenceById(Entity.GLOSSARY_TERM, relatedTermId, Include.ALL);
-        TermRelation relation = buildTermRelation(rec.getJson(), relatedRef, termRelType);
-        relatedTermsMap.computeIfAbsent(termId, k -> new ArrayList<>()).add(relation);
-
-        EntityReference termRef =
-            Entity.getEntityReferenceById(Entity.GLOSSARY_TERM, termId, Include.ALL);
-        TermRelation reverseRelation = buildTermRelation(rec.getJson(), termRef, relationType);
-        relatedTermsMap.computeIfAbsent(relatedTermId, k -> new ArrayList<>()).add(reverseRelation);
-      }
-    }
-
-    for (List<TermRelation> relations : relatedTermsMap.values()) {
-      relations.sort(TERM_RELATION_ORDER);
-    }
-
-    if (!relatedTermsMap.isEmpty()) {
-      for (GlossaryTerm term : entities) {
-        List<TermRelation> relatedTerms =
-            relatedTermsMap.getOrDefault(term.getId(), Collections.emptyList());
-        term.setRelatedTerms(relatedTerms);
+    if (fields.contains("relatedTerms") && !entities.isEmpty()) {
+      final Map<UUID, List<TermRelation>> relatedTermsMap = relatedTermsByTermId(entities);
+      if (!relatedTermsMap.isEmpty()) {
+        entities.forEach(
+            term ->
+                term.setRelatedTerms(
+                    relatedTermsMap.getOrDefault(term.getId(), Collections.emptyList())));
       }
     }
   }
 
-  private TermRelation buildTermRelation(
-      String json, EntityReference term, String relationshipTypeName) {
-    TermRelationMetadata metadata = termRelationMetadataCodec.decode(json);
-    RelationshipType relationshipType = relationshipTypeResolver.require(relationshipTypeName);
+  /** One stored RELATED_TO row, seen from both of its terms. */
+  record RelatedTermEdge(
+      UUID termId,
+      UUID relatedTermId,
+      TermRelationMetadata metadata,
+      RelationshipType typeFromTerm,
+      RelationshipType typeFromRelatedTerm) {}
+
+  /**
+   * Resolves each relation type once per call. The resolver reads the database on every lookup,
+   * and a page of terms carries thousands of relations but only a handful of types. Bounded by
+   * the number of registered relationship types and dropped when the call returns.
+   */
+  private final class RelationTypesInCall {
+    private final Map<String, RelationshipType> typesByName = new HashMap<>();
+    private final Map<String, String> inverseOrSelfByName = new HashMap<>();
+
+    RelationshipType type(String name) {
+      return typesByName.computeIfAbsent(name, relationshipTypeResolver::require);
+    }
+
+    String inverseOrSelf(String name) {
+      return inverseOrSelfByName.computeIfAbsent(
+          name,
+          key ->
+              relationshipTypeResolver
+                  .inverseOf(type(key))
+                  .map(RelationshipType::getName)
+                  .orElse(key));
+    }
+  }
+
+  private Map<UUID, List<TermRelation>> relatedTermsByTermId(List<GlossaryTerm> entities) {
+    final Set<String> termIds =
+        entities.stream().map(GlossaryTerm::getId).map(UUID::toString).collect(Collectors.toSet());
+    final RelationTypesInCall relationTypes = new RelationTypesInCall();
+    final List<RelatedTermEdge> edges = uniqueRelatedTermEdges(termIds, relationTypes);
+    final Map<UUID, EntityReference> termRefs = relatedTermReferences(edges);
+    final Map<UUID, List<TermRelation>> relatedTermsMap = new HashMap<>();
+    for (RelatedTermEdge edge : edges) {
+      addRelation(relatedTermsMap, edge, edge.termId(), termRefs.get(edge.relatedTermId()));
+      addRelation(relatedTermsMap, edge, edge.relatedTermId(), termRefs.get(edge.termId()));
+    }
+    relatedTermsMap.values().forEach(relations -> relations.sort(TERM_RELATION_ORDER));
+    return relatedTermsMap;
+  }
+
+  static void addRelation(
+      Map<UUID, List<TermRelation>> relatedTermsMap,
+      RelatedTermEdge edge,
+      UUID ownerId,
+      EntityReference otherTerm) {
+    if (otherTerm != null) {
+      final RelationshipType relationType =
+          ownerId.equals(edge.termId()) ? edge.typeFromTerm() : edge.typeFromRelatedTerm();
+      relatedTermsMap
+          .computeIfAbsent(ownerId, k -> new ArrayList<>())
+          .add(buildTermRelation(edge.metadata(), otherTerm, relationType));
+    }
+  }
+
+  // A row can be found from both ends when both terms are on the page; the pair key keeps one.
+  private List<RelatedTermEdge> uniqueRelatedTermEdges(
+      Set<String> termIds, RelationTypesInCall relationTypes) {
+    final Set<String> processedPairs = new HashSet<>();
+    final List<RelatedTermEdge> edges = new ArrayList<>();
+    for (CollectionDAO.EntityRelationshipObject rec :
+        findFromRecordsBatch(termIds, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM)) {
+      final TermRelationMetadata metadata = termRelationMetadataCodec.decode(rec.getJson());
+      final String relationType = metadata.getRelationType();
+      final RelatedTermEdge edge =
+          new RelatedTermEdge(
+              UUID.fromString(rec.getFromId()),
+              UUID.fromString(rec.getToId()),
+              metadata,
+              relationTypes.type(relationType),
+              relationTypes.type(relationTypes.inverseOrSelf(relationType)));
+      addIfUnseen(edges, processedPairs, edge, relationType);
+    }
+    for (CollectionDAO.EntityRelationshipObject rec :
+        findToRecordsBatch(termIds, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM)) {
+      final TermRelationMetadata metadata = termRelationMetadataCodec.decode(rec.getJson());
+      final String relationType = metadata.getRelationType();
+      final RelatedTermEdge edge =
+          new RelatedTermEdge(
+              UUID.fromString(rec.getToId()),
+              UUID.fromString(rec.getFromId()),
+              metadata,
+              relationTypes.type(relationTypes.inverseOrSelf(relationType)),
+              relationTypes.type(relationType));
+      addIfUnseen(edges, processedPairs, edge, relationType);
+    }
+    return edges;
+  }
+
+  static void addIfUnseen(
+      List<RelatedTermEdge> edges,
+      Set<String> processedPairs,
+      RelatedTermEdge edge,
+      String storedRelationType) {
+    final UUID termId = edge.termId();
+    final UUID relatedTermId = edge.relatedTermId();
+    final String pairKey =
+        termId.compareTo(relatedTermId) < 0
+            ? termId + ":" + relatedTermId + ":" + storedRelationType
+            : relatedTermId + ":" + termId + ":" + storedRelationType;
+    if (processedPairs.add(pairKey)) {
+      edges.add(edge);
+    }
+  }
+
+  // One IN-query for every term a page of relations touches, instead of a lookup per relation.
+  private static Map<UUID, EntityReference> relatedTermReferences(List<RelatedTermEdge> edges) {
+    final Set<UUID> ids = new HashSet<>();
+    edges.forEach(
+        edge -> {
+          ids.add(edge.termId());
+          ids.add(edge.relatedTermId());
+        });
+    return ids.isEmpty()
+        ? Map.of()
+        : Entity.getEntityReferencesByIds(GLOSSARY_TERM, new ArrayList<>(ids), ALL).stream()
+            .collect(Collectors.toMap(EntityReference::getId, ref -> ref, (a, b) -> a));
+  }
+
+  private static TermRelation buildTermRelation(
+      TermRelationMetadata metadata, EntityReference term, RelationshipType relationshipType) {
     return new TermRelation()
         .withId(metadata.getId())
         .withTerm(term)
-        .withRelationType(relationshipTypeName)
+        .withRelationType(relationshipType.getName())
         .withRelationshipType(relationshipType.getEntityReference())
         .withProvenance(metadata.getProvenance())
         .withStatus(metadata.getStatus())
