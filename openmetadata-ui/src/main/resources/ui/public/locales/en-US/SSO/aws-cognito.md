@@ -80,7 +80,7 @@ $$section
 ## OIDC Discovery URI $(id="discoveryUri")
 
 - **Definition:** AWS Cognito's OpenID Connect metadata endpoint.
-- **Example:** https://cognito-idp.us-east-1.amazonaws.com/us-east-1_ABC123DEF/.well-known/openid_configuration
+- **Example:** https://cognito-idp.us-east-1.amazonaws.com/us-east-1_ABC123DEF/.well-known/openid-configuration
 - **Why it matters:** Allows OpenMetadata to automatically discover Cognito's OIDC endpoints.
 - **Note:** Replace {region} and {user-pool-id} with your actual values
 $$
