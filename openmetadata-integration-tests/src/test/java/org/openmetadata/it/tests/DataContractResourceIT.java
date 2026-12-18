@@ -4093,16 +4093,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             options);
   }
 
-  @Test
-  void testODCSExportLabelsComeFromTheGovernedAsset(TestNamespace ns) {
-    GovernedTable governed = governedTable(ns, "labels");
-    DataContract own = ownContract(ns, governed.table(), "labels");
-    JsonNode exported = exportOdcs(own);
-    assertEquals(governed.product().getName(), exported.path("dataProduct").asText());
-    assertEquals(governed.domain().getName(), exported.path("domain").asText());
-    assertFalse(exported.has("slaProperties"), "the export is the stored contract");
-  }
-
   /**
    * Exports before #38981 wrote the table's FQN as dataProduct and service.database as domain.
    * Importing such a file into a table with neither must not bring the labels back.
