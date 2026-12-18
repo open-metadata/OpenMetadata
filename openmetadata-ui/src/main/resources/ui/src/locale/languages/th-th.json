@@ -5219,6 +5219,7 @@
     "enter-test-suite-name": "กรอกชื่อชุดทดสอบ",
     "enter-text-to-display-for-link": "ป้อนข้อความที่จะแสดงสำหรับลิงก์ เช่น \"เอกสารบริษัท\"",
     "enter-title-here": "ป้อนชื่อที่นี่",
+    "enter-value-example-and-press-enter": "ป้อนค่า (เช่น {{value}}) แล้วกด Enter",
     "enter-your-registered-email": "กรอกอีเมลที่ลงทะเบียนเพื่อรับลิงก์รีเซ็ตรหัสผ่าน",
     "entities-matching-this-filter-will-not-trigger": "เอนทิตีที่ตรงกับตัวกรองนี้จะไม่ทริกเกอร์เวิร์กโฟลว์",
     "entity-already-exists": "{{entity}} มีอยู่แล้ว",

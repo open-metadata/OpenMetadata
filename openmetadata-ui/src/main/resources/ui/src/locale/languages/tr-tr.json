@@ -5219,6 +5219,7 @@
     "enter-test-suite-name": "Test paketi adı girin",
     "enter-text-to-display-for-link": "Bağlantı için görüntülenecek metni girin. Örneğin, \"Şirket Belgeleri\".",
     "enter-title-here": "Başlığı buraya girin",
+    "enter-value-example-and-press-enter": "Bir değer girin (örn. {{value}}) ve Enter tuşuna basın",
     "enter-your-registered-email": "Şifre sıfırlama bağlantısı almak için kayıtlı e-postanızı girin",
     "entities-matching-this-filter-will-not-trigger": "Bu filtreyle eşleşen varlıklar iş akışını tetiklemez.",
     "entity-already-exists": "{{entity}} zaten mevcut.",

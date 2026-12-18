@@ -5219,6 +5219,7 @@
     "enter-test-suite-name": "Geben Sie einen Test-Suite-Namen ein.",
     "enter-text-to-display-for-link": "Geben Sie den Text ein, der für den Link angezeigt werden soll. Zum Beispiel: „Unternehmensdokumente“.",
     "enter-title-here": "Titel hier eingeben",
+    "enter-value-example-and-press-enter": "Wert eingeben (z.B. {{value}}) und die Eingabetaste drücken",
     "enter-your-registered-email": "Geben Sie Ihre registrierte E-Mail-Adresse ein, um einen Link zum Zurücksetzen des Passworts zu erhalten.",
     "entities-matching-this-filter-will-not-trigger": "Entitäten, die diesem Filter entsprechen, lösen den Workflow nicht aus.",
     "entity-already-exists": "{{entity}} existiert bereits.",
