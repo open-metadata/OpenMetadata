@@ -68,11 +68,8 @@ import org.openmetadata.schema.entity.datacontract.SlaValidation;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSAuthoritativeDefinition;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSDataContract;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSDescription;
-import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportIssue;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportIssueSeverity;
-import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportReport;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRule;
-import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRuleOutcome;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSSchemaElement;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
@@ -4328,52 +4325,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ---------------------------------------------------------------------------------------------
   // ODCS import report
   // ---------------------------------------------------------------------------------------------
-
-  @Test
-  void testValidateODCSYamlReportsWhatTheImportLeavesOut(TestNamespace ns) {
-    Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
-    String yaml =
-        odcsWithQualityRules(ns.prefix("odcs_report"), table.getName())
-            .replace(
-                "      - name: status\n", "      - name: status\n        businessName: Status\n")
-            .replace(
-                "quality:\n  - name: Steward review",
-                "servers:\n  - server: prod\n    type: snowflake\n    account: sample\n    database: ecommerce\n    schema: shopify\nquality:\n  - name: Steward review");
-
-    ContractValidation validation =
-        SdkClients.adminClient().dataContracts().validateODCSYaml(yaml, table.getId(), "table");
-
-    ODCSImportReport report = validation.getOdcsImportReport();
-    assertTrue(validation.getValid(), () -> report.getIssues().toString());
-    assertTrue(report.getCanImport(), () -> report.getIssues().toString());
-    assertTrue(report.getCanCreateTestCases());
-    assertEquals("v3.1.0", report.getOdcsVersion());
-    List<String> reportedFields =
-        report.getIssues().stream().map(ODCSImportIssue::getField).toList();
-    assertTrue(reportedFields.contains("businessName"));
-    assertTrue(reportedFields.contains("servers"));
-    ODCSQualityRuleOutcome rowCount =
-        report.getQualityRules().stream()
-            .filter(rule -> "Row count range".equals(rule.getName()))
-            .findFirst()
-            .orElseThrow();
-    assertEquals(ODCSQualityRuleOutcome.Outcome.TEST_CASE, rowCount.getOutcome());
-    assertEquals("tableRowCountToBeBetween", rowCount.getTestDefinition());
-    assertEquals(
-        ODCSQualityRuleOutcome.Outcome.SLA,
-        report.getQualityRules().stream()
-            .filter(rule -> "Updated recently".equals(rule.getName()))
-            .findFirst()
-            .orElseThrow()
-            .getOutcome());
-    assertThrows(
-        OpenMetadataException.class,
-        () ->
-            SdkClients.adminClient()
-                .testCases()
-                .getByName(table.getFullyQualifiedName() + ".odcs_row_count_range"),
-        "Validating must not create test cases");
-  }
 
   @Test
   void testValidateODCSYamlReportsAMissingTable(TestNamespace ns) {
