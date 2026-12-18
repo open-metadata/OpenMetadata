@@ -33,13 +33,22 @@ def return_azure_storage_options(config_source: AzureConfig) -> dict[str, str]:
     We are not adding the `account_name` since it is added in the path.
     If we pass it here as well we'll get an error reading the data:
       "got multiple values for argument 'account_name'"
+
+    Only credential fields that are actually set are included, mirroring the
+    S3 reader. This keeps `accountName`-only (managed identity /
+    DefaultAzureCredential) configurations from crashing and avoids passing
+    ``None`` values to adlfs, which would otherwise produce an unusable
+    credential set.
     """
     connection_args = config_source.securityConfig
-    return {
-        "tenant_id": connection_args.tenantId,
-        "client_id": connection_args.clientId,
-        "client_secret": connection_args.clientSecret.get_secret_value(),
-    }
+    storage_options = {}
+    if connection_args.tenantId:
+        storage_options["tenant_id"] = connection_args.tenantId
+    if connection_args.clientId:
+        storage_options["client_id"] = connection_args.clientId
+    if connection_args.clientSecret:
+        storage_options["client_secret"] = connection_args.clientSecret.get_secret_value()
+    return storage_options
 
 
 class ADLSReader(Reader):
