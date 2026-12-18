@@ -87,7 +87,6 @@ import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.datacontract.odcs.ODCSExportContext;
 import org.openmetadata.service.datacontract.odcs.ODCSExportService;
-import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.data.DataContractResource;
 import org.openmetadata.service.security.AuthRequest;
@@ -105,6 +104,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.function.UnaryOperator;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
 
 /**
@@ -1551,29 +1551,60 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   /**
    * Stores {@code contract} with {@code expectations}, pointing at {@code owner}'s suite, with the
-   * suite linked back to it. The server runs in-process, so this seeds a state no public API can
-   * produce any more.
+   * suite linked back to it. No API can produce this any more: create clears a borrowed suite. So
+   * it rewrites the contract's row and adds the link with SQL. Interim (java-it.md, a seeded row):
+   * the contract's row was served by the API, so it is evicted with
+   * EntityRepository.invalidateCacheForEntity until the kit's Seed can do that.
    */
   private static void pointAtTestSuiteOf(
       DataContract contract, DataContract owner, List<TestCase> expectations) {
+    String id = contract.getId().toString();
     DataContract stored =
-        Entity.getCollectionDAO().dataContractDAO().findEntityById(contract.getId());
-    Entity.getCollectionDAO()
-        .dataContractDAO()
-        .update(
+        JsonUtils.readValue(
+            TestSuiteBootstrap.getJdbi()
+                .withHandle(
+                    handle ->
+                        handle
+                            .createQuery("SELECT json FROM data_contract_entity WHERE id = :id")
+                            .bind("id", id)
+                            .mapTo(String.class)
+                            .one()),
+            DataContract.class);
+    String json =
+        JsonUtils.pojoToJson(
             stored
                 .withTestSuite(owner.getTestSuite())
                 .withQualityExpectations(
                     expectations.stream().map(TestCase::getEntityReference).toList()));
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle -> {
+              handle
+                  .createUpdate(
+                      "UPDATE data_contract_entity SET json = " + jsonValue() + " WHERE id = :id")
+                  .bind("json", json)
+                  .bind("id", id)
+                  .execute();
+              handle
+                  .createUpdate(
+                      "INSERT INTO entity_relationship"
+                          + " (fromId, toId, fromEntity, toEntity, relation, relationType)"
+                          + " VALUES (:suiteId, :contractId, 'testSuite', 'dataContract',"
+                          + " :contains, '')")
+                  .bind("suiteId", owner.getTestSuite().getId().toString())
+                  .bind("contractId", id)
+                  .bind("contains", Relationship.CONTAINS.ordinal())
+                  .execute();
+            });
     EntityRepository.invalidateCacheForEntity(
-        Entity.DATA_CONTRACT, contract.getId(), contract.getFullyQualifiedName());
-    Entity.getEntityRepository(Entity.DATA_CONTRACT)
-        .addRelationship(
-            owner.getTestSuite().getId(),
-            contract.getId(),
-            Entity.TEST_SUITE,
-            Entity.DATA_CONTRACT,
-            Relationship.CONTAINS);
+        "dataContract", contract.getId(), contract.getFullyQualifiedName());
+  }
+
+  /** The SQL that stores the {@code :json} parameter in a JSON column of the running database. */
+  private static String jsonValue() {
+    return TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
+        ? "CAST(:json AS jsonb)"
+        : "CAST(:json AS JSON)";
   }
 
   private static ContractSLA dailyRefresh() {
