@@ -25,6 +25,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     selectedValues,
     bordered,
     commitMode,
+    isLoading,
     isOpen,
     resolveMissingLabel,
     onChange,
@@ -33,6 +34,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
   }: FilterSelectProps) => (
     <div
       data-bordered={bordered ? 'true' : 'false'}
+      data-isloading={isLoading ? 'true' : 'false'}
       data-isopen={isOpen ? 'true' : 'false'}
       data-testid={testId}>
       <span data-testid="trigger-label">
@@ -139,6 +141,16 @@ describe('DqSearchFilterChip', () => {
 
     expect(props.searchProps.onGetInitialOptions).toHaveBeenCalled();
     expect(props.onOpenChange).toHaveBeenCalledWith(true);
+  });
+
+  it('should show the loading state while the initial options are fetched', () => {
+    const props = getDefaultProps({ options: [], isSuggestionsLoading: true });
+    render(<DqSearchFilterChip {...(props as any)} />);
+
+    expect(screen.getByTestId('search-dropdown-tags')).toHaveAttribute(
+      'data-isloading',
+      'true'
+    );
   });
 
   it('should map committed values back to their option objects', () => {
