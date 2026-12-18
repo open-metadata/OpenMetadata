@@ -78,6 +78,16 @@ describe('AI sidebar customize page', suiteTimeout(180_000), () => {
     await expect.element(subItemSwitch('Glossary')).toBeChecked();
     await expect.element(subItemSwitch('Workflows')).toBeChecked();
 
+    // Sub-menu items keep their module's order: React Aria needs a drag slot
+    // on every row, so theirs is there but disabled and hidden.
+    await expect
+      .element(
+        page
+          .getByRole('row', { name: 'Workflows', exact: true })
+          .getByTestId('ask-sidebar-drag-handle')
+      )
+      .toBeDisabled();
+
     // The switch input is visually hidden; its label takes the click.
     await userEvent.click(
       page.getByTestId('ask-sidebar-switch-govern.workflows')
