@@ -558,6 +558,7 @@ export { ProfilerConfiguration } from './ProfilerConfiguration';
 export { Propagated } from './Propagated';
 export { Provisioning } from './Provisioning';
 export { Queries } from './Queries';
+export { QueryUsage } from './QueryUsage';
 export { Query } from './Query';
 export { QuickLink } from './QuickLink';
 export { QuoteMarks } from './QuoteMarks';

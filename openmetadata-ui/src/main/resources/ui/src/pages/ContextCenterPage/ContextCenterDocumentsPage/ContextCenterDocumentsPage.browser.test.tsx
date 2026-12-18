@@ -43,7 +43,6 @@ import { networkIdle } from '../../../test/browser/network';
 import { currentUrl } from '../../../test/browser/renderWithApp';
 import { scaled, suiteTimeout } from '../../../test/browser/timeouts';
 import { formatBytes } from '../../../utils/ContextCenterPureUtils';
-import { getShortRelativeTime } from '../../../utils/date-time/DateTimeUtils';
 
 const EXTRACTION_OFF_MESSAGE =
   'Memory extraction is off — ask an admin to turn it on.';
@@ -237,11 +236,11 @@ describe('Context Center documents', suiteTimeout(90_000), () => {
       .element(row(file).getByTestId('document-updated-by'))
       .toHaveTextContent('admin');
     await expect
-      .element(row(file).getByTestId('document-updated-at'))
-      .toHaveTextContent(getShortRelativeTime(file.updatedAt));
-    await expect
       .element(row(file).getByTestId('document-folder-name'))
       .toHaveTextContent('Card Details Folder');
+    await expect
+      .element(row(file).getByTestId('document-updated-at'))
+      .not.toBeInTheDocument();
   });
 
   test('clicking document row opens preview panel with name, status, size, folder, updatedBy, updatedAt and copy button copies correct link', async () => {

@@ -26,7 +26,7 @@ import { AxiosError } from 'axios';
 import { first, isString, last, pick } from 'lodash';
 import { DateRangeObject } from 'Models';
 import QueryString from 'qs';
-import { FC, useEffect, useMemo, useState } from 'react';
+import { FC, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   DEFAULT_RANGE_DATA,
@@ -108,6 +108,9 @@ const SingleColumnProfile: FC<SingleColumnProfileProps> = ({
   const [columnProfilerData, setColumnProfilerData] = useState<ColumnProfile[]>(
     []
   );
+  // Switching column or date range mid-request must not let a slower, older
+  // response overwrite the current selection's data.
+  const latestRequestIdRef = useRef(0);
 
   // The page passes only its current page of columns, so fall back to the
   // context table for a column on another page.
@@ -166,14 +169,22 @@ const SingleColumnProfile: FC<SingleColumnProfileProps> = ({
     const dateRange = dateRangeObject
       ? pick(dateRangeObject, ['startTs', 'endTs'])
       : DEFAULT_RANGE_DATA;
+    const requestId = ++latestRequestIdRef.current;
+    const isLatest = () => requestId === latestRequestIdRef.current;
     try {
       setIsLoading(true);
       const { data } = await getColumnProfilerList(fqn, dateRange);
-      setColumnProfilerData(data);
+      if (isLatest()) {
+        setColumnProfilerData(data);
+      }
     } catch (error) {
-      showErrorToast(error as AxiosError);
+      if (isLatest()) {
+        showErrorToast(error as AxiosError);
+      }
     } finally {
-      setIsLoading(false);
+      if (isLatest()) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -231,6 +242,7 @@ const SingleColumnProfile: FC<SingleColumnProfileProps> = ({
     if (activeColumnFqn) {
       fetchColumnProfilerData(activeColumnFqn, dateRangeObject);
     } else {
+      latestRequestIdRef.current++;
       setIsLoading(false);
     }
   }, [activeColumnFqn, dateRangeObject]);

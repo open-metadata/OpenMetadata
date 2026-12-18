@@ -23,6 +23,7 @@ import Loader from '../../../components/common/Loader/Loader';
 import ContextCenterHeader from '../../../components/ContextCenter/ContextCenterHeader/ContextCenterHeader.component';
 import { useContextCenterPageLayout } from '../../../components/ContextCenter/ContextCenterLayout/useContextCenterPageLayout';
 import { PersonaAIContext } from '../../../components/ContextCenter/PersonaAIContext/PersonaAIContext.component';
+import { VersionHistoryPanel } from '../../../components/ContextCenter/PersonaAIContext/VersionHistoryPanel/VersionHistoryPanel.component';
 import { Persona } from '../../../generated/entity/teams/persona';
 import { useAuth } from '../../../hooks/authHooks';
 import { useIsAiMode } from '../../../hooks/useAppMode';
@@ -40,6 +41,7 @@ const ContextCenterAIContextDetailPage = () => {
   const { isAdminUser } = useAuth();
   const [persona, setPersona] = useState<Persona>();
   const [isLoading, setIsLoading] = useState(true);
+  const [isVersionHistoryOpen, setIsVersionHistoryOpen] = useState(false);
 
   const fetchPersona = useCallback(async () => {
     if (!fqn) {
@@ -62,13 +64,26 @@ const ContextCenterAIContextDetailPage = () => {
     fetchPersona();
   }, [fetchPersona]);
 
+  useEffect(() => {
+    setIsVersionHistoryOpen(false);
+  }, [fqn]);
+
   const personaName = persona ? getEntityName(persona) : fqn;
+  // A failed refetch clears the persona; the panel (and the narrowing) go with it.
+  const showVersionHistory = isVersionHistoryOpen && Boolean(persona);
 
   return (
     <div
-      className={`tw:flex tw:flex-col tw:w-full tw:h-full tw:overflow-hidden ${contextCenterClassBase.getPageContainerClassName(
-        isAiMode
-      )}`}
+      className={classNames(
+        'tw:flex tw:flex-col tw:h-full tw:overflow-hidden',
+        contextCenterClassBase.getPageContainerClassName(isAiMode),
+        // The version history is fixed to the viewport edge; `version-data` narrows the page
+        // to keep it clear (it loses to `tw:w-full`, so the two are exclusive).
+        {
+          'version-data': showVersionHistory,
+          'tw:w-full': !showVersionHistory,
+        }
+      )}
       data-testid="context-center-ai-context-detail-page">
       <DocumentTitle title={personaName} />
       <PageLayout
@@ -105,11 +120,20 @@ const ContextCenterAIContextDetailPage = () => {
             <PersonaAIContext
               canEdit={Boolean(isAdminUser)}
               persona={persona}
-              onPersonaUpdate={fetchPersona}
+              onOpenVersionHistory={() => setIsVersionHistoryOpen(true)}
             />
           )}
         </PageLayout.Content>
       </PageLayout>
+      {showVersionHistory && persona && (
+        // Refetching the persona remounts PersonaAIContext, which reloads the restored definition.
+        <VersionHistoryPanel
+          canEdit={Boolean(isAdminUser)}
+          personaId={persona.id}
+          onClose={() => setIsVersionHistoryOpen(false)}
+          onRestored={fetchPersona}
+        />
+      )}
     </div>
   );
 };

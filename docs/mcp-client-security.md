@@ -94,10 +94,11 @@ possible while DCR is open, so restrict registration first when containing a sus
 ## See and end one user's access
 
 - `GET /api/v1/mcp/connections?limit=25&offset=0`: over the last 30 days (`startTs`/`endTs` change
-  the window), live OAuth sign-ins with their sign-in and last refresh, and tool calls per user and
-  client label with first and last use and call counts. No tokens. Calls do not yet record the
-  token or OAuth client they used, so they are not attributed to a sign-in; a later release adds
-  that.
+  the window), live OAuth sign-ins with their sign-in, last refresh and the calls made through
+  them, sign-ins that have ended with their calls and no revoke, and other tool calls per user,
+  client label and credential (personal access token, bot, or a bot calling as the user) with
+  first and last use and call counts. No tokens. Older calls, and calls made with a login session
+  or an identity provider's token, stay `Unknown`.
 - `DELETE /api/v1/mcp/connections/{userName}/clients/{clientId}`: end that user's grant on one
   client. Returns 204; an unknown client returns 404. Other users and clients are unaffected.
 - `DELETE /api/v1/mcp/connections/{userName}`: end every MCP OAuth grant of that user. Returns 204.
