@@ -102,15 +102,15 @@ jest.mock('../../../hooks/useApplicationStore', () => ({
 
 jest.mock('react-grid-layout', () => ({
   ...jest.requireActual('react-grid-layout'),
-  WidthProvider: jest
-    .fn()
-    .mockImplementation(() =>
-      jest
-        .fn()
-        .mockImplementation(({ children }) => (
-          <div data-testid="react-grid-layout">{children}</div>
-        ))
-    ),
+  WidthProvider: jest.fn().mockImplementation(() =>
+    jest.fn().mockImplementation(({ children, useCSSTransforms }) => (
+      <div
+        data-css-transforms={String(useCSSTransforms)}
+        data-testid="react-grid-layout">
+        {children}
+      </div>
+    ))
+  ),
   __esModule: true,
   default: '',
 }));
@@ -146,6 +146,15 @@ describe('HomeLandingPage', () => {
 
     expect(await screen.findByTestId('react-grid-layout')).toBeInTheDocument();
     expect(screen.getByTestId('announcements-rail')).toBeInTheDocument();
+  });
+
+  it('places widgets with top/left so cards never slide in from the top (#40369)', async () => {
+    renderHome();
+
+    expect(await screen.findByTestId('react-grid-layout')).toHaveAttribute(
+      'data-css-transforms',
+      'false'
+    );
   });
 
   it('renders no Needs you now section when the deployment supplies none', async () => {
