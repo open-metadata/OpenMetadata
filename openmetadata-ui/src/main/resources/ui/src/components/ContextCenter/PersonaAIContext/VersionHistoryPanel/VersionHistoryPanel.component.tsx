@@ -11,31 +11,25 @@
  *  limitations under the License.
  */
 import {
-  Badge,
   Box,
   Button,
   ButtonUtility,
   Dialog,
   Modal,
   ModalOverlay,
-  SlideoutMenu,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { RefreshCcw01 } from '@openmetadata/ui-core-components/icons';
+import { RefreshCcw01, XClose } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { VERSION_PANEL_CLASS } from '../../../../constants/entity.constants';
 import {
   getPersonaVersions,
   refreshPersonaAIContextDocument,
   updatePersona,
 } from '../../../../rest/PersonaAPI';
-import {
-  DATE_TIME_12_HOUR_FORMAT,
-  formatDateTimeLong,
-  getRelativeTime,
-} from '../../../../utils/date-time/DateTimeUtils';
 import {
   buildPersonaContextVersionHistory,
   PersonaContextVersionEntry,
@@ -43,42 +37,45 @@ import {
 } from '../../../../utils/PersonaAIContextUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import Loader from '../../../common/Loader/Loader';
-import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
+import { VersionButton } from '../../../Entity/EntityVersionTimeLine/VersionButton';
 
-interface VersionHistoryDrawerProps {
+interface VersionHistoryPanelProps {
   canEdit: boolean;
-  open: boolean;
   personaId: string;
   onClose: () => void;
   onRestored?: () => void;
 }
 
-const RELATIVE_TIME_THRESHOLD = 24 * 60 * 60 * 1000;
-
-const formatUpdatedAt = (updatedAt?: number): string => {
-  if (!updatedAt) {
-    return '';
-  }
-
-  return Date.now() - updatedAt < RELATIVE_TIME_THRESHOLD
-    ? getRelativeTime(updatedAt)
-    : formatDateTimeLong(updatedAt, DATE_TIME_12_HOUR_FORMAT);
-};
-
-export const VersionHistoryDrawer = ({
+/**
+ * Persona AI context version history with a Restore action per version. It renders as the
+ * fixed full-height overlay (like EntityVersionTimeLine); the page narrows itself with
+ * `version-data` while it is open.
+ */
+export const VersionHistoryPanel = ({
   canEdit,
-  open,
   personaId,
   onClose,
   onRestored,
-}: VersionHistoryDrawerProps) => {
+}: VersionHistoryPanelProps) => {
   const { t } = useTranslation();
   const isMountedRef = useRef(true);
+  const panelRef = useRef<HTMLElement>(null);
   const [loading, setLoading] = useState(false);
   const [entries, setEntries] = useState<PersonaContextVersionEntry[]>([]);
   const [restoringVersion, setRestoringVersion] = useState<string>();
   const [restoreTarget, setRestoreTarget] =
     useState<PersonaContextVersionEntry>();
+
+  // Non-modal panel: move focus in on open and hand it back to the opener on close.
+  useEffect(() => {
+    const opener =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    panelRef.current?.focus();
+
+    return () => opener?.focus();
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -107,10 +104,8 @@ export const VersionHistoryDrawer = ({
   }, [personaId]);
 
   useEffect(() => {
-    if (open) {
-      fetchVersions();
-    }
-  }, [fetchVersions, open]);
+    fetchVersions();
+  }, [fetchVersions]);
 
   const handleRestore = useCallback(async () => {
     if (!restoreTarget) {
@@ -150,94 +145,44 @@ export const VersionHistoryDrawer = ({
   }, [fetchVersions, onRestored, personaId, restoreTarget, t]);
 
   const renderTimeline = () => (
-    <Box direction="col">
-      {entries.map((entry, index) => {
-        const isLast = index === entries.length - 1;
-
-        return (
-          <Box gap={4} key={entry.version}>
-            <Box align="center" className="tw:shrink-0" direction="col">
-              <span
-                className={`tw:mt-1.5 tw:size-3.5 tw:shrink-0 tw:rounded-full tw:border-2 ${
-                  entry.isCurrent
-                    ? 'tw:border-brand tw:bg-brand-solid'
-                    : 'tw:border-primary tw:bg-primary'
-                }`}
-                data-testid={`version-dot-${entry.version}`}
+    <div>
+      {entries.map((entry) => (
+        <VersionButton
+          action={
+            canEdit && !entry.isCurrent ? (
+              <ButtonUtility
+                data-testid={`restore-version-${entry.version}`}
+                icon={RefreshCcw01}
+                isLoading={restoringVersion === entry.version}
+                size="sm"
+                tooltip={t('label.restore')}
+                onClick={() => setRestoreTarget(entry)}
               />
-              {!isLast && (
-                <span className="tw:my-1 tw:w-0 tw:flex-1 tw:border-l tw:border-secondary" />
-              )}
-            </Box>
-
-            <Box className="tw:min-w-0 tw:flex-1 tw:pb-5.5" direction="col">
-              <Box
-                align="center"
-                className="tw:mb-1.5"
-                gap={2}
-                justify="between">
-                <Box align="center" gap={2}>
-                  <Typography
-                    className="tw:text-primary"
-                    size="text-sm"
-                    weight="semibold">
-                    {t('label.version-short', { version: entry.version })}
-                  </Typography>
-                  {entry.isCurrent && (
-                    <Badge color="brand" size="sm">
-                      {t('label.current')}
-                    </Badge>
-                  )}
+            ) : undefined
+          }
+          key={entry.version}
+          selected={entry.isCurrent}
+          summary={
+            <Box className="tw:gap-1.5" direction="col">
+              {entry.changes.map((change) => (
+                <Box
+                  align="start"
+                  gap={2}
+                  key={`${change.key}:${JSON.stringify(change.values)}`}>
+                  <span className="tw:mt-1.5 tw:size-1.5 tw:shrink-0 tw:rounded-full tw:bg-quaternary" />
+                  <span>{t(change.key, change.values)}</span>
                 </Box>
-                {canEdit && !entry.isCurrent && (
-                  <ButtonUtility
-                    data-testid={`restore-version-${entry.version}`}
-                    icon={RefreshCcw01}
-                    isLoading={restoringVersion === entry.version}
-                    size="lg"
-                    tooltip={t('label.restore')}
-                    onClick={() => setRestoreTarget(entry)}
-                  />
-                )}
-              </Box>
-
-              <Box className="tw:gap-1.5" direction="col">
-                {entry.changes.map((change) => (
-                  <Box
-                    align="start"
-                    gap={2}
-                    key={`${change.key}:${JSON.stringify(change.values)}`}>
-                    <span className="tw:mt-1.5 tw:size-1.5 tw:shrink-0 tw:rounded-full tw:bg-quaternary" />
-                    <Typography
-                      className="tw:text-[13px]/[1.45] tw:text-secondary"
-                      weight="regular">
-                      {t(change.key, change.values)}
-                    </Typography>
-                  </Box>
-                ))}
-              </Box>
-
-              {entry.updatedBy && (
-                <Box align="center" className="tw:mt-2" gap={2}>
-                  <UserPopOverCard
-                    showUserName
-                    className="tw:text-xs tw:font-medium tw:text-brand-secondary"
-                    profileWidth={16}
-                    userName={entry.updatedBy}
-                  />
-                  <Typography className="tw:text-quaternary" size="text-xs">
-                    ·
-                  </Typography>
-                  <Typography className="tw:text-quaternary" size="text-xs">
-                    {formatUpdatedAt(entry.updatedAt)}
-                  </Typography>
-                </Box>
-              )}
+              ))}
             </Box>
-          </Box>
-        );
-      })}
-    </Box>
+          }
+          version={{
+            updatedBy: entry.updatedBy ?? '',
+            version: entry.version,
+            updatedAt: entry.updatedAt ?? 0,
+          }}
+        />
+      ))}
+    </div>
   );
 
   const renderBody = () => {
@@ -267,35 +212,35 @@ export const VersionHistoryDrawer = ({
 
   return (
     <>
-      <SlideoutMenu
-        isOpen={open}
-        width={520}
-        onOpenChange={(isOpen) => {
-          if (!isOpen) {
-            onClose();
-          }
-        }}>
-        <SlideoutMenu.Header
-          className="tw:border-b tw:border-secondary tw:px-6! tw:py-5!"
-          onClose={onClose}>
-          <Box direction="col" gap={1}>
-            <Typography
-              className="tw:text-primary"
-              size="text-lg"
-              weight="semibold">
-              {t('label.version-history')}
-            </Typography>
-            <Typography className="tw:text-secondary" size="text-sm">
-              {t('message.persona-context-history-subtitle')}
-            </Typography>
+      <section
+        aria-label={t('label.version-history')}
+        className={VERSION_PANEL_CLASS}
+        data-testid="persona-context-version-history"
+        ref={panelRef}
+        tabIndex={-1}>
+        <header className="tw:border-b tw:border-secondary tw:px-4 tw:py-3">
+          <Box align="start" gap={2} justify="between">
+            <Box direction="col" gap={1}>
+              <Typography size="text-md" weight="semibold">
+                {t('label.version-history')}
+              </Typography>
+              <Typography color="secondary" size="text-sm">
+                {t('message.persona-context-history-subtitle')}
+              </Typography>
+            </Box>
+            <ButtonUtility
+              data-testid="version-history-close"
+              icon={XClose}
+              size="lg"
+              tooltip={t('label.close')}
+              onClick={onClose}
+            />
           </Box>
-        </SlideoutMenu.Header>
-        <SlideoutMenu.Content
-          className="tw:flex tw:flex-col tw:overflow-auto"
-          data-testid="persona-context-version-history">
+        </header>
+        <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-auto tw:p-4">
           {renderBody()}
-        </SlideoutMenu.Content>
-      </SlideoutMenu>
+        </div>
+      </section>
 
       {restoreTarget && (
         <ModalOverlay

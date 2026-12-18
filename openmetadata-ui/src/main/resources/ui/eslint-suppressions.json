@@ -742,11 +742,6 @@
       "count": 1
     }
   },
-  "src/components/Entity/EntityVersionTimeLine/VersionButton.tsx": {
-    "jsx-a11y/prefer-tag-over-role": {
-      "count": 1
-    }
-  },
   "src/components/Explore/AppliedFilterText/AppliedFilterText.tsx": {
     "jsx-a11y/prefer-tag-over-role": {
       "count": 1

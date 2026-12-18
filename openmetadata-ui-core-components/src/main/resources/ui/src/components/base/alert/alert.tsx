@@ -68,8 +68,7 @@ export interface AlertProps
   /** success, warning, error, brand or gray */
   variant: AlertVariant;
   /**
-   * Bold heading text. Optional: an alert may carry only a body, which is how
-   * antd's `description`-only alerts are shaped, and requiring a title there
+   * Bold heading text. Optional: an alert may carry only a body, and requiring a title there
    * would mean inventing user-facing copy at the call site.
    */
   title?: ReactNode;
@@ -77,7 +76,7 @@ export interface AlertProps
   children?: ReactNode;
   /** Override the default variant icon */
   icon?: FC<{ className?: string }>;
-  /** Set false to drop the leading icon, like antd's Alert without `showIcon`. */
+  /** Set false to drop the leading icon, for a body-only alert. */
   showIcon?: boolean;
   /** Size forwarded to FeaturedIcon — defaults to 'md' */
   iconSize?: 'sm' | 'md' | 'lg' | 'xl';
