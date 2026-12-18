@@ -95,6 +95,8 @@ public class CacheBundle implements ConfiguredBundle<OpenMetadataApplicationConf
       // their existing wiring for now — see .context/cache-improvements-design.md P1.3 for
       // the full audit and the planned migration of those layers to the registry.
       registerInvalidatable(cachedLineage);
+      registerInvalidatable(
+          org.openmetadata.service.search.lineage.RedisLineageGraphCache.invalidator());
       registerInvalidatable(notFoundCache);
       // The email->username mapping decides which principal a request runs as, so it has to drop
       // on a user write made by any replica, not just this one.

@@ -26,6 +26,8 @@ import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.type.lineage.NodeInformation;
+import org.openmetadata.service.cache.CacheConfig;
+import org.openmetadata.service.cache.InMemoryCacheProvider;
 
 class AbstractLineageGraphBuilderTest {
 
@@ -35,7 +37,15 @@ class AbstractLineageGraphBuilderTest {
 
   @BeforeEach
   void setUp() {
-    builder = new TestableLineageGraphBuilder();
+    InMemoryCacheProvider cacheProvider = new InMemoryCacheProvider();
+    CacheConfig cacheConfig = new CacheConfig();
+    cacheConfig.provider = CacheConfig.Provider.redis;
+    cacheConfig.lineageTtlSeconds = 60;
+    cacheConfig.redis.keyspace = "om:test";
+    LineageGraphConfiguration config = LineageGraphConfiguration.getDefault();
+    builder =
+        new TestableLineageGraphBuilder(
+            config, new RedisLineageGraphCache(config, () -> cacheProvider, () -> cacheConfig));
   }
 
   // --- applyEntityCountPagination tests ---
@@ -483,6 +493,10 @@ class AbstractLineageGraphBuilderTest {
 
   private static class TestableLineageGraphBuilder extends AbstractLineageGraphBuilder {
 
+    TestableLineageGraphBuilder(LineageGraphConfiguration config, LineageGraphCache cache) {
+      super(config, cache);
+    }
+
     @Override
     protected Map<String, Map<String, Object>> documentsByHash(
         Set<String> hashes, List<String> includeFields, Boolean includeDeleted) {
@@ -553,19 +567,25 @@ class AbstractLineageGraphBuilderTest {
   }
 
   @Test
-  void invalidateLineageCacheForFqnDropsEntryWhereFqnAppearsInNodes() {
-    SearchLineageRequest request =
+  void invalidateLineageCacheForFqnDropsAllVariantsForThatRoot() {
+    SearchLineageRequest depth1 =
+        new SearchLineageRequest().withFqn("svc.db.root").withUpstreamDepth(1);
+    SearchLineageRequest depth3 =
         new SearchLineageRequest().withFqn("svc.db.root").withUpstreamDepth(3);
     SearchLineageResult result = new SearchLineageResult().withNodes(new HashMap<>());
     result.getNodes().put("svc.db.target", new NodeInformation().withNodeDepth(1));
 
-    builder.cacheResultForTest(request, result);
+    builder.cacheResultForTest(depth1, result);
+    builder.cacheResultForTest(depth3, result);
 
-    builder.invalidateLineageCacheForFqn("svc.db.target");
+    builder.invalidateLineageCacheForFqn("svc.db.root");
 
     assertFalse(
-        builder.checkCacheForTest(request).isPresent(),
-        "Entry containing the FQN in its nodes must be evicted");
+        builder.checkCacheForTest(depth1).isPresent(),
+        "All cached variants for the invalidated root FQN must be evicted");
+    assertFalse(
+        builder.checkCacheForTest(depth3).isPresent(),
+        "All cached variants for the invalidated root FQN must be evicted");
   }
 
   @Test

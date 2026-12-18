@@ -53,11 +53,11 @@ public interface LineageGraphCache {
   void invalidateAll();
 
   /**
-   * Invalidates every cached graph whose root FQN, nodes map, or edge endpoints reference
-   * the given FQN. Used after lineage edges touching the FQN are added or deleted so stale
-   * graphs are not served.
+   * Invalidates cached graphs affected by a mutation on the given FQN. Redis-backed
+   * implementations drop every cached variant rooted at {@code fqn} in O(1) and rely on short TTLs
+   * for transitive descendants (matching {@link org.openmetadata.service.cache.CachedLineage}).
    *
-   * @param fqn Fully qualified name of the entity whose graphs should be evicted
+   * @param fqn Fully qualified name of the entity whose cached graphs should be evicted
    */
   default void invalidateIfGraphContains(String fqn) {
     invalidateAll();
