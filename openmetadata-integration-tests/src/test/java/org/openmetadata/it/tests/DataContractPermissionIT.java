@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.SdkClients;
@@ -21,6 +22,7 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 
 /**
  * Integration tests for DataContract permission and security operations.
@@ -78,6 +80,11 @@ public class DataContractPermissionIT {
                 .withDataLength(255)));
 
     return SdkClients.adminClient().tables().create(tableRequest);
+  }
+
+  private static void assertForbidden(Executable request, String message) {
+    assertEquals(
+        403, assertThrows(OpenMetadataException.class, request, message).getStatusCode(), message);
   }
 
   @Test
@@ -255,15 +262,14 @@ public class DataContractPermissionIT {
   void testRegularUserCannotCreateDataContractForOthersTable(TestNamespace ns) {
     Table table = createTestTable(ns, ns.prefix("others_table"));
 
-    // USER2 has no roles, should not be able to create DataContract for admin's table
+    // USER2 holds only the default DataConsumer role, which does not include Create
     CreateDataContract request =
         new CreateDataContract()
             .withName(ns.prefix("unauthorized_contract"))
             .withEntity(table.getEntityReference())
             .withDescription("Should fail - user doesn't own table");
 
-    assertThrows(
-        Exception.class,
+    assertForbidden(
         () -> SdkClients.user2Client().dataContracts().create(request),
         "Regular user should not be able to create contract for others' table");
   }
@@ -280,9 +286,8 @@ public class DataContractPermissionIT {
 
     DataContract contract = SdkClients.adminClient().dataContracts().create(request);
 
-    // USER2 has no roles, should not be able to delete admin's DataContract
-    assertThrows(
-        Exception.class,
+    // USER2 holds only the default DataConsumer role, which does not include Delete
+    assertForbidden(
         () -> SdkClients.user2Client().dataContracts().delete(contract.getId().toString()),
         "Regular user should not be able to delete others' contract");
   }
@@ -300,18 +305,16 @@ public class DataContractPermissionIT {
 
     DataContract contract = SdkClients.adminClient().dataContracts().create(request);
 
-    // USER2 has no roles, should not be able to patch admin's DataContract
+    // Changing the status needs EditAll, which the default DataConsumer role of USER2 lacks
     contract.setEntityStatus(EntityStatus.APPROVED);
 
-    assertThrows(
-        Exception.class,
+    assertForbidden(
         () ->
             SdkClients.user2Client().dataContracts().update(contract.getId().toString(), contract),
         "Regular user should not be able to patch others' contract");
   }
 
-  @org.junit.jupiter.api.Disabled(
-      "OpenMetadata allows PATCH operations by default - not restricted by ownership")
+  /** A PUT that updates a stored contract needs EditAll on it, whatever field it changes. */
   @Test
   void testRegularUserCannotUpdateOthersDataContract(TestNamespace ns) {
     Table table = createTestTable(ns, ns.prefix("update_protected_table"));
@@ -320,17 +323,15 @@ public class DataContractPermissionIT {
         new CreateDataContract()
             .withName(ns.prefix("update_protected"))
             .withEntity(table.getEntityReference())
+            .withEntityStatus(EntityStatus.DRAFT)
             .withDescription("Original description");
 
-    DataContract contract = SdkClients.adminClient().dataContracts().create(request);
+    SdkClients.adminClient().dataContracts().create(request);
 
-    // USER2 has no roles, should not be able to update admin's DataContract
-    contract.setDescription("Unauthorized update");
+    request.setEntityStatus(EntityStatus.APPROVED);
 
-    assertThrows(
-        Exception.class,
-        () ->
-            SdkClients.user2Client().dataContracts().update(contract.getId().toString(), contract),
+    assertForbidden(
+        () -> SdkClients.user2Client().dataContracts().createOrUpdate(request),
         "Regular user should not be able to update others' contract");
   }
 
@@ -371,15 +372,14 @@ public class DataContractPermissionIT {
   void testUserWithoutPermissionsCannotCreateDataContract(TestNamespace ns) {
     Table table = createTestTable(ns, ns.prefix("no_permission_table"));
 
-    // USER2 has no roles, should not be able to create DataContract
+    // USER2 holds only the default DataConsumer role, which does not include Create
     CreateDataContract request =
         new CreateDataContract()
             .withName(ns.prefix("no_permission_contract"))
             .withEntity(table.getEntityReference())
             .withDescription("Should fail - no permissions");
 
-    assertThrows(
-        Exception.class,
+    assertForbidden(
         () -> SdkClients.user2Client().dataContracts().create(request),
         "User without permissions should not be able to create contract");
   }
