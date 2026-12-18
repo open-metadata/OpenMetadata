@@ -86,12 +86,12 @@ import {
   getOntologyHealthSummary,
   resolveOntologyTermLabel,
 } from '../utils/ontologyHealth';
+import { useOntologyGraphDerived } from './useOntologyGraphDerived';
 import {
-  MAX_RELATION_NODES,
   MAX_RELATION_EDGES,
+  MAX_RELATION_NODES,
   useRelationPages,
 } from './useRelationPages';
-import { useOntologyGraphDerived } from './useOntologyGraphDerived';
 const MODEL_TERM_FIELDS = [
   TabSpecificField.RELATED_TERMS,
   TabSpecificField.CHILDREN,

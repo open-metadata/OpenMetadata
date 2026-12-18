@@ -13,8 +13,8 @@
 
 import {
   routeRelationsGraphEdges,
-  RoutingNode,
   RoutingEdge,
+  RoutingNode,
 } from './relationsGraphRouting';
 
 self.onmessage = ({

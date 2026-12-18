@@ -38,9 +38,9 @@ import React, {
 } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useTranslation } from 'react-i18next';
-import { searchGlossaryTermsPaginated } from '../../rest/glossaryAPI';
 import { ROUTES } from '../../constants/constants';
 import { GlossaryTerm } from '../../generated/entity/data/glossaryTerm';
+import { searchGlossaryTermsPaginated } from '../../rest/glossaryAPI';
 import FeaturesPlaceholder from '../common/EmptyPlaceholder/FeaturesPlaceholder';
 import NoDataPlaceholder from '../common/EmptyPlaceholder/NoDataPlaceholder';
 import NoFilteredResultsPlaceholder from '../common/EmptyPlaceholder/NoFilteredResultsPlaceholder';
