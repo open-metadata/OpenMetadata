@@ -70,6 +70,39 @@ class TransactionRollbackTrackerTest {
   }
 
   @Test
+  void aBodyThatHidesACaughtDeadlockBehindItsOwnErrorFailsWithTheDeadlock() {
+    SQLException caught = deadlock();
+
+    TransactionException refused =
+        assertThrows(
+            TransactionException.class,
+            () ->
+                TransactionRollbackTracker.runAttempt(
+                    () -> {
+                      TransactionRollbackTracker.recordRollback(caught);
+                      throw new IllegalStateException("resolution failed");
+                    }));
+
+    assertSame(caught, refused.getCause());
+  }
+
+  @Test
+  void aBodyFailingAfterARollbackThatIsNoDeadlockIsRethrownUnchanged() {
+    IllegalStateException thrown = new IllegalStateException("task gone");
+
+    assertSame(
+        thrown,
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                TransactionRollbackTracker.runAttempt(
+                    () -> {
+                      TransactionRollbackTracker.recordRollback(new IllegalStateException());
+                      throw thrown;
+                    })));
+  }
+
+  @Test
   void aNestedAttemptLeavesTheEnclosingOneTracking() {
     assertThrows(
         TransactionException.class,
@@ -105,5 +138,23 @@ class TransactionRollbackTrackerTest {
   private static SQLException deadlock() {
     return new SQLException(
         "Deadlock found when trying to get lock; try restarting transaction", "40001", 1213);
+  }
+
+  @Test
+  void theFirstRecordedCauseIsTheOneTheAttemptFailsWith() {
+    SQLException first = deadlock();
+
+    TransactionException refused =
+        assertThrows(
+            TransactionException.class,
+            () ->
+                TransactionRollbackTracker.runAttempt(
+                    () -> {
+                      TransactionRollbackTracker.recordRollback(first);
+                      TransactionRollbackTracker.recordRollback(new IllegalStateException());
+                      return null;
+                    }));
+
+    assertSame(first, refused.getCause());
   }
 }

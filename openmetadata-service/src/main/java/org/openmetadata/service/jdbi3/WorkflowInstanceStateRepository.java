@@ -167,13 +167,13 @@ public class WorkflowInstanceStateRepository
     getTimeSeriesDao().update(JsonUtils.pojoToJson(workflowInstanceState), workflowInstanceStateId);
   }
 
+  /** Records the task on its stage; a stage with no stored record has no history to add it to. */
   public void updateStageWithTask(UUID taskId, UUID workflowInstanceStateId) {
+    String stored = timeSeriesDao.getById(workflowInstanceStateId);
     WorkflowInstanceState workflowInstanceState =
-        JsonUtils.readValue(
-            timeSeriesDao.getById(workflowInstanceStateId), WorkflowInstanceState.class);
-
-    Stage stage = workflowInstanceState.getStage();
-    if (!stage.getTasks().contains(taskId)) {
+        stored == null ? null : JsonUtils.readValue(stored, WorkflowInstanceState.class);
+    Stage stage = workflowInstanceState == null ? null : workflowInstanceState.getStage();
+    if (stage != null && !stage.getTasks().contains(taskId)) {
       stage.getTasks().add(taskId);
       getTimeSeriesDao()
           .update(JsonUtils.pojoToJson(workflowInstanceState), workflowInstanceStateId);

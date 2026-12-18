@@ -2,9 +2,6 @@ package org.openmetadata.service.governance.workflows;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
-import java.sql.SQLException;
-import java.sql.SQLTransactionRollbackException;
-import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.LinkedHashSet;
@@ -14,9 +11,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.exception.ExceptionUtils;
-import org.flowable.common.engine.api.FlowableObjectNotFoundException;
-import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.engine.ManagementService;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
@@ -32,7 +26,7 @@ import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
-import org.openmetadata.service.tasks.TaskResolutionScope;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 
 /**
  * Terminates a governance workflow instance, including one left running by a server that died
@@ -57,13 +51,15 @@ import org.openmetadata.service.tasks.TaskResolutionScope;
  * executing is left as it is and the termination refused. A lock held by another server cannot be
  * told apart from a dead server's lock, so such a process is deleted. If its job is in fact still
  * executing, a periodic-batch trigger's request stops it at its next batch boundary, and any other
- * workflow's job keeps applying its side effects. Each statement of the delete waits at most
- * {@link #DELETE_LOCK_WAIT_SECONDS} seconds for rows that job holds; a timeout leaves the process
- * running.
+ * workflow's job keeps applying its side effects.
  *
- * <p>The OpenMetadata tasks still open for the process tree's user tasks are looked up before the
- * delete, which removes the Flowable tasks that link to them, and cancelled once the delete
- * succeeded; a process left running keeps its tasks open.
+ * <p>A termination is one workflow transaction
+ * (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction): it locks the subjects of the
+ * process tree's open tasks, then those tasks, then deletes the process and cancels the tasks. The
+ * task ids are read before the delete, which removes the Flowable tasks that link to them. A lock
+ * still held after the transaction's bounded wait and its retries deletes nothing: a periodic-batch
+ * trigger then gets its stop request in a transaction of its own, and any other termination is
+ * refused.
  *
  * <p>A stop request is recorded only on a RUNNING or EXCEPTION instance: a failed job attempt
  * records EXCEPTION while Flowable retries the job. When neither the delete nor the stop request is
@@ -73,19 +69,11 @@ import org.openmetadata.service.tasks.TaskResolutionScope;
 @Slf4j
 public class WorkflowInstanceTerminator {
 
-  /** Maximum row-lock wait per statement while deleting a process. */
-  public static final int DELETE_LOCK_WAIT_SECONDS = 5;
-
   /** Postgres {@code lock_not_available}, raised when a lock_timeout expires. */
-  static final String POSTGRES_LOCK_NOT_AVAILABLE = "55P03";
 
   /** Why a process that reads no stop request is not terminated while a job of it executes. */
   static final String JOB_EXECUTING_MESSAGE =
       "Workflow instance %s cannot be terminated now: a job is executing for this workflow instance; retry after it finishes";
-
-  /** Why a process is not terminated while a reviewer resolves one of its tasks. */
-  static final String TASK_RESOLVING_MESSAGE =
-      "Workflow instance %s cannot be terminated now: a reviewer is resolving one of its tasks; retry after it finishes";
 
   private final RuntimeService runtimeService;
   private final ManagementService managementService;
@@ -149,19 +137,51 @@ public class WorkflowInstanceTerminator {
             workflowHandler.getManagementService(),
             workflowHandler.getRepositoryService(),
             asyncExecutor == null ? null : asyncExecutor.getLockOwner());
-    WorkflowTaskCloser taskCloser =
-        new WorkflowTaskCloser(
-            workflowHandler.getProcessEngineConfiguration().getTaskService(),
-            (TaskRepository) Entity.getEntityRepository(Entity.TASK));
     return new WorkflowInstanceTerminator(
         engine,
-        taskCloser,
+        workflowHandler.taskCloser(),
         workflowInstanceRepository,
         (WorkflowInstanceStateRepository)
             Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE));
   }
 
   public TerminationOutcome terminate(TerminationRequest request) {
+    TerminationOutcome outcome;
+    try {
+      outcome = WorkflowTransaction.run(() -> terminateInTransaction(request));
+    } catch (RuntimeException e) {
+      // Translated at the boundary, after the transaction rolled back: nothing was changed.
+      if (!DeadlockRetry.isDeadlock(e)) {
+        throw e;
+      }
+      outcome = stopInsteadOfDeleting(request, e);
+    }
+    return outcome;
+  }
+
+  /**
+   * The rows the delete needs stayed held, as a job executing on another server holds them, so the
+   * process is left running. A periodic-batch trigger is asked to stop at its next batch boundary,
+   * in a transaction of its own since the termination's rolled back; any other run is refused.
+   */
+  private TerminationOutcome stopInsteadOfDeleting(
+      TerminationRequest request, RuntimeException conflict) {
+    UUID workflowInstanceId = request.workflowInstanceId();
+    boolean isStopRecorded =
+        WorkflowTransaction.run(
+            () ->
+                findRootProcessInstances(workflowInstanceId).stream()
+                        .anyMatch(this::isPeriodicBatchTrigger)
+                    && requestStop(request));
+    if (!isStopRecorded) {
+      throw new WorkflowInstanceConflictException(
+          JOB_EXECUTING_MESSAGE.formatted(workflowInstanceId), conflict);
+    }
+    return new TerminationOutcome(
+        workflowInstanceRepository.getByIdOrNotFound(workflowInstanceId), true);
+  }
+
+  private TerminationOutcome terminateInTransaction(TerminationRequest request) {
     UUID workflowInstanceId = request.workflowInstanceId();
     WorkflowInstance workflowInstance =
         workflowInstanceRepository.getByIdOrNotFound(workflowInstanceId);
@@ -171,14 +191,14 @@ public class WorkflowInstanceTerminator {
     List<String> processTreeIds = collectProcessTree(rootIds, this::findChildProcessInstanceIds);
     boolean isStoppable = roots.stream().anyMatch(this::isPeriodicBatchTrigger);
     boolean isStopRecorded = isStoppable && requestStop(request);
-    boolean isDeleted =
-        countJobsLockedByThisServer(processTreeIds) == 0
-            && deleteProcessTree(request, rootIds, processTreeIds);
-    if (!isDeleted) {
+    boolean isJobExecuting = countJobsLockedByThisServer(processTreeIds) > 0;
+    if (isJobExecuting) {
       requireStopRecorded(workflowInstanceId, isStoppable, isStopRecorded);
+    } else {
+      deleteProcessTree(request, rootIds, processTreeIds);
     }
     return new TerminationOutcome(
-        workflowInstanceRepository.getByIdOrNotFound(workflowInstanceId), !isDeleted);
+        workflowInstanceRepository.getByIdOrNotFound(workflowInstanceId), isJobExecuting);
   }
 
   /**
@@ -230,39 +250,18 @@ public class WorkflowInstanceTerminator {
 
   /**
    * Deletes the process, then records the run's end when the whole run was deleted and closes the
-   * tasks the process still had open. The open tasks are read first because the delete removes what
-   * links them, and nothing is recorded when the delete is refused. Those tasks are held against
-   * resolutions across the delete; one a reviewer is resolving keeps the process running.
+   * tasks the process still had open. The open tasks are read and locked first because the delete
+   * removes what links them; it runs in the close's workflow transaction.
    */
   private boolean deleteTaskProcess(TaskCloseRequest request, ClosedTaskProcess closed) {
-    TaskResolutionScope.HeldTasks held =
-        TaskResolutionScope.holdAllAsReadAgain(
-            () ->
-                otherOpenTaskIds(
-                    request,
-                    collectProcessTree(
-                        List.of(closed.processInstanceId()), this::findChildProcessInstanceIds)),
-            otherOpenTaskIds -> deleteThenCloseOtherTasks(request, closed, otherOpenTaskIds));
-    if (!held.isHeld()) {
-      LOG.warn(
-          "[WorkflowTerminate] Task {} closed; another task of its process {} is being resolved, so the process keeps running",
-          request.taskId(),
-          closed.processInstanceId());
-    }
-    return held.isDone();
-  }
-
-  private boolean deleteThenCloseOtherTasks(
-      TaskCloseRequest request, ClosedTaskProcess closed, List<UUID> otherOpenTaskIds) {
-    boolean isDeleted =
-        deleteProcessInstance(closed.processInstanceId(), Workflow.TASK_CLOSED_BY_USER);
-    if (isDeleted && closed.isWholeRun()) {
+    List<UUID> otherOpenTaskIds = otherOpenTaskIds(request, closed.processTreeIds());
+    taskRepository().lockAllForWorkflow(otherOpenTaskIds);
+    deleteProcessInstance(closed.processInstanceId(), Workflow.TASK_CLOSED_BY_USER);
+    if (closed.isWholeRun()) {
       recordRunCancelled(request);
     }
-    if (isDeleted) {
-      taskCloser.closeTasks(otherOpenTaskIds, request.closedBy(), request.auditMessage());
-    }
-    return isDeleted && closed.isWholeRun();
+    taskCloser.closeTasks(otherOpenTaskIds, request.closedBy(), request.auditMessage());
+    return closed.isWholeRun();
   }
 
   private List<UUID> otherOpenTaskIds(TaskCloseRequest request, List<String> processTreeIds) {
@@ -292,44 +291,21 @@ public class WorkflowInstanceTerminator {
   }
 
   /**
-   * Deletes the process tree; {@code false} when a job executing now holds rows it needs. Its open
-   * tasks are held against resolutions meanwhile: a reviewer's workflow step writes the entity
-   * outside the engine's transaction, so a process deleted under it would leave the entity decided
-   * by a step the engine then rolls back. A reviewer still resolving one after the wait refuses the
-   * termination.
+   * Locks the subjects of the tree's open tasks, then the tasks, so no reviewer decides one under
+   * the delete, and takes the tasks as listed once held; then deletes the tree and cancels the
+   * tasks. A lock or delete failure fails the whole termination.
    */
-  private boolean deleteProcessTree(
+  private void deleteProcessTree(
       TerminationRequest request, List<String> rootIds, List<String> processTreeIds) {
-    TaskResolutionScope.HeldTasks held =
-        TaskResolutionScope.holdAllAsReadAgain(
-            () ->
-                taskCloser.findTaskIds(
-                    collectProcessTree(rootIds, this::findChildProcessInstanceIds)),
-            openTaskIds -> deleteThenCloseTasks(request, rootIds, processTreeIds, openTaskIds));
-    if (!held.isHeld()) {
-      throw new WorkflowInstanceConflictException(
-          TASK_RESOLVING_MESSAGE.formatted(request.workflowInstanceId()));
-    }
-    return held.isDone();
-  }
-
-  private boolean deleteThenCloseTasks(
-      TerminationRequest request,
-      List<String> rootIds,
-      List<String> processTreeIds,
-      List<UUID> openTaskIds) {
-    boolean isDeleted =
-        rootIds.stream()
-            .allMatch(rootId -> deleteProcessInstance(rootId, Workflow.TERMINATED_BY_ADMIN));
-    if (isDeleted) {
-      taskCloser.closeTasks(openTaskIds, request.requestedBy(), request.auditMessage());
-      markTerminated(request.workflowInstanceId(), request.auditMessage());
-      LOG.info(
-          "[WorkflowTerminate] Workflow instance {} terminated; deleted process instances {}",
-          request.workflowInstanceId(),
-          processTreeIds);
-    }
-    return isDeleted;
+    List<UUID> openTaskIds =
+        taskRepository().lockAllAsListedOnceHeld(() -> taskCloser.findTaskIds(processTreeIds));
+    rootIds.forEach(rootId -> deleteProcessInstance(rootId, Workflow.TERMINATED_BY_ADMIN));
+    taskCloser.closeTasks(openTaskIds, request.requestedBy(), request.auditMessage());
+    markTerminated(request.workflowInstanceId(), request.auditMessage());
+    LOG.info(
+        "[WorkflowTerminate] Workflow instance {} terminated; deleted process instances {}",
+        request.workflowInstanceId(),
+        processTreeIds);
   }
 
   /** {@code false} when the instance is neither RUNNING nor EXCEPTION, so none was recorded. */
@@ -426,56 +402,13 @@ public class WorkflowInstanceTerminator {
             .sum();
   }
 
-  /**
-   * {@code true} when {@code failure}, or any of its causes, is the database refusing a lock: a
-   * MySQL or Postgres deadlock or lock wait timeout, a serialization failure, or a Postgres lock
-   * that was not available.
-   */
-  static boolean isLockConflict(Throwable failure) {
-    return DeadlockRetry.isDeadlock(failure)
-        || ExceptionUtils.getThrowableList(failure).stream()
-            .anyMatch(WorkflowInstanceTerminator::isLockRefusal);
+  private void deleteProcessInstance(String processInstanceId, String deleteReason) {
+    WorkflowHandler.deleteIfRunning(
+        managementService, runtimeService, processInstanceId, deleteReason);
   }
 
-  private static boolean isLockRefusal(Throwable cause) {
-    // Causes are typed as Throwable; only SQL errors carry a SQLState.
-    return cause instanceof SQLTransactionRollbackException
-        || (cause instanceof SQLException sqlException
-            && POSTGRES_LOCK_NOT_AVAILABLE.equals(sqlException.getSQLState()));
-  }
-
-  /** {@code false} when the delete is refused because a job executing now holds its rows. */
-  private boolean deleteProcessInstance(String processInstanceId, String deleteReason) {
-    boolean isDeleted = true;
-    try {
-      managementService.executeCommand(
-          new BoundedLockWaitCommand(
-              Duration.ofSeconds(DELETE_LOCK_WAIT_SECONDS),
-              () -> runtimeService.deleteProcessInstance(processInstanceId, deleteReason)));
-    } catch (FlowableObjectNotFoundException e) {
-      LOG.debug(
-          "[WorkflowTerminate] Process instance {} ended before it could be deleted",
-          processInstanceId);
-    } catch (FlowableOptimisticLockingException e) {
-      isDeleted = false;
-      logDeleteBlocked(processInstanceId, e);
-    } catch (RuntimeException e) {
-      // Translates, never swallows: a lock wait reaches here wrapped by Flowable, MyBatis or JDBI,
-      // so the cause chain, not the outer type, identifies it.
-      if (!isLockConflict(e)) {
-        throw e;
-      }
-      isDeleted = false;
-      logDeleteBlocked(processInstanceId, e);
-    }
-    return isDeleted;
-  }
-
-  private static void logDeleteBlocked(String rootProcessInstanceId, RuntimeException cause) {
-    LOG.warn(
-        "[WorkflowTerminate] Process instance {} is held by a job executing now; it is not deleted",
-        rootProcessInstanceId,
-        cause);
+  private static TaskRepository taskRepository() {
+    return (TaskRepository) Entity.getEntityRepository(Entity.TASK);
   }
 
   private void markTerminated(UUID workflowInstanceId, String auditMessage) {

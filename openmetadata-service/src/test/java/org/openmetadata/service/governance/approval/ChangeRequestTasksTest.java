@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,7 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 
 class ChangeRequestTasksTest {
   private static final String REASON = "Superseded by a newer revision";
@@ -30,6 +32,7 @@ class ChangeRequestTasksTest {
   private final WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
   private MockedStatic<Entity> entity;
   private MockedStatic<WorkflowHandler> workflowHandlerInstance;
+  private MockedStatic<WorkflowTransaction> workflowTransaction;
 
   @BeforeEach
   void setUp() {
@@ -37,10 +40,15 @@ class ChangeRequestTasksTest {
     entity.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(tasks);
     workflowHandlerInstance = mockStatic(WorkflowHandler.class);
     workflowHandlerInstance.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
+    workflowTransaction = mockStatic(WorkflowTransaction.class);
+    workflowTransaction
+        .when(() -> WorkflowTransaction.run(any()))
+        .thenAnswer(invocation -> invocation.<Supplier<?>>getArgument(0).get());
   }
 
   @AfterEach
   void tearDown() {
+    workflowTransaction.close();
     workflowHandlerInstance.close();
     entity.close();
   }
@@ -76,7 +84,7 @@ class ChangeRequestTasksTest {
             .withId(UUID.randomUUID())
             .withWorkflowInstanceId(UUID.randomUUID())
             .withStatus(status);
-    when(tasks.findCommittedTask(task.getId())).thenReturn(task);
+    when(tasks.lockForWorkflow(task.getId())).thenReturn(task);
     return task;
   }
 }

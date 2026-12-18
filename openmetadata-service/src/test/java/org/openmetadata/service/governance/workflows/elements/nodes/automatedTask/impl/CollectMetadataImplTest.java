@@ -49,6 +49,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.Workflow;
+import org.openmetadata.service.governance.workflows.WorkflowLocks;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
@@ -81,6 +82,7 @@ class CollectMetadataImplTest {
 
   private CollectMetadataImpl delegate;
   private MockedStatic<Entity> mockedEntity;
+  private MockedStatic<WorkflowLocks> locks;
   private MockedConstruction<MetadataCollectionService> mockedServiceConstruction;
   private Map<String, Object> capturedVars;
   private Domain domain;
@@ -107,6 +109,7 @@ class CollectMetadataImplTest {
             .withFullyQualifiedName("finance");
     actor = new EntityReference().withName("governance-bot").withType(Entity.USER);
 
+    locks = mockStatic(WorkflowLocks.class);
     mockedEntity = mockStatic(Entity.class);
     mockedEntity
         .when(() -> Entity.getEntity(any(EntityLink.class), eq("*"), eq(Include.ALL)))
@@ -140,6 +143,7 @@ class CollectMetadataImplTest {
     if (mockedServiceConstruction != null) {
       mockedServiceConstruction.close();
     }
+    locks.close();
   }
 
   /**

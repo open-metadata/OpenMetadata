@@ -3,7 +3,9 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-15 (a close from outside a resolution and the
   resolution never act on one task at once, on any server: both hold the task's database lock, and
-  the close waits for the resolution; a run a parent's change started yields to the reviewer)
+  the close waits for the resolution; a run a parent's change started yields to the reviewer) ·
+  v3 2026-12-16 (the task lock and the deferred close are replaced by one transaction:
+  ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `TaskChangeEventIT` (`approvingAnEntityApprovalTaskRecordsOnlyTheApproval`,
   `rejectingAnEntityApprovalTaskRecordsOnlyTheRejection`,
@@ -133,3 +135,24 @@ close was harmless. The 2.0 task model maps it to Cancelled.
   30 seconds at most.
 - Memory reviews keep their own `MemoryConflictResolution.DECIDING` guard. It is keyed on the memory
   being decided and guards the memory supersede hook, not the task close, so it was left as is.
+
+## Amendment (v3, 2026-12-16)
+The rule stands: resolving a task records its outcome once and is never preceded by a Cancelled
+update caused by its own entity change. What guarantees it changes.
+
+- The engine command, the entity change and the task row now commit in one transaction
+  (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction). The approval close an entity's
+  status change makes runs after that commit, so it finds the outcome recorded and leaves it.
+  `TaskResolutionScope` and its deferred close are gone.
+- Writers no longer take the task's advisory lock (`TaskLocks`), wait up to 30 seconds, or re-read
+  a run's tasks three times. They lock the subject's row, then the task rows in id order, in the
+  database. Every bullet of the Decision above that describes holding the task's lock,
+  `holdExclusively`, `HOLD_AS_READ_ATTEMPTS`, a close deferred while a resolution runs, or a close
+  that does not wait because its thread resolves another task, is replaced by that order.
+- The outcomes stay: a reviewer's decision recorded first stands; a close or termination that
+  finds the task decided leaves it (a user's close is refused with 409); a resolution that finds
+  the task Cancelled is refused with 409; a run a parent's change started yields when the asset's
+  review was decided or its prior approval is being decided. "Being decided" now means its task
+  row is locked by another transaction.
+- The Consequences about one extra connection per resolution and about the 30 second wait inside
+  engine jobs no longer apply.

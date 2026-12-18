@@ -13,7 +13,6 @@
 
 package org.openmetadata.service.jdbi3;
 
-import java.sql.SQLException;
 import java.util.function.Supplier;
 import org.jdbi.v3.core.transaction.TransactionException;
 
@@ -31,10 +30,14 @@ public final class TransactionRollbackTracker {
 
   private TransactionRollbackTracker() {}
 
-  /** Called by the SQL logger when a statement's error rolled back the whole transaction. */
-  public static void recordRollback(final SQLException rollback) {
+  /**
+   * Called when the transaction can no longer commit: by the SQL logger when a statement's error
+   * rolled it back, and by the workflow engine when a command that joined it failed. The first cause
+   * recorded is the one the attempt fails with.
+   */
+  public static void recordRollback(final Throwable rollback) {
     final Attempt attempt = CURRENT.get();
-    if (attempt != null) {
+    if (attempt != null && attempt.rollback == null) {
       attempt.rollback = rollback;
     }
   }
@@ -43,7 +46,8 @@ public final class TransactionRollbackTracker {
    * Runs one attempt of a unit of work inside its open transaction. An attempt started inside
    * another joins it, because nested boundaries share one database transaction: a rollback anywhere
    * fails the outermost attempt too. A body that throws is rolled back anyway, so its error reaches
-   * {@link DeadlockRetry} unchanged.
+   * {@link DeadlockRetry} unchanged, unless it hides a recorded deadlock: code that caught one and
+   * threw its own error, such as a 409, fails with the deadlock so the attempt is replayed.
    */
   static <R> R runAttempt(final Supplier<R> body) {
     final Attempt enclosing = CURRENT.get();
@@ -53,6 +57,11 @@ public final class TransactionRollbackTracker {
       final R result = body.get();
       attempt.failIfRolledBack();
       return result;
+    } catch (final RuntimeException failure) {
+      if (!DeadlockRetry.isDeadlock(failure) && DeadlockRetry.isDeadlock(attempt.rollback)) {
+        attempt.failIfRolledBack();
+      }
+      throw failure;
     } finally {
       if (enclosing == null) {
         CURRENT.remove();
@@ -61,7 +70,7 @@ public final class TransactionRollbackTracker {
   }
 
   private static final class Attempt {
-    private SQLException rollback;
+    private Throwable rollback;
 
     private void failIfRolledBack() {
       if (rollback != null) {

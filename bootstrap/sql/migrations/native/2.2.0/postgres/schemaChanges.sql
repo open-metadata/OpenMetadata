@@ -90,3 +90,12 @@ ALTER TABLE task_entity
 
 CREATE INDEX IF NOT EXISTS idx_task_test_case_class
   ON task_entity (testcaseclassid) WHERE testcaseclassid IS NOT NULL;
+
+-- Task numbers come from a sequence, taken in the creating transaction without holding a lock
+-- until it commits; the one-row new_task_sequence counter they replace stays for the 2.0.0 data
+-- migration that reads it. Seeded past the counter, and only ever moved forward.
+-- ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction
+CREATE SEQUENCE IF NOT EXISTS task_number_seq;
+SELECT setval('task_number_seq', id)
+  FROM new_task_sequence
+  WHERE id >= (SELECT last_value FROM task_number_seq);

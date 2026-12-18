@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -33,6 +34,7 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.ApprovalTaskContext;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.TaskResolutionOutcome;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
 
@@ -97,7 +99,12 @@ class TaskWorkflowHandlerReviewVotesTest {
             Mockito.mockStatic(OntologyApprovalWorkflow.class);
         MockedStatic<ApprovalDecisionService> decisions =
             Mockito.mockStatic(ApprovalDecisionService.class);
-        MockedStatic<SubjectContext> subjects = Mockito.mockStatic(SubjectContext.class)) {
+        MockedStatic<SubjectContext> subjects = Mockito.mockStatic(SubjectContext.class);
+        MockedStatic<WorkflowTransaction> transaction =
+            Mockito.mockStatic(WorkflowTransaction.class)) {
+      transaction
+          .when(() -> WorkflowTransaction.run(any()))
+          .thenAnswer(invocation -> invocation.<Supplier<?>>getArgument(0).get());
       workflowStatic.when(WorkflowHandler::getInstance).thenReturn(workflow);
       entityStatic.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(tasks);
       entityStatic

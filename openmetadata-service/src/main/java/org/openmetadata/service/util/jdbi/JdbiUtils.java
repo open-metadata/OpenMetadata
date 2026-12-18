@@ -3,17 +3,21 @@ package org.openmetadata.service.util.jdbi;
 import com.codahale.metrics.NoopMetricRegistry;
 import io.dropwizard.core.setup.Environment;
 import io.dropwizard.db.DataSourceFactory;
+import io.dropwizard.db.ManagedDataSource;
 import io.dropwizard.jdbi3.JdbiFactory;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.jdbi.v3.sqlobject.SqlObjects;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
+import org.openmetadata.service.jdbi3.WorkflowConnections;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareAnnotationSqlLocator;
 import org.openmetadata.service.resources.settings.SettingsSnapshotTransactionHandler;
 import org.openmetadata.service.util.RestUtil;
 
 public class JdbiUtils {
+  /** The name of the pool API requests use; its metrics carry it as the {@code pool} tag. */
+  public static final String REQUEST_POOL = "database";
 
   public static Jdbi createAndSetupJDBI(Environment environment, DataSourceFactory dbFactory) {
     DatabaseAuthenticationProviderFactory.get(dbFactory.getUrl())
@@ -25,7 +29,10 @@ public class JdbiUtils {
               dbFactory.setPassword(token);
             });
 
-    Jdbi jdbiInstance = new JdbiFactory().build(environment, dbFactory, "database");
+    ManagedDataSource requestPool = dbFactory.build(environment.metrics(), REQUEST_POOL);
+    Jdbi jdbiInstance =
+        new JdbiFactory()
+            .build(environment, dbFactory, WorkflowConnections.route(requestPool), REQUEST_POOL);
     jdbiInstance.setSqlLogger(new OMSqlLogger());
     LazySqlObjectFactory.install(jdbiInstance);
     SettingsSnapshotTransactionHandler.install(jdbiInstance);

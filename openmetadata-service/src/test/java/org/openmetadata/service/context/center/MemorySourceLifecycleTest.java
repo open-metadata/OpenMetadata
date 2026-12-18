@@ -41,6 +41,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -101,6 +102,12 @@ class MemorySourceLifecycleTest {
         .thenAnswer(
             call -> {
               TransactionalCallback<?, CollectionDAO, ?> work = call.getArgument(0);
+              return work.inTransaction(daoCollection);
+            });
+    when(daoCollection.inTransaction(any(TransactionIsolationLevel.class), any()))
+        .thenAnswer(
+            call -> {
+              TransactionalCallback<?, CollectionDAO, ?> work = call.getArgument(1);
               return work.inTransaction(daoCollection);
             });
     Entity.setCollectionDAO(daoCollection);

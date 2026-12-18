@@ -70,46 +70,45 @@ public class WebhookSinkProvider implements SinkProvider {
 
   @Override
   public SinkResult write(SinkContext context, EntityInterface<?> entity) {
+    SinkResult result;
     try {
       String payload = serializeEntity(entity, context.getOutputFormat());
-      return executeWithRetry(
-          () -> {
-            try (Response response = sendRequest(payload)) {
-              int statusCode = response.getStatus();
-              boolean success = statusCode >= 200 && statusCode < 300;
+      try (Response response = sendRequest(payload)) {
+        int statusCode = response.getStatus();
+        boolean success = statusCode >= 200 && statusCode < 300;
 
-              if (success) {
-                return SinkResult.builder()
-                    .success(true)
-                    .syncedCount(1)
-                    .failedCount(0)
-                    .syncedEntities(List.of(entity.getFullyQualifiedName()))
-                    .metadata(Map.of("statusCode", statusCode))
-                    .build();
-              } else {
-                String responseBody = response.readEntity(String.class);
-                return SinkResult.builder()
-                    .success(false)
-                    .syncedCount(0)
-                    .failedCount(1)
-                    .errors(
-                        List.of(
-                            SinkResult.SinkError.builder()
-                                .entityFqn(entity.getFullyQualifiedName())
-                                .errorMessage("HTTP " + statusCode + ": " + responseBody)
-                                .errorCode(String.valueOf(statusCode))
-                                .build()))
-                    .metadata(Map.of("statusCode", statusCode))
-                    .build();
-              }
-            }
-          },
-          entity.getFullyQualifiedName());
-
+        if (success) {
+          result =
+              SinkResult.builder()
+                  .success(true)
+                  .syncedCount(1)
+                  .failedCount(0)
+                  .syncedEntities(List.of(entity.getFullyQualifiedName()))
+                  .metadata(Map.of("statusCode", statusCode))
+                  .build();
+        } else {
+          String responseBody = response.readEntity(String.class);
+          result =
+              SinkResult.builder()
+                  .success(false)
+                  .syncedCount(0)
+                  .failedCount(1)
+                  .errors(
+                      List.of(
+                          SinkResult.SinkError.builder()
+                              .entityFqn(entity.getFullyQualifiedName())
+                              .errorMessage("HTTP " + statusCode + ": " + responseBody)
+                              .errorCode(String.valueOf(statusCode))
+                              .build()))
+                  .metadata(Map.of("statusCode", statusCode))
+                  .build();
+        }
+      }
     } catch (Exception e) {
       LOG.error("Failed to send entity to webhook: {}", entity.getFullyQualifiedName(), e);
-      return SinkResult.failure(entity.getFullyQualifiedName(), e);
+      result = SinkResult.failure(entity.getFullyQualifiedName(), e);
     }
+    return result;
   }
 
   @Override
@@ -120,33 +119,18 @@ public class WebhookSinkProvider implements SinkProvider {
     for (EntityInterface<?> entity : entities) {
       try {
         String payload = serializeEntity(entity, context.getOutputFormat());
-        SinkResult result =
-            executeWithRetry(
-                () -> {
-                  try (Response response = sendRequest(payload)) {
-                    int statusCode = response.getStatus();
-                    if (statusCode >= 200 && statusCode < 300) {
-                      return SinkResult.builder().success(true).syncedCount(1).build();
-                    } else {
-                      return SinkResult.builder()
-                          .success(false)
-                          .errors(
-                              List.of(
-                                  SinkResult.SinkError.builder()
-                                      .entityFqn(entity.getFullyQualifiedName())
-                                      .errorMessage("HTTP " + statusCode)
-                                      .errorCode(String.valueOf(statusCode))
-                                      .build()))
-                          .build();
-                    }
-                  }
-                },
-                entity.getFullyQualifiedName());
-
-        if (result.isSuccess()) {
-          synced.add(entity.getFullyQualifiedName());
-        } else if (result.getErrors() != null) {
-          errors.addAll(result.getErrors());
+        try (Response response = sendRequest(payload)) {
+          int statusCode = response.getStatus();
+          if (statusCode >= 200 && statusCode < 300) {
+            synced.add(entity.getFullyQualifiedName());
+          } else {
+            errors.add(
+                SinkResult.SinkError.builder()
+                    .entityFqn(entity.getFullyQualifiedName())
+                    .errorMessage("HTTP " + statusCode)
+                    .errorCode(String.valueOf(statusCode))
+                    .build());
+          }
         }
       } catch (Exception e) {
         errors.add(
@@ -205,61 +189,12 @@ public class WebhookSinkProvider implements SinkProvider {
     }
   }
 
-  /**
-   * Execute an operation with retry and exponential backoff.
-   *
-   * @param operation The operation to execute
-   * @param entityFqn Entity FQN for logging
-   * @return The result of the operation
-   */
-  private SinkResult executeWithRetry(
-      java.util.function.Supplier<SinkResult> operation, String entityFqn) {
-    int maxRetries =
-        Optional.ofNullable(config.getRetryConfig())
-            .map(RetryConfig__2::getMaxRetries)
-            .orElse(DEFAULT_MAX_RETRIES);
-    int baseDelaySeconds =
-        Optional.ofNullable(config.getRetryConfig())
-            .map(RetryConfig__2::getRetryDelaySeconds)
-            .orElse(DEFAULT_RETRY_DELAY_SECONDS);
-    int maxDelaySeconds = baseDelaySeconds * 8; // Cap at 8x base delay
-
-    Exception lastException = null;
-    for (int attempt = 0; attempt <= maxRetries; attempt++) {
-      try {
-        SinkResult result = operation.get();
-        if (result.isSuccess() || attempt == maxRetries) {
-          return result;
-        }
-        // Non-success result, retry if attempts remain
-        LOG.warn(
-            "Webhook request failed for {}, attempt {}/{}", entityFqn, attempt + 1, maxRetries + 1);
-      } catch (Exception e) {
-        lastException = e;
-        if (attempt == maxRetries) {
-          throw new RuntimeException("Max retries exceeded for " + entityFqn, e);
-        }
-        LOG.warn(
-            "Webhook request error for {}, attempt {}/{}: {}",
-            entityFqn,
-            attempt + 1,
-            maxRetries + 1,
-            e.getMessage());
-      }
-
-      // Exponential backoff: delay * 2^attempt, capped at maxDelay
-      int delaySeconds = Math.min(baseDelaySeconds * (1 << attempt), maxDelaySeconds);
-      try {
-        LOG.debug("Retrying in {} seconds...", delaySeconds);
-        Thread.sleep(delaySeconds * 1000L);
-      } catch (InterruptedException ie) {
-        Thread.currentThread().interrupt();
-        throw new RuntimeException("Interrupted during retry backoff", ie);
-      }
-    }
-
-    // Should not reach here, but handle gracefully
-    throw new RuntimeException("Unexpected retry loop exit", lastException);
+  @Override
+  public RetryPolicy retryPolicy() {
+    Optional<RetryConfig__2> retry = Optional.ofNullable(config.getRetryConfig());
+    return new RetryPolicy(
+        retry.map(RetryConfig__2::getMaxRetries).orElse(DEFAULT_MAX_RETRIES),
+        retry.map(RetryConfig__2::getRetryDelaySeconds).orElse(DEFAULT_RETRY_DELAY_SECONDS));
   }
 
   @Override

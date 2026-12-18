@@ -383,8 +383,7 @@ class OntologyEntityDAOIT {
           assertEquals(cancelled.getResolution(), closedAgain.getResolution());
           assertEquals(cancelled.getVersion(), closedAgain.getVersion());
           assertThrows(
-              BadRequestException.class,
-              () -> fixture.tasks().reopenTaskWithWorkflow(cancelled, "admin"));
+              BadRequestException.class, () -> fixture.tasks().reopenTask(cancelled, "admin"));
           assertEquals(TaskEntityStatus.Cancelled, fixture.storedTask().getStatus());
           assertEquals(EntityStatus.DRAFT, fixture.definition().getEntityStatus());
         });

@@ -2,6 +2,7 @@ package org.openmetadata.service.governance.workflows.elements.nodes.userTask.im
 
 import static org.openmetadata.service.governance.workflows.Workflow.RESULT_VARIABLE;
 
+import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.common.engine.api.delegate.Expression;
@@ -58,35 +59,39 @@ public class ExpireOnTimerImpl implements JavaDelegate {
         resolutionTypeValue);
   }
 
-  @SuppressWarnings("IllegalCatch")
   private void closeTaskWithResolution(DelegateExecution execution, String resolutionTypeValue) {
+    // In the timer job's transaction: a failure fails the job, and Flowable retries it.
+    taskIdOf(execution)
+        .ifPresent(
+            taskId ->
+                resolveTaskExpired(taskId, resolveActingUser(execution), resolutionTypeValue));
+  }
+
+  /** The task the timer closes; empty, with the reason logged, when the run holds no valid id. */
+  private static Optional<UUID> taskIdOf(DelegateExecution execution) {
     Object taskEntityId = execution.getVariable("taskEntityId");
+    Optional<UUID> taskId = Optional.empty();
     if (!(taskEntityId instanceof String taskIdStr) || taskIdStr.isBlank()) {
       LOG.warn(
           "[ExpireOnTimer] No taskEntityId variable in process instance {}; cannot close task on expiry",
           execution.getProcessInstanceId());
-      return;
+    } else {
+      try {
+        taskId = Optional.of(UUID.fromString(taskIdStr));
+      } catch (IllegalArgumentException badUuid) {
+        LOG.error(
+            "[ExpireOnTimer] taskEntityId '{}' is not a valid UUID; cannot close task on expiry",
+            taskIdStr,
+            badUuid);
+      }
     }
-    String actingUser = resolveActingUser(execution);
-    try {
-      UUID taskId = UUID.fromString(taskIdStr);
-      resolveTaskExpired(taskId, actingUser, resolutionTypeValue);
-    } catch (IllegalArgumentException badUuid) {
-      LOG.error(
-          "[ExpireOnTimer] taskEntityId '{}' is not a valid UUID; cannot close task on expiry",
-          taskIdStr,
-          badUuid);
-    } catch (Exception e) {
-      LOG.error(
-          "[ExpireOnTimer] Expiry timer fired but closing task '{}' with resolutionType={} failed; workflow continues but task remains open",
-          taskIdStr,
-          resolutionTypeValue,
-          e);
-    }
+    return taskId;
   }
 
   private void resolveTaskExpired(UUID taskId, String actingUser, String resolutionTypeValue) {
     TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    // Subject, then task: a reviewer resolving it now finishes first, and its decision is kept.
+    taskRepository.lockForWorkflow(taskId);
     // getFields("*") not the narrow set: TaskRepository.clearFields nulls comments when the field
     // is not requested, and resolveTask -> storeEntity serializes the task back via pojoToJson —
     // a narrow fetch silently erases all task comments on auto-close. Every other resolveTask

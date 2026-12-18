@@ -13,14 +13,16 @@ package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.openmetadata.service.jdbi3.EntityRepository.exitRetryableBoundary;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -43,11 +45,11 @@ import org.openmetadata.service.util.jdbi.OMSqlLogger;
  * observable behaviour — how many times a flush body runs, and how many transactions get committed —
  * so removing the production guard or its {@code finally} fails the suite.
  *
- * <p>JDBI joins a nested {@code inTransaction} to the handle already bound to the thread rather than
- * opening a savepoint, so nested boundaries share one database transaction. A deadlock rolls that
- * whole transaction back, so only the outermost boundary may retry — an inner retry would replay its
- * own body against a transaction the database has already discarded and commit a fragment of the
- * unit of work. Nesting is reachable in production: a hard delete runs {@code entitySpecificCleanup}
+ * <p>JDBI joins a nested {@code inTransaction} to the handle already bound to the thread, so nested
+ * boundaries share one database transaction, whichever way the outer one was opened. A deadlock
+ * rolls the whole transaction back, so only the outermost boundary may retry: an inner retry would
+ * replay its own body against a transaction the database has already discarded and commit a
+ * fragment of the unit of work. Nesting is reachable in production: a hard delete runs {@code entitySpecificCleanup}
  * inside its boundary, and those hooks cascade into full entity deletes of their own.
  *
  * <p>The only mock is the JDBC boundary — a {@link DataSource} handing out a {@link Connection} that
@@ -60,6 +62,7 @@ class RetryableBoundaryTest {
 
   private Jdbi previousJdbi;
   private Connection connection;
+  private final Savepoint savepoint = mock(Savepoint.class);
   private BoundaryRepo repo;
 
   /** Production exception shape: a runtime exception wrapping the MySQL deadlock (errno 1213). */
@@ -113,20 +116,19 @@ class RetryableBoundaryTest {
 
   @BeforeEach
   void setUp() throws SQLException {
-    CollectionDAO daoCollection = mock(CollectionDAO.class);
-    when(daoCollection.relationshipDAO())
-        .thenReturn(mock(CollectionDAO.EntityRelationshipDAO.class));
-    Entity.setCollectionDAO(daoCollection);
 
     connection = mock(Connection.class);
     when(connection.getAutoCommit()).thenReturn(true);
+    when(connection.setSavepoint(anyString())).thenReturn(savepoint);
     DataSource dataSource = mock(DataSource.class);
     when(dataSource.getConnection()).thenReturn(connection);
 
     previousJdbi = Entity.getJdbi();
     // SqlObjectPlugin mirrors the production Jdbi built in JdbiUtils: the boundary attaches
     // CollectionDAO to the transaction's handle, and attach() needs the SQL-object extension.
-    Entity.setJdbi(Jdbi.create(dataSource).installPlugin(new SqlObjectPlugin()));
+    Jdbi jdbi = Jdbi.create(dataSource).installPlugin(new SqlObjectPlugin());
+    Entity.setJdbi(jdbi);
+    Entity.setCollectionDAO(jdbi.onDemand(CollectionDAO.class));
     repo = new BoundaryRepo(mock(CollectionDAO.PipelineDAO.class));
   }
 
@@ -134,9 +136,6 @@ class RetryableBoundaryTest {
   void tearDown() {
     Entity.setJdbi(previousJdbi);
     Entity.setCollectionDAO(null);
-    // Hygiene only, never an assertion: a boundary stranded by a failing test would otherwise
-    // cascade into confusing failures on the next test to run on this thread.
-    exitRetryableBoundary(true);
   }
 
   @Test
@@ -255,6 +254,56 @@ class RetryableBoundaryTest {
 
     assertEquals(2, attempts.get(), "the unit is replayed after its transaction was rolled back");
     verify(connection, times(1)).commit();
+  }
+
+  @Test
+  void aStepInASavepointThatFailsIsUndoneAndTheUnitThatHandlesItCommits() throws SQLException {
+    repo.runFlush(
+        () -> {
+          try {
+            WorkflowTransaction.inSavepoint(
+                () -> {
+                  throw new IllegalStateException("a step's write failed");
+                });
+          } catch (IllegalStateException handled) {
+            // The step takes its failure path.
+          }
+        });
+
+    verify(connection).rollback(savepoint);
+    verify(connection, never()).rollback();
+    verify(connection, times(1)).commit();
+  }
+
+  @Test
+  void aNestedFlushJoinsWithoutASavepoint() throws SQLException {
+    repo.runFlush(() -> repo.runFlush(() -> {}));
+
+    verify(connection, never()).setSavepoint(anyString());
+    verify(connection, times(1)).commit();
+  }
+
+  @Test
+  void aFlushInsideARawJdbiTransactionLeavesTheRetryToIt() {
+    AtomicInteger innerRuns = new AtomicInteger();
+
+    assertThrows(
+        RuntimeException.class,
+        () ->
+            DeadlockRetry.execute(
+                () ->
+                    Entity.getJdbi()
+                        .inTransaction(
+                            handle -> {
+                              repo.runFlush(
+                                  () -> {
+                                    innerRuns.incrementAndGet();
+                                    throw deadlock();
+                                  });
+                              return null;
+                            })));
+
+    assertEquals(MAX_ATTEMPTS, innerRuns.get(), "only the transaction's opener retries");
   }
 
   @Test

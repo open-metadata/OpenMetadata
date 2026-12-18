@@ -188,11 +188,22 @@ public class AutoPilotApp extends AbstractNativeApplication {
     repository.deleteByName(getAppBot(), WORKFLOW_NAME, true, true);
   }
 
+  // Through the definition, so its suspended flag and the engine change together and a redeploy
+  // keeps the workflow as the app left it.
   private void suspendWorkflow() {
-    WorkflowHandler.getInstance().suspendWorkflow(WORKFLOW_NAME);
+    definitions().suspendWorkflow(workflowDefinition());
   }
 
   private void resumeWorkflow() {
-    WorkflowHandler.getInstance().resumeWorkflow(WORKFLOW_NAME);
+    definitions().resumeWorkflow(workflowDefinition());
+  }
+
+  private static WorkflowDefinitionRepository definitions() {
+    return (WorkflowDefinitionRepository) Entity.getEntityRepository(Entity.WORKFLOW_DEFINITION);
+  }
+
+  private static WorkflowDefinition workflowDefinition() {
+    return definitions()
+        .getByName(null, WORKFLOW_NAME, definitions().getFields("*"), Include.NON_DELETED, true);
   }
 }

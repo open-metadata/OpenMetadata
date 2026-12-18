@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.HashMap;
@@ -169,6 +171,15 @@ class WorkflowInstanceStateRepositoryUpdateStageTest {
     repository.updateStageWithTask(taskId, stageId);
 
     assertEquals(List.of(taskId), storedState().getStage().getTasks());
+  }
+
+  @Test
+  void aStageWithNoStoredRecordIsLeftAsItIs() {
+    storedJson.set(null);
+
+    repository.updateStageWithTask(UUID.randomUUID(), stageId);
+
+    verify(timeSeriesDao, never()).update(anyString(), any(UUID.class));
   }
 
   private void store(WorkflowStatus status) {

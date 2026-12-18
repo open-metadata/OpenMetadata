@@ -39,6 +39,7 @@ import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowRerun;
 import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.util.FreshReadScope;
 
@@ -85,7 +86,15 @@ public final class DerivedAssigneeRefresh {
   private static void refreshQuietly(
       final TaskRepository repository, final Task stored, final ParentChange change) {
     try {
-      refresh(repository, repository.hydrateStoredTask(stored), change);
+      WorkflowTransaction.run(
+          () -> {
+            // Subject, then task: the task is read as it stands while no one else can change it.
+            Optional.ofNullable(repository.lockForWorkflow(stored.getId()))
+                .filter(locked -> !TaskRepository.isTerminalStatus(locked.getStatus()))
+                .ifPresent(
+                    locked -> refresh(repository, repository.hydrateStoredTask(locked), change));
+            return null;
+          });
     } catch (RuntimeException e) {
       // Isolation boundary: one task failing to refresh must not stop the others, nor the event
       // that started the refresh.
@@ -164,17 +173,16 @@ public final class DerivedAssigneeRefresh {
     }
   }
 
-  // An empty list counts too: a refresh that emptied the row (strategy wait, or only the requester
-  // among the admins) and then failed on the engine is found here and its step brought in line.
   static boolean holdsDerived(final Task task, final DerivedAssignees derived) {
     return new LinkedHashSet<>(derived.links()).equals(links(task.getAssignees()));
   }
 
   /**
-   * The task row already holds the derived list, but the step may not, when a refresh committed the
-   * row and then failed on the engine: bring it and its change request in line. A step that already
-   * holds the list, less its voters, is left untouched, so a change that moves nobody writes
-   * nothing.
+   * The task row already holds the derived list, but the step may not: a server before
+   * ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction committed the row apart from the
+   * engine and could fail between the two. Bring the step and its change request in line. A step
+   * that already holds the list, less its voters, is left untouched, so a change that moves nobody
+   * writes nothing.
    */
   private static void syncStep(
       final Task task, final ApprovalStep step, final DerivedAssignees derived) {
@@ -183,10 +191,7 @@ public final class DerivedAssigneeRefresh {
     }
   }
 
-  /**
-   * The change request's policy first, then the step: a failure in either leaves the step behind
-   * the task row, so the next refresh finds it there and brings both in line.
-   */
+  /** The change request's policy, then the step, in the refresh's transaction. */
   private static void followStep(
       final Task task, final ApprovalStep step, final DerivedAssignees derived) {
     followChangeRequest(task, step, derived);
@@ -201,8 +206,7 @@ public final class DerivedAssigneeRefresh {
 
   /**
    * The task still follows its node's rule: it holds what the rule published, or a refresh wrote it
-   * last. A refresh that wrote the row and then failed on the engine leaves the step behind the row,
-   * so the row alone tells the next refresh that nobody reassigned it by hand.
+   * last, which covers a step an earlier server left behind its row (see {@link #syncStep}).
    */
   static boolean followsTheRule(final Task task, final ApprovalStep step) {
     return holdsWhatTheRulePublished(task, step)
@@ -220,19 +224,8 @@ public final class DerivedAssigneeRefresh {
    */
   private static void approveAutomatically(
       final TaskRepository repository, final Task task, final ApprovalStep step) {
-    if (unchangedSinceRead(repository, task)) {
-      LOG.info("Task {} has nobody left to ask; its workflow approves it", task.getId());
-      resolveAutomatically(repository, task, step);
-    }
-  }
-
-  // An approval is not undone, so it waits for nothing: a task decided, closed or reassigned since
-  // the refresh read it is left as it now is.
-  // Read inside the refresh's fresh-read scope, so neither the status nor the assignees are cached.
-  private static boolean unchangedSinceRead(final TaskRepository repository, final Task read) {
-    final Task current = repository.get(null, read.getId(), repository.getFields(TASK_FIELDS));
-    return !TaskRepository.isTerminalStatus(current.getStatus())
-        && sameAssignees(current.getAssignees(), read.getAssignees());
+    LOG.info("Task {} has nobody left to ask; its workflow approves it", task.getId());
+    resolveAutomatically(repository, task, step);
   }
 
   private static void resolveAutomatically(
@@ -244,37 +237,14 @@ public final class DerivedAssigneeRefresh {
           step.changeRequest().changeRequestId(), step.changeRequest().revisionNumber());
     }
     ApprovalStepRuntime.prepareAutomaticApproval(step);
-    try {
-      repository.resolveTaskWithWorkflow(
-          task,
-          TaskWorkflowLifecycleResolver.defaultTransitionId(task, TaskResolutionType.Approved),
-          TaskResolutionType.AutoApproved,
-          null,
-          null,
-          "Approved automatically: nobody is left to ask after the owners or reviewers changed",
-          WorkflowEventConsumer.GOVERNANCE_BOT);
-    } catch (RuntimeException e) {
-      undoAutomaticApproval(step, e);
-      throw e;
-    }
-  }
-
-  /**
-   * Undoes an automatic approval whose resolution failed: the engine first, and only a step still
-   * open has its change request's approval withdrawn, since a step the resolution completed had
-   * its commit decided by it. The resolution's failure stays the one reported; anything the undo
-   * fails on is attached to it.
-   */
-  static void undoAutomaticApproval(final ApprovalStep step, final RuntimeException failure) {
-    try {
-      ApprovalStepRuntime.cancelAutomaticApproval(step);
-      if (step.reviewsChangeRequest()) {
-        ApprovalDecisionService.withdrawAutomaticApproval(
-            step.changeRequest().changeRequestId(), step.changeRequest().revisionNumber());
-      }
-    } catch (RuntimeException undoFailed) {
-      failure.addSuppressed(undoFailed);
-    }
+    repository.resolveTaskWithWorkflow(
+        task,
+        TaskWorkflowLifecycleResolver.defaultTransitionId(task, TaskResolutionType.Approved),
+        TaskResolutionType.AutoApproved,
+        null,
+        null,
+        "Approved automatically: nobody is left to ask after the owners or reviewers changed",
+        WorkflowEventConsumer.GOVERNANCE_BOT);
   }
 
   /** Writes the assignees unless the task already has them; true when they were written. */

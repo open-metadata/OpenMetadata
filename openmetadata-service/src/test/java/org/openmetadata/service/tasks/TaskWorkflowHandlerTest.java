@@ -39,8 +39,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -69,7 +73,7 @@ import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
-import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver.ActionType;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver.TaskExecutionAction;
@@ -83,6 +87,22 @@ import org.openmetadata.service.util.RestUtil.PatchResponse;
  * without requiring the full OpenMetadata application context.
  */
 class TaskWorkflowHandlerTest {
+
+  private MockedStatic<WorkflowTransaction> workflowTransaction;
+
+  @BeforeEach
+  void runWorkflowTransactionsInline() {
+    // The transaction's boundary is covered by WorkflowTransactionTest; here it runs the work only.
+    workflowTransaction = Mockito.mockStatic(WorkflowTransaction.class);
+    workflowTransaction
+        .when(() -> WorkflowTransaction.run(any()))
+        .thenAnswer(invocation -> invocation.<Supplier<?>>getArgument(0).get());
+  }
+
+  @AfterEach
+  void closeWorkflowTransaction() {
+    workflowTransaction.close();
+  }
 
   @Test
   void testSingletonInstance() {
@@ -241,11 +261,6 @@ class TaskWorkflowHandlerTest {
   }
 
   @Test
-  void testDefaultRuntimeTaskReadinessWaitIsBoundedBelowOneSecond() {
-    assertTrue(TaskWorkflowHandler.DEFAULT_RUNTIME_TASK_READINESS_WAIT_MILLIS < 1_000L);
-  }
-
-  @Test
   void testSupportsMultiApprovalUsesRuntimeTaskWhenWorkflowInstanceIdMissing() {
     Task task = new Task().withId(UUID.randomUUID());
     TaskWorkflowHandler handler = TaskWorkflowHandler.getInstance();
@@ -354,51 +369,6 @@ class TaskWorkflowHandlerTest {
   }
 
   @Test
-  void testResolveWorkflowTaskWaitsForRuntimeTaskBeforeTransformingVariables() {
-    UUID taskId = UUID.randomUUID();
-    TaskAvailableTransition continueTransition =
-        new TaskAvailableTransition()
-            .withId("continue")
-            .withTargetTaskStatus(TaskEntityStatus.InProgress);
-    Task task =
-        new Task()
-            .withId(taskId)
-            .withWorkflowInstanceId(UUID.randomUUID())
-            .withStatus(TaskEntityStatus.Open)
-            .withType(TaskEntityType.RequestApproval)
-            .withAbout(new EntityReference().withType(Entity.METRIC))
-            .withAvailableTransitions(List.of(continueTransition));
-    Task refreshedTask = new Task().withId(taskId).withStatus(TaskEntityStatus.InProgress);
-
-    WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
-    TaskRepository taskRepository = mock(TaskRepository.class);
-    EntityUtil.Fields fields = new EntityUtil.Fields(Set.of("about"));
-
-    try (MockedStatic<WorkflowHandler> workflowMock = Mockito.mockStatic(WorkflowHandler.class);
-        MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
-      workflowMock.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
-      when(workflowHandler.hasActiveRuntimeTask(taskId)).thenReturn(false, true);
-      when(workflowHandler.transformToNodeVariables(eq(taskId), any()))
-          .thenAnswer(invocation -> invocation.getArgument(1));
-      when(workflowHandler.resolveTask(eq(taskId), any())).thenReturn(true);
-
-      entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
-      when(taskRepository.getFields(anyString())).thenReturn(fields);
-      when(taskRepository.get(isNull(), eq(taskId), eq(fields))).thenReturn(refreshedTask);
-
-      Task result =
-          new TaskWorkflowHandler(3, 0)
-              .resolveTask(task, "continue", null, null, null, null, "alice");
-
-      assertSame(refreshedTask, result);
-      var invocationOrder = Mockito.inOrder(workflowHandler);
-      invocationOrder.verify(workflowHandler, Mockito.times(2)).hasActiveRuntimeTask(taskId);
-      invocationOrder.verify(workflowHandler).transformToNodeVariables(eq(taskId), any());
-      invocationOrder.verify(workflowHandler).resolveTask(eq(taskId), any());
-    }
-  }
-
-  @Test
   void testResolveWorkflowTaskDoesNotFinalizeWhenRuntimeTaskRemainsUnavailable() {
     UUID taskId = UUID.randomUUID();
     Task task =
@@ -422,7 +392,7 @@ class TaskWorkflowHandlerTest {
           assertThrows(
               IllegalStateException.class,
               () ->
-                  new TaskWorkflowHandler(3, 0)
+                  TaskWorkflowHandler.getInstance()
                       .resolveTask(
                           task,
                           "reject",
@@ -433,7 +403,7 @@ class TaskWorkflowHandlerTest {
                           "alice"));
 
       assertTrue(exception.getMessage().contains("unavailable"));
-      verify(workflowHandler, Mockito.times(3)).hasActiveRuntimeTask(taskId);
+      verify(workflowHandler).hasActiveRuntimeTask(taskId);
       verify(workflowHandler, never()).transformToNodeVariables(any(), any());
       verify(workflowHandler, never()).resolveTask(any(), any());
       verify(taskRepository, never())
@@ -468,7 +438,7 @@ class TaskWorkflowHandlerTest {
           assertThrows(
               TaskStateConflictException.class,
               () ->
-                  new TaskWorkflowHandler(1, 0)
+                  TaskWorkflowHandler.getInstance()
                       .resolveTask(
                           task,
                           "reject",
@@ -524,8 +494,12 @@ class TaskWorkflowHandlerTest {
     }
   }
 
-  @Test
-  void testResolutionRefusesATaskANewerRunCancelledAfterTheRequestReadIt() {
+  // Cancelled: a newer run superseded it. Approved: another reviewer decided it meanwhile.
+  @ParameterizedTest
+  @EnumSource(
+      value = TaskEntityStatus.class,
+      names = {"Cancelled", "Approved"})
+  void testResolutionRefusesATaskDecidedAfterTheRequestReadIt(TaskEntityStatus committedStatus) {
     UUID taskId = UUID.randomUUID();
     UUID instanceId = UUID.randomUUID();
     Task requested =
@@ -534,11 +508,11 @@ class TaskWorkflowHandlerTest {
             .withWorkflowInstanceId(instanceId)
             .withStatus(TaskEntityStatus.Open)
             .withType(TaskEntityType.RequestApproval);
-    Task superseded =
+    Task decided =
         new Task()
             .withId(taskId)
             .withWorkflowInstanceId(instanceId)
-            .withStatus(TaskEntityStatus.Cancelled)
+            .withStatus(committedStatus)
             .withType(TaskEntityType.RequestApproval);
 
     WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
@@ -548,7 +522,7 @@ class TaskWorkflowHandlerTest {
         MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
       workflowMock.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
       entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
-      when(taskRepository.findCommittedTask(taskId)).thenReturn(superseded);
+      when(taskRepository.lockForWorkflow(taskId)).thenReturn(decided);
 
       TaskStateConflictException exception =
           assertThrows(
@@ -564,188 +538,11 @@ class TaskWorkflowHandlerTest {
                           null,
                           "alice"));
 
-      assertTrue(exception.getMessage().contains("already in status 'Cancelled'"));
+      assertTrue(
+          exception.getMessage().contains("already in status '%s'".formatted(committedStatus)));
       verify(workflowHandler, never()).resolveTask(any(UUID.class), any());
       verify(taskRepository, never())
           .resolveTask(any(), any(TaskResolution.class), any(), anyString(), any());
-    }
-  }
-
-  @Test
-  void testRunningWorkflowRefusesToCloseATaskItHasNotFinishedCreating() {
-    UUID taskId = UUID.randomUUID();
-    UUID instanceId = UUID.randomUUID();
-    Task task =
-        new Task()
-            .withId(taskId)
-            .withWorkflowInstanceId(instanceId)
-            .withStatus(TaskEntityStatus.Open)
-            .withType(TaskEntityType.RequestApproval);
-
-    WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
-    TaskRepository taskRepository = mock(TaskRepository.class);
-    WorkflowInstanceRepository instances = mock(WorkflowInstanceRepository.class);
-
-    try (MockedStatic<WorkflowHandler> workflowMock = Mockito.mockStatic(WorkflowHandler.class);
-        MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
-      workflowMock.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
-      when(workflowHandler.transformToNodeVariables(eq(taskId), any())).thenReturn(null);
-      when(workflowHandler.hasActiveRuntimeTask(taskId)).thenReturn(false);
-      entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
-      entityMock
-          .when(() -> Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
-          .thenReturn(instances);
-      when(instances.isRunning(instanceId)).thenReturn(true);
-
-      TaskStateConflictException exception =
-          assertThrows(
-              TaskStateConflictException.class,
-              () ->
-                  new TaskWorkflowHandler(1, 0)
-                      .resolveTask(
-                          task, "approve", TaskResolutionType.Approved, null, null, null, "alice"));
-
-      assertTrue(exception.getMessage().contains("still preparing"));
-      verify(taskRepository, never())
-          .resolveTask(any(), any(TaskResolution.class), any(), anyString(), any());
-    }
-  }
-
-  @Test
-  void testResolveWaitsForTheRuntimeTaskItsRunningWorkflowIsStillCommitting() {
-    UUID taskId = UUID.randomUUID();
-    UUID instanceId = UUID.randomUUID();
-    Task task =
-        new Task()
-            .withId(taskId)
-            .withWorkflowInstanceId(instanceId)
-            .withStatus(TaskEntityStatus.Open)
-            .withType(TaskEntityType.RequestApproval);
-    Task refreshedTask = new Task().withId(taskId).withStatus(TaskEntityStatus.Open);
-    EntityUtil.Fields fields = new EntityUtil.Fields(Set.of("about"));
-    // The task row is listed before Flowable commits the runtime task: the first lookup misses
-    // and every lookup after the commit finds it.
-    AtomicInteger flowableLookups = new AtomicInteger();
-
-    WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
-    TaskRepository taskRepository = mock(TaskRepository.class);
-    WorkflowInstanceRepository instances = mock(WorkflowInstanceRepository.class);
-
-    try (MockedStatic<WorkflowHandler> workflowMock = Mockito.mockStatic(WorkflowHandler.class);
-        MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
-      workflowMock.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
-      when(workflowHandler.hasActiveRuntimeTask(taskId))
-          .thenAnswer(invocation -> flowableLookups.incrementAndGet() > 1);
-      when(workflowHandler.transformToNodeVariables(eq(taskId), any()))
-          .thenAnswer(
-              invocation ->
-                  flowableLookups.incrementAndGet() > 1 ? invocation.getArgument(1) : null);
-      when(workflowHandler.resolveTask(eq(taskId), any())).thenReturn(true);
-      when(workflowHandler.isAwaitingAdditionalVotes(taskId)).thenReturn(true);
-      entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
-      entityMock
-          .when(() -> Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
-          .thenReturn(instances);
-      when(instances.isRunning(instanceId)).thenReturn(true);
-      when(taskRepository.getFields(anyString())).thenReturn(fields);
-      when(taskRepository.get(isNull(), eq(taskId), eq(fields))).thenReturn(refreshedTask);
-
-      Task result =
-          new TaskWorkflowHandler(3, 0)
-              .resolveTask(task, "approve", TaskResolutionType.Approved, null, null, null, "alice");
-
-      assertSame(refreshedTask, result);
-      verify(workflowHandler).resolveTask(eq(taskId), any());
-    }
-  }
-
-  @Test
-  void testRejectionIsNotWrittenToARuntimeTaskThatNeverBecameVisible() {
-    UUID taskId = UUID.randomUUID();
-    UUID instanceId = UUID.randomUUID();
-    Task task =
-        new Task()
-            .withId(taskId)
-            .withWorkflowInstanceId(instanceId)
-            .withStatus(TaskEntityStatus.Open)
-            .withType(TaskEntityType.RequestApproval);
-
-    WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
-    TaskRepository taskRepository = mock(TaskRepository.class);
-    WorkflowInstanceRepository instances = mock(WorkflowInstanceRepository.class);
-
-    try (MockedStatic<WorkflowHandler> workflowMock = Mockito.mockStatic(WorkflowHandler.class);
-        MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
-      workflowMock.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
-      when(workflowHandler.hasActiveRuntimeTask(taskId)).thenReturn(false);
-      entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
-      entityMock
-          .when(() -> Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
-          .thenReturn(instances);
-      when(instances.isRunning(instanceId)).thenReturn(true);
-
-      TaskStateConflictException exception =
-          assertThrows(
-              TaskStateConflictException.class,
-              () ->
-                  new TaskWorkflowHandler(3, 0)
-                      .resolveTask(
-                          task,
-                          "reject",
-                          TaskResolutionType.Rejected,
-                          null,
-                          null,
-                          "Missing definition details",
-                          "alice"));
-
-      // Flowable drops variables set on a runtime task it cannot see, so a rejection reason
-      // written now would be lost if the task committed before the resolve reached it.
-      assertTrue(exception.getMessage().contains("still preparing"));
-      verify(workflowHandler, never()).setProcessVariable(any(), anyString(), any());
-      verify(workflowHandler, never()).transformToNodeVariables(any(), any());
-    }
-  }
-
-  @Test
-  void testRuntimeTaskAppearingAfterAMissedLookupAsksTheCallerToRetry() {
-    UUID taskId = UUID.randomUUID();
-    UUID instanceId = UUID.randomUUID();
-    Task task =
-        new Task()
-            .withId(taskId)
-            .withWorkflowInstanceId(instanceId)
-            .withStatus(TaskEntityStatus.Open)
-            .withType(TaskEntityType.RequestApproval);
-
-    WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
-    TaskRepository taskRepository = mock(TaskRepository.class);
-    WorkflowInstanceRepository instances = mock(WorkflowInstanceRepository.class);
-
-    try (MockedStatic<WorkflowHandler> workflowMock = Mockito.mockStatic(WorkflowHandler.class);
-        MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
-      workflowMock.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
-      // The variable lookup ran before Flowable committed; the runtime task is visible by the time
-      // the failure is classified. Nothing reached the workflow, so the caller can safely retry.
-      when(workflowHandler.transformToNodeVariables(eq(taskId), any())).thenReturn(null);
-      when(workflowHandler.hasActiveRuntimeTask(taskId)).thenReturn(true);
-      entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
-      entityMock
-          .when(() -> Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
-          .thenReturn(instances);
-      when(instances.isRunning(instanceId)).thenReturn(true);
-
-      TaskStateConflictException exception =
-          assertThrows(
-              TaskStateConflictException.class,
-              () ->
-                  new TaskWorkflowHandler(1, 0)
-                      .resolveTask(
-                          task, "approve", TaskResolutionType.Approved, null, null, null, "alice"));
-
-      assertTrue(exception.getMessage().contains("still preparing"));
-      verify(workflowHandler, never()).resolveTask(any(), any());
-      verify(taskRepository, never())
-          .resolveTask(any(), any(TaskResolution.class), any(), anyString());
     }
   }
 
@@ -759,7 +556,6 @@ class TaskWorkflowHandlerTest {
             .withWorkflowInstanceId(instanceId)
             .withStatus(TaskEntityStatus.Open)
             .withType(TaskEntityType.RequestApproval);
-    WorkflowInstanceRepository instances = mock(WorkflowInstanceRepository.class);
     Task storedTask = new Task().withId(taskId).withStatus(TaskEntityStatus.Completed);
     EntityReference resolvedBy =
         new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER).withName("alice");
@@ -776,11 +572,6 @@ class TaskWorkflowHandlerTest {
       when(workflowHandler.hasActiveRuntimeTask(taskId)).thenReturn(false);
 
       entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
-      // An instance that has ended can no longer resolve its task, so the task closes directly.
-      entityMock
-          .when(() -> Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
-          .thenReturn(instances);
-      when(instances.isRunning(instanceId)).thenReturn(false);
       entityMock
           .when(() -> Entity.getEntityReferenceByName(Entity.USER, "alice", Include.NON_DELETED))
           .thenReturn(resolvedBy);
@@ -791,7 +582,7 @@ class TaskWorkflowHandlerTest {
       when(taskRepository.get(isNull(), eq(taskId), eq(fields))).thenReturn(storedTask);
 
       Task result =
-          new TaskWorkflowHandler(1, 0)
+          TaskWorkflowHandler.getInstance()
               .resolveTask(task, "approve", TaskResolutionType.Approved, null, null, null, "alice");
 
       assertSame(storedTask, result);

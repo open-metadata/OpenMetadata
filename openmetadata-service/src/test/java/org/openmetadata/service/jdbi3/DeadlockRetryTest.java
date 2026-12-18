@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.SQLException;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -64,6 +65,26 @@ class DeadlockRetryTest {
             });
     assertEquals("ok", result);
     assertEquals(3, calls.get(), "replays until the deadlock clears");
+  }
+
+  @Test
+  void aWorkflowEngineOptimisticLockConflictIsLeftToTheEngine() {
+    AtomicInteger calls = new AtomicInteger();
+    FlowableOptimisticLockingException jobTaken =
+        new FlowableOptimisticLockingException("job locked by another server");
+
+    FlowableOptimisticLockingException thrown =
+        assertThrows(
+            FlowableOptimisticLockingException.class,
+            () ->
+                DeadlockRetry.execute(
+                    () -> {
+                      calls.incrementAndGet();
+                      throw jobTaken;
+                    }));
+
+    assertSame(jobTaken, thrown);
+    assertEquals(1, calls.get());
   }
 
   @Test
@@ -149,5 +170,13 @@ class DeadlockRetryTest {
         "the Postgres driver chains the deadlock into every statement it rejects afterwards");
     assertTrue(DeadlockRetry.isLockWaitTimeout(lockWaitTimeout), "MySQL errno 1205");
     assertFalse(DeadlockRetry.isLockWaitTimeout(postgresDeadlock), "not a lock wait timeout");
+  }
+
+  @Test
+  void aPostgresLockTimeoutIsRetried() {
+    assertTrue(
+        DeadlockRetry.isDeadlock(
+            new RuntimeException(
+                new SQLException("canceling statement due to lock timeout", "55P03"))));
   }
 }

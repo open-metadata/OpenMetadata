@@ -27,6 +27,7 @@ import io.github.resilience4j.core.IntervalFunction;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
 import io.github.resilience4j.retry.RetryRegistry;
+import io.micrometer.core.instrument.Metrics;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -47,6 +48,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
@@ -222,6 +224,7 @@ import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.util.EntityUtil;
+import org.openmetadata.service.util.jdbi.JdbiUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -1179,6 +1182,75 @@ public class WorkflowDefinitionResourceIT {
   }
 
   /**
+   * Engine jobs take their connections from the engine's pool, never from the pool API requests
+   * use (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction). Several periodic batches
+   * hold their sink job open at once, each inside the transaction of its job; while they wait, the
+   * engine pool lends at least one connection per job and the request pool stays below that. The
+   * class runs isolated, so no other test borrows from either pool meanwhile.
+   */
+  @Test
+  void test_engineJobsHoldingTheirTransactionsLeaveTheRequestPoolFree() throws Exception {
+    int jobs = 4;
+    SinkProviderRegistry registry = SinkProviderRegistry.getInstance();
+    assertFalse(
+        registry.isRegistered(BLOCKING_SINK_TYPE),
+        "the test replaces the %s sink provider and could not restore it"
+            .formatted(BLOCKING_SINK_TYPE));
+    BlockingSink sink = new BlockingSink(jobs);
+    registry.register(BLOCKING_SINK_TYPE, config -> sink);
+    try {
+      OpenMetadataClient client = SdkClients.adminClient();
+      List<String> workflowNames = new ArrayList<>();
+      for (int i = 0; i < jobs; i++) {
+        List<Tag> tags = createClassificationWithTags(client, "poolTag", 1);
+        String workflowName = periodicWorkflowName("tPool");
+        createPeriodicTagWorkflow(
+            client, workflowName, tags.getFirst().getClassification().getId(), BLOCKING_SINK_NODES);
+        workflowNames.add(workflowName);
+      }
+      workflowNames.forEach(client.workflowDefinitions()::trigger);
+      await("every sink job to be writing at once")
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofMillis(500))
+          .until(sink::isWriting);
+
+      assertTrue(
+          activeConnections("flowable-runtime-pool") >= jobs,
+          "each waiting job holds a connection of the engine pool");
+      await("the request pool to lend fewer connections than there are waiting jobs")
+          .during(Duration.ofSeconds(1))
+          .atMost(Duration.ofSeconds(3))
+          .pollInterval(Duration.ofMillis(200))
+          .until(() -> activeConnections(JdbiUtils.REQUEST_POOL) < jobs);
+
+      sink.release();
+      await("every periodic batch to finish")
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofSeconds(1))
+          .untilAsserted(
+              () -> {
+                for (String name : workflowNames) {
+                  assertEquals(
+                      WorkflowInstance.WorkflowStatus.FINISHED.value(),
+                      onlyWorkflowInstance(client, name).path("status").asText());
+                }
+              });
+    } finally {
+      sink.release();
+      registry.unregister(BLOCKING_SINK_TYPE);
+    }
+  }
+
+  /** Connections the named pool of the server in this JVM has lent out right now. */
+  private static double activeConnections(String pool) {
+    return Metrics.globalRegistry
+        .get("hikaricp.connections.active")
+        .tag("pool", pool)
+        .gauge()
+        .value();
+  }
+
+  /**
    * A periodic batch whose condition matches only some tags of the batch. The workflow writes with
    * a batch sink, so its main process runs once for the whole batch: the condition has to evaluate
    * every tag of it, and the sink has to receive exactly the tags that matched, none of the others.
@@ -1195,18 +1267,43 @@ public class WorkflowDefinitionResourceIT {
     CapturingSink sink = new CapturingSink();
     registry.register(BLOCKING_SINK_TYPE, config -> sink);
     try {
-      syncTagsThatMatchTheCondition(sink);
+      Set<String> goldTags = syncGoldTags("tCond");
+      assertEquals(goldTags, Set.copyOf(sink.writtenFqns()));
+      assertEquals(goldTags.size(), sink.writtenFqns().size(), "each tag is written once");
     } finally {
       registry.unregister(BLOCKING_SINK_TYPE);
     }
   }
 
-  private void syncTagsThatMatchTheCondition(CapturingSink sink) throws Exception {
+  /**
+   * A batch sink whose provider fails an entity writes it again after a timer, in a pass of its
+   * own, and the run finishes once it is written.
+   */
+  @RetryingTest(2)
+  void test_batchSinkWritesTheEntitiesItFailedAgainAfterATimer() throws Exception {
+    SinkProviderRegistry registry = SinkProviderRegistry.getInstance();
+    assertFalse(
+        registry.isRegistered(BLOCKING_SINK_TYPE),
+        "the test replaces the %s sink provider and could not restore it"
+            .formatted(BLOCKING_SINK_TYPE));
+    FailsFirstWriteSink sink = new FailsFirstWriteSink();
+    registry.register(BLOCKING_SINK_TYPE, config -> sink);
+    try {
+      Set<String> goldTags = syncGoldTags("tRetry");
+      assertEquals(goldTags, Set.copyOf(sink.writtenFqns()));
+      assertEquals(2 * goldTags.size(), sink.writtenFqns().size(), "each tag is written twice");
+    } finally {
+      registry.unregister(BLOCKING_SINK_TYPE);
+    }
+  }
+
+  /** Runs a periodic batch over five tags whose sink takes the two gold ones; returns those. */
+  private Set<String> syncGoldTags(String workflowSuffix) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     List<Tag> tags =
         createClassificationWithTags(
             client, "batchTag", List.of("silver", "gold", "bronze", "gold", "silver"));
-    String workflowName = periodicWorkflowName("tCond");
+    String workflowName = periodicWorkflowName(workflowSuffix);
     createPeriodicTagWorkflow(
         client, workflowName, tags.getFirst().getClassification().getId(), GOLD_TAGS_TO_SINK_NODES);
     client.workflowDefinitions().trigger(workflowName);
@@ -1226,8 +1323,7 @@ public class WorkflowDefinitionResourceIT {
             .map(Tag::getFullyQualifiedName)
             .collect(Collectors.toSet());
     assertEquals(2, goldTags.size());
-    assertEquals(goldTags, Set.copyOf(sink.writtenFqns()));
-    assertEquals(goldTags.size(), sink.writtenFqns().size(), "each tag is written once");
+    return goldTags;
   }
 
   /** A batch-sink workflow holding an approval task, which waits on one entity, is refused. */
@@ -1608,12 +1704,14 @@ public class WorkflowDefinitionResourceIT {
     assertTrue(WorkflowHandler.getInstance().isWorkflowSuspended(workflowName));
     Set<String> suspendedTriggerIds = latestTriggerDefinitionIds(workflowName);
 
+    // Each update changes the batch size, which the trigger's BPMN carries, so it deploys: an
+    // update that leaves the BPMN as deployed, such as a new description, deploys nothing.
     executeWorkflowRequest(
         client,
         HttpMethod.PATCH,
         "%s/%s".formatted(BASE_PATH, created.get("id").asText()),
         MAPPER.readTree(
-            "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"redeployed while suspended\"}]"));
+            "[{\"op\":\"replace\",\"path\":\"/trigger/config/batchSize\",\"value\":5}]"));
 
     Set<String> redeployedTriggerIds =
         await("the update to deploy new trigger versions")
@@ -1633,9 +1731,11 @@ public class WorkflowDefinitionResourceIT {
     assertFalse(timerDefinitionIds.isEmpty(), "the daily trigger keeps its timer");
 
     CreateWorkflowDefinition putRequest =
-        MAPPER
-            .readValue(DAILY_TAG_WORKFLOW.formatted(workflowName), CreateWorkflowDefinition.class)
-            .withDescription("redeployed by a PUT while suspended");
+        MAPPER.readValue(
+            DAILY_TAG_WORKFLOW
+                .formatted(workflowName)
+                .replace("\"batchSize\": 10", "\"batchSize\": 7"),
+            CreateWorkflowDefinition.class);
     executeWorkflowRequest(client, HttpMethod.PUT, BASE_PATH, putRequest);
 
     await("the PUT to deploy new trigger versions")
@@ -1652,8 +1752,8 @@ public class WorkflowDefinitionResourceIT {
   /**
    * Terminate gives up waiting for database rows a job holds after a bounded wait: with the main
    * workflow's execution rows locked by another transaction, as a job executing on another server
-   * locks them, the delete is refused within seconds, the periodic-batch instance keeps running
-   * with a stop request (202), and once the rows are free a second terminate deletes it.
+   * locks them, the termination deletes nothing, the periodic-batch instance keeps running with a
+   * stop request (202), and once the rows are free a second terminate deletes it.
    */
   @Test
   void test_terminateGivesUpWaitingForRowsAnotherTransactionHolds() throws Exception {
@@ -1673,9 +1773,9 @@ public class WorkflowDefinitionResourceIT {
 
     try (ExecutionRowLock ignored = ExecutionRowLock.hold(processInstanceIds)) {
       Instant started = Instant.now();
-      HttpResponse<String> refused = terminate(workflowInstanceId, "rows held");
+      HttpResponse<String> stopRequested = terminate(workflowInstanceId, "rows held");
       Duration waited = Duration.between(started, Instant.now());
-      assertEquals(202, refused.statusCode(), refused.body());
+      assertEquals(202, stopRequested.statusCode(), stopRequested.body());
       assertTrue(
           waited.compareTo(MAX_TERMINATE_WAIT) < 0,
           "terminate waited %s for the held rows".formatted(waited));
@@ -4088,16 +4188,76 @@ public class WorkflowDefinitionResourceIT {
     }
   }
 
+  /** Fails each entity the first time it is written, and asks for one retry a second later. */
+  private static final class FailsFirstWriteSink implements SinkProvider {
+    private final Queue<String> written = new ConcurrentLinkedQueue<>();
+
+    List<String> writtenFqns() {
+      return List.copyOf(written);
+    }
+
+    @Override
+    public String getSinkType() {
+      return BLOCKING_SINK_TYPE;
+    }
+
+    @Override
+    public SinkResult write(SinkContext context, EntityInterface<?> entity) {
+      return writeBatch(context, List.of(entity));
+    }
+
+    @Override
+    public SinkResult writeBatch(SinkContext context, List<EntityInterface<?>> entities) {
+      List<SinkResult.SinkError> errors =
+          entities.stream()
+              .map(EntityInterface::getFullyQualifiedName)
+              .filter(fqn -> !written.contains(fqn))
+              .map(fqn -> SinkResult.SinkError.builder().entityFqn(fqn).build())
+              .toList();
+      entities.forEach(entity -> written.add(entity.getFullyQualifiedName()));
+      return SinkResult.builder()
+          .success(errors.isEmpty())
+          .syncedCount(entities.size() - errors.size())
+          .failedCount(errors.size())
+          .errors(errors)
+          .build();
+    }
+
+    @Override
+    public boolean supportsBatch() {
+      return true;
+    }
+
+    @Override
+    public RetryPolicy retryPolicy() {
+      return new RetryPolicy(1, 1);
+    }
+
+    @Override
+    public void close() {
+      // Shared across the test's runs; nothing to release.
+    }
+  }
+
   /**
    * Writes one entity per sub-batch and blocks inside the first until released, so a job of the
    * workflow is executing while the test terminates it. The wait is bounded so a failed test never
-   * holds the server's async executor thread.
+   * holds the server's async executor thread. Built for several writers, it reports writing once
+   * that many sub-batches are blocked at the same time.
    */
   private static final class BlockingSink implements SinkProvider {
     private static final Duration MAX_BLOCK = Duration.ofMinutes(3);
-    private final CountDownLatch writing = new CountDownLatch(1);
+    private final CountDownLatch writing;
     private final CountDownLatch released = new CountDownLatch(1);
     private final AtomicInteger subBatchesWritten = new AtomicInteger();
+
+    BlockingSink() {
+      this(1);
+    }
+
+    BlockingSink(int writers) {
+      writing = new CountDownLatch(writers);
+    }
 
     boolean isWriting() {
       return writing.getCount() == 0;
@@ -4157,8 +4317,8 @@ public class WorkflowDefinitionResourceIT {
 
   private static final String GOLD_CERTIFICATION = "Certification.Gold";
 
-  /** Well past the terminate delete's bound, well short of MySQL's default 50 s lock wait. */
-  private static final Duration MAX_TERMINATE_WAIT = Duration.ofSeconds(25);
+  /** Past the terminate's bound: four attempts, each waiting up to 10 s for a held row. */
+  private static final Duration MAX_TERMINATE_WAIT = Duration.ofSeconds(60);
 
   /** The entity type a periodic batch runs over, narrowed to the children of one parent entity. */
   private record BatchScope(String entityType, String parentIdField, UUID parentId) {}
@@ -4836,6 +4996,135 @@ public class WorkflowDefinitionResourceIT {
     request.put("config", workflowConfig);
 
     return request;
+  }
+
+  /**
+   * A step waiting for an app run waits on a timer, and checks the run in a job of its own each
+   * time it fires: no job, connection or transaction is held while the app runs
+   * (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction).
+   */
+  @Test
+  void test_aStepWaitingForAnAppRunWaitsOnATimerUntilTheRunEnds(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String serviceName = ns.prefix("runWaitSvc");
+    String workflowName = "runWait_" + ns.uniqueShortId();
+    String admitOnlyTheService =
+        MAPPER.writeValueAsString(
+            MAPPER.writeValueAsString(Map.of("!=", List.of(Map.of("var", "name"), serviceName))));
+    String workflowJson =
+        """
+        {
+          "name": "%s",
+          "displayName": "Run Data Insights and wait",
+          "description": "Runs Data Insights and waits for the run to end",
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "entityTypes": ["databaseService"],
+              "events": ["Created"],
+              "filter": {"databaseService": %s}
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [
+            {"type": "startEvent", "subType": "startEvent", "name": "start"},
+            {
+              "type": "automatedTask",
+              "subType": "runAppTask",
+              "name": "Run-Data-Insights",
+              "config": {
+                "appName": "DataInsightsApplication",
+                "waitForCompletion": true,
+                "timeoutSeconds": 600
+              },
+              "input": ["relatedEntity"],
+              "inputNamespaceMap": {"relatedEntity": "global"},
+              "output": ["result"]
+            },
+            {"type": "endEvent", "subType": "endEvent", "name": "end"}
+          ],
+          "edges": [
+            {"from": "start", "to": "Run-Data-Insights"},
+            {"from": "Run-Data-Insights", "to": "end"}
+          ],
+          "config": {"storeStageStatus": true}
+        }
+        """
+            .formatted(workflowName, admitOnlyTheService);
+    executeWorkflowRequest(
+        client, HttpMethod.POST, BASE_PATH, MAPPER.readValue(workflowJson, Map.class));
+
+    client.databaseServices().create(createDatabaseServiceRequest(serviceName));
+
+    // An event the filter turns away still records an instance, so pick the service's own.
+    String workflowInstanceId =
+        await("an instance for " + serviceName)
+            .atMost(Duration.ofMinutes(1))
+            .pollInterval(Duration.ofMillis(500))
+            .ignoreExceptions()
+            .until(() -> instanceFor(client, workflowName, serviceName), Optional::isPresent)
+            .get()
+            .path("id")
+            .asText();
+    await("the run's wait to sit on its timer")
+        .atMost(Duration.ofMinutes(1))
+        .pollInterval(Duration.ofMillis(500))
+        .until(() -> hasTimer(workflowInstanceId, "Run-Data-Insights.wait"));
+    JsonNode instance =
+        await("the instance for " + serviceName + " to end")
+            .atMost(Duration.ofMinutes(3))
+            .pollInterval(Duration.ofSeconds(1))
+            .ignoreExceptions()
+            .until(
+                () -> instanceFor(client, workflowName, serviceName).orElseThrow(),
+                found ->
+                    !WorkflowInstance.WorkflowStatus.RUNNING
+                        .value()
+                        .equals(found.path("status").asText()));
+    assertEquals(
+        WorkflowInstance.WorkflowStatus.FINISHED.value(),
+        instance.path("status").asText(),
+        instance.toString());
+    String states =
+        executeWorkflowRequest(
+            client,
+            HttpMethod.GET,
+            "/v1/governance/workflowInstanceStates/%s/%s?startTs=0&endTs=%d&limit=100"
+                .formatted(workflowName, workflowInstanceId, System.currentTimeMillis()),
+            null);
+    assertTrue(
+        MAPPER
+            .readTree(states)
+            .path("data")
+            .findValuesAsText("Run-Data-Insights_result")
+            .contains("success"),
+        states);
+  }
+
+  private Optional<JsonNode> instanceFor(
+      OpenMetadataClient client, String workflowName, String entityName) throws IOException {
+    return StreamSupport.stream(workflowInstances(client, workflowName).spliterator(), false)
+        .filter(
+            found ->
+                found
+                    .path("variables")
+                    .path("global_relatedEntity")
+                    .asText()
+                    .contains("::" + entityName + ">"))
+        .findFirst();
+  }
+
+  private boolean hasTimer(String workflowInstanceId, String elementId) {
+    List<String> processInstanceIds = processInstanceIdsForBusinessKey(workflowInstanceId);
+    return WorkflowHandler.getInstance()
+        .getManagementService()
+        .createTimerJobQuery()
+        .list()
+        .stream()
+        .anyMatch(
+            job ->
+                elementId.equals(job.getElementId())
+                    && processInstanceIds.contains(job.getProcessInstanceId()));
   }
 
   private CreateDatabaseService createDatabaseServiceRequest(String name) {
@@ -17773,7 +18062,9 @@ public class WorkflowDefinitionResourceIT {
                       List.of(
                           Map.of("var", "fullyQualifiedName"), table.getFullyQualifiedName()))));
 
-      String workflowName = ns.prefix("colCpTrigger");
+      // Short, and a letter first: the long test-name prefix overflows the engine's 255-character
+      // activity ids, and a BPMN id may not start with a digit.
+      String workflowName = "colCpTrigger_" + ns.shortPrefix();
       String workflowJson =
           """
           {

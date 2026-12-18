@@ -97,7 +97,8 @@ public class SinkTask implements NodeInterface {
     subProcess.addFlowElement(endEvent);
 
     subProcess.addFlowElement(new SequenceFlow(startEvent.getId(), sinkTask.getId()));
-    subProcess.addFlowElement(new SequenceFlow(sinkTask.getId(), endEvent.getId()));
+    // The sink writes the entities it failed again after a timer, see SinkProvider#retryPolicy.
+    RunWait.add(subProcess, sinkTask, endEvent);
 
     if (config.getStoreStageStatus()) {
       attachWorkflowInstanceStageListeners(subProcess);

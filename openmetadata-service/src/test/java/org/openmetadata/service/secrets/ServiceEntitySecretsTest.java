@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -70,11 +71,12 @@ class ServiceEntitySecretsTest {
     CollectionDAO collection = mock(CollectionDAO.class);
     when(collection.entityExtensionDAO()).thenReturn(mock(EntityExtensionDAO.class));
     when(collection.inTransaction(
+            any(TransactionIsolationLevel.class),
             ArgumentMatchers.<TransactionalCallback<Object, CollectionDAO, RuntimeException>>any()))
         .thenAnswer(
             invocation ->
                 invocation
-                    .<TransactionalCallback<Object, CollectionDAO, RuntimeException>>getArgument(0)
+                    .<TransactionalCallback<Object, CollectionDAO, RuntimeException>>getArgument(1)
                     .inTransaction(collection));
     CollectionDAO.DatabaseServiceDAO dao = mock(CollectionDAO.DatabaseServiceDAO.class);
     when(dao.getEntityClass()).thenReturn(DatabaseService.class);

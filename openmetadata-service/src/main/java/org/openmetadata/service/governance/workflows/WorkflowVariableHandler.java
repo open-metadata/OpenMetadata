@@ -18,6 +18,7 @@ import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.task.service.delegate.DelegateTask;
 import org.flowable.variable.api.delegate.VariableScope;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.RecognizerFeedback;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -151,8 +152,7 @@ public class WorkflowVariableHandler {
    */
   public EntityInterface<?> getRelatedEntity(
       MessageParser.EntityLink entityLink, String fields, Include include) {
-    Object idValue = getNamespacedVariable(GLOBAL_NAMESPACE, RELATED_ENTITY_ID_VARIABLE);
-    String relatedEntityId = idValue != null ? idValue.toString() : null;
+    String relatedEntityId = relatedEntityId();
     EntityInterface<?> entity;
     if (nullOrEmpty(relatedEntityId)) {
       entity = Entity.getEntity(entityLink, fields, include);
@@ -162,6 +162,22 @@ public class WorkflowVariableHandler {
               entityLink.getEntityType(), UUID.fromString(relatedEntityId), fields, include);
     }
     return entity;
+  }
+
+  /** The related entity's reference, resolved the way {@link #getRelatedEntity} resolves it. */
+  public EntityReference getRelatedEntityReference(MessageParser.EntityLink entityLink) {
+    String relatedEntityId = relatedEntityId();
+    return nullOrEmpty(relatedEntityId)
+        ? Entity.getEntityReferenceByName(
+            entityLink.getEntityType(), entityLink.getEntityFQN(), Include.ALL)
+        : new EntityReference()
+            .withType(entityLink.getEntityType())
+            .withId(UUID.fromString(relatedEntityId));
+  }
+
+  private String relatedEntityId() {
+    Object idValue = getNamespacedVariable(GLOBAL_NAMESPACE, RELATED_ENTITY_ID_VARIABLE);
+    return idValue != null ? idValue.toString() : null;
   }
 
   /** The name of the node this execution or task belongs to, which namespaces its variables. */
@@ -192,6 +208,25 @@ public class WorkflowVariableHandler {
           "varScope must be either an instance of 'DelegateExecution' or 'DelegateTask'.");
     }
     return namespace;
+  }
+
+  /**
+   * A variable of the node's current run, such as a wait's deadline: kept on the node's subprocess,
+   * so it ends with the node however the node ends, and a workflow that comes back to the node
+   * starts it afresh. A flow condition or timer inside the subprocess still reads it by name.
+   */
+  public Object getNodeRunVariable(String varName) {
+    return nodeScope().getVariableLocal(getNamespacedVariableName(getNodeNamespace(), varName));
+  }
+
+  public void setNodeRunVariable(String varName, Object varValue) {
+    nodeScope().setVariableLocal(getNamespacedVariableName(getNodeNamespace(), varName), varValue);
+  }
+
+  private VariableScope nodeScope() {
+    return varScope instanceof DelegateExecution execution && execution.getParent() != null
+        ? execution.getParent()
+        : varScope;
   }
 
   public void setNodeVariable(String varName, Object varValue) {

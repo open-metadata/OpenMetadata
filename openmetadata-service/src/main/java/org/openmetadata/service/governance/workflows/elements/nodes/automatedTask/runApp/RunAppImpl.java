@@ -3,12 +3,13 @@ package org.openmetadata.service.governance.workflows.elements.nodes.automatedTa
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.util.EntityUtil.Fields.EMPTY_FIELDS;
 
-import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.entity.app.App;
+import org.openmetadata.schema.entity.app.AppExtension.ExtensionType;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.entity.app.AppType;
 import org.openmetadata.schema.entity.applications.configuration.internal.AppAnalyticsConfig;
@@ -20,8 +21,6 @@ import org.openmetadata.schema.entity.applications.configuration.internal.Module
 import org.openmetadata.schema.entity.applications.configuration.internal.ServiceFilter;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
-import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
-import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -29,9 +28,14 @@ import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.apps.ApplicationHandler;
-import org.openmetadata.service.apps.scheduler.AppTriggerRetry;
+import org.openmetadata.service.apps.scheduler.AppAlreadyRunningException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Pass;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait.Start;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.createAndRunIngestionPipeline.RunIngestionPipelineImpl;
 import org.openmetadata.service.jdbi3.AppRepository;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
@@ -41,66 +45,84 @@ import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 @Slf4j
 public class RunAppImpl {
   private static final String DATA_INSIGHTS_APPLICATION = "DataInsightsApplication";
+  private final PipelineServiceClientInterface pipelineServiceClient;
 
-  /** Pause between status reads while waiting for a run; each read is a database query. */
-  static final long POLL_INTERVAL_MILLIS = 5_000;
-
-  private final long pollIntervalMillis;
-
-  public RunAppImpl() {
-    this(POLL_INTERVAL_MILLIS);
+  public RunAppImpl(PipelineServiceClientInterface pipelineServiceClient) {
+    this.pipelineServiceClient = pipelineServiceClient;
   }
 
-  RunAppImpl(long pollIntervalMillis) {
-    this.pollIntervalMillis = pollIntervalMillis;
-  }
-
-  public boolean execute(
-      PipelineServiceClientInterface pipelineServiceClient,
+  /**
+   * One pass of the node, see {@link RunWait#runStep}: starts the app's run for the service, trying
+   * again on a later pass while the app is still running for someone else, or reads how the run it
+   * started went. An app this node does not run succeeds at once. An external app's pipeline is
+   * deployed back to its own configuration once the node ends.
+   */
+  public Pass step(
+      WorkflowVariableHandler variables,
       String appName,
       boolean waitForCompletion,
-      long timeoutSeconds,
+      long timeoutMillis,
       MessageParser.EntityLink entityLink) {
-    boolean wasSuccessful = true;
-    ServiceEntityInterface service = Entity.getEntity(entityLink, "owners", Include.NON_DELETED);
+    return findApp(appName)
+        .filter(this::validateAppShouldRun)
+        .map(app -> step(variables, app, waitForCompletion, timeoutMillis, entityLink))
+        .orElse(new Pass.Done(true));
+  }
 
-    AppRepository appRepository = (AppRepository) Entity.getEntityRepository(Entity.APPLICATION);
-    App app;
-    try {
-      app =
-          appRepository.getByName(null, appName, new EntityUtil.Fields(Set.of("bot", "pipelines")));
-    } catch (EntityNotFoundException ex) {
-      LOG.warn("App: '{}' is not Installed. Skipping", appName);
-      return wasSuccessful;
-    }
-
-    if (!validateAppShouldRun(app)) {
-      return wasSuccessful;
-    }
-
-    long startTime = System.currentTimeMillis();
-    long timeoutMillis = timeoutSeconds * 1000;
-
-    Map<String, Object> config = getConfig(app, service);
-
-    LOG.info(
-        "[GovernanceWorkflows] '{}' running for '{}'", app.getDisplayName(), service.getName());
-    if (app.getAppType().equals(AppType.Internal)) {
-      wasSuccessful =
-          runApp(appRepository, app, config, waitForCompletion, startTime, timeoutMillis);
-    } else {
-      App updatedApp = JsonUtils.deepCopy(app, App.class);
-      updatedApp.setAppConfiguration(config);
-      wasSuccessful =
-          runApp(pipelineServiceClient, updatedApp, waitForCompletion, startTime, timeoutMillis);
+  private Pass step(
+      WorkflowVariableHandler variables,
+      App app,
+      boolean waitForCompletion,
+      long timeoutMillis,
+      MessageParser.EntityLink entityLink) {
+    boolean internal = app.getAppType().equals(AppType.Internal);
+    Pass pass =
+        RunWait.runStep(
+            variables,
+            timeoutMillis,
+            waitForCompletion,
+            () -> start(app, entityLink),
+            startedAt ->
+                internal
+                    ? appRunOutcome(app, startedAt)
+                    : RunIngestionPipelineImpl.outcome(
+                        app.getPipelines().get(0).getFullyQualifiedName(),
+                        startedAt,
+                        timeoutMillis));
+    if (!internal && pass instanceof Pass.Done) {
       deployIngestionPipeline(app);
     }
+    return pass;
+  }
 
-    if (!wasSuccessful) {
-      LOG.warn(
-          "[GovernanceWorkflows] '{}' failed for '{}'", app.getDisplayName(), service.getName());
+  private Start start(App app, MessageParser.EntityLink entityLink) {
+    ServiceEntityInterface service = Entity.getEntity(entityLink, "owners", Include.NON_DELETED);
+    Map<String, Object> config = getConfig(app, service);
+    LOG.info(
+        "[GovernanceWorkflows] '{}' running for '{}'", app.getDisplayName(), service.getName());
+    return app.getAppType().equals(AppType.Internal)
+        ? runApp(app, config)
+        : runExternalApp(withConfig(app, config));
+  }
+
+  private static Optional<App> findApp(String appName) {
+    AppRepository appRepository = (AppRepository) Entity.getEntityRepository(Entity.APPLICATION);
+    Optional<App> app = Optional.empty();
+    try {
+      app =
+          Optional.of(
+              appRepository.getByName(
+                  null, appName, new EntityUtil.Fields(Set.of("bot", "pipelines"))));
+    } catch (EntityNotFoundException ex) {
+      LOG.warn("App: '{}' is not Installed. Skipping", appName);
     }
-    return wasSuccessful;
+    return app;
+  }
+
+  private static App withConfig(App app, Map<String, Object> config) {
+    App updatedApp = JsonUtils.deepCopy(app, App.class);
+    updatedApp.setAppConfiguration(config);
+    return updatedApp;
   }
 
   private boolean validateAppShouldRun(App app) {
@@ -142,72 +164,40 @@ public class RunAppImpl {
   }
 
   // Internal App Logic
-  private boolean runApp(
-      AppRepository repository,
-      App app,
-      Map<String, Object> config,
-      boolean waitForCompletion,
-      long startTime,
-      long timeoutMillis) {
-    boolean triggered =
-        AppTriggerRetry.trigger(
-            app.getName(),
-            () ->
-                ApplicationHandler.getInstance()
-                    .triggerApplicationOnDemand(
-                        app,
-                        Entity.getCollectionDAO(),
-                        Entity.getSearchRepository(),
-                        config,
-                        WorkflowEventConsumer.GOVERNANCE_BOT));
-    return triggered
-        && (!waitForCompletion || waitForCompletion(repository, app, startTime, timeoutMillis));
-  }
-
-  boolean waitForCompletion(AppRepository repository, App app, long startTime, long timeoutMillis) {
-    AppRunRecord appRunRecord = readLatestAppRun(repository, app, startTime);
-    while (!isRunCompleted(appRunRecord) && pauseBeforeNextPoll(startTime, timeoutMillis)) {
-      appRunRecord = readLatestAppRun(repository, app, startTime);
-    }
-    return isRunCompleted(appRunRecord)
-        && (appRunRecord.getStatus() == AppRunRecord.Status.SUCCESS
-            || appRunRecord.getStatus() == AppRunRecord.Status.COMPLETED);
-  }
-
-  // A read that fails is retried at the next poll, as a run that has not recorded a status yet.
-  private AppRunRecord readLatestAppRun(AppRepository repository, App app, long startTime) {
-    AppRunRecord appRunRecord = null;
+  private Start runApp(App app, Map<String, Object> config) {
+    Start start = Start.STARTED;
     try {
-      appRunRecord = repository.getLatestAppRunsAfterStartTime(app, startTime);
-    } catch (RuntimeException e) {
-      LOG.debug("Could not read the latest run of app '{}': {}", app.getName(), e.getMessage());
+      ApplicationHandler.getInstance()
+          .triggerApplicationOnDemand(
+              app,
+              Entity.getCollectionDAO(),
+              Entity.getSearchRepository(),
+              config,
+              WorkflowEventConsumer.GOVERNANCE_BOT);
+    } catch (AppAlreadyRunningException stillRunning) {
+      LOG.info("[GovernanceWorkflows] '{}' is already running, trying again later", app.getName());
+      start = Start.NOT_YET;
     }
-    return appRunRecord;
+    return start;
   }
 
   /**
-   * Sleeps until the next status read. Returns false once the timeout has passed or the thread is
-   * interrupted, so the caller stops waiting.
+   * How the run this node started went: the app runs once at a time, so its run is the first one
+   * recorded since the node started it, never a later run another node started after it ended. A
+   * run is over once it has an execution time; no run recorded yet reads as going on.
    */
-  private boolean pauseBeforeNextPoll(long startTime, long timeoutMillis) {
-    long remainingMillis = startTime + timeoutMillis - System.currentTimeMillis();
-    boolean keepPolling = remainingMillis > 0;
-    if (keepPolling) {
-      try {
-        Thread.sleep(Math.min(pollIntervalMillis, remainingMillis));
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        keepPolling = false;
-      }
-    }
-    return keepPolling;
-  }
-
-  private boolean isRunCompleted(AppRunRecord appRunRecord) {
-    if (appRunRecord == null) {
-      return false;
-    }
-    return !nullOrEmpty(appRunRecord.getExecutionTime());
+  static Optional<Boolean> appRunOutcome(App app, long startedAt) {
+    AppRepository repository = (AppRepository) Entity.getEntityRepository(Entity.APPLICATION);
+    return repository
+        .listAppExtensionInWindowByName(
+            app, startedAt, Long.MAX_VALUE, 1, 0, AppRunRecord.class, ExtensionType.STATUS)
+        .stream()
+        .findFirst()
+        .filter(run -> !nullOrEmpty(run.getExecutionTime()))
+        .map(
+            run ->
+                run.getStatus() == AppRunRecord.Status.SUCCESS
+                    || run.getStatus() == AppRunRecord.Status.COMPLETED);
   }
 
   private IngestionPipeline deployIngestionPipeline(App app) {
@@ -243,67 +233,12 @@ public class RunAppImpl {
     return ingestionPipeline;
   }
 
-  private boolean runIngestionPipeline(
-      PipelineServiceClientInterface pipelineServiceClient,
-      IngestionPipeline ingestionPipeline,
-      boolean waitForCompletion,
-      long startTime,
-      long timeoutMillis) {
-    IngestionPipelineRepository repository =
-        (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
-
+  // External App Logic
+  private Start runExternalApp(App app) {
+    IngestionPipeline ingestionPipeline = deployIngestionPipeline(app);
     pipelineServiceClient.runPipeline(
         ingestionPipeline,
         Entity.getEntity(ingestionPipeline.getService(), "ingestionRunner", Include.NON_DELETED));
-
-    if (waitForCompletion) {
-      return waitForCompletion(repository, ingestionPipeline, startTime, timeoutMillis);
-    } else {
-      return true;
-    }
-  }
-
-  // External App Logic
-  private boolean runApp(
-      PipelineServiceClientInterface pipelineServiceClient,
-      App app,
-      boolean waitForCompletion,
-      long startTime,
-      long timeoutMillis) {
-    IngestionPipeline ingestionPipeline = deployIngestionPipeline(app);
-    return runIngestionPipeline(
-        pipelineServiceClient, ingestionPipeline, waitForCompletion, startTime, timeoutMillis);
-  }
-
-  boolean waitForCompletion(
-      IngestionPipelineRepository repository,
-      IngestionPipeline ingestionPipeline,
-      long startTime,
-      long timeoutMillis) {
-    PipelineStatusType state =
-        readLatestPipelineState(repository, ingestionPipeline, startTime, timeoutMillis);
-    while (!isPipelineRunFinished(state) && pauseBeforeNextPoll(startTime, timeoutMillis)) {
-      state = readLatestPipelineState(repository, ingestionPipeline, startTime, timeoutMillis);
-    }
-    return state == PipelineStatusType.SUCCESS || state == PipelineStatusType.PARTIAL_SUCCESS;
-  }
-
-  private PipelineStatusType readLatestPipelineState(
-      IngestionPipelineRepository repository,
-      IngestionPipeline ingestionPipeline,
-      long startTime,
-      long timeoutMillis) {
-    List<PipelineStatus> statuses =
-        repository
-            .listPipelineStatus(
-                ingestionPipeline.getFullyQualifiedName(), startTime, startTime + timeoutMillis)
-            .getData();
-    return statuses.isEmpty() ? null : statuses.get(statuses.size() - 1).getPipelineState();
-  }
-
-  private static boolean isPipelineRunFinished(PipelineStatusType state) {
-    return state == PipelineStatusType.FAILED
-        || state == PipelineStatusType.SUCCESS
-        || state == PipelineStatusType.PARTIAL_SUCCESS;
+    return Start.STARTED;
   }
 }

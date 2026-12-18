@@ -37,7 +37,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
@@ -85,7 +84,7 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GeneratedTestScope;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
-import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
+import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver.TaskExecutionAction;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver.TaskExecutionBinding;
@@ -113,26 +112,12 @@ import org.openmetadata.service.util.RestUtil.PatchResponse;
 @Slf4j
 public class TaskWorkflowHandler {
 
-  static final int DEFAULT_RUNTIME_TASK_READINESS_ATTEMPTS = 6;
-  static final long DEFAULT_RUNTIME_TASK_READINESS_DELAY_MILLIS = 50L;
-  static final long DEFAULT_RUNTIME_TASK_READINESS_WAIT_MILLIS =
-      (DEFAULT_RUNTIME_TASK_READINESS_ATTEMPTS - 1) * DEFAULT_RUNTIME_TASK_READINESS_DELAY_MILLIS;
-
   /** Suggestion payload {@code source} marking a suggestion an agent produced. */
   private static final String AGENT_SUGGESTION_SOURCE = "Agent";
 
   private static TaskWorkflowHandler instance;
-  private final int runtimeTaskReadinessAttempts;
-  private final long runtimeTaskReadinessDelayMillis;
 
-  private TaskWorkflowHandler() {
-    this(DEFAULT_RUNTIME_TASK_READINESS_ATTEMPTS, DEFAULT_RUNTIME_TASK_READINESS_DELAY_MILLIS);
-  }
-
-  TaskWorkflowHandler(int runtimeTaskReadinessAttempts, long runtimeTaskReadinessDelayMillis) {
-    this.runtimeTaskReadinessAttempts = Math.max(1, runtimeTaskReadinessAttempts);
-    this.runtimeTaskReadinessDelayMillis = Math.max(0L, runtimeTaskReadinessDelayMillis);
-  }
+  private TaskWorkflowHandler() {}
 
   public static synchronized TaskWorkflowHandler getInstance() {
     if (instance == null) {
@@ -183,8 +168,10 @@ public class TaskWorkflowHandler {
   /**
    * Resolve a task, first recording the resolver's decision in the catalog when the task reviews a
    * change request. {@code review} names the revision the resolver reviewed and, when they decided
-   * change by change, their decision on each. The entity change the resolution causes cannot cancel
-   * the task (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
+   * change by change, their decision on each. The workflow step, the entity change and the task row
+   * commit together, holding the task's subject and the task from the start
+   * (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction), so the entity change cannot
+   * cancel the task (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
    */
   public Task resolveTask(
       Task task,
@@ -195,11 +182,10 @@ public class TaskWorkflowHandler {
       String comment,
       String user,
       ChangeRequestReview review) {
-    Task resolved;
-    try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
-      requireNotCancelled(task);
-      resolved =
-          resolveInScope(
+    return WorkflowTransaction.run(
+        () -> {
+          requireUndecided(task);
+          return resolveInScope(
               task,
               transitionId,
               requestedResolutionType,
@@ -208,20 +194,21 @@ public class TaskWorkflowHandler {
               comment,
               user,
               review);
-    }
-    return resolved;
+        });
   }
 
   /**
-   * Refuses a task that is Cancelled as committed now: before this request read it, or since, when
-   * a newer run of its workflow superseded it. Checked once the scope holds the task, so no newer
-   * run on any server can cancel it from here on, and before anything records the resolver's
-   * decision or drives the cancelled run.
+   * Refuses a task that is Cancelled as committed now, or whose status changed since this request
+   * read it: another reviewer's decision, a close or a newer run's supersede committed while this
+   * request waited for the task. Checked holding the task, so nothing can change it from here on,
+   * and before anything records the resolver's decision or drives the run.
    */
-  private static void requireNotCancelled(Task task) {
+  private static void requireUndecided(Task task) {
     TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
-    Task committed = taskRepository.findCommittedTask(task.getId());
-    if (committed != null && committed.getStatus() == TaskEntityStatus.Cancelled) {
+    Task committed = taskRepository.lockForWorkflow(task.getId());
+    if (committed != null
+        && (committed.getStatus() == TaskEntityStatus.Cancelled
+            || committed.getStatus() != task.getStatus())) {
       throw TaskStateConflictException.of(
           "Task '%s' is already in status '%s'".formatted(task.getId(), committed.getStatus()));
     }
@@ -335,19 +322,12 @@ public class TaskWorkflowHandler {
       throw new IllegalStateException(
           String.format("Task '%s' is already in status '%s'", taskId, task.getStatus()));
     }
-    if (requiresRuntimeTaskReadiness && !awaitActiveRuntimeTask(workflowHandler, taskId)) {
+    // The task row and its runtime task commit together, so a missing runtime task is not one
+    // still being created (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction).
+    if (requiresRuntimeTaskReadiness && !workflowHandler.hasActiveRuntimeTask(taskId)) {
       throw new IllegalStateException(
           String.format(
-              "Flowable runtime task for workflow-managed task '%s' is unavailable; retry the resolution",
-              taskId));
-    }
-    // Settle before anything is written to the workflow: process variables set on a runtime task
-    // Flowable cannot see yet are dropped without an error, so a task still not visible after the
-    // wait is refused while nothing has reached the workflow and a retry is safe.
-    if (!requiresRuntimeTaskReadiness
-        && isRuntimeTaskStillBeingCommitted(workflowHandler, task)
-        && !awaitActiveRuntimeTask(workflowHandler, taskId)) {
-      throw workflowStillPreparing(taskId);
+              "Flowable runtime task for workflow-managed task '%s' is unavailable", taskId));
     }
     if (ontologyReview) {
       OntologyApprovalWorkflow.validateRuntime(task);
@@ -482,12 +462,6 @@ public class TaskWorkflowHandler {
           throw TaskStateConflictException.of(
               String.format("Task '%s' is already in status '%s'", taskId, task.getStatus()));
         }
-        // The task row commits before the workflow's own transaction, so a live instance without
-        // its runtime task has not finished creating it. Closing the task directly would leave the
-        // workflow waiting on a task nobody can resolve any more.
-        if (isWorkflowStillRunning(task)) {
-          throw workflowStillPreparing(taskId);
-        }
         LOG.warn(
             "[TaskWorkflowHandler] No active Flowable runtime task found for '{}'; applying direct task resolution fallback",
             taskId);
@@ -500,11 +474,6 @@ public class TaskWorkflowHandler {
             resolvedComment,
             user,
             null);
-      }
-      // The variable lookup ran before the runtime task committed and nothing reached the
-      // workflow, so the caller can retry against the task that now exists.
-      if (namespacedVariables == null) {
-        throw workflowStillPreparing(taskId);
       }
       throw TaskStateConflictException.of(
           String.format(
@@ -595,29 +564,6 @@ public class TaskWorkflowHandler {
         taskId, getNamespacedVariableName(GLOBAL_NAMESPACE, REJECTION_COMMENT_VARIABLE), comment);
     workflowHandler.setProcessVariable(
         taskId, getNamespacedVariableName(GLOBAL_NAMESPACE, REJECTED_BY_VARIABLE), user);
-  }
-
-  private boolean awaitActiveRuntimeTask(WorkflowHandler workflowHandler, UUID taskId) {
-    boolean isActive = workflowHandler.hasActiveRuntimeTask(taskId);
-    int attempt = 1;
-    while (!isActive && attempt < runtimeTaskReadinessAttempts && waitForRuntimeTaskRetry(taskId)) {
-      isActive = workflowHandler.hasActiveRuntimeTask(taskId);
-      attempt++;
-    }
-    return isActive;
-  }
-
-  private boolean waitForRuntimeTaskRetry(UUID taskId) {
-    boolean completed = true;
-    try {
-      TimeUnit.MILLISECONDS.sleep(runtimeTaskReadinessDelayMillis);
-    } catch (InterruptedException exception) {
-      Thread.currentThread().interrupt();
-      completed = false;
-      LOG.warn(
-          "[TaskWorkflowHandler] Interrupted while waiting for Flowable runtime task '{}'", taskId);
-    }
-    return completed;
   }
 
   private Task persistWorkflowAssignees(
@@ -1645,27 +1591,6 @@ public class TaskWorkflowHandler {
       return false;
     }
     return WorkflowHandler.getInstance().hasMultiApprovalSupport(task.getId());
-  }
-
-  // CreateTask commits the task row on its own connection before the workflow command that
-  // creates the runtime task commits, so a caller can list the task and resolve it in between.
-  private static boolean isRuntimeTaskStillBeingCommitted(
-      WorkflowHandler workflowHandler, Task task) {
-    return !TaskRepository.isTerminalStatus(task.getStatus())
-        && !workflowHandler.hasActiveRuntimeTask(task.getId())
-        && isWorkflowStillRunning(task);
-  }
-
-  private static TaskStateConflictException workflowStillPreparing(UUID taskId) {
-    return TaskStateConflictException.of(
-        String.format("The workflow is still preparing task '%s'; retry the resolution", taskId));
-  }
-
-  private static boolean isWorkflowStillRunning(Task task) {
-    return task.getWorkflowInstanceId() != null
-        && ((WorkflowInstanceRepository)
-                Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
-            .isRunning(task.getWorkflowInstanceId());
   }
 
   private boolean isWorkflowManaged(Task task) {

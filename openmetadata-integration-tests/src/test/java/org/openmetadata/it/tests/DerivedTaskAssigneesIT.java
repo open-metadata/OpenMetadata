@@ -36,8 +36,10 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -86,10 +88,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.inheritance.InheritedFields;
 import org.openmetadata.service.jdbi3.TaskRepository;
-import org.openmetadata.service.resources.databases.DatasourceConfig;
-import org.openmetadata.service.tasks.DatabaseTaskLocks;
-import org.openmetadata.service.tasks.TaskLocks;
-import org.openmetadata.service.tasks.TaskResolutionScope;
+import org.openmetadata.service.tasks.TaskWorkflowHandler;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -172,9 +171,9 @@ public class DerivedTaskAssigneesIT {
     Task controlApproval = awaitOpenTask(control.getFullyQualifiedName(), firstReviewer);
     Set<UUID> bothReviewers = Set.of(shared().USER1.getId(), shared().USER2.getId());
 
-    // The server runs in this JVM, so holding the scope stands for the reviewer's resolve still in
-    // progress when the parent's change restarts the term's approval.
-    try (TaskResolutionScope ignored = TaskResolutionScope.open(approval.getId())) {
+    // The reviewer's approve is in progress when the parent's change restarts the term's approval.
+    try (ResolutionInProgress ignored =
+        ResolutionInProgress.finishingWith(approval, () -> approveAsUser1(approval))) {
       replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER2));
 
       Task restarted = awaitOpenTask(control.getFullyQualifiedName(), bothReviewers);
@@ -183,8 +182,6 @@ public class DerivedTaskAssigneesIT {
           held.getFullyQualifiedName(), approval.getWorkflowDefinitionId(), approval.getId());
     }
 
-    ChangeRequestITSupport.resolveAs(
-        SdkClients.user1Client(), approval, "approve", TaskResolutionType.Approved, null);
     awaitTermStatus(held, EntityStatus.APPROVED);
     assertEquals(TaskEntityStatus.Approved, readTask(approval.getId()).getStatus());
     holdNoReviewTask(held.getFullyQualifiedName(), approval.getWorkflowDefinitionId());
@@ -194,18 +191,41 @@ public class DerivedTaskAssigneesIT {
   void termEdit_supersedesAnApprovalOnlyAfterTheResolutionInProgressEnds(TestNamespace ns)
       throws Exception {
     requireEmbeddedServer();
-    // The server runs in this JVM, so holding the scope stands for a reviewer's resolve still in
-    // progress on this server when the edit starts the term's approval again.
-    editSupersedesTheApprovalOnlyOnceItsResolutionEnds(
-        ns, "edited_while_resolving", approval -> TaskResolutionScope.open(approval.getId()));
-  }
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "edited_while_resolving", List.of(), List.of());
+    Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
 
-  @Test
-  void termEdit_supersedesAnApprovalAnotherServerResolvesOnlyAfterThatResolutionEnds(
-      TestNamespace ns) throws Exception {
-    requireEmbeddedServer();
-    editSupersedesTheApprovalOnlyOnceItsResolutionEnds(
-        ns, "edited_while_resolving_elsewhere", DerivedTaskAssigneesIT::anotherServerHolds);
+    Future<Void> edit;
+    // The resolution ends first, then the editor waits for the edit to finish.
+    try (ExecutorService editor = Executors.newSingleThreadExecutor();
+        ResolutionInProgress ignored = ResolutionInProgress.holding(approval)) {
+      edit =
+          editor.submit(
+              () -> {
+                patch(
+                    SdkClients.adminClient(),
+                    Entity.GLOSSARY_TERM,
+                    term.getId(),
+                    "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"edited while resolving\"}]");
+                return null;
+              });
+      Awaitility.await("the edit waits for the resolution in progress")
+          .during(Duration.ofSeconds(3))
+          .atMost(Duration.ofSeconds(10))
+          .pollInterval(Duration.ofMillis(500))
+          .until(
+              () ->
+                  !edit.isDone()
+                      && readTask(approval.getId()).getStatus() == TaskEntityStatus.Open);
+    }
+
+    edit.get(1, TimeUnit.MINUTES);
+    Task restarted = awaitNewerOpenTask(term.getFullyQualifiedName(), approval.getId());
+    Awaitility.await("the newer run supersedes the approval once its resolution ends")
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .until(() -> readTask(approval.getId()).getStatus() == TaskEntityStatus.Cancelled);
+    assertEquals(TaskEntityStatus.Open, readTask(restarted.getId()).getStatus());
   }
 
   @Test
@@ -218,7 +238,15 @@ public class DerivedTaskAssigneesIT {
     TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
 
     CompletableFuture<Void> resolve;
-    try (AutoCloseable ignored = anotherServerHolds(approval)) {
+    // The other server's supersede closes the task and ends its run before it commits.
+    try (ResolutionInProgress ignored =
+        ResolutionInProgress.finishingWith(
+            approval,
+            () -> {
+              tasks.closeTask(tasks.findCommittedTask(approval.getId()), "admin", "Superseded");
+              WorkflowHandler.getInstance()
+                  .terminateTaskProcessInstance(approval.getId(), "Superseded");
+            })) {
       resolve =
           CompletableFuture.runAsync(
               () ->
@@ -233,13 +261,9 @@ public class DerivedTaskAssigneesIT {
           .atMost(Duration.ofSeconds(10))
           .pollInterval(Duration.ofMillis(500))
           .until(() -> !resolve.isDone());
-      // What the other server's supersede does while it holds the lock: close the task, end its
-      // run.
-      tasks.closeTask(tasks.findCommittedTask(approval.getId()), "admin", "Superseded");
-      WorkflowHandler.getInstance().terminateTaskProcessInstance(approval.getId(), "Superseded");
     }
 
-    // Refused either way: 409 once it held the lock and read the task again, 400 if the request
+    // Refused either way: 409 once it held the locks and read the task again, 400 if the request
     // only read the task after the other server cancelled it.
     ExecutionException refused =
         assertThrows(ExecutionException.class, () -> resolve.get(1, TimeUnit.MINUTES));
@@ -258,8 +282,8 @@ public class DerivedTaskAssigneesIT {
     Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
 
     CompletableFuture<Task> close;
-    // The reviewer's approve joins this resolution, so the close waits for both to end.
-    try (TaskResolutionScope ignored = TaskResolutionScope.open(approval.getId())) {
+    try (ResolutionInProgress ignored =
+        ResolutionInProgress.finishingWith(approval, () -> approveAsUser1(approval))) {
       close =
           CompletableFuture.supplyAsync(
               () -> SdkClients.adminClient().tasks().close(approval.getId().toString()));
@@ -268,8 +292,6 @@ public class DerivedTaskAssigneesIT {
           .atMost(Duration.ofSeconds(10))
           .pollInterval(Duration.ofMillis(500))
           .until(() -> !close.isDone());
-      ChangeRequestITSupport.resolveAs(
-          SdkClients.user1Client(), approval, "approve", TaskResolutionType.Approved, null);
     }
 
     ExecutionException refused =
@@ -289,7 +311,7 @@ public class DerivedTaskAssigneesIT {
     Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
     String workflowInstanceId = approval.getWorkflowInstanceId().toString();
 
-    try (AutoCloseable ignored = anotherServerHolds(approval)) {
+    try (ResolutionInProgress ignored = ResolutionInProgress.holding(approval)) {
       HttpResponse<String> refused = terminate(workflowInstanceId);
       assertEquals(409, refused.statusCode(), refused.body());
     }
@@ -1400,40 +1422,6 @@ public class DerivedTaskAssigneesIT {
             task -> task != null && expectedAssignees.equals(ids(task.getAssignees())));
   }
 
-  // The edit starts the term's approval again while a reviewer resolves the open one: the newer
-  // run opens its task at once and supersedes the approval only once the resolution ends.
-  private void editSupersedesTheApprovalOnlyOnceItsResolutionEnds(
-      TestNamespace ns, String termName, Function<Task, AutoCloseable> resolutionInProgress)
-      throws Exception {
-    Glossary glossary = createGlossary(ns, shared().USER1);
-    GlossaryTerm term = createTerm(glossary, null, termName, List.of(), List.of());
-    Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
-
-    Task restarted;
-    try (AutoCloseable ignored = resolutionInProgress.apply(approval)) {
-      patch(
-          SdkClients.adminClient(),
-          Entity.GLOSSARY_TERM,
-          term.getId(),
-          "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"edited while resolving\"}]");
-      restarted = awaitNewerOpenTask(term.getFullyQualifiedName(), approval.getId());
-      Awaitility.await("the approval being resolved stays open")
-          .during(Duration.ofSeconds(5))
-          .atMost(Duration.ofSeconds(10))
-          .pollInterval(Duration.ofSeconds(1))
-          .until(() -> readTask(approval.getId()).getStatus() == TaskEntityStatus.Open);
-    }
-
-    Awaitility.await("the newer run supersedes the approval once its resolution ends")
-        .atMost(TIMEOUT)
-        .pollInterval(POLL)
-        .until(() -> readTask(approval.getId()).getStatus() == TaskEntityStatus.Cancelled);
-    assertEquals(TaskEntityStatus.Open, readTask(restarted.getId()).getStatus());
-  }
-
-  // Another server resolving or superseding a task holds the task's lock on a database connection
-  // of its own. The database is all the servers share, so the lock taken here on a second
-  // connection is all this server can see of that other one.
   /** Calls terminate directly, since the SDK client does not expose a 2xx status code. */
   private static HttpResponse<String> terminate(String workflowInstanceId)
       throws IOException, InterruptedException {
@@ -1451,18 +1439,21 @@ public class DerivedTaskAssigneesIT {
     }
   }
 
-  // These tests hold a task the way the server's own resolution does, so they need its JVM.
+  // These tests hold a task's rows through the server's own repositories, so they need its JVM.
   private static void requireEmbeddedServer() {
     assumeFalse(OssTestServer.isExternalMode(), "Holds a task inside the embedded server's JVM");
   }
 
-  private static AutoCloseable anotherServerHolds(Task task) {
-    TaskLocks.Held held =
-        new DatabaseTaskLocks(
-                Entity.getJdbi(), Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL()))
-            .acquire(task.getId(), Duration.ZERO)
-            .orElseThrow();
-    return held::release;
+  private static void approveAsUser1(Task approval) {
+    TaskWorkflowHandler.getInstance()
+        .resolveTask(
+            approval,
+            "approve",
+            TaskResolutionType.Approved,
+            null,
+            null,
+            null,
+            shared().USER1.getName());
   }
 
   private Task awaitNewerOpenTask(String aboutFqn, UUID olderTaskId) {
