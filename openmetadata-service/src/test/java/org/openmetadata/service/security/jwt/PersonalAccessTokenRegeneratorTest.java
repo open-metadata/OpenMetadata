@@ -41,14 +41,19 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.NavigableMap;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.openmetadata.schema.TokenInterface;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.jwt.JWTTokenConfiguration;
 import org.openmetadata.schema.auth.PersonalAccessToken;
@@ -205,7 +210,7 @@ class PersonalAccessTokenRegeneratorTest {
   }
 
   @Test
-  void skipsPatExpiringWithinCurrentSecondAndAvoidsRotatingReplacementRowTwice() throws Exception {
+  void skipsPatExpiringWithinCurrentSecond() throws Exception {
     configure(mlDsaPair, "mldsa-key");
     User alice = user("alice", "alice@example.com", false);
     long subSecondExpiryMs = NOW.toEpochMilli() + 500;
@@ -223,6 +228,101 @@ class PersonalAccessTokenRegeneratorTest {
     assertEquals(Outcome.SKIPPED, results.getFirst().outcome());
     assertEquals(PersonalAccessTokenRegenerator.TOKEN_EXPIRED, results.getFirst().detail());
     verify(tokenRepository, never()).replacePersonalAccessToken(any(), any(), any());
+  }
+
+  @Test
+  void multiPageRotationRotatesEachOriginalPatOnceWithoutReRotatingReplacementRows()
+      throws Exception {
+    final int totalOriginalPats = PersonalAccessTokenRegenerator.PAGE_SIZE + 5;
+    configure(rsaPair, "rsa-old");
+    User alice = user("alice", "alice@example.com", false);
+    long futureExpiryMs = NOW.plusSeconds(86400 * 7).toEpochMilli();
+
+    NavigableMap<String, PersonalAccessToken> table = new TreeMap<>();
+    Set<UUID> originalIds = new HashSet<>();
+    Set<String> expectedNames = new HashSet<>();
+    for (int i = 1; i <= totalOriginalPats; i++) {
+      // Originals live in the middle prefix "5000..." so replacements can land strictly before
+      // ("1000...") or strictly after ("f000...") the page-1 cursor.
+      UUID originalId = UUID.fromString(String.format("50000000-0000-0000-0000-%012d", i));
+      String name = "pat-" + i;
+      originalIds.add(originalId);
+      expectedNames.add(name);
+      table.put(
+          originalId.toString(),
+          pat(
+              originalId,
+              name,
+              alice.getId(),
+              mintPat(alice, new Date(futureExpiryMs)),
+              futureExpiryMs));
+    }
+
+    configure(mlDsaPair, "mldsa-new");
+    AtomicInteger replacementSeq = new AtomicInteger(0);
+    AtomicInteger replaceCalls = new AtomicInteger(0);
+    AtomicInteger pageCalls = new AtomicInteger(0);
+
+    when(userRepository.get(any(), eq(alice.getId()), any(), eq(Include.NON_DELETED), anyBoolean()))
+        .thenReturn(alice);
+    when(tokenRepository.findPageByType(
+            eq(TokenType.PERSONAL_ACCESS_TOKEN.value()), anyString(), anyInt()))
+        .thenAnswer(
+            invocation -> {
+              pageCalls.incrementAndGet();
+              String after = invocation.getArgument(1);
+              int limit = invocation.getArgument(2);
+              return table.tailMap(after, false).values().stream()
+                  .limit(limit)
+                  .map(TokenInterface.class::cast)
+                  .toList();
+            });
+    when(tokenRepository.replacePersonalAccessToken(eq("alice"), anyString(), any()))
+        .thenAnswer(
+            invocation -> {
+              replaceCalls.incrementAndGet();
+              String oldId = invocation.getArgument(1);
+              PersonalAccessToken replacement = invocation.getArgument(2);
+              PersonalAccessToken removed = table.remove(oldId);
+              if (removed == null) {
+                return false;
+              }
+              table.put(replacement.getToken().toString(), replacement);
+              return true;
+            });
+
+    PersonalAccessTokenRegenerator paginatedRegenerator =
+        new PersonalAccessTokenRegenerator(
+            tokenRepository,
+            userRepository,
+            generator,
+            FIXED_CLOCK,
+            () -> {
+              int n = replacementSeq.incrementAndGet();
+              // Even replacements sort after the page-1 cursor ("f000...") and appear on later
+              // pages; odd replacements sort before ("1000...").
+              String prefix = (n % 2 == 0) ? "f0000000" : "10000000";
+              return UUID.fromString(String.format("%s-0000-0000-0000-%012d", prefix, n));
+            });
+
+    List<TokenResult> results = paginatedRegenerator.regenerateAll(Scope.ALL);
+
+    assertTrue(pageCalls.get() >= 2, "must traverse multiple keyset pages");
+    assertEquals(totalOriginalPats, results.size(), "each original PAT appears once in results");
+    assertEquals(
+        totalOriginalPats,
+        replaceCalls.get(),
+        "replacement rows must never be rotated a second time");
+    assertTrue(results.stream().allMatch(r -> r.outcome() == Outcome.REGENERATED));
+    assertEquals(totalOriginalPats, table.size());
+    Set<String> finalNames = new HashSet<>();
+    for (PersonalAccessToken finalPat : table.values()) {
+      assertTrue(!originalIds.contains(finalPat.getToken()), "all original row UUIDs replaced");
+      assertTrue(paginatedRegenerator.isCurrent(finalPat.getJwtToken()));
+      assertEquals("ML-DSA-65", JWT.decode(finalPat.getJwtToken()).getAlgorithm());
+      finalNames.add(finalPat.getTokenName());
+    }
+    assertEquals(expectedNames, finalNames);
   }
 
   @Test

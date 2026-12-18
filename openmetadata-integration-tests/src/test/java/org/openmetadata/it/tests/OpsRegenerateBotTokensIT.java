@@ -278,10 +278,8 @@ class OpsRegenerateBotTokensIT {
             .orElseThrow();
     assertNotEquals(leakedPat.getJwtToken(), rotated.getJwtToken(), "PAT JWT replaced");
     assertNotEquals(leakedPat.getToken(), rotated.getToken(), "PAT row UUID rotated");
-    assertEquals(
-        200,
-        CredentialFixtures.status(LOGGED_IN_USER, rotated.getJwtToken()),
-        "replacement PAT works immediately");
+    // Poll ONLY the old token before presenting the replacement so an unknown-token reload on the
+    // replacement cannot mask whether the fingerprint sweep enforces maxStaleness on a warm cache.
     Duration bound = CredentialSourceTestSupport.serverMaxStaleness();
     Awaitility.await("replaced PAT answers 401 within maxStaleness " + bound)
         .atMost(bound.plusSeconds(1).toMillis(), TimeUnit.MILLISECONDS)
@@ -290,6 +288,10 @@ class OpsRegenerateBotTokensIT {
             () ->
                 assertEquals(
                     401, CredentialFixtures.status(LOGGED_IN_USER, leakedPat.getJwtToken())));
+    assertEquals(
+        200,
+        CredentialFixtures.status(LOGGED_IN_USER, rotated.getJwtToken()),
+        "replacement PAT works after old token is rejected");
   }
 
   private static PersonalAccessToken patWithRetiredKey(User owner, String tokenName) {

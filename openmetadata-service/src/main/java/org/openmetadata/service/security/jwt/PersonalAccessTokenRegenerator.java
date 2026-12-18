@@ -29,6 +29,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.TokenInterface;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
@@ -72,10 +73,16 @@ public class PersonalAccessTokenRegenerator {
   private final UserRepository userRepository;
   private final JWTTokenGenerator generator;
   private final Clock clock;
+  private final Supplier<UUID> tokenIdGenerator;
 
   public PersonalAccessTokenRegenerator(
       TokenRepository tokenRepository, UserRepository userRepository) {
-    this(tokenRepository, userRepository, JWTTokenGenerator.getInstance(), Clock.systemUTC());
+    this(
+        tokenRepository,
+        userRepository,
+        JWTTokenGenerator.getInstance(),
+        Clock.systemUTC(),
+        UUID::randomUUID);
   }
 
   PersonalAccessTokenRegenerator(
@@ -83,10 +90,20 @@ public class PersonalAccessTokenRegenerator {
       UserRepository userRepository,
       JWTTokenGenerator generator,
       Clock clock) {
+    this(tokenRepository, userRepository, generator, clock, UUID::randomUUID);
+  }
+
+  PersonalAccessTokenRegenerator(
+      TokenRepository tokenRepository,
+      UserRepository userRepository,
+      JWTTokenGenerator generator,
+      Clock clock,
+      Supplier<UUID> tokenIdGenerator) {
     this.tokenRepository = Objects.requireNonNull(tokenRepository, "tokenRepository");
     this.userRepository = Objects.requireNonNull(userRepository, "userRepository");
     this.generator = Objects.requireNonNull(generator, "generator");
     this.clock = Objects.requireNonNull(clock, "clock");
+    this.tokenIdGenerator = Objects.requireNonNull(tokenIdGenerator, "tokenIdGenerator");
   }
 
   public List<TokenResult> regenerateAll(Scope scope) {
@@ -201,7 +218,8 @@ public class PersonalAccessTokenRegenerator {
     if (!isCurrent(authMechanism.getJWTToken())) {
       result = new TokenResult(user.getName(), tokenLabel, Outcome.FAILED, KEY_PAIR_MISMATCH);
     } else {
-      PersonalAccessToken updated = copyWithJwt(pat, authMechanism.getJWTToken());
+      PersonalAccessToken updated =
+          copyWithJwt(pat, tokenIdGenerator.get(), authMechanism.getJWTToken());
       boolean replaced =
           tokenRepository.replacePersonalAccessToken(
               user.getName(), pat.getToken().toString(), updated);
@@ -217,9 +235,10 @@ public class PersonalAccessTokenRegenerator {
     return result;
   }
 
-  private static PersonalAccessToken copyWithJwt(PersonalAccessToken source, String jwtToken) {
+  private static PersonalAccessToken copyWithJwt(
+      PersonalAccessToken source, UUID replacementTokenId, String jwtToken) {
     PersonalAccessToken updated = new PersonalAccessToken();
-    updated.setToken(UUID.randomUUID());
+    updated.setToken(Objects.requireNonNull(replacementTokenId, "replacementTokenId"));
     updated.setTokenName(source.getTokenName());
     updated.setUserId(source.getUserId());
     updated.setTokenType(TokenType.PERSONAL_ACCESS_TOKEN);
