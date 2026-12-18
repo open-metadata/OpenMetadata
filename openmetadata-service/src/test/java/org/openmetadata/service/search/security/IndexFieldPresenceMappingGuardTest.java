@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.InputStream;
+import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -110,25 +111,23 @@ class IndexFieldPresenceMappingGuardTest {
         mappings.size() > 50,
         "expected to scan the shipped mappings under /elasticsearch/en/, found " + mappings.size());
     for (String file : mappings) {
+      assertFieldCoverage(file, "owners", registeredNoOwners, ownerExceptions);
+      assertFieldCoverage(file, "domains", registeredNoDomains, domainExceptions);
+    }
+  }
+
+  private static void assertFieldCoverage(
+      String file, String field, Set<String> registered, Set<String> exceptions) throws Exception {
+    if (!mapsTopLevel(file, field)) {
       String type = entityTypeOf(file);
-      if (!mapsTopLevel(file, "owners")) {
-        assertTrue(
-            registeredNoOwners.contains(type) || ownerExceptions.contains(type),
-            type
-                + " ("
-                + file
-                + ") maps no top-level owners but is neither registered in IndexFieldPresence nor a "
-                + "documented exception");
-      }
-      if (!mapsTopLevel(file, "domains")) {
-        assertTrue(
-            registeredNoDomains.contains(type) || domainExceptions.contains(type),
-            type
-                + " ("
-                + file
-                + ") maps no top-level domains but is neither registered in IndexFieldPresence nor a "
-                + "documented exception");
-      }
+      assertTrue(
+          registered.contains(type) || exceptions.contains(type),
+          type
+              + " ("
+              + file
+              + ") maps no top-level "
+              + field
+              + " but is neither registered in IndexFieldPresence nor a documented exception");
     }
   }
 
@@ -193,39 +192,47 @@ class IndexFieldPresenceMappingGuardTest {
    * whether the spec module is unpacked on disk (reactor build) or packaged as a JAR.
    */
   private static List<String> mappingFileNames() throws Exception {
-    java.net.URL marker =
+    URL marker =
         IndexFieldPresenceMappingGuardTest.class.getResource(
             "/elasticsearch/en/table_index_mapping.json");
     assertTrue(marker != null, "table index mapping is not on the test classpath");
     List<String> names = new ArrayList<>();
     String external = marker.toExternalForm();
     if (external.startsWith("file:")) {
-      Path dir = Paths.get(marker.toURI()).getParent();
-      try (var stream = Files.list(dir)) {
-        stream.forEach(
-            p -> {
-              String name = p.getFileName().toString();
-              if (name.endsWith("_index_mapping.json")) {
-                names.add(name);
-              }
-            });
-      }
+      collectDiskMappings(marker, names);
     } else if (external.startsWith("jar:")) {
-      // jar:file:/.../openmetadata-spec-*.jar!/elasticsearch/en/table_index_mapping.json
-      String jarPath = external.substring("jar:file:".length(), external.indexOf('!'));
-      try (JarFile jar = new JarFile(URLDecoder.decode(jarPath, StandardCharsets.UTF_8))) {
-        Enumeration<JarEntry> entries = jar.entries();
-        while (entries.hasMoreElements()) {
-          String name = entries.nextElement().getName();
-          if (name.startsWith("elasticsearch/en/") && name.endsWith("_index_mapping.json")) {
-            int slash = name.lastIndexOf('/');
-            names.add(slash >= 0 ? name.substring(slash + 1) : name);
-          }
-        }
-      }
+      collectJarMappings(external, names);
     } else {
       fail("unsupported mapping resource URL: " + external);
     }
     return names.stream().sorted().toList();
+  }
+
+  private static void collectDiskMappings(URL marker, List<String> names) throws Exception {
+    Path dir = Paths.get(marker.toURI()).getParent();
+    try (var stream = Files.list(dir)) {
+      stream.forEach(
+          p -> {
+            String name = p.getFileName().toString();
+            if (name.endsWith("_index_mapping.json")) {
+              names.add(name);
+            }
+          });
+    }
+  }
+
+  private static void collectJarMappings(String external, List<String> names) throws Exception {
+    // jar:file:/.../openmetadata-spec-*.jar!/elasticsearch/en/table_index_mapping.json
+    String jarPath = external.substring("jar:file:".length(), external.indexOf('!'));
+    try (JarFile jar = new JarFile(URLDecoder.decode(jarPath, StandardCharsets.UTF_8))) {
+      Enumeration<JarEntry> entries = jar.entries();
+      while (entries.hasMoreElements()) {
+        String name = entries.nextElement().getName();
+        if (name.startsWith("elasticsearch/en/") && name.endsWith("_index_mapping.json")) {
+          int slash = name.lastIndexOf('/');
+          names.add(slash >= 0 ? name.substring(slash + 1) : name);
+        }
+      }
+    }
   }
 }
