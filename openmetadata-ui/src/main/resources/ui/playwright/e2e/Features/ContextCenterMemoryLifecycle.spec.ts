@@ -12,6 +12,7 @@
  */
 
 import { APIRequestContext, expect, Response } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { clickIgnoringToasts, createNewPage, uuid } from '../../utils/common';
 import {
   createMemoryViaApi,
@@ -65,16 +66,6 @@ const waitForMemoriesListed = async (
 const isStatusPatchOf = (id: string) => (response: Response) =>
   response.request().method() === 'PATCH' &&
   new URL(response.url()).pathname === `${MEMORIES_API}/${id}`;
-
-const isListSearchFor = (query: string) => (response: Response) => {
-  const url = new URL(response.url());
-
-  return (
-    response.request().method() === 'GET' &&
-    url.pathname === MEMORIES_API &&
-    url.searchParams.get('q') === query
-  );
-};
 
 test.describe(
   'Context Center - Memory lifecycle',
@@ -178,164 +169,199 @@ test.describe(
       }
     });
 
-    test('status filter combines with text search, author and sort', async ({
-      page,
-    }) => {
-      test.slow();
-      await navigateToMemories(page);
-      await expect(page.getByTestId('memory-status-filter')).toContainText(
-        '3 Statuses'
-      );
-      await expect(
-        await searchAndGetMemoryRow(page, successor.title, successor.id)
-      ).toBeVisible();
-      await expect(
-        await searchAndGetMemoryRow(page, superseded.title, superseded.id)
-      ).not.toBeVisible();
+    test(
+      'status filter combines with text search, author and sort',
+      migratedTo.split(
+        'src/pages/ContextCenterPage/ContextCenterMemoriesPage/ContextCenterMemoriesPage.lifecycle.browser.test.tsx',
+        'ContextMemoryLifecycleIT#statusSelectionCombinesWithSearchAndAuthorWithoutChangingOrdinarySearch'
+      ),
+      async ({ page }) => {
+        test.slow();
+        await navigateToMemories(page);
+        await expect(page.getByTestId('memory-status-filter')).toContainText(
+          '3 Statuses'
+        );
+        await expect(
+          await searchAndGetMemoryRow(page, successor.title, successor.id)
+        ).toBeVisible();
+        await expect(
+          await searchAndGetMemoryRow(page, superseded.title, superseded.id)
+        ).not.toBeVisible();
 
-      await page.getByTestId('memory-status-filter').click();
-      await page.getByRole('menuitemcheckbox', { name: 'Superseded' }).click();
-      await page.keyboard.press('Escape');
-      await expect(page.getByTestId('memory-status-filter')).toContainText(
-        '4 Statuses'
-      );
-      await expect(
-        page.getByTestId(`memory-row-${superseded.id}`)
-      ).toBeVisible();
+        await page.getByTestId('memory-status-filter').click();
+        await page
+          .getByRole('menuitemcheckbox', { name: 'Superseded' })
+          .click();
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('memory-status-filter')).toContainText(
+          '4 Statuses'
+        );
+        await expect(
+          page.getByTestId(`memory-row-${superseded.id}`)
+        ).toBeVisible();
 
-      await page.getByTestId('memory-count-card-created-by-me').click();
-      await expect(
-        page.getByTestId(`memory-row-${superseded.id}`)
-      ).toBeVisible();
-      await page.getByRole('button', { name: /sort/i }).click();
-      await page.getByRole('menuitemradio', { name: 'Most Used' }).click();
-      await expect(
-        page.getByTestId(`memory-row-${superseded.id}`)
-      ).toBeVisible();
-    });
+        await page.getByTestId('memory-count-card-created-by-me').click();
+        await expect(
+          page.getByTestId(`memory-row-${superseded.id}`)
+        ).toBeVisible();
+        await page.getByRole('button', { name: /sort/i }).click();
+        await page.getByRole('menuitemradio', { name: 'Most Used' }).click();
+        await expect(
+          page.getByTestId(`memory-row-${superseded.id}`)
+        ).toBeVisible();
+      }
+    );
 
-    test('unprocessed memories appear by default', async ({ page }) => {
-      await navigateToMemories(page);
-      const row = await searchAndGetMemoryRow(
-        page,
-        unprocessed.title,
-        unprocessed.id
-      );
-      await expect(
-        row.getByTestId(`memory-status-${unprocessed.id}`)
-      ).toContainText('Unprocessed');
-      await row.click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog.getByTestId('memory-lifecycle-status')).toContainText(
-        'Unprocessed'
-      );
-      await page.screenshot({
-        path: test.info().outputPath('unprocessed-memory.png'),
-      });
-      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await page.getByTestId('memory-status-filter').click();
-      await page.getByRole('menuitemcheckbox', { name: 'Unprocessed' }).click();
-      await page.keyboard.press('Escape');
-      await expect(page.getByTestId('memory-status-filter')).toContainText(
-        '2 Statuses'
-      );
-      await expect(row).not.toBeVisible();
-    });
+    test(
+      'unprocessed memories appear by default',
+      migratedTo.browser(
+        'src/pages/ContextCenterPage/ContextCenterMemoriesPage/ContextCenterMemoriesPage.lifecycle.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await navigateToMemories(page);
+        const row = await searchAndGetMemoryRow(
+          page,
+          unprocessed.title,
+          unprocessed.id
+        );
+        await expect(
+          row.getByTestId(`memory-status-${unprocessed.id}`)
+        ).toContainText('Unprocessed');
+        await row.click();
+        const dialog = page.getByRole('dialog');
+        await expect(
+          dialog.getByTestId('memory-lifecycle-status')
+        ).toContainText('Unprocessed');
+        await page.screenshot({
+          path: test.info().outputPath('unprocessed-memory.png'),
+        });
+        await dialog
+          .getByRole('button', { name: 'Cancel', exact: true })
+          .click();
+        await page.getByTestId('memory-status-filter').click();
+        await page
+          .getByRole('menuitemcheckbox', { name: 'Unprocessed' })
+          .click();
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('memory-status-filter')).toContainText(
+          '2 Statuses'
+        );
+        await expect(row).not.toBeVisible();
+      }
+    );
 
-    test('retired details show reasons and successor', async ({ page }) => {
-      test.slow();
-      await navigateToMemories(page);
-      await page.getByTestId('memory-status-filter').click();
-      await page.getByRole('menuitemcheckbox', { name: 'Superseded' }).click();
-      await page.keyboard.press('Escape');
+    test(
+      'retired details show reasons and successor',
+      migratedTo.browser(
+        'src/pages/ContextCenterPage/ContextCenterMemoriesPage/ContextCenterMemoriesPage.lifecycle.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
+        await navigateToMemories(page);
+        await page.getByTestId('memory-status-filter').click();
+        await page
+          .getByRole('menuitemcheckbox', { name: 'Superseded' })
+          .click();
+        await page.keyboard.press('Escape');
 
-      const supersededRow = await searchAndGetMemoryRow(
-        page,
-        superseded.title,
-        superseded.id
-      );
-      await expect(
-        supersededRow.getByTestId(`memory-status-${superseded.id}`)
-      ).toContainText('Superseded');
-      await expect(
-        supersededRow.getByTestId(`memory-status-reason-${superseded.id}`)
-      ).toContainText(supersededReason);
-      await supersededRow.click();
+        const supersededRow = await searchAndGetMemoryRow(
+          page,
+          superseded.title,
+          superseded.id
+        );
+        await expect(
+          supersededRow.getByTestId(`memory-status-${superseded.id}`)
+        ).toContainText('Superseded');
+        await expect(
+          supersededRow.getByTestId(`memory-status-reason-${superseded.id}`)
+        ).toContainText(supersededReason);
+        await supersededRow.click();
 
-      const dialog = page.getByRole('dialog');
-      await expect(dialog.getByTestId('memory-lifecycle-status')).toContainText(
-        'Superseded'
-      );
-      await expect(dialog.getByTestId('memory-lifecycle-reason')).toContainText(
-        supersededReason
-      );
-      await page.screenshot({
-        path: test.info().outputPath('superseded-memory.png'),
-        animations: 'disabled',
-      });
-      await dialog.getByTestId('memory-lifecycle-successor').click();
-      await expect(page).toHaveURL(new RegExp(`memory=${successor.name}`));
-      await expect(
-        dialog.getByText(successor.title, { exact: true })
-      ).toBeVisible();
+        const dialog = page.getByRole('dialog');
+        await expect(
+          dialog.getByTestId('memory-lifecycle-status')
+        ).toContainText('Superseded');
+        await expect(
+          dialog.getByTestId('memory-lifecycle-reason')
+        ).toContainText(supersededReason);
+        await page.screenshot({
+          path: test.info().outputPath('superseded-memory.png'),
+          animations: 'disabled',
+        });
+        await dialog.getByTestId('memory-lifecycle-successor').click();
+        await expect(page).toHaveURL(new RegExp(`memory=${successor.name}`));
+        await expect(
+          dialog.getByText(successor.title, { exact: true })
+        ).toBeVisible();
 
-      await page.goto(`${MEMORIES_URL}?memory=${invalidated.name}`);
-      await waitForAllLoadersToDisappear(page);
-      await expect(dialog.getByTestId('memory-lifecycle-status')).toContainText(
-        'Invalidated'
-      );
-      await expect(dialog.getByTestId('memory-lifecycle-reason')).toContainText(
-        invalidatedReason
-      );
-      await page.screenshot({
-        path: test.info().outputPath('invalidated-memory.png'),
-        animations: 'disabled',
-      });
-    });
+        await page.goto(`${MEMORIES_URL}?memory=${invalidated.name}`);
+        await waitForAllLoadersToDisappear(page);
+        await expect(
+          dialog.getByTestId('memory-lifecycle-status')
+        ).toContainText('Invalidated');
+        await expect(
+          dialog.getByTestId('memory-lifecycle-reason')
+        ).toContainText(invalidatedReason);
+        await page.screenshot({
+          path: test.info().outputPath('invalidated-memory.png'),
+          animations: 'disabled',
+        });
+      }
+    );
 
-    test('linked memory modals stay closed after cancel, escape, editing and successor navigation', async ({
-      page,
-    }) => {
-      await page.goto(`${MEMORIES_URL}?memory=${superseded.name}`);
-      const dialog = page.getByRole('dialog');
-      await expect(dialog.getByTestId('memory-lifecycle-status')).toContainText(
-        'Superseded'
-      );
-      await dialog.getByTestId('memory-lifecycle-successor').click();
-      await expect(
-        dialog.getByText(successor.title, { exact: true })
-      ).toBeVisible();
-      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await expect(page).not.toHaveURL(/memory=/);
-      await expect(dialog).not.toBeVisible();
+    test(
+      'linked memory modals stay closed after cancel, escape, editing and successor navigation',
+      migratedTo.browser(
+        'src/pages/ContextCenterPage/ContextCenterMemoriesPage/ContextCenterMemoriesPage.lifecycle.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await page.goto(`${MEMORIES_URL}?memory=${superseded.name}`);
+        const dialog = page.getByRole('dialog');
+        await expect(
+          dialog.getByTestId('memory-lifecycle-status')
+        ).toContainText('Superseded');
+        await dialog.getByTestId('memory-lifecycle-successor').click();
+        await expect(
+          dialog.getByText(successor.title, { exact: true })
+        ).toBeVisible();
+        await dialog
+          .getByRole('button', { name: 'Cancel', exact: true })
+          .click();
+        await expect(page).not.toHaveURL(/memory=/);
+        await expect(dialog).not.toBeVisible();
 
-      const preservedQuery = 'source=modal-regression';
-      const memoryUrl = `${MEMORIES_URL}?memory=${successor.name}&${preservedQuery}`;
-      await page.goto(memoryUrl);
-      await expect(dialog).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(page).toHaveURL(new RegExp(`\\?${preservedQuery}$`));
-      await expect(dialog).not.toBeVisible();
+        const preservedQuery = 'source=modal-regression';
+        const memoryUrl = `${MEMORIES_URL}?memory=${successor.name}&${preservedQuery}`;
+        await page.goto(memoryUrl);
+        await expect(dialog).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page).toHaveURL(new RegExp(`\\?${preservedQuery}$`));
+        await expect(dialog).not.toBeVisible();
 
-      await page.goto(memoryUrl);
-      await dialog.getByRole('button', { name: 'Edit', exact: true }).click();
-      await expect(
-        dialog.getByRole('textbox', { name: 'Title', exact: true })
-      ).toBeEditable();
-      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await expect(page).toHaveURL(new RegExp(`\\?${preservedQuery}$`));
-      await expect(dialog).not.toBeVisible();
+        await page.goto(memoryUrl);
+        await dialog.getByRole('button', { name: 'Edit', exact: true }).click();
+        await expect(
+          dialog.getByRole('textbox', { name: 'Title', exact: true })
+        ).toBeEditable();
+        await dialog
+          .getByRole('button', { name: 'Cancel', exact: true })
+          .click();
+        await expect(page).toHaveURL(new RegExp(`\\?${preservedQuery}$`));
+        await expect(dialog).not.toBeVisible();
 
-      await page.goto(memoryUrl);
-      await expect(dialog).toBeVisible();
-      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-      await expect(page).toHaveURL(new RegExp(`\\?${preservedQuery}$`));
-      await expect(dialog).not.toBeVisible();
-      await page.getByTestId('memory-status-filter').click();
-      await expect(
-        page.getByRole('menuitemcheckbox', { name: 'Approved' })
-      ).toBeVisible();
-    });
+        await page.goto(memoryUrl);
+        await expect(dialog).toBeVisible();
+        await dialog
+          .getByRole('button', { name: 'Close', exact: true })
+          .click();
+        await expect(page).toHaveURL(new RegExp(`\\?${preservedQuery}$`));
+        await expect(dialog).not.toBeVisible();
+        await page.getByTestId('memory-status-filter').click();
+        await expect(
+          page.getByRole('menuitemcheckbox', { name: 'Approved' })
+        ).toBeVisible();
+      }
+    );
 
     for (const { kind, verb, button, stage } of [
       {
@@ -351,100 +377,49 @@ test.describe(
         stage: 'Rejected',
       },
     ]) {
-      test(`an admin ${verb} an unprocessed memory from its panel`, async ({
-        browser,
-        page,
-      }) => {
-        const { apiContext, afterAction } = await createNewPage(browser);
-        try {
-          const memory = await createPendingMemory(apiContext, kind);
-          await waitForMemoriesListed(apiContext, memory.title, [memory.id]);
+      test(
+        `an admin ${verb} an unprocessed memory from its panel`,
+        migratedTo.split(
+          'src/pages/ContextCenterPage/ContextCenterMemoriesPage/ContextCenterMemoriesPage.lifecycle.browser.test.tsx',
+          'ContextMemoryLifecycleIT#anUnprocessedMemoryIsDecidedByTheVersionGuardedStatusPatch'
+        ),
+        async ({ browser, page }) => {
+          const { apiContext, afterAction } = await createNewPage(browser);
+          try {
+            const memory = await createPendingMemory(apiContext, kind);
+            await waitForMemoriesListed(apiContext, memory.title, [memory.id]);
 
-          await navigateToMemories(page);
-          const row = await searchAndGetMemoryRow(
-            page,
-            memory.title,
-            memory.id
-          );
-          await row.click();
-          const dialog = getMemoryDialog(page);
-          await expect(
-            dialog.getByTestId('memory-lifecycle-status')
-          ).toContainText('Unprocessed');
-          await expect(dialog.getByTestId('memory-approve-btn')).toBeVisible();
-          await expect(dialog.getByTestId('memory-reject-btn')).toBeVisible();
+            await navigateToMemories(page);
+            const row = await searchAndGetMemoryRow(
+              page,
+              memory.title,
+              memory.id
+            );
+            await row.click();
+            const dialog = getMemoryDialog(page);
+            await expect(
+              dialog.getByTestId('memory-lifecycle-status')
+            ).toContainText('Unprocessed');
+            await expect(
+              dialog.getByTestId('memory-approve-btn')
+            ).toBeVisible();
+            await expect(dialog.getByTestId('memory-reject-btn')).toBeVisible();
 
-          const decided = waitForResponseWithStatus(
-            page,
-            isStatusPatchOf(memory.id),
-            200
-          );
-          await clickIgnoringToasts(dialog.getByTestId(button));
-          await decided;
+            const decided = waitForResponseWithStatus(
+              page,
+              isStatusPatchOf(memory.id),
+              200
+            );
+            await clickIgnoringToasts(dialog.getByTestId(button));
+            await decided;
 
-          await expect(dialog).not.toBeVisible();
-          expect(await getMemoryStatus(apiContext, memory.id)).toBe(stage);
-        } finally {
-          await afterAction();
+            await expect(dialog).not.toBeVisible();
+            expect(await getMemoryStatus(apiContext, memory.id)).toBe(stage);
+          } finally {
+            await afterAction();
+          }
         }
-      });
+      );
     }
-
-    test('approving the pending memories listed approves the unprocessed ones and leaves a draft alone', async ({
-      browser,
-      page,
-    }) => {
-      const { apiContext, afterAction } = await createNewPage(browser);
-      try {
-        // A search term only these memories carry keeps other workers' memories out of the count.
-        const term = `cc_lifecycle_pending_${uuid()}`;
-        const first = await createPendingMemory(apiContext, 'pending_first', {
-          title: `${term} first`,
-        });
-        const second = await createPendingMemory(apiContext, 'pending_second', {
-          title: `${term} second`,
-        });
-        const draft = await createPendingMemory(apiContext, 'pending_draft', {
-          title: `${term} draft`,
-          entityStatus: 'Draft',
-        });
-        await waitForMemoriesListed(apiContext, term, [
-          first.id,
-          second.id,
-          draft.id,
-        ]);
-
-        await navigateToMemories(page);
-        const draftRow = await searchAndGetMemoryRow(page, term, draft.id);
-        await expect(
-          draftRow.getByTestId(`memory-status-${draft.id}`)
-        ).toContainText('Draft');
-        for (const memory of [first, second]) {
-          await expect(
-            page.getByTestId(`memory-status-${memory.id}`)
-          ).toContainText('Unprocessed');
-        }
-        const approvePending = page.getByTestId('approve-pending-memories-btn');
-        await expect(approvePending).toHaveText(/\b2 pending\b/);
-
-        const approvals = [first, second].map((memory) =>
-          waitForResponseWithStatus(page, isStatusPatchOf(memory.id), 200)
-        );
-        // The list refetches once every approval has settled, so a write to the draft has landed too.
-        const refreshed = waitForResponseWithStatus(
-          page,
-          isListSearchFor(term),
-          200
-        );
-        await clickIgnoringToasts(approvePending);
-        await Promise.all([...approvals, refreshed]);
-
-        expect(await getMemoryStatus(apiContext, first.id)).toBe('Approved');
-        expect(await getMemoryStatus(apiContext, second.id)).toBe('Approved');
-        expect(await getMemoryStatus(apiContext, draft.id)).toBe('Draft');
-      } finally {
-        await afterAction();
-      }
-    });
   }
 );

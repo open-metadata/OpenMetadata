@@ -18,6 +18,8 @@ import uuid
 from unittest import TestCase
 from unittest.mock import patch
 
+import pytest
+
 from metadata.generated.schema.api.data.createDashboardDataModel import (
     CreateDashboardDataModelRequest,
 )
@@ -58,6 +60,7 @@ from metadata.ingestion.models.custom_basemodel_validation import (
 )
 from metadata.profiler.api.models import ProfilerResponse
 from metadata.utils.entity_link import CustomColumnName
+from metadata.utils.fqn import is_valid_entity_name
 
 
 def test_generated_model_transforms_name():
@@ -69,6 +72,26 @@ def test_generated_model_transforms_name():
     )
 
     assert request.name.root == "my__reserved__colon__table__reserved__arrow__with__reserved__quote__special_chars"
+
+
+@pytest.mark.parametrize("code", range(0x20))
+def test_every_control_character_is_stored_in_a_name_the_server_accepts(code):
+    name = f"order{chr(code)}total"
+
+    encoded = replace_separators(name)
+
+    assert is_valid_entity_name(encoded)
+    assert revert_separators(encoded) == name
+
+
+def test_table_with_a_vertical_tab_in_a_column_name_is_sent_with_its_keyword():
+    request = CreateTableRequest(
+        name=EntityName("orders"),
+        columns=[Column(name=ColumnName("order\x0btotal"), dataType=DataType.STRING)],
+        databaseSchema=FullyQualifiedEntityName("database.schema"),
+    )
+
+    assert request.columns[0].name.root == "order__reserved__x0b__total"
 
 
 class TestCustomBasemodelValidation(TestCase):

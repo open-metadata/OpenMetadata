@@ -18,7 +18,7 @@ import { uniqueId } from 'lodash';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as HeadingIcon } from '../../assets/svg/marketplace-heading.svg';
+import marketplaceHeading from '../../assets/img/marketplace-heading.webp';
 import Loader from '../../components/common/Loader/Loader';
 import NextPrevious from '../../components/common/NextPrevious/NextPrevious';
 import { PagingHandlerParams } from '../../components/common/NextPrevious/NextPrevious.interface';
@@ -153,7 +153,13 @@ const MarketPlacePage = () => {
                   learningPageId={LEARNING_PAGE_IDS.AUTOMATIONS}
                   title={t('label.market-place')}
                 />
-                <HeadingIcon />
+                <img
+                  aria-hidden
+                  alt=""
+                  height={237}
+                  src={marketplaceHeading}
+                  width={310}
+                />
               </div>
             </Box>
           </Box>

@@ -18,6 +18,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Handle;
@@ -90,10 +91,10 @@ public final class DeltaLakeRetirementMigration {
   public static void retireDeltaLakeServices(
       final Handle handle,
       final ConnectionType connectionType,
-      final PipelineServiceClientInterface pipelineServiceClient) {
+      final Supplier<PipelineServiceClientInterface> pipelineServiceClient) {
     final IngestionPipelineRepository repository =
         (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
-    repository.setPipelineServiceClient(pipelineServiceClient);
+    connectPipelineServiceClient(handle, repository, pipelineServiceClient);
     retire(
         handle,
         connectionType,
@@ -105,6 +106,20 @@ public final class DeltaLakeRetirementMigration {
             LOG.info("DeltaLake ingestion pipeline {} is already gone", id);
           }
         });
+  }
+
+  /**
+   * The client is built only when there is a pipeline to delete, so a new install never needs one,
+   * and before the retype, so a client that cannot be built stops the step while a rerun still
+   * finds its pipelines.
+   */
+  static void connectPipelineServiceClient(
+      final Handle handle,
+      final IngestionPipelineRepository repository,
+      final Supplier<PipelineServiceClientInterface> pipelineServiceClient) {
+    if (!pendingPipelines(handle).isEmpty()) {
+      repository.setPipelineServiceClient(pipelineServiceClient.get());
+    }
   }
 
   /**

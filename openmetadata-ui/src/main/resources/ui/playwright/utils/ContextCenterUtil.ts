@@ -424,6 +424,21 @@ export const getDocumentSearchInput = (page: Page): Locator =>
   page.getByTestId('search-input').getByLabel('Search Documents');
 
 /**
+ * The folder tree follows the documents search, hiding folders without a match and reading
+ * folder contents through search. Tests that act on the whole tree clear the search first.
+ */
+export const clearDocumentSearch = async (page: Page): Promise<void> => {
+  const browseResPromise = page.waitForResponse(
+    (res) =>
+      res.url().includes('/api/v1/contextCenter/drive/files') &&
+      res.request().method() === 'GET'
+  );
+  await getDocumentSearchInput(page).clear();
+  await browseResPromise;
+  await waitForAllLoadersToDisappear(page);
+};
+
+/**
  * Searches for a document by name and returns its row locator.
  * The document list is paginated, so a document created earlier in the
  * suite may not be on the currently loaded page — searching re-queries

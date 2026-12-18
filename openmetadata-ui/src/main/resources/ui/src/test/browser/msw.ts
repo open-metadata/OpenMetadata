@@ -84,6 +84,9 @@ export const defaultHandlers = [
   http.get('/api/v1/announcements', () => HttpResponse.json(EMPTY_LIST)),
   http.get('/api/v1/conversations', () => HttpResponse.json(EMPTY_LIST)),
   http.get('/api/v1/contextCenter/pages', () => HttpResponse.json(EMPTY_LIST)),
+  http.get('/api/v1/contextCenter/drive/files', () =>
+    HttpResponse.json(EMPTY_LIST)
+  ),
   http.get('/api/v1/tasks', () => HttpResponse.json(EMPTY_LIST)),
   http.get('/api/v1/tasks/count', () =>
     HttpResponse.json({ open: 0, completed: 0, total: 0 })
@@ -98,6 +101,9 @@ export const defaultHandlers = [
     HttpResponse.json({ links: [] })
   ),
   // Both shells fetch configuration on mount, including isolated AI page tests.
+  // Natural-language search is off, as on a server without it configured; a
+  // test of NLQ turns it on with `worker.use`.
+  http.get('/api/v1/system/search/nlq', () => HttpResponse.json(false)),
   http.get('/api/v1/limits/config', () => HttpResponse.json({ enable: false })),
   http.get('/api/v1/system/settings/lineageSettings', () =>
     HttpResponse.json({

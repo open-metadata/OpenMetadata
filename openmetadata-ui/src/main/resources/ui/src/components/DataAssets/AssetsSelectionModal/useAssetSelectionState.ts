@@ -178,6 +178,8 @@ export const useAssetSelectionState = ({
   const [totalCount, setTotalCount] = useState(0);
 
   const [isSaveLoading, setIsSaveLoading] = useState<boolean>(false);
+  // True only while a successful save waits for search to index it.
+  const [isRefreshPending, setIsRefreshPending] = useState(false);
   const [assetJobResponse, setAssetJobResponse] = useState<CSVExportResponse>();
   // Mirrors the in-flight job id for the socket listener, which would otherwise
   // close over a stale `assetJobResponse`.
@@ -193,6 +195,11 @@ export const useAssetSelectionState = ({
     useState<QueryFilterInterface>();
   const [filters, setFilters] = useState<ExploreQuickFilterField[]>([]);
   const latestFetchIdRef = useRef(0);
+  // The wait for search to index a save; cleared on unmount so a closed page
+  // does not refetch its assets.
+  const saveDelayRef = useRef<ReturnType<typeof setTimeout>>();
+  // A save can answer after the picker closed; its page callbacks must not run.
+  const isUnmountedRef = useRef(false);
 
   const { socket } = useWebSocketConnector();
 
@@ -313,6 +320,15 @@ export const useAssetSelectionState = ({
   }, [type, entityFqn]);
 
   useEffect(() => {
+    isUnmountedRef.current = false;
+
+    return () => {
+      isUnmountedRef.current = true;
+      clearTimeout(saveDelayRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     const dropdownItems = getAssetsPageQuickFilters(type);
 
     setFilters(
@@ -398,14 +414,17 @@ export const useAssetSelectionState = ({
 
   const processSaveResponse = useCallback(
     async (res: unknown) => {
+      if (isUnmountedRef.current) {
+        return;
+      }
       if (isUndefined((res as CSVExportResponse).jobId)) {
         if ((res as BulkOperationResult).status === Status.Success) {
+          setIsRefreshPending(true);
           await new Promise((resolve) => {
-            setTimeout(() => {
-              resolve('');
-              onSave?.();
-            }, ES_UPDATE_DELAY);
+            saveDelayRef.current = setTimeout(resolve, ES_UPDATE_DELAY);
           });
+          setIsRefreshPending(false);
+          onSave?.();
           onCancel?.();
         } else {
           setFailedStatus(res as BulkOperationResult);
@@ -728,6 +747,7 @@ export const useAssetSelectionState = ({
     selectedItems,
     isLoading,
     isSaveLoading,
+    isRefreshPending,
     assetJobResponse,
     aggregations,
     quickFilterQuery,

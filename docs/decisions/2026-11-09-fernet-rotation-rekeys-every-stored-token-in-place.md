@@ -1,9 +1,9 @@
 # Rotating the Fernet key re-encrypts every stored token in place, and a key leaves only after a full read finds nothing that needs it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-09 (initial); v2 2026-11-25 (rewrite tables without a primary key via whole-cell compare-and-set, read `apps_extension_time_series` by default, escape Redis glob metacharacters, and report when Redis was not read)
+- **Revisions:** v1 2026-11-09 (initial); v2 2026-11-25 (rewrite tables without a primary key via whole-cell compare-and-set, read `apps_extension_time_series` by default, escape Redis glob metacharacters, and report when Redis was not read); v3 2026-12-15 (read Redis cache values compressed as `om:gz1:` decoded and write them back compressed)
 - **Deciders:** Sriharsha Chintalapani
-- **Guard:** `OpsFernetKeyRotationIT` (on MySQL and PostgreSQL, with Redis when the lane has it: a report run changes no byte; `--apply` exits 0 while a server keeps writing and a user keeps a session; an independent scan finds every token opening under the new key alone, with the original plaintexts, including `apps_extension_time_series`; a second run writes nothing; a run with `--every-table` then exits 0 and names the key that can go; the suite server, which never held the old key, then authenticates the bot, sends the alert with its header, decrypts settings and refreshes the session; the old key alone never exits 0; a value no configured key opens exits 4 and is never written; every name on the large-table list is a table that holds no token), `FernetRotationStoresIT` (the columns discovery keeps and leaves out, compare-and-set on both engines and in Redis, tables without a primary key and `apps_extension_time_series` rewritten via whole-cell compare-and-set, Redis keyspaces with glob metacharacters matched literally, a schema without OpenMetadata tables refused), `FernetTokensTest`, `CurrentKeySessionStoreTest`, `KeyRingTest`
+- **Guard:** `OpsFernetKeyRotationIT` (on MySQL and PostgreSQL, with Redis when the lane has it: a report run changes no byte; `--apply` exits 0 while a server keeps writing and a user keeps a session; an independent scan finds every token opening under the new key alone, with the original plaintexts, including `apps_extension_time_series`; a second run writes nothing; a run with `--every-table` then exits 0 and names the key that can go; the suite server, which never held the old key, then authenticates the bot, sends the alert with its header, decrypts settings and refreshes the session; the old key alone never exits 0; a value no configured key opens exits 4 and is never written; every name on the large-table list is a table that holds no token), `FernetRotationStoresIT` (the columns discovery keeps and leaves out, compare-and-set on both engines and in Redis, tables without a primary key and `apps_extension_time_series` rewritten via whole-cell compare-and-set, Redis keyspaces with glob metacharacters matched literally, compressed Redis cache values rewritten and kept compressed, a schema without OpenMetadata tables refused), `FernetTokensTest`, `CurrentKeySessionStoreTest`, `KeyRingTest`
 - **Related:** #36477, #35788, docs/fernet-key-rotation.md, ADR:2026-11-14-webhook-secrets-are-encrypted-with-the-server-fernet-key, ADR:2026-11-06-rotating-the-jwt-signing-key-is-a-hard-cut
 
 ## Context
@@ -56,8 +56,10 @@ values back from copies they hold in memory.
   Each write is a compare-and-set on the value read; a value that keeps changing is reported
   `CONTENDED` after three attempts.
 - Every Fernet token the server stores stays findable as text, as `fernet:` in a text, JSON or
-  binary column or a Redis value. A storage format that compresses, encodes or encrypts a token
-  again needs this record amended first.
+  binary column or a Redis value. The one exception is a Redis cache value compressed as
+  `om:gz1:` (`CacheValueCodec`): the rotation reads it decoded, compares it decoded before a
+  write, and writes it back compressed. Any other storage format that compresses, encodes or
+  encrypts a token again needs this record amended first.
 - While more than one key is configured, every session write re-encrypts the session's refresh
   tokens with the primary key (`CurrentKeySessionStore`). A rotation never changes a session's
   version.

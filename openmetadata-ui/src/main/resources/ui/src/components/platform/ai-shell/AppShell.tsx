@@ -45,6 +45,10 @@ const PersonaFullscreenPortal = withSuspenseFallback(
   )
 );
 
+const AiModeIntroVideo = withSuspenseFallback(
+  React.lazy(() => import('./AiModeIntroVideo/AiModeIntroVideo'))
+);
+
 /**
  * Outer chrome for app mode — sidebar, banners, routed content, and overlays.
  * Mounted exactly once by `AppModeRoutes` so individual modules only own their
@@ -106,6 +110,7 @@ export const AppShell = ({ children }: PropsWithChildren) => {
         <Overlay key={key} />
       ))}
       <GlobalSearchModal />
+      <AiModeIntroVideo />
       <PersonalSpaceModal />
       <PersonaFullscreenPortal />
     </>

@@ -904,6 +904,7 @@ describe('isDescriptionContentEmpty', () => {
     '<P class="empty"> </P>',
     '<p/>',
     '<p>',
+    '<block-math-equation math_equation=""></block-math-equation>',
   ])('recognizes layout-only content as empty: %s', (content) => {
     expect(isDescriptionContentEmpty(content)).toBe(true);
   });
@@ -926,6 +927,7 @@ describe('isDescriptionContentEmpty', () => {
     '<hr>',
     '<div data-type="file-attachment" data-url="file.pdf"></div>',
     '<a data-type="mention" data-fqn="alice"></a>',
+    '<block-math-equation math_equation="$$x^2$$" isediting="false"></block-math-equation><p></p>',
   ])('preserves text, mentions and media as content: %s', (content) => {
     expect(isDescriptionContentEmpty(content)).toBe(false);
   });

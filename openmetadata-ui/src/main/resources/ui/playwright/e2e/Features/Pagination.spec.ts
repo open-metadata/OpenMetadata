@@ -12,6 +12,7 @@
  */
 import { DataTypeTopic } from '../../../src/generated/entity/data/topic';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { DatabaseClass } from '../../support/entity/DatabaseClass';
 import { TopicClass } from '../../support/entity/TopicClass';
 import { test } from '../../support/fixtures/base';
@@ -148,30 +149,41 @@ test.describe('Pagination Tests', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await afterAction();
     });
 
-    test('should test pagination on Topic schema fields', async ({ page }) => {
-      await page.goto(`/topic/${topicFqn}?pageSize=15`);
-      await testPaginationNavigation(
-        page,
-        '/columns',
-        '[data-testid="topic-schema-fields-table"]',
-        false
-      );
-    });
+    test(
+      'should test pagination on Topic schema fields',
+      migratedTo.browser(
+        'src/test/browser/entity-matrix/TopicSchemaFieldsPagination.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await page.goto(`/topic/${topicFqn}?pageSize=15`);
+        await testPaginationNavigation(
+          page,
+          '/columns',
+          '[data-testid="topic-schema-fields-table"]',
+          false
+        );
+      }
+    );
 
-    test('should test Topic schema fields complete flow with search', async ({
-      page,
-    }) => {
-      test.slow(true);
+    test(
+      'should test Topic schema fields complete flow with search',
+      migratedTo.split(
+        'src/test/browser/entity-matrix/TopicSchemaFieldsPagination.browser.test.tsx',
+        'TopicResourceIT#schemaFieldSearch_matchesNestedFieldsAndPages'
+      ),
+      async ({ page }) => {
+        test.slow(true);
 
-      await testCompletePaginationWithSearch({
-        page,
-        baseUrl: `/topic/${topicFqn}?pageSize=15`,
-        normalApiPattern: '/columns',
-        searchApiPattern: '/columns/search',
-        searchTestTerm: 'pw',
-        searchParamName: 'columnSearch',
-        waitForLoadSelector: '[data-testid="topic-schema-fields-table"]',
-      });
-    });
+        await testCompletePaginationWithSearch({
+          page,
+          baseUrl: `/topic/${topicFqn}?pageSize=15`,
+          normalApiPattern: '/columns',
+          searchApiPattern: '/columns/search',
+          searchTestTerm: 'pw',
+          searchParamName: 'columnSearch',
+          waitForLoadSelector: '[data-testid="topic-schema-fields-table"]',
+        });
+      }
+    );
   });
 });
