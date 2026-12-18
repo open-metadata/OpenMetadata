@@ -1,13 +1,21 @@
 package org.openmetadata.sdk.entities;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.sdk.services.dataassets.TableService;
+import org.openmetadata.sdk.services.dataassets.TopicService;
+import org.openmetadata.sdk.services.databases.DatabaseSchemaService;
+import org.openmetadata.sdk.services.teams.TeamService;
+import org.openmetadata.sdk.services.teams.UserService;
 import org.openmetadata.sdk.testing.EmbeddedHttpServer;
 import org.openmetadata.sdk.testing.EmbeddedHttpServer.ReceivedRequest;
+import org.openmetadata.sdk.testing.EmbeddedHttpServer.StubResponse;
 
 /**
  * End-to-end wire tests that verify builder-set list filters reach the HTTP query string through a
@@ -20,7 +28,7 @@ import org.openmetadata.sdk.testing.EmbeddedHttpServer.ReceivedRequest;
  * unfiltered listing. These tests assert the filters are present on the wire for representative
  * wrappers spanning every filter type ({@code setDatabase}, {@code setDatabaseSchema}, {@code
  * setService}, {@code setDomain}, and the {@code addFilter}-based {@code team} / {@code
- * isJoinable}).
+ * isJoinable}), including across an auto-paged second request.
  */
 class EntityListParamsWireTest {
 
@@ -31,7 +39,7 @@ class EntityListParamsWireTest {
     try (EmbeddedHttpServer server = EmbeddedHttpServer.start("/v1/tables")) {
       server.respond(200, EMPTY_LIST);
 
-      Table.TableListParams params =
+      final Table.TableListParams params =
           Table.TableListParams.builder()
               .database("dwh.db")
               .databaseSchema("dwh.db.sales")
@@ -40,19 +48,16 @@ class EntityListParamsWireTest {
               .fields("owners")
               .build();
 
-      new Table.TableCollection(
-              new org.openmetadata.sdk.services.dataassets.TableService(server.httpClient()),
-              params)
-          .getData();
+      new Table.TableCollection(new TableService(server.httpClient()), params).getData();
 
-      ReceivedRequest req = server.requests().getFirst();
-      Map<String, String> q = req.query();
-      assertEquals("dwh.db", q.get("database"));
-      assertEquals("dwh.db.sales", q.get("databaseSchema"));
-      assertEquals("analytics", q.get("domain"));
-      assertEquals("50", q.get("limit"));
-      assertEquals("owners", q.get("fields"));
-      assertEquals("GET", req.method());
+      final ReceivedRequest request = server.requests().getFirst();
+      final Map<String, String> queryParams = request.query();
+      assertEquals("dwh.db", queryParams.get("database"));
+      assertEquals("dwh.db.sales", queryParams.get("databaseSchema"));
+      assertEquals("analytics", queryParams.get("domain"));
+      assertEquals("50", queryParams.get("limit"));
+      assertEquals("owners", queryParams.get("fields"));
+      assertEquals("GET", request.method());
     }
   }
 
@@ -61,19 +66,18 @@ class EntityListParamsWireTest {
     try (EmbeddedHttpServer server = EmbeddedHttpServer.start("/v1/teams")) {
       server.respond(200, EMPTY_LIST);
 
-      Team.TeamListParams params =
+      final Team.TeamListParams params =
           Team.TeamListParams.builder().isJoinable(true).domain("ops").build();
 
-      new Team.TeamCollection(
-              new org.openmetadata.sdk.services.teams.TeamService(server.httpClient()), params)
+      new Team.TeamCollection(new TeamService(server.httpClient()), params)
           .autoPagingIterable()
           .iterator()
           .hasNext();
 
-      ReceivedRequest req = server.requests().getFirst();
-      Map<String, String> q = req.query();
-      assertEquals("true", q.get("isJoinable"));
-      assertEquals("ops", q.get("domain"));
+      final ReceivedRequest request = server.requests().getFirst();
+      final Map<String, String> queryParams = request.query();
+      assertEquals("true", queryParams.get("isJoinable"));
+      assertEquals("ops", queryParams.get("domain"));
     }
   }
 
@@ -82,20 +86,18 @@ class EntityListParamsWireTest {
     try (EmbeddedHttpServer server = EmbeddedHttpServer.start("/v1/topics")) {
       server.respond(200, EMPTY_LIST);
 
-      Topic.TopicListParams params =
+      final Topic.TopicListParams params =
           Topic.TopicListParams.builder().service("kafka-prod").domain("data").build();
 
-      new Topic.TopicCollection(
-              new org.openmetadata.sdk.services.dataassets.TopicService(server.httpClient()),
-              params)
+      new Topic.TopicCollection(new TopicService(server.httpClient()), params)
           .autoPagingIterable()
           .iterator()
           .hasNext();
 
-      ReceivedRequest req = server.requests().getFirst();
-      Map<String, String> q = req.query();
-      assertEquals("kafka-prod", q.get("service"));
-      assertEquals("data", q.get("domain"));
+      final ReceivedRequest request = server.requests().getFirst();
+      final Map<String, String> queryParams = request.query();
+      assertEquals("kafka-prod", queryParams.get("service"));
+      assertEquals("data", queryParams.get("domain"));
     }
   }
 
@@ -104,19 +106,18 @@ class EntityListParamsWireTest {
     try (EmbeddedHttpServer server = EmbeddedHttpServer.start("/v1/users")) {
       server.respond(200, EMPTY_LIST);
 
-      User.UserListParams params =
+      final User.UserListParams params =
           User.UserListParams.builder().team("platform-team").domain("eng").build();
 
-      new User.UserCollection(
-              new org.openmetadata.sdk.services.teams.UserService(server.httpClient()), params)
+      new User.UserCollection(new UserService(server.httpClient()), params)
           .autoPagingIterable()
           .iterator()
           .hasNext();
 
-      ReceivedRequest req = server.requests().getFirst();
-      Map<String, String> q = req.query();
-      assertEquals("platform-team", q.get("team"));
-      assertEquals("eng", q.get("domain"));
+      final ReceivedRequest request = server.requests().getFirst();
+      final Map<String, String> queryParams = request.query();
+      assertEquals("platform-team", queryParams.get("team"));
+      assertEquals("eng", queryParams.get("domain"));
     }
   }
 
@@ -125,24 +126,22 @@ class EntityListParamsWireTest {
     try (EmbeddedHttpServer server = EmbeddedHttpServer.start("/v1/databaseSchemas")) {
       server.respond(200, EMPTY_LIST);
 
-      DatabaseSchema.DatabaseSchemaListParams params =
+      final DatabaseSchema.DatabaseSchemaListParams params =
           DatabaseSchema.DatabaseSchemaListParams.builder()
               .database("dwh.db")
               .domain("analytics")
               .build();
 
       new DatabaseSchema.DatabaseSchemaCollection(
-              new org.openmetadata.sdk.services.databases.DatabaseSchemaService(
-                  server.httpClient()),
-              params)
+              new DatabaseSchemaService(server.httpClient()), params)
           .autoPagingIterable()
           .iterator()
           .hasNext();
 
-      ReceivedRequest req = server.requests().getFirst();
-      Map<String, String> q = req.query();
-      assertEquals("dwh.db", q.get("database"));
-      assertEquals("analytics", q.get("domain"));
+      final ReceivedRequest request = server.requests().getFirst();
+      final Map<String, String> queryParams = request.query();
+      assertEquals("dwh.db", queryParams.get("database"));
+      assertEquals("analytics", queryParams.get("domain"));
     }
   }
 
@@ -152,16 +151,80 @@ class EntityListParamsWireTest {
       server.respond(200, EMPTY_LIST);
 
       new Table.TableCollection(
-              new org.openmetadata.sdk.services.dataassets.TableService(server.httpClient()),
-              Table.TableListParams.builder().build())
+              new TableService(server.httpClient()), Table.TableListParams.builder().build())
           .getData();
 
-      ReceivedRequest req = server.requests().getFirst();
-      Map<String, String> q = req.query();
-      assertTrue(!q.containsKey("database"), "no spurious database filter");
-      assertTrue(!q.containsKey("databaseSchema"), "no spurious databaseSchema filter");
-      assertTrue(!q.containsKey("domain"), "no spurious domain filter");
-      assertTrue(!q.containsKey("service"), "no spurious service filter");
+      final Map<String, String> queryParams = server.requests().getFirst().query();
+      assertTrue(!queryParams.containsKey("database"), "no spurious database filter");
+      assertTrue(!queryParams.containsKey("databaseSchema"), "no spurious databaseSchema filter");
+      assertTrue(!queryParams.containsKey("domain"), "no spurious domain filter");
+      assertTrue(!queryParams.containsKey("service"), "no spurious service filter");
     }
+  }
+
+  @Test
+  void topicListParams_autoPaging_forwardsFiltersAndCursorAcrossBothRequests() throws IOException {
+    try (EmbeddedHttpServer server = EmbeddedHttpServer.start("/v1/topics")) {
+      respondTwoEmptyPages(server, "server-cursor");
+
+      final Topic.TopicListParams params =
+          Topic.TopicListParams.builder().service("kafka-prod").domain("data").limit(10).build();
+
+      new Topic.TopicCollection(new TopicService(server.httpClient()), params)
+          .autoPagingIterable()
+          .iterator()
+          .forEachRemaining(ignored -> {});
+
+      final List<ReceivedRequest> requests = server.requests();
+      assertEquals(2, requests.size(), "auto-paging must issue two requests for two pages");
+      assertEquals("kafka-prod", requests.get(0).query().get("service"));
+      assertEquals("data", requests.get(0).query().get("domain"));
+      assertEquals("10", requests.get(0).query().get("limit"));
+      assertNull(requests.get(0).query().get("after"));
+      assertEquals("kafka-prod", requests.get(1).query().get("service"));
+      assertEquals("data", requests.get(1).query().get("domain"));
+      assertEquals("server-cursor", requests.get(1).query().get("after"));
+    }
+  }
+
+  @Test
+  void teamListParams_autoPaging_forwardsIsJoinableAcrossBothRequests() throws IOException {
+    try (EmbeddedHttpServer server = EmbeddedHttpServer.start("/v1/teams")) {
+      respondTwoEmptyPages(server, "cursor-2");
+
+      final Team.TeamListParams params =
+          Team.TeamListParams.builder().isJoinable(true).domain("ops").build();
+
+      new Team.TeamCollection(new TeamService(server.httpClient()), params)
+          .autoPagingIterable()
+          .iterator()
+          .forEachRemaining(ignored -> {});
+
+      final List<ReceivedRequest> requests = server.requests();
+      assertEquals(2, requests.size(), "auto-paging must issue two requests for two pages");
+      assertEquals("true", requests.get(0).query().get("isJoinable"));
+      assertEquals("ops", requests.get(0).query().get("domain"));
+      assertNull(requests.get(0).query().get("after"));
+      assertEquals("true", requests.get(1).query().get("isJoinable"));
+      assertEquals("ops", requests.get(1).query().get("domain"));
+      assertEquals("cursor-2", requests.get(1).query().get("after"));
+    }
+  }
+
+  // =========================================================================
+  // Helpers
+  // =========================================================================
+
+  /**
+   * Serves an empty first page that carries {@code firstPageAfter} as the paging cursor, then a
+   * terminal empty page with no cursor — so a single auto-paging traversal issues exactly two
+   * requests. The request that has no {@code after} query param gets the cursor-bearing page.
+   */
+  private static void respondTwoEmptyPages(EmbeddedHttpServer server, String firstPageAfter) {
+    final String firstPage =
+        "{\"data\":[],\"paging\":{\"total\":0,\"after\":\"%s\"}}".formatted(firstPageAfter);
+    server.respondWith(
+        request ->
+            StubResponse.json(200, request.query().get("after") == null ? firstPage : EMPTY_LIST));
   }
 }

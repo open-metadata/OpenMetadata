@@ -4,25 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import java.util.Arrays;
-import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import org.mockito.MockitoAnnotations;
-import org.openmetadata.sdk.models.AllModels;
 import org.openmetadata.sdk.models.ListParams;
-import org.openmetadata.sdk.models.ListResponse;
-import org.openmetadata.sdk.services.dataassets.TableService;
-import org.openmetadata.sdk.services.dataassets.TopicService;
-import org.openmetadata.sdk.services.teams.TeamService;
 
 /**
  * Regression tests for the SDK entity wrapper {@code *ListParams.toListParams()} conversion.
@@ -36,16 +21,11 @@ import org.openmetadata.sdk.services.teams.TeamService;
  *
  * <p>These tests pin that, for all nine affected wrappers, the builder-set filters are forwarded to
  * {@link ListParams#getFilters()} and appear in {@link ListParams#toQueryParams()} (the exact {@code
- * Map<String,String>} the HTTP layer serializes onto the wire). Tests cover the direct conversion,
- * the {@code getData()} collection path, and the auto-paging iterator (which historically funnels
- * through the same {@code toListParams()}).
+ * Map<String,String>} the HTTP layer serializes onto the wire). The matching end-to-end coverage —
+ * that the same filters survive {@code getData()} and auto-paging onto a real HTTP server — lives
+ * in {@link EntityListParamsWireTest}.
  */
 class EntityListParamsFilterTest {
-
-  @BeforeEach
-  void setUp() {
-    MockitoAnnotations.openMocks(this);
-  }
 
   // =========================================================================
   // Table: domain, database, databaseSchema
@@ -53,7 +33,7 @@ class EntityListParamsFilterTest {
 
   @Test
   void tableListParams_forwardsDomainDatabaseAndDatabaseSchemaToFilters() {
-    Table.TableListParams params =
+    final ListParams listParams =
         Table.TableListParams.builder()
             .domain("analytics")
             .database("dwh.db")
@@ -62,26 +42,20 @@ class EntityListParamsFilterTest {
             .fields("owners,tags")
             .after("cursor-after")
             .before("cursor-before")
-            .build();
+            .build()
+            .toListParams();
 
-    ListParams lp = params.toListParams();
-
-    assertEquals("analytics", lp.getFilters().get("domain"));
-    assertEquals("dwh.db", lp.getFilters().get("database"));
-    assertEquals("dwh.db.sales", lp.getFilters().get("databaseSchema"));
-    assertEquals(50, lp.getLimit());
-    assertEquals("owners,tags", lp.getFields());
-    assertEquals("cursor-after", lp.getAfter());
-    assertEquals("cursor-before", lp.getBefore());
-
-    Map<String, String> qp = lp.toQueryParams();
-    assertEquals("analytics", qp.get("domain"));
-    assertEquals("dwh.db", qp.get("database"));
-    assertEquals("dwh.db.sales", qp.get("databaseSchema"));
-    assertEquals("50", qp.get("limit"));
-    assertEquals("owners,tags", qp.get("fields"));
-    assertEquals("cursor-after", qp.get("after"));
-    assertEquals("cursor-before", qp.get("before"));
+    assertFilterOnWire(listParams, "domain", "analytics");
+    assertFilterOnWire(listParams, "database", "dwh.db");
+    assertFilterOnWire(listParams, "databaseSchema", "dwh.db.sales");
+    assertEquals(50, listParams.getLimit());
+    assertEquals("owners,tags", listParams.getFields());
+    assertEquals("cursor-after", listParams.getAfter());
+    assertEquals("cursor-before", listParams.getBefore());
+    assertScalarOnWire(listParams, "limit", "50");
+    assertScalarOnWire(listParams, "fields", "owners,tags");
+    assertScalarOnWire(listParams, "after", "cursor-after");
+    assertScalarOnWire(listParams, "before", "cursor-before");
   }
 
   // =========================================================================
@@ -90,19 +64,18 @@ class EntityListParamsFilterTest {
 
   @Test
   void userListParams_forwardsDomainAndTeamToFilters() {
-    User.UserListParams params =
-        User.UserListParams.builder().domain("eng").team("platform-team").limit(25).build();
+    final ListParams listParams =
+        User.UserListParams.builder()
+            .domain("eng")
+            .team("platform-team")
+            .limit(25)
+            .build()
+            .toListParams();
 
-    ListParams lp = params.toListParams();
-
-    assertEquals("eng", lp.getFilters().get("domain"));
-    assertEquals("platform-team", lp.getFilters().get("team"));
-    assertEquals(25, lp.getLimit());
-
-    Map<String, String> qp = lp.toQueryParams();
-    assertEquals("eng", qp.get("domain"));
-    assertEquals("platform-team", qp.get("team"));
-    assertEquals("25", qp.get("limit"));
+    assertFilterOnWire(listParams, "domain", "eng");
+    assertFilterOnWire(listParams, "team", "platform-team");
+    assertEquals(25, listParams.getLimit());
+    assertScalarOnWire(listParams, "limit", "25");
   }
 
   // =========================================================================
@@ -111,27 +84,19 @@ class EntityListParamsFilterTest {
 
   @Test
   void teamListParams_forwardsDomainAndBooleanIsJoinableToFilters() {
-    Team.TeamListParams params =
-        Team.TeamListParams.builder().domain("ops").isJoinable(true).build();
+    final ListParams listParams =
+        Team.TeamListParams.builder().domain("ops").isJoinable(true).build().toListParams();
 
-    ListParams lp = params.toListParams();
-
-    assertEquals("ops", lp.getFilters().get("domain"));
-    assertEquals("true", lp.getFilters().get("isJoinable"));
-
-    Map<String, String> qp = lp.toQueryParams();
-    assertEquals("ops", qp.get("domain"));
-    assertEquals("true", qp.get("isJoinable"));
+    assertFilterOnWire(listParams, "domain", "ops");
+    assertFilterOnWire(listParams, "isJoinable", "true");
   }
 
   @Test
   void teamListParams_forwardsFalseIsJoinable() {
-    Team.TeamListParams params = Team.TeamListParams.builder().isJoinable(false).build();
+    final ListParams listParams =
+        Team.TeamListParams.builder().isJoinable(false).build().toListParams();
 
-    ListParams lp = params.toListParams();
-
-    assertEquals("false", lp.getFilters().get("isJoinable"));
-    assertEquals("false", lp.toQueryParams().get("isJoinable"));
+    assertFilterOnWire(listParams, "isJoinable", "false");
   }
 
   // =========================================================================
@@ -140,109 +105,79 @@ class EntityListParamsFilterTest {
 
   @Test
   void topicListParams_forwardsDomainAndServiceToFilters() {
-    Topic.TopicListParams params =
-        Topic.TopicListParams.builder().domain("data").service("kafka-prod").limit(100).build();
+    final ListParams listParams =
+        Topic.TopicListParams.builder()
+            .domain("data")
+            .service("kafka-prod")
+            .limit(100)
+            .build()
+            .toListParams();
 
-    ListParams lp = params.toListParams();
-
-    assertEquals("data", lp.getFilters().get("domain"));
-    assertEquals("kafka-prod", lp.getFilters().get("service"));
-    assertEquals(100, lp.getLimit());
-
-    Map<String, String> qp = lp.toQueryParams();
-    assertEquals("data", qp.get("domain"));
-    assertEquals("kafka-prod", qp.get("service"));
-    assertEquals("100", qp.get("limit"));
+    assertFilterOnWire(listParams, "domain", "data");
+    assertFilterOnWire(listParams, "service", "kafka-prod");
+    assertEquals(100, listParams.getLimit());
+    assertScalarOnWire(listParams, "limit", "100");
   }
 
   // =========================================================================
-  // Dashboard: domain, service
+  // Dashboard / Container / Pipeline / Database: domain + service
   // =========================================================================
 
   @Test
   void dashboardListParams_forwardsDomainAndServiceToFilters() {
-    Dashboard.DashboardListParams params =
+    final ListParams listParams =
         Dashboard.DashboardListParams.builder()
             .domain("marketing")
             .service("looker")
             .fields("owners")
-            .build();
+            .build()
+            .toListParams();
 
-    ListParams lp = params.toListParams();
-
-    assertEquals("marketing", lp.getFilters().get("domain"));
-    assertEquals("looker", lp.getFilters().get("service"));
-    assertEquals("owners", lp.getFields());
-
-    Map<String, String> qp = lp.toQueryParams();
-    assertEquals("marketing", qp.get("domain"));
-    assertEquals("looker", qp.get("service"));
-    assertEquals("owners", qp.get("fields"));
+    assertFilterOnWire(listParams, "domain", "marketing");
+    assertFilterOnWire(listParams, "service", "looker");
+    assertEquals("owners", listParams.getFields());
+    assertScalarOnWire(listParams, "fields", "owners");
   }
-
-  // =========================================================================
-  // Container: domain, service
-  // =========================================================================
 
   @Test
   void containerListParams_forwardsDomainAndServiceToFilters() {
-    Container.ContainerListParams params =
+    final ListParams listParams =
         Container.ContainerListParams.builder()
             .domain("storage")
             .service("s3-prod")
             .limit(10)
-            .build();
+            .build()
+            .toListParams();
 
-    ListParams lp = params.toListParams();
-
-    assertEquals("storage", lp.getFilters().get("domain"));
-    assertEquals("s3-prod", lp.getFilters().get("service"));
-
-    Map<String, String> qp = lp.toQueryParams();
-    assertEquals("storage", qp.get("domain"));
-    assertEquals("s3-prod", qp.get("service"));
+    assertFilterOnWire(listParams, "domain", "storage");
+    assertFilterOnWire(listParams, "service", "s3-prod");
   }
-
-  // =========================================================================
-  // Pipeline: domain, service
-  // =========================================================================
 
   @Test
   void pipelineListParams_forwardsDomainAndServiceToFilters() {
-    Pipeline.PipelineListParams params =
+    final ListParams listParams =
         Pipeline.PipelineListParams.builder()
             .domain("etl")
             .service("airflow-prod")
             .limit(5)
-            .build();
+            .build()
+            .toListParams();
 
-    ListParams lp = params.toListParams();
-
-    assertEquals("etl", lp.getFilters().get("domain"));
-    assertEquals("airflow-prod", lp.getFilters().get("service"));
-
-    Map<String, String> qp = lp.toQueryParams();
-    assertEquals("etl", qp.get("domain"));
-    assertEquals("airflow-prod", qp.get("service"));
+    assertFilterOnWire(listParams, "domain", "etl");
+    assertFilterOnWire(listParams, "service", "airflow-prod");
   }
-
-  // =========================================================================
-  // Database: domain, service
-  // =========================================================================
 
   @Test
   void databaseListParams_forwardsDomainAndServiceToFilters() {
-    Database.DatabaseListParams params =
-        Database.DatabaseListParams.builder().domain("finance").service("snowflake").build();
+    final ListParams listParams =
+        Database.DatabaseListParams.builder()
+            .domain("finance")
+            .service("snowflake")
+            .build()
+            .toListParams();
 
-    ListParams lp = params.toListParams();
-
-    assertEquals("finance", lp.getFilters().get("domain"));
-    assertEquals("snowflake", lp.getFilters().get("service"));
-
-    Map<String, String> qp = lp.toQueryParams();
-    assertEquals("finance", qp.get("domain"));
-    assertEquals("snowflake", qp.get("service"));
+    assertFilterOnWire(listParams, "domain", "finance");
+    assertFilterOnWire(listParams, "service", "snowflake");
   }
 
   // =========================================================================
@@ -251,20 +186,15 @@ class EntityListParamsFilterTest {
 
   @Test
   void databaseSchemaListParams_forwardsDomainAndDatabaseToFilters() {
-    DatabaseSchema.DatabaseSchemaListParams params =
+    final ListParams listParams =
         DatabaseSchema.DatabaseSchemaListParams.builder()
             .domain("analytics")
             .database("dwh.db")
-            .build();
+            .build()
+            .toListParams();
 
-    ListParams lp = params.toListParams();
-
-    assertEquals("analytics", lp.getFilters().get("domain"));
-    assertEquals("dwh.db", lp.getFilters().get("database"));
-
-    Map<String, String> qp = lp.toQueryParams();
-    assertEquals("analytics", qp.get("domain"));
-    assertEquals("dwh.db", qp.get("database"));
+    assertFilterOnWire(listParams, "domain", "analytics");
+    assertFilterOnWire(listParams, "database", "dwh.db");
   }
 
   // =========================================================================
@@ -284,132 +214,33 @@ class EntityListParamsFilterTest {
     assertEmptyFilters(DatabaseSchema.DatabaseSchemaListParams.builder().build().toListParams());
   }
 
-  private static void assertEmptyFilters(ListParams lp) {
-    assertTrue(lp.getFilters().isEmpty(), "empty builder must not add spurious filters");
-    assertNull(lp.getLimit());
-    assertNull(lp.getFields());
-    assertNull(lp.getAfter());
-    assertNull(lp.getBefore());
-    assertFalse(lp.toQueryParams().containsKey("database"));
-    assertFalse(lp.toQueryParams().containsKey("databaseSchema"));
-    assertFalse(lp.toQueryParams().containsKey("service"));
-    assertFalse(lp.toQueryParams().containsKey("domain"));
-    assertFalse(lp.toQueryParams().containsKey("team"));
-    assertFalse(lp.toQueryParams().containsKey("isJoinable"));
-  }
-
-  // =========================================================================
-  // Integration: getData() forwards filters to the entity service
-  // =========================================================================
-
-  @Test
-  void tableCollection_getData_forwardsFiltersToService() {
-    TableService tableService = mock(TableService.class);
-    Table.TableListParams params =
-        Table.TableListParams.builder().database("my_db").databaseSchema("my_schema").build();
-    when(tableService.list(any(ListParams.class)))
-        .thenReturn(
-            new ListResponse<>(
-                Arrays.asList(new org.openmetadata.schema.entity.data.Table().withName("t1"))));
-
-    new Table.TableCollection(tableService, params).getData();
-
-    ListParams sent = captureListParams(tableService, 1).get(0);
-    assertEquals("my_db", sent.getFilters().get("database"));
-    assertEquals("my_schema", sent.getFilters().get("databaseSchema"));
-    assertEquals("my_db", sent.toQueryParams().get("database"));
-    assertEquals("my_schema", sent.toQueryParams().get("databaseSchema"));
-  }
-
-  @Test
-  void topicCollection_autoPagingIterable_forwardsFiltersOnEveryPage() {
-    TopicService topicService = mock(TopicService.class);
-    Topic.TopicListParams params =
-        Topic.TopicListParams.builder().service("kafka-prod").limit(10).build();
-    when(topicService.list(any(ListParams.class)))
-        .thenReturn(
-            topicResponse(
-                Arrays.asList(new org.openmetadata.schema.entity.data.Topic().withName("t1")),
-                "server-cursor"),
-            topicResponse(
-                Arrays.asList(new org.openmetadata.schema.entity.data.Topic().withName("t2")),
-                null));
-
-    java.util.Iterator<org.openmetadata.schema.entity.data.Topic> it =
-        new Topic.TopicCollection(topicService, params).autoPagingIterable().iterator();
-    int count = 0;
-    while (it.hasNext()) {
-      it.next();
-      count++;
-    }
-    assertEquals(2, count);
-
-    List<ListParams> sent = captureListParams(topicService, 2);
-    // First page: filters + limit forwarded
-    assertEquals("kafka-prod", sent.get(0).getFilters().get("service"));
-    assertEquals(10, sent.get(0).getLimit());
-    assertNull(sent.get(0).getAfter());
-    // Second page: filters + limit still forwarded, cursor from server overrides
-    assertEquals("kafka-prod", sent.get(1).getFilters().get("service"));
-    assertEquals(10, sent.get(1).getLimit());
-    assertEquals("server-cursor", sent.get(1).getAfter());
-  }
-
-  // =========================================================================
-  // Integration: team auto-paging forwards isJoinable on every page
-  // =========================================================================
-
-  @Test
-  void teamCollection_autoPaging_forwardsIsJoinableOnEveryPage() {
-    TeamService teamService = mock(TeamService.class);
-    Team.TeamListParams params = Team.TeamListParams.builder().isJoinable(true).build();
-    when(teamService.list(any(ListParams.class)))
-        .thenReturn(
-            teamResponse(
-                Arrays.asList(new org.openmetadata.schema.entity.teams.Team().withName("tm1")),
-                "cursor-2"),
-            teamResponse(
-                Arrays.asList(new org.openmetadata.schema.entity.teams.Team().withName("tm2")),
-                null));
-
-    java.util.Iterator<org.openmetadata.schema.entity.teams.Team> it =
-        new Team.TeamCollection(teamService, params).autoPagingIterable().iterator();
-    int count = 0;
-    while (it.hasNext()) {
-      it.next();
-      count++;
-    }
-    assertEquals(2, count);
-
-    List<ListParams> sent = captureListParams(teamService, 2);
-    assertEquals("true", sent.get(0).getFilters().get("isJoinable"));
-    assertEquals("true", sent.get(1).getFilters().get("isJoinable"));
-  }
-
   // =========================================================================
   // Helpers
   // =========================================================================
 
-  private static List<ListParams> captureListParams(
-      org.openmetadata.sdk.services.EntityServiceBase<?> service, int expectedCalls) {
-    ArgumentCaptor<ListParams> captor = ArgumentCaptor.forClass(ListParams.class);
-    verify(service, times(expectedCalls)).list(captor.capture());
-    return captor.getAllValues();
+  /** A filter survives both the in-memory {@link ListParams} and the serialized query string. */
+  private static void assertFilterOnWire(ListParams listParams, String key, String expected) {
+    assertEquals(expected, listParams.getFilters().get(key), key);
+    assertEquals(expected, listParams.toQueryParams().get(key), key);
   }
 
-  private static <T> ListResponse<T> response(List<T> data, String afterCursor) {
-    return afterCursor == null
-        ? new ListResponse<>(data)
-        : new ListResponse<>(data, new AllModels.Paging().withAfter(afterCursor));
+  /** A scalar (limit/fields/after/before) is carried onto the query string as a string. */
+  private static void assertScalarOnWire(ListParams listParams, String key, String expected) {
+    assertEquals(expected, listParams.toQueryParams().get(key), key);
   }
 
-  private static ListResponse<org.openmetadata.schema.entity.data.Topic> topicResponse(
-      List<org.openmetadata.schema.entity.data.Topic> data, String afterCursor) {
-    return response(data, afterCursor);
-  }
-
-  private static ListResponse<org.openmetadata.schema.entity.teams.Team> teamResponse(
-      List<org.openmetadata.schema.entity.teams.Team> data, String afterCursor) {
-    return response(data, afterCursor);
+  private static void assertEmptyFilters(ListParams listParams) {
+    assertTrue(listParams.getFilters().isEmpty(), "empty builder must not add spurious filters");
+    assertNull(listParams.getLimit());
+    assertNull(listParams.getFields());
+    assertNull(listParams.getAfter());
+    assertNull(listParams.getBefore());
+    final Map<String, String> queryParams = listParams.toQueryParams();
+    assertFalse(queryParams.containsKey("database"));
+    assertFalse(queryParams.containsKey("databaseSchema"));
+    assertFalse(queryParams.containsKey("service"));
+    assertFalse(queryParams.containsKey("domain"));
+    assertFalse(queryParams.containsKey("team"));
+    assertFalse(queryParams.containsKey("isJoinable"));
   }
 }
