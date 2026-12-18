@@ -1151,34 +1151,41 @@ public class AIContextBuilder {
     return openable;
   }
 
+  /** The pills extracted from the documents, newest first, since the pill cap keeps the first ones. */
+  private List<ContextMemory> extractedPills(final List<UUID> documentIds) {
+    // The bulk read by id does not keep the query's order.
+    return loadPills(findExtractedPills(documentIds)).stream()
+        .sorted(Comparator.comparing(ContextMemory::getUpdatedAt).reversed())
+        .toList();
+  }
+
   /**
    * Approved, live pills extracted from the documents ({@code contextFile --MENTIONED_IN-->
-   * contextMemory}), newest first. The query filters the status, so unapproved candidates cannot
-   * fill the scan window.
+   * contextMemory}). The query filters the status, so unapproved candidates cannot fill the scan
+   * window.
    */
-  private List<ContextMemory> extractedPills(final List<UUID> documentIds) {
-    final List<EntityReference> refs = new ArrayList<>();
+  private List<EntityReference> findExtractedPills(final List<UUID> documentIds) {
+    List<EntityReference> pills = new ArrayList<>();
     try {
-      Entity.getCollectionDAO()
-          .contextMemoryDAO()
-          .listExtractedFromFiles(
-              documentIds.stream().map(UUID::toString).toList(),
-              Relationship.MENTIONED_IN.ordinal(),
-              ContextMemoryStatus.APPROVED.value(),
-              MAX_PILLS_SCANNED)
-          .forEach(
-              id ->
-                  refs.add(
+      pills =
+          Entity.getCollectionDAO()
+              .contextMemoryDAO()
+              .listExtractedFromFiles(
+                  documentIds.stream().map(UUID::toString).toList(),
+                  Relationship.MENTIONED_IN.ordinal(),
+                  ContextMemoryStatus.APPROVED.value(),
+                  MAX_PILLS_SCANNED)
+              .stream()
+              .map(
+                  id ->
                       new EntityReference()
                           .withId(UUID.fromString(id))
-                          .withType(Entity.CONTEXT_MEMORY)));
+                          .withType(Entity.CONTEXT_MEMORY))
+              .toList();
     } catch (Exception e) {
       LOG.warn("AIContext: failed to list document pills for {}: {}", fqn, e.getMessage());
     }
-    // The bulk read by id does not keep the query's order, and the pill cap keeps the first ones.
-    return loadPills(refs).stream()
-        .sorted(Comparator.comparing(ContextMemory::getUpdatedAt).reversed())
-        .toList();
+    return pills;
   }
 
   private static ContextFileRepository contextFileRepository() {
