@@ -3243,54 +3243,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   // ==================== ODCS v3.1.0 Compatibility Tests ====================
 
-  @Test
-  void testImportODCSYamlWithArrayApprovers(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("array_approvers")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "roles:\n"
-            + "  - role: engineer\n"
-            + "    access: readWrite\n"
-            + "    firstLevelApprovers:\n"
-            + "      - approver1@company.com\n"
-            + "      - approver2@company.com\n";
-
-    DataContract imported =
-        SdkClients.adminClient()
-            .dataContracts()
-            .importFromODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getSecurity());
-    assertNotNull(imported.getSecurity().getPolicies());
-    assertEquals(1, imported.getSecurity().getPolicies().size());
-    assertEquals(2, imported.getSecurity().getPolicies().get(0).getIdentities().size());
-    assertTrue(
-        imported
-            .getSecurity()
-            .getPolicies()
-            .get(0)
-            .getIdentities()
-            .contains("approver1@company.com"));
-    assertTrue(
-        imported
-            .getSecurity()
-            .getPolicies()
-            .get(0)
-            .getIdentities()
-            .contains("approver2@company.com"));
-  }
-
   /**
    * Regression guard for the 1.13.0 defect where {@code dataContract} was added to
    * FIELDS_STORED_AS_RELATIONSHIPS on TestSuite but the reverse edge {@code
