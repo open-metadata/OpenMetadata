@@ -2681,33 +2681,56 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       Set<String> termIds, RelationTypesInCall relationTypes) {
     final Set<String> processedPairs = new HashSet<>();
     final List<RelatedTermEdge> edges = new ArrayList<>();
-    for (CollectionDAO.EntityRelationshipObject rec :
-        findFromRecordsBatch(termIds, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM)) {
-      final TermRelationMetadata metadata = termRelationMetadataCodec.decode(rec.getJson());
+    addUnseenEdges(
+        findFromRecordsBatch(termIds, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM),
+        true,
+        relationTypes,
+        edges,
+        processedPairs);
+    addUnseenEdges(
+        findToRecordsBatch(termIds, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM),
+        false,
+        relationTypes,
+        edges,
+        processedPairs);
+    return edges;
+  }
+
+  private void addUnseenEdges(
+      List<CollectionDAO.EntityRelationshipObject> rows,
+      boolean isPageTermTheSource,
+      RelationTypesInCall relationTypes,
+      List<RelatedTermEdge> edges,
+      Set<String> processedPairs) {
+    for (CollectionDAO.EntityRelationshipObject row : rows) {
+      final TermRelationMetadata metadata = termRelationMetadataCodec.decode(row.getJson());
       final String relationType = metadata.getRelationType();
       final RelatedTermEdge edge =
-          new RelatedTermEdge(
-              UUID.fromString(rec.getFromId()),
-              UUID.fromString(rec.getToId()),
+          relatedTermEdge(
+              row,
+              isPageTermTheSource,
               metadata,
               relationTypes.type(relationType),
               relationTypes.type(relationTypes.inverseOrSelf(relationType)));
       addIfUnseen(edges, processedPairs, edge, relationType);
     }
-    for (CollectionDAO.EntityRelationshipObject rec :
-        findToRecordsBatch(termIds, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM)) {
-      final TermRelationMetadata metadata = termRelationMetadataCodec.decode(rec.getJson());
-      final String relationType = metadata.getRelationType();
-      final RelatedTermEdge edge =
-          new RelatedTermEdge(
-              UUID.fromString(rec.getToId()),
-              UUID.fromString(rec.getFromId()),
-              metadata,
-              relationTypes.type(relationTypes.inverseOrSelf(relationType)),
-              relationTypes.type(relationType));
-      addIfUnseen(edges, processedPairs, edge, relationType);
-    }
-    return edges;
+  }
+
+  /**
+   * The stored type reads from the row's source to its target. When the page term is the target,
+   * it sees the inverse and the source sees the stored type.
+   */
+  static RelatedTermEdge relatedTermEdge(
+      CollectionDAO.EntityRelationshipObject row,
+      boolean isPageTermTheSource,
+      TermRelationMetadata metadata,
+      RelationshipType storedType,
+      RelationshipType inverseType) {
+    final UUID sourceId = UUID.fromString(row.getFromId());
+    final UUID targetId = UUID.fromString(row.getToId());
+    return isPageTermTheSource
+        ? new RelatedTermEdge(sourceId, targetId, metadata, storedType, inverseType)
+        : new RelatedTermEdge(targetId, sourceId, metadata, inverseType, storedType);
   }
 
   static void addIfUnseen(
