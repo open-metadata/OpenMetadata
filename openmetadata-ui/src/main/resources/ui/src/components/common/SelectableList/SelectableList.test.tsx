@@ -10,7 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { EntityReference } from '../../../generated/entity/data/table';
 import { SelectableList } from './SelectableList.component';
 
 const mockFetchOptions = jest
@@ -251,5 +253,45 @@ describe('SelectableList Component Test', () => {
     expect(screen.getByTestId('selectable-list-body')).toHaveStyle({
       minHeight: '200px',
     });
+  });
+
+  it('tells the parent about a multi-select pick from the click, not while rendering', async () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation();
+    const option = { id: '1', name: 'alpha', type: 'user' };
+    mockFetchOptions.mockResolvedValueOnce({
+      data: [option],
+      paging: { total: 1 },
+    });
+
+    const Parent = () => {
+      const [picked, setPicked] = useState<EntityReference[]>([]);
+
+      return (
+        <>
+          <span data-testid="picked">{picked.map((p) => p.id).join(',')}</span>
+          <SelectableList
+            multiSelect
+            fetchOptions={mockFetchOptions}
+            selectedItems={[]}
+            onCancel={mockOnCancel}
+            onChange={setPicked}
+            onUpdate={mockOnUpdate}
+          />
+        </>
+      );
+    };
+
+    render(<Parent />);
+
+    fireEvent.click(await screen.findByTestId('owner-option'));
+
+    expect(screen.getByTestId('picked')).toHaveTextContent('1');
+    expect(
+      consoleError.mock.calls.some((args) =>
+        args.join(' ').includes('Cannot update a component')
+      )
+    ).toBe(false);
+
+    consoleError.mockRestore();
   });
 });

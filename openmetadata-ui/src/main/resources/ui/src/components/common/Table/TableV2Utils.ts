@@ -239,10 +239,12 @@ export function getTableWidthStyle(
     : undefined;
 }
 
+// Always a set: react-aria treats an undefined selectedKeys as uncontrolled, so
+// keys arriving after mount would flip the table from uncontrolled to controlled.
 export function getSelectedKeysSet(
   selectedRowKeys: React.Key[] | undefined
-): Set<string> | undefined {
-  return selectedRowKeys ? new Set(selectedRowKeys.map(String)) : undefined;
+): Set<string> {
+  return new Set((selectedRowKeys ?? []).map(String));
 }
 
 export function getSortDescriptorProp(effectiveSort: {

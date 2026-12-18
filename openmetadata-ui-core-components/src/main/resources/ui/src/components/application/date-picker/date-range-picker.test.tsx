@@ -138,3 +138,27 @@ describe('DateRangePicker dismiss', () => {
     expect(screen.getByRole('dialog').className).not.toMatch(/outline/);
   });
 });
+
+describe('DateRangePicker focused date', () => {
+  beforeAll(() => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+  });
+
+  it('keeps the calendar focus controlled from the start, so picking a preset does not switch it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    render(<DateRangePicker />);
+
+    fireEvent.click(screen.getByRole('button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Last month' }));
+
+    expect(warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('uncontrolled to controlled')
+    );
+
+    warn.mockRestore();
+  });
+});

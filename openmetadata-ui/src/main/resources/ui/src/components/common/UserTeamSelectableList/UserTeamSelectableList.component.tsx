@@ -317,19 +317,16 @@ export const UserTeamSelectableList = ({
   };
 
   const onRemove = (id: string) => {
-    setSelectedUsers((prevUsers) => {
-      const removedUser = prevUsers.find((user) => user.id === id);
-      const isTeamId = removedUser && removedUser.type === 'team';
-      const isUserId = removedUser && removedUser.type === 'user';
+    const removedUser = selectedUsers.find((user) => user.id === id);
+    const isTeamId = removedUser && removedUser.type === 'team';
+    const isUserId = removedUser && removedUser.type === 'user';
+    const updatedUsers = selectedUsers.filter((user) => user.id !== id);
 
-      const updatedUsers = prevUsers.filter((user) => user.id !== id);
-
-      if ((isTeamId && !isMultiTeam) || (isUserId && !isMultiUser)) {
-        handleUpdate(updatedUsers);
-      }
-
-      return updatedUsers;
-    });
+    setSelectedUsers(updatedUsers);
+    // Called outside the state updater so the parent's onUpdate never runs during render.
+    if ((isTeamId && !isMultiTeam) || (isUserId && !isMultiUser)) {
+      handleUpdate(updatedUsers);
+    }
   };
 
   const handleChange = (selectedItems: EntityReference[]) => {

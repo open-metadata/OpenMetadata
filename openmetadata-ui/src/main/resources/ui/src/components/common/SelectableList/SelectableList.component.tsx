@@ -245,20 +245,17 @@ export const SelectableList = ({
 
   const selectionHandler = (item: EntityReference) => {
     if (multiSelect) {
-      setSelectedItemsInternal((itemsMap) => {
-        const id = item.id;
-        const newItemsMap = cloneDeep(itemsMap);
-        if (newItemsMap.has(id)) {
-          newItemsMap?.delete(id);
-        } else {
-          newItemsMap?.set(id, item);
-        }
+      const newItemsMap = cloneDeep(selectedItemsInternal);
+      if (newItemsMap.has(item.id)) {
+        newItemsMap.delete(item.id);
+      } else {
+        newItemsMap.set(item.id, item);
+      }
 
-        const newSelectedItems = [...newItemsMap.values()];
-        onChange?.(newSelectedItems);
-
-        return newItemsMap;
-      });
+      // Notify the parent here, not inside a state updater: updaters run during
+      // render, so a parent setState there updates another component mid-render.
+      setSelectedItemsInternal(newItemsMap);
+      onChange?.([...newItemsMap.values()]);
     } else {
       handleUpdate(selectedItemsInternal.has(item.id) ? [] : [item]);
     }
