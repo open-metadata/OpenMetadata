@@ -384,11 +384,6 @@
       "count": 1
     }
   },
-  "playwright/utils/logsViewer.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
-    }
-  },
   "playwright/utils/reviewerWorkflow.utils.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1

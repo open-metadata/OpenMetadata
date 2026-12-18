@@ -89,8 +89,8 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // Deleting the Task, Activity Feed and Announcement tests migrated to browser tests and Java ITs (Wave 2d) removes 24 more.
     // Deleting the Tag, Classification, Data Contract, Policy and Custom Property tests migrated to browser tests and Java ITs (Wave 2c) removes 11 more.
     // Deleting the Platform UI activity, lineage and settings tests migrated to browser tests and Java ITs removes 25 more.
-    // Deleting the Platform UI entity, column, logs and editor tests migrated to browser tests and Java ITs (round 2) removes 13 more.
-    'om-playwright/no-positional-locator': 287,
+    // Deleting the Platform UI entity, column, logs and editor tests migrated to browser tests and Java ITs (round 2) removes 16 more.
+    'om-playwright/no-positional-locator': 284,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
     'playwright/no-wait-for-selector': 9,
