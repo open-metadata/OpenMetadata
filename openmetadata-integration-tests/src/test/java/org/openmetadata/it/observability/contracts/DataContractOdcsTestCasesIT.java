@@ -7,6 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -46,6 +51,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TestDefinitionEntityType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
@@ -55,6 +61,8 @@ import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 @Execution(ExecutionMode.CONCURRENT)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class DataContractOdcsTestCasesIT {
+
+  private static final String SKIPPED_QUALITY_RULES_HEADER = "X-OpenMetadata-Skipped-Quality-Rules";
 
   private TestNamespace classNs;
   private DatabaseSchema schema;
@@ -285,7 +293,8 @@ public class DataContractOdcsTestCasesIT {
   }
 
   @Test
-  void testODCSImportLinksAnExistingTestCaseOnlyWhenItRunsTheSameTest(TestNamespace ns) {
+  void testODCSImportLinksAnExistingTestCaseOnlyWhenItRunsTheSameTest(TestNamespace ns)
+      throws IOException, InterruptedException {
     Table table = createTable(ns);
     TestCase sameTest =
         TestCaseBuilder.create(SdkClients.adminClient())
@@ -329,16 +338,23 @@ public class DataContractOdcsTestCasesIT {
         SdkClients.adminClient()
             .dataContracts()
             .createOrUpdateFromODCSYaml(yaml, table.getId(), "table");
-    DataContract second =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCSYaml(yaml, table.getId(), "table");
+    HttpResponse<String> reimport = importOverHttp(yaml, table.getId());
 
-    for (DataContract imported : List.of(first, second)) {
-      assertEquals(
-          List.of(sameTest.getId()),
-          imported.getQualityExpectations().stream().map(EntityReference::getId).toList());
-    }
+    assertEquals(
+        List.of(sameTest.getId()),
+        first.getQualityExpectations().stream().map(EntityReference::getId).toList(),
+        "The first import links only the test case that runs the same test");
+    assertEquals(200, reimport.statusCode(), reimport::body);
+    assertEquals(
+        "1",
+        reimport.headers().firstValue(SKIPPED_QUALITY_RULES_HEADER).orElse(null),
+        "The rule whose test case runs with other parameters is reported as skipped");
+    assertEquals(
+        List.of(sameTest.getId()),
+        JsonUtils.readValue(reimport.body(), DataContract.class).getQualityExpectations().stream()
+            .map(EntityReference::getId)
+            .toList(),
+        "The reimport links only the test case that runs the same test");
     TestCase untouched =
         SdkClients.adminClient().testCases().get(otherParameters.getId().toString());
     assertEquals("50", parameter(untouched, "maxValue"));
@@ -448,6 +464,25 @@ public class DataContractOdcsTestCasesIT {
         .testDefinition("tableRowCountToEqual")
         .parameter("value", "100")
         .create();
+  }
+
+  /** A merge import over plain HTTP, because the SDK does not expose the response headers. */
+  private static HttpResponse<String> importOverHttp(String yaml, UUID tableId)
+      throws IOException, InterruptedException {
+    HttpRequest request =
+        HttpRequest.newBuilder(
+                URI.create(
+                    SdkClients.getServerUrl()
+                        + "/v1/dataContracts/odcs/yaml?entityType=table&mode=merge"
+                        + "&createTestCases=true&entityId="
+                        + tableId))
+            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+            .header("Content-Type", "application/yaml")
+            .PUT(HttpRequest.BodyPublishers.ofString(yaml))
+            .build();
+    try (HttpClient http = HttpClient.newHttpClient()) {
+      return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
   }
 
   private static String odcsWithRowCountRule(String contractName, String tableName) {
