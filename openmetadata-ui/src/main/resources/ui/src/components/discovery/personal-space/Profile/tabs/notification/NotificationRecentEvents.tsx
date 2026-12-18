@@ -120,8 +120,18 @@ function NotificationRecentEvents({
     []
   );
 
+  // Monotonic token for the most recent in-flight fetch. Each call captures
+  // its own id; a later call bumps the ref so the superseded request's
+  // `isStale()` returns true. Mirrors the `ignore`-flag guard the sibling
+  // AlertRecentEventsTab.tsx uses, but tracks the latest request via a ref so
+  // overlapping fetches started outside the [filter] effect (page navigation,
+  // page-size change) are guarded too, not just effect-driven ones.
+  const latestRequestIdRef = useRef(0);
+
   const getAlertRecentEvents = useCallback(
     async (paginationOffset = 0, limit = pageSize) => {
+      const requestId = ++latestRequestIdRef.current;
+      const isStale = () => latestRequestIdRef.current !== requestId;
       try {
         setLoading(true);
         const { data, paging } = await getAlertEventsFromId({
@@ -137,12 +147,19 @@ function NotificationRecentEvents({
           },
         });
 
+        if (isStale()) {
+          return;
+        }
         setAlertRecentEvents(data);
         setPaging(paging);
       } catch (e) {
-        showErrorToast(e as AxiosError);
+        if (!isStale()) {
+          showErrorToast(e as AxiosError);
+        }
       } finally {
-        setLoading(false);
+        if (!isStale()) {
+          setLoading(false);
+        }
       }
     },
     [id, filter, pageSize]
