@@ -305,6 +305,12 @@ class AirflowApiClient:
             if isinstance(schedule, dict):
                 schedule = schedule.get("value")
 
+        # Airflow reports the literal string "None" as the schedule for
+        # unscheduled DAGs (e.g. `timetable_summary` on the v2 API, backed by
+        # NullTimetable whose `.summary` is "None"). Normalize it to None.
+        if schedule == "None":
+            schedule = None
+
         task_response = self.get_dag_tasks(dag_id)
         if not isinstance(task_response, dict) or not isinstance(task_response.get("tasks"), list):
             raise AirflowApiResponseError(f"Invalid tasks response for DAG {dag_id}")
