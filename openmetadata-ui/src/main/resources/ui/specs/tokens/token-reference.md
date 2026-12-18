@@ -4,7 +4,7 @@
 
 Master map of every **project (`--om-*`) token** — the tokens components reference. Each references the matching upstream `globals.css` token (or holds a raw value) and resolves to the value shown. Full layering: [../README.md](../README.md).
 
-Total project tokens: **792**.
+Total project tokens: **791**.
 
 ## Spacing (50)
 
@@ -866,7 +866,7 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 
 </details>
 
-## Legacy LESS aliases (33)
+## Legacy LESS aliases (32)
 
 Existing LESS palette names retain their light fallbacks; tokens.css supplies dark-mode overrides. Prefer semantic tokens for new work.
 
@@ -880,7 +880,6 @@ Existing LESS palette names retain their light fallbacks; tokens.css supplies da
 | `--om-blue-29` | `#eff4fa` |
 | `--om-blue-30` | `#d2dbeb` |
 | `--om-blue-500` | `#0ba5ec` |
-| `--om-border-color-base` | `#d9d9d9` |
 | `--om-green-9` | `#ecfdf3` |
 | `--om-green-10` | `#027a48` |
 | `--om-green-12` | `#d1fadf` |
