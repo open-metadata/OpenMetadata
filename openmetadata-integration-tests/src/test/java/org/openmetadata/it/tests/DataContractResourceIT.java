@@ -3099,61 +3099,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // MERGE VS REPLACE MODE TESTS
 
   @Test
-  void testODCSImportWithClassificationPII(TestNamespace ns) {
-    // Create table with columns matching the ODCS schema (nested users structure)
-    List<Column> childColumns =
-        List.of(
-            new Column().withName("email").withDataType(ColumnDataType.VARCHAR).withDataLength(255),
-            new Column().withName("ssn").withDataType(ColumnDataType.VARCHAR).withDataLength(20),
-            new Column()
-                .withName("public_id")
-                .withDataType(ColumnDataType.VARCHAR)
-                .withDataLength(255));
-    List<Column> tableColumns =
-        List.of(
-            new Column()
-                .withName("users")
-                .withDataType(ColumnDataType.STRUCT)
-                .withChildren(childColumns));
-    Table table = createTestTable(ns, tableColumns);
-
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("classification_pii")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "schema:\n"
-            + "  - name: users\n"
-            + "    properties:\n"
-            + "      - name: email\n"
-            + "        logicalType: string\n"
-            + "        classification: PII\n"
-            + "        description: User email address - contains personal information\n"
-            + "      - name: ssn\n"
-            + "        logicalType: string\n"
-            + "        classification: sensitive\n"
-            + "        description: Social security number\n"
-            + "      - name: public_id\n"
-            + "        logicalType: string\n"
-            + "        classification: public\n"
-            + "        description: Public identifier\n";
-
-    DataContract imported =
-        SdkClients.adminClient()
-            .dataContracts()
-            .importFromODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertEquals(ns.prefix("classification_pii"), imported.getName());
-  }
-
-  @Test
   void testODCSImportWithVariousClassifications(TestNamespace ns) {
     // Create table with columns matching the ODCS schema (nested data structure)
     List<Column> childColumns =
