@@ -409,26 +409,35 @@ function addParentEdge(
   edgeSet: Set<string>,
   t: TFunction
 ): void {
-  if (!term.parent?.id || !isValidUUID(term.parent.id)) {
-    return;
-  }
-  const edgeKey = `parent-${term.parent.id}-${term.id}`;
-  if (edgeSet.has(edgeKey)) {
-    return;
-  }
-  edgeSet.add(edgeKey);
-  edges.push({
-    from: term.parent.id,
-    to: term.id,
-    label: t('label.parent'),
-    relationType: 'parentOf',
+  // Read from both ends: when terms arrive in pages, a child can be drawn
+  // before its parent, and only the parent's page then knows the edge.
+  const pairs = [
+    ...(term.parent?.id ? [[term.parent.id, term.id]] : []),
+    ...(term.children ?? []).map((child) => [term.id, child.id]),
+  ];
+  pairs.forEach(([parentId, childId]) => {
+    const edgeKey = `parent-${parentId}-${childId}`;
+    if (
+      isValidUUID(parentId) &&
+      isValidUUID(childId) &&
+      !edgeSet.has(edgeKey)
+    ) {
+      edgeSet.add(edgeKey);
+      edges.push({
+        from: parentId,
+        to: childId,
+        label: t('label.parent'),
+        relationType: 'parentOf',
+      });
+    }
   });
 }
 
 export function buildGraphFromAllTerms(
   terms: GlossaryTerm[],
   _glossaryList: Glossary[],
-  t: TFunction
+  t: TFunction,
+  knownNodeIds: ReadonlySet<string> = new Set()
 ): OntologyGraphData {
   const nodesMap = new Map<string, OntologyNode>();
   const edges: OntologyEdge[] = [];
@@ -454,10 +463,9 @@ export function buildGraphFromAllTerms(
     addParentEdge(term, edges, edgeSet, t);
   });
 
-  const nodeIds = new Set(nodesMap.keys());
-  const validEdges = edges.filter(
-    (e) => nodeIds.has(e.from) && nodeIds.has(e.to)
-  );
+  // `knownNodeIds` are terms an earlier page already drew.
+  const isDrawn = (id: string) => nodesMap.has(id) || knownNodeIds.has(id);
+  const validEdges = edges.filter((e) => isDrawn(e.from) && isDrawn(e.to));
 
   return { nodes: Array.from(nodesMap.values()), edges: validEdges };
 }

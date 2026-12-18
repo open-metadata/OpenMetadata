@@ -77,6 +77,7 @@ import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
+import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
@@ -114,6 +115,7 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.UsageDetails;
+import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.search.IndexMappingLoader;
@@ -134,6 +136,8 @@ import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.search.indexes.SearchIndex;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageCacheKey;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -154,6 +158,7 @@ import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.util.FullyQualifiedName;
 import org.slf4j.LoggerFactory;
 import os.org.opensearch.client.opensearch._types.ErrorResponse;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
@@ -4711,6 +4716,87 @@ class SearchRepositoryBehaviorTest {
 
     // Once for the request, and once more for an equal but separate request.
     verify(searchClient, times(2)).searchLineage(any(SearchLineageRequest.class));
+  }
+
+  @Test
+  void scopeAggregationToLineageEvaluatesNameWildcardsInMemory() {
+    SearchLineageResult lineage =
+        new SearchLineageResult()
+            .withNodes(
+                Map.of(
+                    "Prod.DW.View_Dim_Countries",
+                    new NodeInformation()
+                        .withEntity(
+                            Map.of(
+                                "fullyQualifiedName",
+                                "Prod.DW.View_Dim_Countries",
+                                "displayName",
+                                "View_Dim_Countries")),
+                    "Prod.DW.Orders",
+                    new NodeInformation()
+                        .withEntity(
+                            Map.of(
+                                "fullyQualifiedName", "Prod.DW.Orders", "displayName", "Orders"))));
+    AggregationRequest request =
+        new AggregationRequest()
+            .withIndex("all")
+            .withFieldName("fullyQualifiedName")
+            .withFieldValue(".*")
+            .withQuery(
+                "{\"query\":{\"bool\":{\"must\":[{\"bool\":{\"should\":["
+                    + "{\"wildcard\":{\"fullyQualifiedName\":{\"value\":\"*countries*\",\"case_insensitive\":true}}},"
+                    + "{\"wildcard\":{\"displayName.keyword\":{\"value\":\"*countries*\",\"case_insensitive\":true}}}],"
+                    + "\"minimum_should_match\":1}}]}}}");
+
+    AggregationRequest scoped = SearchRepository.scopeAggregationToLineage(request, lineage);
+    JsonNode parsed = JsonUtils.readTree(scoped.getQuery());
+    JsonNode must = parsed.path("query").path("bool").path("must");
+
+    assertEquals(1, must.size(), "Wildcard clause should be stripped after in-memory matching");
+    JsonNode hashes = must.get(0).path("terms").path("fqnHash.keyword");
+    assertEquals(1, hashes.size());
+    assertEquals(
+        FullyQualifiedName.buildHash("Prod.DW.View_Dim_Countries"), hashes.get(0).asText());
+  }
+
+  @Test
+  void lineageToAggregateStampsRootIdentityAndSharedGraphWalkFields() throws IOException {
+    UUID rootId = UUID.randomUUID();
+    EntityReference root =
+        new EntityReference().withId(rootId).withType(Entity.PIPELINE).withName("etl");
+    LineageAggregationRequest request =
+        new LineageAggregationRequest()
+            .withFqn("airflow.etl")
+            .withUpstreamDepth(2)
+            .withDownstreamDepth(3)
+            .withIncludeDeleted(false);
+    when(searchClient.searchLineage(any(SearchLineageRequest.class)))
+        .thenReturn(new SearchLineageResult());
+
+    repository.lineageToAggregate(request, root, true, null);
+
+    ArgumentCaptor<SearchLineageRequest> captor =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    verify(searchClient).searchLineage(captor.capture());
+    SearchLineageRequest walked = captor.getValue();
+    assertEquals(Entity.PIPELINE, walked.getEntityType());
+    assertEquals(rootId, walked.getRootId());
+    assertEquals(true, walked.getIsConnectedVia());
+    assertEquals(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS, walked.getIncludeSourceFields());
+
+    SearchLineageRequest filteredWalk =
+        new SearchLineageRequest()
+            .withFqn("airflow.etl")
+            .withEntityType(Entity.PIPELINE)
+            .withRootId(rootId)
+            .withUpstreamDepth(2)
+            .withDownstreamDepth(3)
+            .withIncludeDeleted(false)
+            .withIsConnectedVia(true)
+            .withLayerFrom(0)
+            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+            .withIncludeSourceFields(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS);
+    assertEquals(LineageCacheKey.fromRequest(filteredWalk), LineageCacheKey.fromRequest(walked));
   }
 
   @Test
