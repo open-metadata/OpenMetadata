@@ -30,6 +30,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
@@ -58,6 +59,7 @@ import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRe
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
@@ -108,6 +110,8 @@ import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.EsUtils;
 import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.SearchIndex;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageCacheKey;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -117,6 +121,7 @@ import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchQueryBuilder;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 class SearchRepositoryBehaviorTest {
 
@@ -3121,6 +3126,80 @@ class SearchRepositoryBehaviorTest {
                     fqn,
                     "domains",
                     List.of(Map.of("fullyQualifiedName", domain)))));
+  }
+
+  @Test
+  void scopeAggregationToLineageEvaluatesNameWildcardsInMemory() {
+    SearchLineageResult lineage =
+        new SearchLineageResult()
+            .withNodes(
+                Map.of(
+                    "Prod.DW.View_Dim_Countries",
+                    new NodeInformation()
+                        .withEntity(
+                            Map.of(
+                                "fullyQualifiedName",
+                                "Prod.DW.View_Dim_Countries",
+                                "displayName",
+                                "View_Dim_Countries")),
+                    "Prod.DW.Orders",
+                    new NodeInformation()
+                        .withEntity(
+                            Map.of(
+                                "fullyQualifiedName", "Prod.DW.Orders", "displayName", "Orders"))));
+    AggregationRequest request =
+        new AggregationRequest()
+            .withIndex("all")
+            .withFieldName("fullyQualifiedName")
+            .withFieldValue(".*")
+            .withQuery(
+                "{\"query\":{\"bool\":{\"must\":[{\"bool\":{\"should\":["
+                    + "{\"wildcard\":{\"fullyQualifiedName\":{\"value\":\"*countries*\",\"case_insensitive\":true}}},"
+                    + "{\"wildcard\":{\"displayName.keyword\":{\"value\":\"*countries*\",\"case_insensitive\":true}}}],"
+                    + "\"minimum_should_match\":1}}]}}}");
+
+    AggregationRequest scoped = SearchRepository.scopeAggregationToLineage(request, lineage);
+    JsonNode parsed = JsonUtils.readTree(scoped.getQuery());
+    JsonNode must = parsed.path("query").path("bool").path("must");
+
+    assertEquals(1, must.size(), "Wildcard clause should be stripped after in-memory matching");
+    JsonNode hashes = must.get(0).path("terms").path("fqnHash.keyword");
+    assertEquals(1, hashes.size());
+    assertEquals(
+        FullyQualifiedName.buildHash("Prod.DW.View_Dim_Countries"), hashes.get(0).asText());
+  }
+
+  @Test
+  void lineageToAggregateWalksWithTheSharedGraphWalkFields() throws IOException {
+    LineageAggregationRequest request =
+        new LineageAggregationRequest()
+            .withFqn("airflow.etl")
+            .withUpstreamDepth(2)
+            .withDownstreamDepth(3)
+            .withIncludeDeleted(false);
+    when(searchClient.searchLineage(any(SearchLineageRequest.class)))
+        .thenReturn(new SearchLineageResult());
+
+    repository.lineageToAggregate(request, true, null);
+
+    ArgumentCaptor<SearchLineageRequest> captor =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    verify(searchClient).searchLineage(captor.capture());
+    SearchLineageRequest walked = captor.getValue();
+    assertEquals(true, walked.getIsConnectedVia());
+    assertEquals(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS, walked.getIncludeSourceFields());
+
+    SearchLineageRequest filteredWalk =
+        new SearchLineageRequest()
+            .withFqn("airflow.etl")
+            .withUpstreamDepth(2)
+            .withDownstreamDepth(3)
+            .withIncludeDeleted(false)
+            .withIsConnectedVia(true)
+            .withLayerFrom(0)
+            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+            .withIncludeSourceFields(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS);
+    assertEquals(LineageCacheKey.fromRequest(filteredWalk), LineageCacheKey.fromRequest(walked));
   }
 
   @Test
