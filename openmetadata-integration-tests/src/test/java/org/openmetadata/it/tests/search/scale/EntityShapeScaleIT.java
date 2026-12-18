@@ -37,18 +37,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Measures where each entity's search index stops accepting a document: 50k tags or followers,
- * child collections of 50k to 100k elements, 16 MB text, owners either side of the nested-objects
- * limit, and a keyword over {@code ignore_above}. A shape the engine refuses or degrades fails
- * unless {@link AcceptedLimits} accepts it.
+ * Measures how each entity's search index copes with volume and where it stops: ladders of 1k to
+ * 100k elements, 1 MB to 16 MB of text, custom properties past the total-fields limit, owners either
+ * side of the nested-objects limit, struct columns past the depth limit, and a keyword over {@code
+ * ignore_above}. A shape the engine refuses or degrades fails unless {@link AcceptedLimits} accepts
+ * it.
  *
- * <p>Scope: the measurement half of the shape suite. It never gates a merge and runs on demand
- * with {@code -P scale-it}. A case belongs here when it measures where the engine stops: far past
- * any real entity (tens of thousands of elements, many megabytes), or a refusal or degradation
- * listed in {@link AcceptedLimits}. A shape a real entity can have, or the smallest shape that
- * crosses a limit our mappings must absorb, belongs in {@code EntityShapeIT}, which runs in the
- * merge queue. The rule for a new case is on {@code search.shape.Rung}: {@code Rung.scale} lands
- * here, {@code Rung.of} there.
+ * <p>Scope: the measurement half of the shape suite. It never gates a merge and runs on demand with
+ * {@code -P scale-it}. Every ladder rung (any count or size above one, any shape that crosses an
+ * engine limit) belongs here. One ordinary document per entity type, every field set once, is
+ * {@code EntityShapeIT} in the merge queue; mapping rules readable from the mapping files are unit
+ * tests in {@code EntityIndexMappingRulesTest}.
  */
 @Tag("scale")
 class EntityShapeScaleIT {

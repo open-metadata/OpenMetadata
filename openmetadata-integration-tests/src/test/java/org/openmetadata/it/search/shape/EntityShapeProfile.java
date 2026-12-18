@@ -12,7 +12,6 @@
  */
 package org.openmetadata.it.search.shape;
 
-import java.util.List;
 import org.openmetadata.schema.EntityInterface;
 
 public interface EntityShapeProfile {
@@ -20,7 +19,8 @@ public interface EntityShapeProfile {
 
   EntityInterface<?> minimal(ShapeContext ctx);
 
-  default List<PlannedCase> entitySpecificCases(ShapeContext ctx) {
-    return List.of();
+  /** The entity's own fields and their ladders; empty when it has none beyond the shared ones. */
+  default EntityCases entityCases(ShapeContext ctx) {
+    return new EntityCases(entityType(), this::minimal, ctx);
   }
 }

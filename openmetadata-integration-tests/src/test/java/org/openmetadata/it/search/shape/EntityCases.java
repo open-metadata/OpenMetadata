@@ -13,7 +13,9 @@
 package org.openmetadata.it.search.shape;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.openmetadata.schema.EntityInterface;
@@ -23,6 +25,8 @@ public final class EntityCases {
   private final Function<ShapeContext, EntityInterface<?>> minimal;
   private final ShapeContext ctx;
   private final List<PlannedCase> cases = new ArrayList<>();
+  private final Map<String, BiFunction<EntityInterface<?>, Rung, EntityInterface<?>>> byDimension =
+      new LinkedHashMap<>();
 
   public EntityCases(
       final String entityType,
@@ -40,7 +44,18 @@ public final class EntityCases {
     cases.add(
         new PlannedCase(
             entityType, dimension, rung, () -> apply.apply(minimal.apply(ctx), rung), null));
+    byDimension.putIfAbsent(dimension, apply);
     return this;
+  }
+
+  /** Sets each of the entity's own fields on {@code entity} at {@code rung}. */
+  public EntityInterface<?> applyEach(final EntityInterface<?> entity, final Rung rung) {
+    EntityInterface<?> result = entity;
+    for (final BiFunction<EntityInterface<?>, Rung, EntityInterface<?>> apply :
+        byDimension.values()) {
+      result = apply.apply(result, rung);
+    }
+    return result;
   }
 
   public List<PlannedCase> build() {

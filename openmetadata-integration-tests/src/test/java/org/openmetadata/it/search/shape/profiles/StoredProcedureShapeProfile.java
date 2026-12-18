@@ -12,10 +12,8 @@
  */
 package org.openmetadata.it.search.shape.profiles;
 
-import java.util.List;
 import org.openmetadata.it.search.shape.EntityCases;
 import org.openmetadata.it.search.shape.EntityShapeProfile;
-import org.openmetadata.it.search.shape.PlannedCase;
 import org.openmetadata.it.search.shape.Rung;
 import org.openmetadata.it.search.shape.ShapeContext;
 import org.openmetadata.schema.EntityInterface;
@@ -40,11 +38,10 @@ public final class StoredProcedureShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public List<PlannedCase> entitySpecificCases(final ShapeContext ctx) {
+  public EntityCases entityCases(final ShapeContext ctx) {
     return new EntityCases(entityType(), this::minimal, ctx)
         .add("code.size", Rung.of("1MB", 1_000_000), this::code)
-        .add("code.size", Rung.scale("16MB", 16_000_000), this::code)
-        .build();
+        .add("code.size", Rung.of("16MB", 16_000_000), this::code);
   }
 
   private EntityInterface<?> code(final EntityInterface<?> entity, final Rung rung) {

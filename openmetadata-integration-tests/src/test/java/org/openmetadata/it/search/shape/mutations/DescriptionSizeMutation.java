@@ -31,7 +31,7 @@ public final class DescriptionSizeMutation implements ShapeMutation {
 
   @Override
   public List<Rung> ladder() {
-    return List.of(Rung.of("1MB", 1_000_000), Rung.scale("16MB", 16_000_000));
+    return List.of(Rung.of("1MB", 1_000_000), Rung.of("16MB", 16_000_000));
   }
 
   @Override

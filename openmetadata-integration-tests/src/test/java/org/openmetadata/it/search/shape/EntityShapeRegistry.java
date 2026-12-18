@@ -40,8 +40,11 @@ import org.openmetadata.it.search.shape.profiles.SearchIndexShapeProfile;
 import org.openmetadata.it.search.shape.profiles.StoredProcedureShapeProfile;
 import org.openmetadata.it.search.shape.profiles.TableShapeProfile;
 import org.openmetadata.it.search.shape.profiles.TopicShapeProfile;
+import org.openmetadata.schema.EntityInterface;
 
 public final class EntityShapeRegistry {
+  private static final Rung ONCE = Rung.of("1", 1);
+
   private final List<EntityShapeProfile> profiles =
       List.of(
           new TableShapeProfile(),
@@ -74,24 +77,51 @@ public final class EntityShapeRegistry {
           new CustomPropertiesBreadthMutation(),
           new KeywordIgnoreAboveMutation());
 
-  /** Ordinary and boundary shapes every entity's mapping must index: the merge-queue cases. */
+  /**
+   * The merge-queue cases ({@code EntityShapeIT}): for each entity type, one document with every
+   * field set once, shared and entity-specific. A field added to a profile or a shared mutation lands
+   * here automatically.
+   */
   public List<PlannedCase> gatingCases() {
-    return plannedCases().stream().filter(c -> !c.rung().scale()).toList();
+    final ShapeContext ctx = new ShapeContext();
+    return profiles.stream().map(profile -> everyFieldOnce(ctx, profile)).toList();
   }
 
-  /** Capacity shapes that measure where the engine's limits sit. */
+  /**
+   * The measurement cases ({@code EntityShapeScaleIT}): every ladder rung, that is every count or size
+   * above one and every shape that crosses an engine limit.
+   */
   public List<PlannedCase> scaleCases() {
-    return plannedCases().stream().filter(c -> c.rung().scale()).toList();
-  }
-
-  private List<PlannedCase> plannedCases() {
     final List<PlannedCase> cases = new ArrayList<>();
     final ShapeContext ctx = new ShapeContext();
     for (final EntityShapeProfile profile : profiles) {
       addSharedCases(cases, ctx, profile);
-      cases.addAll(profile.entitySpecificCases(ctx));
+      cases.addAll(profile.entityCases(ctx).build());
     }
     return List.copyOf(cases);
+  }
+
+  private PlannedCase everyFieldOnce(final ShapeContext ctx, final EntityShapeProfile profile) {
+    final List<ShapeMutation> shared =
+        sharedMutations.stream().filter(m -> m.appliesTo(profile.minimal(ctx))).toList();
+    final EntityCases own = profile.entityCases(ctx);
+    // No search probe: which fields the mapping declares is read from the files by
+    // EntityIndexMappingRulesTest; this case proves the engine accepts and returns the document.
+    return new PlannedCase(
+        profile.entityType(),
+        "everyFieldOnce",
+        ONCE,
+        () -> own.applyEach(applyAll(shared, profile.minimal(ctx)), ONCE),
+        null);
+  }
+
+  private static EntityInterface<?> applyAll(
+      final List<ShapeMutation> mutations, final EntityInterface<?> entity) {
+    EntityInterface<?> result = entity;
+    for (final ShapeMutation mutation : mutations) {
+      result = mutation.apply(result, ONCE);
+    }
+    return result;
   }
 
   private void addSharedCases(

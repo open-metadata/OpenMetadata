@@ -31,21 +31,20 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.service.Entity;
 
 /**
- * Every indexed entity's served search mapping accepts, stores and returns a document of ordinary
- * and boundary shape: a 1 MB description, 1k tags, owners, followers, custom properties past the
- * total-fields limit (the shape that caught five mappings without an {@code extension} block),
- * child collections at 1k and, where the type has one, at the 10k column limit, and table struct
- * columns 25 levels deep.
+ * Every indexed entity type's served search mapping accepts, stores and returns its document: one
+ * case per type, with every field set once (description, display name, a tag, an owner, a follower,
+ * a custom property, one element of each child collection such as columns or schema fields). It
+ * needs the search engine because the engine decides whether our document builder's output fits our
+ * mapping. A failure names the entity type and carries the engine's error.
  *
- * <p>Each case builds the document with the server's own index builder and writes it to its own
- * throwaway copy of the live index, so cases share nothing and run concurrently. One index per case
- * because a dynamically mapped field cannot be removed from an index once a document added it.
+ * <p>Each case writes to its own throwaway copy of the live index, so cases share nothing and run
+ * concurrently.
  *
- * <p>Scope: the merge-queue half of the shape suite. A case belongs here when it is a shape a real
- * entity can have, or the smallest shape that crosses a limit our mappings must absorb, and it
- * must index OK. Capacity shapes and accepted engine limits go to {@code EntityShapeScaleIT}. The
- * rule for a new case is on {@code search.shape.Rung}: {@code Rung.of} lands here, {@code
- * Rung.scale} there.
+ * <p>Scope: no volume and no limits here. A count or size above one, or a shape that crosses an
+ * engine limit, is a ladder rung and runs in {@code EntityShapeScaleIT}. Mapping rules that can be
+ * read from the mapping files (which fields are nested, how {@code extension} is mapped) are unit
+ * tests in {@code EntityIndexMappingRulesTest}. A new field goes in a shared mutation or a profile
+ * and lands here and in its ladder automatically ({@code EntityShapeRegistry}).
  */
 class EntityShapeIT {
   private final ShapeCanary canary =

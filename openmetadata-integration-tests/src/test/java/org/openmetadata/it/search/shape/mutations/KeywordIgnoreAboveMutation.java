@@ -34,7 +34,7 @@ public final class KeywordIgnoreAboveMutation implements ShapeMutation {
 
   @Override
   public List<Rung> ladder() {
-    return List.of(Rung.scale("300chars", OVER_IGNORE_ABOVE));
+    return List.of(Rung.of("300chars", OVER_IGNORE_ABOVE));
   }
 
   @Override
