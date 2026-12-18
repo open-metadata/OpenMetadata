@@ -18,7 +18,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -27,9 +26,7 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.DomainRepository;
-import org.openmetadata.service.util.FullyQualifiedName;
 
-@Slf4j
 public class LogicOps {
 
   public enum CustomLogicOps {
@@ -58,8 +55,33 @@ public class LogicOps {
 
   private static void addCustomPublicOps(JsonLogic jsonLogic) {
     jsonLogic.addOperation(CustomLogicOps.IS_PROPERTY_SET.key, LogicOps::isPropertySet);
-    // {"hasParent": [{"var": "tagFQN"}, ["PII", "Business.Finance"]]}
-    jsonLogic.addOperation(CustomLogicOps.HAS_PARENT.key, LogicOps::hasParent);
+    // {"some": [{"var": "tags"}, {"hasParent": [{"var": "tagFQN"},
+    // ["<#E::classification::PII>"]]}]}
+    jsonLogic.addOperation(
+        new JsonLogicExpression() {
+          @Override
+          public String key() {
+            return CustomLogicOps.HAS_PARENT.key;
+          }
+
+          // Unlike a plain operation this one sees `data`, the element `some` is checking, so it
+          // can
+          // match the element's kind (a tag's source, a reference's type) against each link's.
+          @Override
+          public Object evaluate(
+              JsonLogicEvaluator evaluator, JsonLogicArray arguments, Object data, String jsonPath)
+              throws JsonLogicEvaluationException {
+            boolean matches = false;
+            if (arguments.size() == 2) {
+              matches =
+                  ParentMatcher.hasParent(
+                      data,
+                      evaluator.evaluate(arguments.get(0), data, jsonPath + "[0]"),
+                      evaluator.evaluate(arguments.get(1), data, jsonPath + "[1]"));
+            }
+            return matches;
+          }
+        });
     jsonLogic.addOperation(
         CustomLogicOps.LENGTH.key,
         (args) -> {
@@ -157,44 +179,6 @@ public class LogicOps {
             return JsonLogicUtils.evaluateIsUpdatedAfter(evaluator, arguments, data, jsonPath);
           }
         });
-  }
-
-  // json-logic hands an operation its evaluated arguments as an untyped Object[]: the FQN is a
-  // String and the parents a List only when the rule is well formed, so anything else is no match.
-  private static boolean hasParent(final Object[] arguments) {
-    boolean matches = false;
-    if (arguments.length == 2
-        && arguments[0] instanceof String fqn
-        && arguments[1] instanceof List<?> parents) {
-      final List<String> segments = segmentsOf(fqn);
-      matches =
-          parents.stream()
-              .anyMatch(
-                  parent -> parent instanceof String parentFqn && isUnder(segments, parentFqn));
-    }
-    return matches;
-  }
-
-  // Whole segments from the quote-aware split are compared, so "pii.v2".email is under "pii.v2"
-  // and PIIx.Sensitive is not under PII. Any depth counts: Business.Finance.Revenue is under
-  // Business. A FQN is not under itself.
-  private static boolean isUnder(final List<String> segments, final String parentFqn) {
-    final List<String> parentSegments = segmentsOf(parentFqn);
-    return !parentSegments.isEmpty()
-        && segments.size() > parentSegments.size()
-        && segments.subList(0, parentSegments.size()).equals(parentSegments);
-  }
-
-  // A malformed FQN (an unbalanced quote) has no segments, so it is under nothing and nothing is
-  // under it.
-  private static List<String> segmentsOf(final String fqn) {
-    List<String> segments = List.of();
-    try {
-      segments = List.of(FullyQualifiedName.split(fqn));
-    } catch (IllegalArgumentException e) {
-      LOG.debug("hasParent skipped malformed FQN '{}'", fqn, e);
-    }
-    return segments;
   }
 
   private static boolean isPropertySet(final Object[] arguments) {

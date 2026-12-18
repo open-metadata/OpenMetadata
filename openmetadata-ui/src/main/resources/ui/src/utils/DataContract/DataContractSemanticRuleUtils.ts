@@ -17,6 +17,7 @@ import { SearchIndex } from '../../enums/search.enum';
 import { t } from '../i18next/LocalUtil';
 import jsonLogicSearchClassBase, {
   HAS_PARENT_OPERATOR,
+  withParentFetch,
 } from '../JSONLogicSearchClassBase';
 import { withGlossaryTermField } from '../queryBuilderWidgets/glossaryTermQueryField';
 import { getTermQuery } from '../SearchPureUtils';
@@ -32,7 +33,7 @@ export const getSematicRuleFields = () => {
     type: '!group',
     mode: 'some',
     // Registered before the Glossary Term and Tier aliases, so a rule loaded from JSON Logic alone
-    // (no stored tree) opens `{"var":"tags"}` in Tags, the only field with Source and Has parent.
+    // (no stored tree) opens `{"var":"tags"}` in Tags, the only field with Has parent.
     fieldName: 'tags',
     defaultField: 'tagFQN',
     subfields: {
@@ -53,10 +54,10 @@ export const getSematicRuleFields = () => {
               },
             }),
           }),
+          ...withParentFetch(jsonLogicSearchClassBase.autoCompleteTagParent),
           useAsyncSearch: true,
         },
       },
-      source: jsonLogicSearchClassBase.tagSourceField,
     },
   };
 

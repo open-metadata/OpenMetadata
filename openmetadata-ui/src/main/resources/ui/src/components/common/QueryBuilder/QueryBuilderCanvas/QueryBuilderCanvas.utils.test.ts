@@ -14,7 +14,6 @@ import { QUERY_BUILDER_SURFACE } from '../../../../utils/queryBuilder/types';
 import {
   countRules,
   getFieldCellLabelKey,
-  getGroupSubfieldChoices,
   getRuleRowModel,
   getStructLevel,
   getSurfaceForDepth,
@@ -379,42 +378,4 @@ describe('getFieldCellLabelKey', () => {
       'label.custom-property'
     );
   });
-});
-
-describe('getGroupSubfieldChoices', () => {
-  const config = {
-    fields: {
-      tags: {
-        defaultField: 'tagFQN',
-        label: 'Tags',
-        subfields: { tagFQN: { label: 'Tag' }, source: { label: 'Source' } },
-        type: '!group',
-      },
-      tier: {
-        defaultField: 'tagFQN',
-        label: 'Tier',
-        subfields: { tagFQN: { label: 'Tier' } },
-        type: '!group',
-      },
-      extension: {
-        label: 'Custom Properties',
-        subfields: { one: { label: 'One' }, two: { label: 'Two' } },
-        type: '!group',
-      },
-    },
-  };
-
-  it('returns the subfields of a group that names a default one among others', () => {
-    expect(Object.keys(getGroupSubfieldChoices(config, 'tags') ?? {})).toEqual([
-      'tagFQN',
-      'source',
-    ]);
-  });
-
-  it.each(['tier', 'extension', undefined, null])(
-    'returns nothing for %s',
-    (field) => {
-      expect(getGroupSubfieldChoices(config, field)).toBeUndefined();
-    }
-  );
 });

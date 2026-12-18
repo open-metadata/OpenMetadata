@@ -20,7 +20,7 @@ import {
   Operators,
   SelectFieldSettings,
 } from '@react-awesome-query-builder/ui';
-import { get, groupBy, sortBy } from 'lodash';
+import { get, sortBy } from 'lodash';
 import {
   LIST_VALUE_OPERATORS,
   MULTISELECT_FIELD_OPERATORS,
@@ -42,6 +42,7 @@ import {
   EntityFields,
   EntityReferenceFields,
 } from '../enums/AdvancedSearch.enum';
+import { EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { ProviderType } from '../generated/entity/data/glossaryTerm';
 import { TagSource } from '../generated/type/tagLabel';
@@ -49,6 +50,7 @@ import { getGlossariesList } from '../rest/glossaryAPI';
 import { searchQuery } from '../rest/searchAPI';
 import { getAllClassifications, getTags } from '../rest/tagAPI';
 import advancedSearchClassBase from './AdvancedSearchClassBase';
+import { getEntityFeedLink } from './EntityPureUtils';
 import { lifecycleStatusAutocomplete } from './governance/lifecycle/LifecycleStatus.utils';
 import { t } from './i18next/LocalUtil';
 import type { QueryBuilderConfigModes } from './queryBuilder/types';
@@ -60,10 +62,20 @@ import { escapeESReservedCharacters, getEncodedFqn } from './StringUtils';
 
 const TAG_PARENT_FETCH_LIMIT = 1000;
 
-// Custom op evaluated by the server's LogicOps: the tag's FQN sits under a picked classification or glossary.
+// Custom op evaluated by the server's LogicOps: the element sits under a picked parent, each saved as its entity link.
 export const HAS_PARENT_OPERATOR = 'hasParent';
-// The value widget of "Has parent": lists classifications and glossaries instead of tags.
-const TAG_PARENT_WIDGET = 'tagParent';
+// The value widget of "Has parent": lists the parents the field names in `fieldSettings.parentAsyncFetch`.
+const PARENT_WIDGET = 'parentPicker';
+
+// Where a field that offers "Has parent" lists its parents (Tags: classifications and glossaries).
+export interface ParentFieldSettings {
+  parentAsyncFetch?: SelectFieldSettings['asyncFetch'];
+}
+
+// Spread into a field's `fieldSettings`, which RAQB types without room for the parent list.
+export const withParentFetch = (
+  parentAsyncFetch: SelectFieldSettings['asyncFetch']
+): ParentFieldSettings => ({ parentAsyncFetch });
 
 const tagSourceListValues = (): Record<TagSource, string> => ({
   [TagSource.Classification]: t('label.classification'),
@@ -99,7 +111,7 @@ class JSONLogicSearchClassBase {
             'array_not_contains',
           ],
         },
-        [TAG_PARENT_WIDGET]: {
+        [PARENT_WIDGET]: {
           operators: [HAS_PARENT_OPERATOR],
         },
       },
@@ -120,7 +132,7 @@ class JSONLogicSearchClassBase {
             'array_not_contains',
           ],
         },
-        [TAG_PARENT_WIDGET]: {
+        [PARENT_WIDGET]: {
           operators: [HAS_PARENT_OPERATOR],
         },
       },
@@ -147,7 +159,7 @@ class JSONLogicSearchClassBase {
         popupClassName: 'w-max-600',
       },
     },
-    [TAG_PARENT_WIDGET]: this.tagParentWidget(),
+    [PARENT_WIDGET]: this.parentWidget(),
     select: {
       ...this.baseConfig.widgets.select,
       showSearch: true,
@@ -364,10 +376,10 @@ class JSONLogicSearchClassBase {
                 // Confidential.Sensitive) would otherwise show as identical options.
                 fieldLabel: 'fullyQualifiedName',
               }),
+              ...withParentFetch(this.autoCompleteTagParent),
               useAsyncSearch: true,
             },
           },
-          source: this.tagSourceField,
         },
       },
       [EntityReferenceFields.COLUMN_TAG]: {
@@ -794,9 +806,9 @@ class JSONLogicSearchClassBase {
     return this.filterTagOptions(resolvedTierOptions, searchOrValues);
   };
 
-  // Same picker as the multiselect, fed with the parents a tag can sit under rather than the field's own options. A
-  // prototype method, so the widget map can call it while the instance fields are still being set.
-  private tagParentWidget(): MultiSelectWidget {
+  // Same picker as the multiselect, fed with the field's parents rather than its own options. A prototype method, so
+  // the widget map can call it while the instance fields are still being set.
+  private parentWidget(): MultiSelectWidget {
     const multiselect = this.baseConfig.widgets
       .multiselect as MultiSelectWidget;
 
@@ -811,33 +823,12 @@ class JSONLogicSearchClassBase {
       },
       factory: (props, ctx) =>
         multiselect.factory(
-          { ...props, asyncFetch: this.autoCompleteTagParent },
+          {
+            ...props,
+            asyncFetch: (props as ParentFieldSettings).parentAsyncFetch,
+          },
           ctx
         ),
-    };
-  }
-
-  // "Classification" or "Glossary" on a tag label, so a "Has parent" rule can tell a classification from a glossary
-  // of the same name.
-  public get tagSourceField(): FieldOrGroup {
-    return {
-      label: t('label.source'),
-      type: 'select',
-      operators: LIST_VALUE_OPERATORS,
-      mainWidgetProps: this.mainWidgetProps,
-      valueSources: ['value'],
-      fieldSettings: {
-        listValues: tagSourceListValues(),
-        asyncFetch: async (search) =>
-          this.filterTagOptions(
-            Object.entries(tagSourceListValues()).map(([value, title]) => ({
-              value,
-              title,
-            })),
-            search
-          ),
-        useAsyncSearch: true,
-      },
     };
   }
 
@@ -854,6 +845,7 @@ class JSONLogicSearchClassBase {
     // Certification tags are served in the asset's `certification`, never in its `tags`, so no tag sits under it.
     const sources = [
       {
+        entityType: EntityType.CLASSIFICATION,
         source: TagSource.Classification,
         parents:
           classifications.status === 'fulfilled'
@@ -864,23 +856,26 @@ class JSONLogicSearchClassBase {
             : [],
       },
       {
+        entityType: EntityType.GLOSSARY,
         source: TagSource.Glossary,
         parents: glossaries.status === 'fulfilled' ? glossaries.value.data : [],
       },
     ];
 
-    const options = sources.flatMap(({ source, parents }) =>
-      toTagSelectOptions(parents).map((option) => ({ ...option, source }))
+    // Each parent is saved as its entity link, so the rule names which kind of parent it is: a classification and a
+    // glossary with the same name are two options, and the server matches only tags from that source. Sorted by name
+    // across kinds, so glossaries are not buried under every classification.
+    const options = sortBy(
+      sources.flatMap(({ entityType, source, parents }) =>
+        toTagSelectOptions(parents).map(({ value, title }) => ({
+          value: getEntityFeedLink(entityType, String(value)),
+          title: `${title} (${tagSourceListValues()[source]})`,
+        }))
+      ),
+      (option) => option.title.toLowerCase()
     );
 
-    const merged = Object.values(groupBy(options, 'value')).map((same) => ({
-      value: same[0].value,
-      title: `${same[0].title} (${same
-        .map(({ source }) => tagSourceListValues()[source])
-        .join(', ')})`,
-    }));
-
-    return this.filterTagOptions(merged as ListItem[], searchOrValues);
+    return this.filterTagOptions(options as ListItem[], searchOrValues);
   };
 
   public getCommonConfig = (

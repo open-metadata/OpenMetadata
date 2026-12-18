@@ -670,23 +670,23 @@ class DataContractSemanticsRuleIT {
     return "{\"and\":[" + String.join(",", clauses) + "]}";
   }
 
-  /** What the editor saves for Tags with "Source = Classification" and "Has parent" shared PII. */
+  /** What the editor saves for Tags "Has a parent" the shared PII classification. */
   private static String fromSharedPii() {
     return fromParent(
-        "Classification", SharedEntities.get().PII_CLASSIFICATION.getFullyQualifiedName());
+        "classification", SharedEntities.get().PII_CLASSIFICATION.getFullyQualifiedName());
   }
 
-  /** What the editor saves for Tags with "Source = Glossary" and "Has parent" the shared glossary. */
+  /** What the editor saves for Tags "Has a parent" the shared glossary. */
   private static String fromSharedGlossary() {
-    return fromParent("Glossary", SharedEntities.get().GLOSSARY1.getFullyQualifiedName());
+    return fromParent("glossary", SharedEntities.get().GLOSSARY1.getFullyQualifiedName());
   }
 
-  /** Some tag label of `source` that has `parentFqn` as a parent, through the hasParent operator. */
-  private static String fromParent(String source, String parentFqn) {
+  /** Some tag label under the parent, named by its entity link, through the hasParent operator. */
+  private static String fromParent(String parentType, String parentFqn) {
+    String link = "<#E::%s::%s>".formatted(parentType, parentFqn);
     return """
-        {"some":[{"var":"tags"},{"and":[{"==":[{"var":"source"},"%s"]},\
-        {"hasParent":[{"var":"tagFQN"},[%s]]}]}]}"""
-        .formatted(source, MAPPER.getNodeFactory().textNode(parentFqn));
+        {"some":[{"var":"tags"},{"hasParent":[{"var":"tagFQN"},[%s]]}]}"""
+        .formatted(MAPPER.getNodeFactory().textNode(link));
   }
 
   private static JsonNode tier1Label() {

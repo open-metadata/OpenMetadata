@@ -50,6 +50,9 @@ type LoadedRule = {
   children1?: LoadedRule[];
 };
 
+const PII = '<#E::classification::PII>';
+const BUSINESS = '<#E::glossary::Business>';
+
 const hasParent = (parents: string[]) => ({
   hasParent: [{ var: 'tagFQN' }, parents],
 });
@@ -57,11 +60,6 @@ const hasParent = (parents: string[]) => ({
 const anyTag = (condition: unknown) => ({
   and: [{ some: [{ var: 'tags' }, condition] }],
 });
-
-const fromSource = (source: string, parents: string[]) =>
-  anyTag({
-    and: [{ '==': [{ var: 'source' }, source] }, hasParent(parents)],
-  });
 
 describe('Tags → Has parent', () => {
   let classBase: JSONLogicSearchClassBase;
@@ -89,11 +87,18 @@ describe('Tags → Has parent', () => {
         .value as string
     );
 
+  const tagFieldSettings = (qbConfig: Config) =>
+    (
+      qbConfig.fields.tags as {
+        subfields: Record<string, { fieldSettings?: object }>;
+      }
+    ).subfields.tagFQN.fieldSettings;
+
   const tagsGroupOf = (tree: ReturnType<typeof load>) =>
     (QbUtils.getTree(tree) as { children1?: LoadedRule[] }).children1?.[0];
 
   it('reloads a saved rule as Tags → Has parent and saves it back unchanged', () => {
-    const saved = anyTag(hasParent(['PII', 'Tier']));
+    const saved = anyTag(hasParent([PII, BUSINESS]));
     const tree = load(saved);
     const group = tagsGroupOf(tree);
 
@@ -102,36 +107,14 @@ describe('Tags → Has parent', () => {
       expect.objectContaining({
         field: 'tags.tagFQN',
         operator: 'hasParent',
-        value: [['PII', 'Tier']],
+        value: [[PII, BUSINESS]],
       })
     );
     expect(save(tree)).toEqual(saved);
   });
 
-  it('reloads the Source row, so a glossary rule still reads as a glossary', () => {
-    const saved = fromSource('Glossary', ['Business']);
-    const tree = load(saved);
-    const rules = tagsGroupOf(tree)?.children1?.map(
-      ({ properties }) => properties
-    );
-
-    expect(rules).toEqual([
-      expect.objectContaining({
-        field: 'tags.source',
-        operator: 'select_equals',
-        value: ['Glossary'],
-      }),
-      expect.objectContaining({
-        field: 'tags.tagFQN',
-        operator: 'hasParent',
-        value: [['Business']],
-      }),
-    ]);
-    expect(save(tree)).toEqual(saved);
-  });
-
   it('keeps a negated rule', () => {
-    const saved = { and: [{ '!': anyTag(hasParent(['PII'])).and[0] }] };
+    const saved = { and: [{ '!': anyTag(hasParent([PII])).and[0] }] };
 
     expect(save(load(saved))).toEqual(saved);
   });
@@ -141,35 +124,42 @@ describe('Tags → Has parent', () => {
     SearchIndex.DASHBOARD,
     SearchIndex.GLOSSARY_TERM,
     SearchIndex.TAG,
-  ])('offers Has parent and Source on the Tags field of %s', (index) => {
+  ])('offers Has parent on the Tags field of %s, in one row', (index) => {
     const tags = classBase.getQbConfigs([index]).fields.tags as {
       subfields: Record<string, { operators?: string[] }>;
     };
 
     expect(tags.subfields.tagFQN.operators).toContain('hasParent');
-    expect(tags.subfields.source.operators).toEqual([
-      'select_equals',
-      'select_not_equals',
-    ]);
+    expect(tags.subfields.source).toBeUndefined();
   });
 
-  it('picks parents with their own list, not the tag list', () => {
-    const widget = config.widgets.tagParent as {
+  it("picks parents from the field's parent list, not its own options", () => {
+    const widget = config.widgets.parentPicker as {
       factory: (props: object, ctx: object) => ReactElement<ListItem>;
     };
+    const ownOptions = jest.fn();
+    const parentOptions = jest.fn();
 
-    expect(config.types.select.widgets.tagParent.operators).toEqual([
+    expect(config.types.select.widgets.parentPicker.operators).toEqual([
       'hasParent',
     ]);
-    expect(config.types.multiselect.widgets.tagParent.operators).toEqual([
+    expect(config.types.multiselect.widgets.parentPicker.operators).toEqual([
       'hasParent',
     ]);
     expect(
       (
-        widget.factory({ asyncFetch: jest.fn() }, {}).props as {
-          asyncFetch?: unknown;
-        }
+        widget.factory(
+          { asyncFetch: ownOptions, parentAsyncFetch: parentOptions },
+          {}
+        ).props as { asyncFetch?: unknown }
       ).asyncFetch
+    ).toBe(parentOptions);
+    expect(
+      (
+        tagFieldSettings(config) as {
+          parentAsyncFetch?: unknown;
+        }
+      ).parentAsyncFetch
     ).toBe(classBase.autoCompleteTagParent);
   });
 
@@ -191,27 +181,31 @@ describe('Tags → Has parent', () => {
         data: names.map((name) => ({ name, fullyQualifiedName: name })),
       });
 
-    it('lists classifications and glossaries labelled with their type, without Certification', async () => {
+    it('saves each parent as its entity link, labelled with its kind and sorted by name, without Certification', async () => {
       mockClassifications(['PII', 'Certification', '"pii.v2"']);
       mockGlossaries(['Business']);
 
       const { values } = await fetchParents('');
 
       expect(values).toEqual([
-        { value: 'PII', title: 'PII (label.classification)' },
-        { value: '"pii.v2"', title: '"pii.v2" (label.classification)' },
-        { value: 'Business', title: 'Business (label.glossary)' },
+        {
+          value: '<#E::classification::"pii.v2">',
+          title: '"pii.v2" (label.classification)',
+        },
+        { value: BUSINESS, title: 'Business (label.glossary)' },
+        { value: PII, title: 'PII (label.classification)' },
       ]);
     });
 
-    it('shows a name used by a classification and a glossary once', async () => {
+    it('keeps a classification and a glossary of the same name as two options', async () => {
       mockClassifications(['PII']);
       mockGlossaries(['PII']);
 
       const { values } = await fetchParents('');
 
       expect(values).toEqual([
-        { value: 'PII', title: 'PII (label.classification, label.glossary)' },
+        { value: PII, title: 'PII (label.classification)' },
+        { value: '<#E::glossary::PII>', title: 'PII (label.glossary)' },
       ]);
     });
 
@@ -222,7 +216,7 @@ describe('Tags → Has parent', () => {
       const { values } = await fetchParents('busi');
 
       expect(values).toEqual([
-        { value: 'Business', title: 'Business (label.glossary)' },
+        { value: BUSINESS, title: 'Business (label.glossary)' },
       ]);
     });
 
@@ -233,7 +227,7 @@ describe('Tags → Has parent', () => {
       const { values } = await fetchParents('');
 
       expect(values).toEqual([
-        { value: 'Business', title: 'Business (label.glossary)' },
+        { value: BUSINESS, title: 'Business (label.glossary)' },
       ]);
     });
   });

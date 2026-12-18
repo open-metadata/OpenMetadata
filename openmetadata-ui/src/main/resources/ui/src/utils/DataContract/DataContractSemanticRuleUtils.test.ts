@@ -13,6 +13,7 @@
 import { SearchOutputType } from '../../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import { EntityReferenceFields } from '../../enums/AdvancedSearch.enum';
 import { EntityType } from '../../enums/entity.enum';
+import { SearchIndex } from '../../enums/search.enum';
 import { searchQuery } from '../../rest/searchAPI';
 import { buildQueryBuilderConfig } from '../queryBuilder/config';
 import { formatQuery } from '../queryBuilder/formatters';
@@ -75,31 +76,31 @@ describe('getSematicRuleFields', () => {
     ]);
   });
 
-  it('offers "Has parent" and a Source row on contract tags', () => {
+  it('offers "Has parent" on contract tags, in one row', () => {
     const tags = getSematicRuleFields()[EntityReferenceFields.TAG] as {
       subfields: Record<string, { operators?: string[]; label?: string }>;
     };
 
     expect(tags.subfields.tagFQN.operators).toContain('hasParent');
-    expect(tags.subfields.source.operators).toEqual([
-      'select_equals',
-      'select_not_equals',
-    ]);
+    expect(tags.subfields.source).toBeUndefined();
   });
 
   // A rule written through the API has no stored tree, so the editor parses its JSON Logic, where
   // Tags, Glossary Term and Tier all read `{"var":"tags"}`.
   it.each([
     [
-      'Source and Has parent',
+      'a classification parent',
+      { hasParent: [{ var: 'tagFQN' }, ['<#E::classification::PII>']] },
+    ],
+    [
+      'a classification and a glossary parent',
       {
-        and: [
-          { '==': [{ var: 'source' }, 'Glossary'] },
-          { hasParent: [{ var: 'tagFQN' }, ['Business']] },
+        hasParent: [
+          { var: 'tagFQN' },
+          ['<#E::classification::PII>', '<#E::glossary::Business>'],
         ],
       },
     ],
-    ['Has parent alone', { hasParent: [{ var: 'tagFQN' }, ['PII']] }],
   ])(
     'reopens a contract rule with %s from its JSON Logic alone',
     (_, condition) => {
@@ -107,6 +108,7 @@ describe('getSematicRuleFields', () => {
       const config = buildQueryBuilderConfig({
         outputType: SearchOutputType.JSONLogic,
         entityType: EntityType.TABLE,
+        searchIndex: SearchIndex.TABLE,
         groupMode: QUERY_BUILDER_GROUP_MODE.FLAT,
         fields: getSematicRuleFields(),
         showLabels: false,

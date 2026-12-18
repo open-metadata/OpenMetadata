@@ -3,9 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-17 (initial)
 - **Deciders:** Ram Narayan Balaji, Karan Hotchandani
-- **Guard:** `RuleEngineTagParentRuleTest` (evaluation), `JSONLogicSearchClassBase.tagParents.test.ts`
-  (save/load round trip, picker), `QueryBuilderCanvas.test.tsx` and `QueryBuilderCanvas.utils.test.ts` (Source row),
-  `DataContractSemanticRuleUtils.test.ts`, `DataContractSemanticsRuleIT`
+- **Guard:** `RuleEngineHasParentRuleTest` (evaluation), `JSONLogicSearchClassBase.tagParents.test.ts`
+  (save/load round trip, picker), `DataContractSemanticRuleUtils.test.ts`, `DataContractSemanticsRuleIT`
 - **Related:** #28435
 
 ## Context
@@ -22,27 +21,32 @@ rule engine was rejected too: each new "parent" request (parent domains, …) wo
 
 ## Decision
 
-A generic custom operator, `hasParent(fqn, [parentFqns])`, registered in `LogicOps` like `isOwner`,
-is true when `fqn` sits under any of the parents, at any depth. The builder offers it as "Has a
-parent" on the Tags field, beside a "Source" row (Classification or Glossary) in the same Tags group:
+A generic custom operator, `hasParent(fqn, [parentLinks])`, registered in `LogicOps` like `isOwner`
+and evaluated inside a `some` over a list field. Each parent is an entity link, so it names both
+the kind and the FQN of the parent. The builder offers it as "Has a parent" on the Tags field, one
+row with one value picker:
 
 ```
-some(var tags, hasParent(var tagFQN, ["PII", "\"pii.v2\""]))
-some(var tags, and(==(var source, "Glossary"), hasParent(var tagFQN, ["Business"])))
+some(var tags, hasParent(var tagFQN, ["<#E::classification::PII>", "<#E::glossary::Business>"]))
 ```
 
-- Both are the builder's own output for a `some` group, so a saved rule reloads as written with
-  no save/load rewrite, and the Source row shows on reload whether the rule was for a glossary.
-- Our canvas draws a group that names a default subfield as one row on it. When such a group has
-  other subfields too (Tags: the tag and its Source), each of its rows names its own subfield, and a
-  lone row offers "Add condition" to add its sibling inside the group. This is display only; the
-  canvas never reads or writes the JSON Logic.
+- It is the builder's own output for a `some` group, so a saved rule reloads as written with no
+  save/load rewrite, and needs no second row or group header to say classification or glossary.
+- The current list element is under a parent when its kind equals the link's entity type and the
+  parent's FQN segments prefix its own. A tag label's kind comes from its `source`
+  (Classification, Glossary); an entity reference's from its `type`. So a classification and a
+  glossary with the same name are two parents, and one never matches the other's tags.
 - Whole segments of the quote-aware FQN split are compared, so `"pii.v2".email` is under
   `"pii.v2"`, `PIIx.Sensitive` is not under `PII`, and `Business.Finance.Revenue` is under both
-  `Business` and `Business.Finance`. A FQN is not under itself; a malformed FQN is under nothing.
-- The value picker of "Has a parent" is its own widget listing classifications (but
-  Certification, which never appears in `tags`) and glossaries, labelled with their type; a name
-  used by both is one option, and the Source row tells them apart.
+  `Business` and `Business.Finance`. A FQN is not under itself; a malformed FQN or link, or a link
+  to another kind, matches nothing.
+- The picker is a generic widget that lists whatever the field's `parentAsyncFetch` returns. For
+  Tags: classifications (but Certification, which never appears in `tags`) and glossaries, saved
+  as links, labelled with their kind and sorted by name across both.
+- Another parent relation is UI configuration only. Subdomains under a domain:
+  `some(var domains, hasParent(var fullyQualifiedName, ["<#E::domain::Engineering>"]))` already
+  evaluates; the builder needs the operator on that subfield and a `parentAsyncFetch` listing
+  domains as links.
 - Offered wherever the Tags field is: workflow builder and data-asset rules (shared field config)
   and contract semantics (its own Tags field).
 - In contract semantics, Tags, Glossary Term and Tier all read `{"var":"tags"}`. A rule with no
