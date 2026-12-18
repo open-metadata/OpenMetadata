@@ -102,6 +102,7 @@ import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchUtils;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -1154,15 +1155,8 @@ public class LineageRepository {
       SubjectContext subjectContext) {
     try {
       SearchLineageRequest request =
-          new SearchLineageRequest()
-              .withFqn(fqn)
-              .withEntityType(entityType)
-              .withRootId(rootId)
-              .withUpstreamDepth(upstreamDepth)
-              .withDownstreamDepth(downstreamDepth)
-              .withQueryFilter(queryFilter)
-              .withIncludeDeleted(deleted)
-              .withIsConnectedVia(isConnectedVia(entityType))
+          SearchRepository.exportRequest(
+                  fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType, rootId)
               .withStartTime(startTime)
               .withEndTime(endTime)
               .withDirection(null);
@@ -1192,7 +1186,8 @@ public class LineageRepository {
             .withEndTime(args.getEndTime())
             .withDirection(direction)
             .withColumnFilter(args.getColumnFilter())
-            .withPreservePaths(true);
+            .withPreservePaths(true)
+            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS);
     try {
       SearchLineageResult response =
           Entity.getSearchRepository().searchLineageWithDirection(request, subjectContext);
