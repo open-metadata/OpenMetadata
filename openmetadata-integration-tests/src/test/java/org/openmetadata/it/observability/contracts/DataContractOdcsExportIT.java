@@ -574,7 +574,8 @@ public class DataContractOdcsExportIT {
         .tables()
         .create(
             new CreateTable()
-                .withName(ns.prefix("table"))
+                // A short name keeps the table's test suite FQN within the column's limit.
+                .withName(ns.shortPrefix("table"))
                 .withDatabaseSchema(schema.getFullyQualifiedName())
                 .withColumns(columns));
   }
