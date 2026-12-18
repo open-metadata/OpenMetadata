@@ -668,7 +668,7 @@ public class DataContractOdcsImportIT {
   }
 
   @Test
-  void testImportODCSWithNonExistentEntity(TestNamespace ns) {
+  void testImportODCSWithNonExistentEntity() {
     UUID nonExistentId = UUID.randomUUID();
 
     String validYaml =
@@ -681,13 +681,15 @@ public class DataContractOdcsImportIT {
         status: active
         """;
 
-    assertThrows(
-        Exception.class,
-        () ->
-            SdkClients.adminClient()
-                .dataContracts()
-                .importFromODCSYaml(validYaml, nonExistentId, "table"),
-        "Import should fail for non-existent entity");
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .dataContracts()
+                    .importFromODCSYaml(validYaml, nonExistentId, "table"));
+
+    assertEquals(404, error.getStatusCode(), error::getMessage);
   }
 
   /**
