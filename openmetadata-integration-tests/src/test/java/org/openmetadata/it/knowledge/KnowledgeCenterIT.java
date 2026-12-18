@@ -17,8 +17,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.http.client.HttpResponseException;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.schema.api.data.CreatePage;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
@@ -63,6 +65,13 @@ public class KnowledgeCenterIT {
   // SdkClients.dataConsumerClient() signs in as this user.
   private static final String DATA_CONSUMER_NAME = "data-consumer";
   private static final String KC_PATH = "v1/contextCenter/pages";
+
+  // No bootstrap seeds this user; other classes create it on first use, so without this the
+  // data-consumer token is rejected whenever this class runs before them.
+  @BeforeAll
+  static void ensureDataConsumerUser() {
+    UserTestFactory.getDataConsumer(null);
+  }
 
   private Page createPage(RestClient rest, CreatePage request) throws HttpResponseException {
     return rest.create(KC_PATH, request, Page.class);
@@ -432,7 +441,8 @@ public class KnowledgeCenterIT {
                 String body = doc.readEntity(String.class);
                 assertEquals(200, doc.getStatus(), body);
                 boolean tagged = false;
-                for (JsonNode tag : JsonUtils.readTree(body).path("_source").path("tags")) {
+                // The endpoint returns the document's source itself, not a get-response envelope.
+                for (JsonNode tag : JsonUtils.readTree(body).path("tags")) {
                   tagged |= "PII.Sensitive".equals(tag.path("tagFQN").asText());
                 }
                 assertTrue(tagged, "the page search document carries the tag: " + body);

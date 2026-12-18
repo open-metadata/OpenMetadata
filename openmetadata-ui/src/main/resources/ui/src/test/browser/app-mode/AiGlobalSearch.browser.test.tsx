@@ -71,10 +71,15 @@ const TABLE = {
 
 const DOMAIN_DOC = { ...DOMAIN, entityType: 'domain' };
 
-/** Data assets are the `dataAsset` alias; `all` holds every type. */
+/**
+ * Data assets are the `dataAsset` alias; `all` holds every type. Every other
+ * type is searched on its own index (ADR:2026-12-14-ai-mode-global-search-shows-sections-as-they-land).
+ */
 const CORPUS: SearchCorpus = {
   dataAsset: [TABLE],
   table: [TABLE],
+  glossaryTerm: [TERM],
+  domain: [DOMAIN_DOC],
   all: [TABLE, TERM, DOMAIN_DOC],
 };
 
@@ -179,10 +184,7 @@ describe('AI mode global search', suiteTimeout(150_000), () => {
 
     expect(
       searches.some(
-        (q) =>
-          q.get('index') === 'all' &&
-          q.get('q') === TERM_NAME &&
-          (q.get('query_filter') ?? '').includes('glossaryTerm')
+        (q) => q.get('index') === 'glossaryTerm' && q.get('q') === TERM_NAME
       )
     ).toBe(true);
 
@@ -198,10 +200,7 @@ describe('AI mode global search', suiteTimeout(150_000), () => {
 
     expect(
       searches.some(
-        (q) =>
-          q.get('index') === 'all' &&
-          q.get('q') === DOMAIN.name &&
-          (q.get('query_filter') ?? '').includes('"domain"')
+        (q) => q.get('index') === 'domain' && q.get('q') === DOMAIN.name
       )
     ).toBe(true);
 

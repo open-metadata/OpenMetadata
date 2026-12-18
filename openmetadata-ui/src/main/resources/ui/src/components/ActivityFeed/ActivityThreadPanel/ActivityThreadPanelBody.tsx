@@ -115,7 +115,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
   );
   const conversationList = useFeedConversations(conversationParams, {
     enabled: !isTaskType,
-    entityLabel: t('label.conversation-plural-lowercase'),
+    entityLabel: t('label.conversation-lowercase-plural'),
   });
   const { items: tasks } = taskList;
   const { items: conversations } = conversationList;
