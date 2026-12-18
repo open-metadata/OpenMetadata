@@ -16,6 +16,7 @@ import static org.openmetadata.it.util.SearchDocs.tagFqns;
 import static org.openmetadata.service.util.RestUtil.PENDING_CHANGE_HEADER;
 import static org.openmetadata.service.util.TestUtils.simulateWork;
 
+import com.codahale.metrics.Gauge;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -27,6 +28,7 @@ import io.github.resilience4j.core.IntervalFunction;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
 import io.github.resilience4j.retry.RetryRegistry;
+import io.micrometer.core.instrument.Metrics;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -92,6 +94,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junitpioneer.jupiter.RetryingTest;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
@@ -1177,6 +1180,86 @@ public class WorkflowDefinitionResourceIT {
               processInstanceIds.forEach(this::assertNoRuntimeRowsRemain);
             });
     assertEquals(1, sink.subBatchesWritten(), "the sink stops before its next sub-batch");
+  }
+
+  /**
+   * Engine jobs take their connections from the engine's pool, never from the pool API requests
+   * use (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction). Several periodic batches
+   * hold their sink job open at once, each inside the transaction of its job; while they wait, the
+   * engine pool lends at least one connection per job and the request pool stays below that. The
+   * class runs isolated, so no other test borrows from either pool meanwhile.
+   */
+  @Test
+  void test_engineJobsHoldingTheirTransactionsLeaveTheRequestPoolFree() throws Exception {
+    int jobs = 4;
+    SinkProviderRegistry registry = SinkProviderRegistry.getInstance();
+    assertFalse(
+        registry.isRegistered(BLOCKING_SINK_TYPE),
+        "the test replaces the %s sink provider and could not restore it"
+            .formatted(BLOCKING_SINK_TYPE));
+    BlockingSink sink = new BlockingSink(jobs);
+    registry.register(BLOCKING_SINK_TYPE, config -> sink);
+    try {
+      OpenMetadataClient client = SdkClients.adminClient();
+      List<String> workflowNames = new ArrayList<>();
+      for (int i = 0; i < jobs; i++) {
+        List<Tag> tags = createClassificationWithTags(client, "poolTag", 1);
+        String workflowName = periodicWorkflowName("tPool");
+        createPeriodicTagWorkflow(
+            client, workflowName, tags.getFirst().getClassification().getId(), BLOCKING_SINK_NODES);
+        workflowNames.add(workflowName);
+      }
+      workflowNames.forEach(client.workflowDefinitions()::trigger);
+      await("every sink job to be writing at once")
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofMillis(500))
+          .until(sink::isWriting);
+
+      assertTrue(
+          enginePoolActiveConnections() >= jobs,
+          "each waiting job holds a connection of the engine pool");
+      await("the request pool to lend fewer connections than there are waiting jobs")
+          .during(Duration.ofSeconds(1))
+          .atMost(Duration.ofSeconds(3))
+          .pollInterval(Duration.ofMillis(200))
+          .until(() -> requestPoolActiveConnections() < jobs);
+
+      sink.release();
+      await("every periodic batch to finish")
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofSeconds(1))
+          .untilAsserted(
+              () -> {
+                for (String name : workflowNames) {
+                  assertEquals(
+                      WorkflowInstance.WorkflowStatus.FINISHED.value(),
+                      onlyWorkflowInstance(client, name).path("status").asText());
+                }
+              });
+    } finally {
+      sink.release();
+      registry.unregister(BLOCKING_SINK_TYPE);
+    }
+  }
+
+  /** Connections the engine's pool of the server in this JVM has lent out right now. */
+  private static double enginePoolActiveConnections() {
+    return Metrics.globalRegistry
+        .get("hikaricp.connections.active")
+        .tag("pool", "flowable-runtime-pool")
+        .gauge()
+        .value();
+  }
+
+  /**
+   * Connections the request pool of the server in this JVM has lent out right now. That pool
+   * reports to Dropwizard's registry, not to Micrometer.
+   */
+  private static int requestPoolActiveConnections() {
+    Gauge<?> active =
+        TestSuiteBootstrap.getMetricRegistry().getGauges().get("database.pool.ActiveConnections");
+    assertNotNull(active, "the request pool reports its active connections");
+    return ((Number) active.getValue()).intValue();
   }
 
   /**
@@ -4171,13 +4254,22 @@ public class WorkflowDefinitionResourceIT {
   /**
    * Writes one entity per sub-batch and blocks inside the first until released, so a job of the
    * workflow is executing while the test terminates it. The wait is bounded so a failed test never
-   * holds the server's async executor thread.
+   * holds the server's async executor thread. Built for several writers, it reports writing once
+   * that many sub-batches are blocked at the same time.
    */
   private static final class BlockingSink implements SinkProvider {
     private static final Duration MAX_BLOCK = Duration.ofMinutes(3);
-    private final CountDownLatch writing = new CountDownLatch(1);
+    private final CountDownLatch writing;
     private final CountDownLatch released = new CountDownLatch(1);
     private final AtomicInteger subBatchesWritten = new AtomicInteger();
+
+    BlockingSink() {
+      this(1);
+    }
+
+    BlockingSink(int writers) {
+      writing = new CountDownLatch(writers);
+    }
 
     boolean isWriting() {
       return writing.getCount() == 0;
