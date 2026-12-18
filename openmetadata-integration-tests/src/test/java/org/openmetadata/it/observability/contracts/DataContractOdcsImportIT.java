@@ -911,59 +911,33 @@ public class DataContractOdcsImportIT {
             .getStatusCode());
   }
 
+  /** The preview of a schema that names a column twice is invalid and names the repeated column. */
   @Test
   void testValidateODCSWithDuplicateColumnNames(TestNamespace ns) {
-    Table table =
-        createTable(
-            ns,
-            List.of(
-                new Column().withName("id").withDataType(ColumnDataType.INT),
-                new Column()
-                    .withName("email")
-                    .withDataType(ColumnDataType.VARCHAR)
-                    .withDataLength(255)));
+    Table table = createTable(ns);
+    String yaml =
+        """
+        apiVersion: v3.1.0
+        kind: DataContract
+        id: %s
+        name: %s
+        version: 1.0.0
+        status: active
+        schema:
+          - name: id
+            logicalType: integer
+          - name: id
+            logicalType: string
+          - name: email
+            logicalType: string
+        """
+            .formatted(UUID.randomUUID(), ns.prefix("dup_col_validate"));
 
-    // YAML with duplicate column names
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + ns.prefix("dup_col_validate")
-            + "\n"
-            + "name: "
-            + ns.prefix("dup_col_validate")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "schema:\n"
-            + "  - name: id\n"
-            + "    logicalType: integer\n"
-            + "  - name: id\n"
-            + "    logicalType: string\n"
-            + "  - name: email\n"
-            + "    logicalType: string\n";
+    ContractValidation validation =
+        SdkClients.adminClient().dataContracts().validateODCSYaml(yaml, table.getId(), "table");
 
-    // Validation should handle duplicate column names
-    try {
-      ContractValidation validation =
-          SdkClients.adminClient()
-              .dataContracts()
-              .validateODCSYaml(yamlContent, table.getId(), "table");
-
-      assertNotNull(validation);
-      assertNotNull(validation.getSchemaValidation());
-      // The validation counts may vary based on how duplicates are handled
-      assertTrue(
-          validation.getSchemaValidation().getTotal() >= 2,
-          "Should validate at least the unique columns");
-    } catch (OpenMetadataException e) {
-      // If validation rejects duplicates, that's acceptable
-      assertTrue(
-          e.getMessage().toLowerCase().contains("duplicate")
-              || e.getMessage().toLowerCase().contains("parse")
-              || e.getMessage().toLowerCase().contains("invalid"),
-          "Exception should indicate validation issue: " + e.getMessage());
-    }
+    assertFalse(validation.getValid(), () -> validation.getOdcsImportReport().toString());
+    assertEquals(List.of("id"), validation.getSchemaValidation().getDuplicateFields());
   }
 
   @Test
