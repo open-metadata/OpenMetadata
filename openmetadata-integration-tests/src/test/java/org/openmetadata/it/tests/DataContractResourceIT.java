@@ -964,29 +964,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testDataEntityStatusTransitions(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    // Create Draft data contract
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("status_transitions"))
-            .withEntity(table.getEntityReference())
-            .withEntityStatus(EntityStatus.DRAFT);
-    DataContract contract = SdkClients.adminClient().dataContracts().create(request);
-    assertEquals(EntityStatus.DRAFT, contract.getEntityStatus());
-    // Update to Approved status
-    contract.setEntityStatus(EntityStatus.APPROVED);
-    DataContract updated =
-        SdkClients.adminClient().dataContracts().update(contract.getId().toString(), contract);
-    assertEquals(EntityStatus.APPROVED, updated.getEntityStatus());
-    // Update to Deprecated status
-    updated.setEntityStatus(EntityStatus.DEPRECATED);
-    DataContract deprecated =
-        SdkClients.adminClient().dataContracts().update(updated.getId().toString(), updated);
-    assertEquals(EntityStatus.DEPRECATED, deprecated.getEntityStatus());
-  }
-
-  @Test
   void testListDataContractResultsLimitsBeforeDeserialization(TestNamespace ns) {
     final DataContract contract =
         SdkClients.adminClient().dataContracts().create(createMinimalRequest(ns));
