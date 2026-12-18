@@ -70,9 +70,12 @@ public class DataContractOdcsTestCasesIT {
   @BeforeAll
   void createSharedSchema() {
     classNs = new TestNamespace(getClass().getSimpleName());
+    // Short names: the table's basic test suite is named after its FQN, which MySQL caps at 256.
     schema =
-        DatabaseSchemaTestFactory.createSimple(
-            classNs, DatabaseServiceTestFactory.createPostgres(classNs));
+        DatabaseSchemaTestFactory.createSimpleWithName(
+            "sc" + classNs.shortPrefix(),
+            classNs,
+            DatabaseServiceTestFactory.createPostgresWithName(classNs.shortPrefix("svc"), classNs));
   }
 
   @AfterAll
@@ -419,7 +422,7 @@ public class DataContractOdcsTestCasesIT {
 
   private Table createTable(TestNamespace ns) {
     CreateTable request = new CreateTable();
-    request.setName(ns.prefix("table"));
+    request.setName(ns.shortPrefix("table"));
     request.setDatabaseSchema(schema.getFullyQualifiedName());
     request.setColumns(qualityRuleColumns());
     return SdkClients.adminClient().tables().create(request);
