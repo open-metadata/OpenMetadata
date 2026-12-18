@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -3570,31 +3571,59 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         stored.getOdcsQualityRules().getFirst().getMetric());
   }
 
+  /**
+   * A PUT from a client that knows nothing of ODCS omits the passthrough fields, and they are
+   * carried forward: the quality rules, the column extensions and the preserved document fields.
+   */
   @Test
-  void testODCSQualityRulesSurviveNonODCSUpdate(TestNamespace ns) {
+  void testODCSPassthroughSurvivesNonODCSUpdate(TestNamespace ns) throws Exception {
     Table table = createTestTable(ns);
-    DataContract imported = importODCSWithPassthrough(ns, table);
+    String yaml =
+        """
+        apiVersion: v3.1.0
+        kind: DataContract
+        id: %s
+        name: %s
+        version: 1.0.0
+        status: active
+        customProperties:
+          - property: externalSection
+            value: preserved
+        schema:
+          - name: %s
+            logicalType: object
+            properties:
+              - name: email
+                logicalType: string
+                transformSourceObjects:
+                  - "[cdc.cds.CONTACT].[$.data.EMAIL]"
+                authoritativeDefinitions:
+                  - url: http://localhost:8585/glossary/Finance-Glossary.Email
+                    type: businessDefinition
+                quality:
+                  - name: email_not_null
+                    type: library
+                    metric: nullValues
+                    mustBe: 0
+        """
+            .formatted(UUID.randomUUID(), ns.prefix("odcs_passthrough"), table.getName());
+    DataContract imported =
+        SdkClients.adminClient()
+            .dataContracts()
+            .importFromODCSYaml(yaml, table.getId(), "table", false);
 
-    assertFalse(
-        nullOrEmpty(imported.getOdcsQualityRules()),
-        "ODCS import did not persist odcsQualityRules");
+    DataContract edited = editDescriptionAsNonODCSClient(table, imported);
 
-    DataContract refetched = editDescriptionAsNonODCSClient(table, imported);
-    assertFalse(
-        nullOrEmpty(refetched.getOdcsQualityRules()),
-        "odcsQualityRules were stripped by a non-ODCS update");
-
-    ODCSDataContract exported =
-        SdkClients.adminClient().dataContracts().exportToODCS(refetched.getId());
-    ODCSSchemaElement exportedColumn = findExportedProperty(exported, "email");
-    assertNotNull(exportedColumn);
-    assertFalse(
-        nullOrEmpty(exportedColumn.getQuality()),
-        "ODCS export lost the quality block after a non-ODCS update");
-    assertTrue(
-        exportedColumn.getQuality().stream()
-            .allMatch(rule -> "email_not_null".equals(rule.getName())),
-        "ODCS export returned a quality rule that was never imported");
+    assertEquals(
+        List.of("email_not_null"),
+        listOrEmpty(edited.getOdcsQualityRules()).stream().map(ODCSQualityRule::getName).toList());
+    assertNotNull(edited.getOdcsPreservedFields(), "odcsPreservedFields were stripped");
+    YAMLMapper mapper = new YAMLMapper();
+    JsonNode exported =
+        mapper.readTree(SdkClients.adminClient().dataContracts().exportToODCSYaml(edited.getId()));
+    JsonNode email = exported.at("/schema/0/properties/0");
+    assertEquals("email_not_null", email.at("/quality/0/name").asText(), email::toString);
+    assertEquals(mapper.readTree(yaml).get("customProperties"), exported.get("customProperties"));
   }
 
   private DataContract editDescriptionAsNonODCSClient(Table table, DataContract imported) {
