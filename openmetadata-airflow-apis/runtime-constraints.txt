@@ -1,6 +1,6 @@
 # Airflow-owned runtime pins. Refresh with make refresh_apis_pins and review the diff.
 apache-airflow-providers-fab==3.10.0; python_version == '3.10' --hash=sha256:9ef6158e9f1a57c6974cc4f377b99193e7bef2ba3d5fab8f079c5f520e4f5cd7 --hash=sha256:d6ceceb82ff5b0520afa15d18667960ddefcaf511c25ab5972731e36b2d046ba
-apache-airflow-providers-fab==3.11.1; python_version == '3.11' or python_version == '3.12' --hash=sha256:23889338bb3eba4e0fbed504bcd9c6e2227650e433d1dea68f02fb45638c161d --hash=sha256:c892612dde88bc473d2af943a5d809b9b1afb5045a73493cdedfbc90b120635d
+apache-airflow-providers-fab==3.12.0; python_version == '3.11' or python_version == '3.12' --hash=sha256:1d8cad4152646cc6d7f612781405755aafa32f09f974978f80af5b6df656a567 --hash=sha256:63ad637f9f57750b11d0fcf888c98c796c033e1b4a4c57100d8fe3eecebfdec3
 apispec==6.10.0; python_version == '3.10' --hash=sha256:0a888555cd4aa5fb7176041be15684154fd8961055e1672e703abf737e8761bf --hash=sha256:8ff23e0de9a0ceb62ff70047241126315bd17b8d0565a567934c0156f4ddbb43
 apispec==6.10.1; python_version == '3.11' or python_version == '3.12' --hash=sha256:3fd9a4b624dfabf3a9d25610c0fcb743ac8e66495037d914ee3977ec4bf0386b --hash=sha256:46896cb0cab23b4e853e528528937719739f836358832bb8610edd14db1d9c01
 cachelib==0.14.0; python_version == '3.10' --hash=sha256:4671000b032baa8fac47ad19850f4f522785cee764b4e04c5cfe8955a18d67de --hash=sha256:73fedcadd0ba818fb2bb9f3c7cd5fcc2a71e86286f1842f55f28d500faee17f1
