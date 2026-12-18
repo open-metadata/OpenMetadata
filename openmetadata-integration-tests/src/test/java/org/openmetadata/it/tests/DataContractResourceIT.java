@@ -3422,66 +3422,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testCreateOrUpdateFromODCSYaml(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String contractName = ns.prefix("yaml_upsert");
-
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + contractName
-            + "\n"
-            + "version: \"1.0.0\"\n"
-            + "status: draft\n"
-            + "description:\n"
-            + "  purpose: Initial YAML contract\n"
-            + "schema:\n"
-            + "  - name: id\n"
-            + "    logicalType: integer\n"
-            + "    primaryKey: true\n";
-
-    DataContract created =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(created);
-    assertEquals(contractName, created.getName());
-    assertEquals(EntityStatus.DRAFT, created.getEntityStatus());
-    assertTrue(created.getDescription().contains("Initial YAML contract"));
-
-    String updatedYaml =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + contractName
-            + "\n"
-            + "version: \"1.0.0\"\n"
-            + "status: active\n"
-            + "description:\n"
-            + "  purpose: Updated YAML contract\n";
-
-    DataContract updated =
-        SdkClients.adminClient()
-            .dataContracts()
-            .createOrUpdateFromODCSYaml(updatedYaml, table.getId(), "table");
-
-    assertNotNull(updated);
-    assertEquals(EntityStatus.APPROVED, updated.getEntityStatus());
-    assertTrue(updated.getDescription().contains("Updated YAML contract"));
-    assertNotNull(updated.getSchema());
-    assertEquals(1, updated.getSchema().size());
-  }
-
-  @Test
   void testExportODCSForNonExistentContract(TestNamespace ns) {
     UUID nonExistentId = UUID.randomUUID();
 

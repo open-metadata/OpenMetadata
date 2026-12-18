@@ -36,6 +36,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.ContractSLA;
 import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.data.RefreshFrequency;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -688,69 +689,69 @@ public class DataContractOdcsImportIT {
         "Import should fail for non-existent entity");
   }
 
+  /**
+   * A merge-mode PUT keeps the contract's identity and everything the update omits (the schema and
+   * the SLA), and takes the update's description.
+   */
   @Test
-  void testODCSYamlMergeMode(TestNamespace ns) {
+  void testODCSYamlMergeKeepsWhatTheUpdateOmits(TestNamespace ns) {
     Table table = createTable(ns);
-
     String initialYaml =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("yaml_merge_test")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: draft\n"
-            + "description:\n"
-            + "  purpose: Initial contract\n"
-            + "slaProperties:\n"
-            + "  - property: freshness\n"
-            + "    value: '12'\n"
-            + "    unit: hour\n";
-
+        """
+        apiVersion: v3.1.0
+        kind: DataContract
+        id: %s
+        name: %s
+        version: '1.0.0'
+        status: draft
+        description:
+          purpose: Initial contract
+        schema:
+          - name: %s
+            logicalType: object
+            properties:
+              - name: id
+                logicalType: integer
+        slaProperties:
+          - property: freshness
+            value: '12'
+            unit: hour
+        """
+            .formatted(UUID.randomUUID(), ns.prefix("yaml_merge_test"), table.getName());
     DataContract created =
         SdkClients.adminClient()
             .dataContracts()
-            .createOrUpdateFromODCSYaml(initialYaml, table.getId(), "table");
-
-    UUID originalId = created.getId();
-    String originalName = created.getName();
-
+            .createOrUpdateFromODCSYaml(initialYaml, table.getId(), "table", "merge", false);
     String updateYaml =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("yaml_merge_different_name")
-            + "\n"
-            + "version: '2.0.0'\n"
-            + "status: active\n"
-            + "description:\n"
-            + "  purpose: Updated via merge mode\n";
+        """
+        apiVersion: v3.1.0
+        kind: DataContract
+        id: %s
+        name: %s
+        version: '2.0.0'
+        status: active
+        description:
+          purpose: Updated via merge mode
+        """
+            .formatted(UUID.randomUUID(), ns.prefix("yaml_merge_different_name"));
 
     DataContract merged =
         SdkClients.adminClient()
             .dataContracts()
-            .createOrUpdateFromODCSYaml(updateYaml, table.getId(), "table", "merge");
+            .createOrUpdateFromODCSYaml(updateYaml, table.getId(), "table", "merge", false);
 
-    // Verify ID, name and FQN preserved
-    assertEquals(originalId, merged.getId());
-    assertEquals(originalName, merged.getName());
+    assertEquals(created.getId(), merged.getId());
+    assertEquals(created.getName(), merged.getName());
     assertEquals(created.getFullyQualifiedName(), merged.getFullyQualifiedName());
-
-    // Verify description updated
-    assertTrue(merged.getDescription().contains("Updated via merge mode"));
-
-    DataContract retrieved =
-        SdkClients.adminClient().dataContracts().get(merged.getId().toString(), "sla");
-
-    // Verify SLA preserved (not in update YAML)
-    assertNotNull(retrieved.getSla());
-    assertNotNull(retrieved.getSla().getRefreshFrequency());
+    assertEquals("Updated via merge mode", merged.getDescription());
+    assertEquals(List.of("id"), merged.getSchema().stream().map(Column::getName).toList());
+    assertEquals(
+        new RefreshFrequency().withInterval(12).withUnit(RefreshFrequency.Unit.HOUR),
+        SdkClients.adminClient()
+            .dataContracts()
+            .get(merged.getId().toString(), "sla")
+            .getSla()
+            .getRefreshFrequency());
   }
 
   @Test
