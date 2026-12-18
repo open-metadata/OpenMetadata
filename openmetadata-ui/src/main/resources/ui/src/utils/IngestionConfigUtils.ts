@@ -385,7 +385,8 @@ const isSameFilterPattern = (left: unknown, right: unknown) =>
  * those the connection sets and the pipeline holds differently. A pipeline
  * copies the connection's filters only when it is created, so these are what
  * a later connection edit left behind. A field the connection leaves empty is
- * never drift, the same rule `getPipelineFilterPatternPatch` applies.
+ * never drift, the same rule `getPipelineFilterPatternPatch` applies
+ * (ADR:2026-12-18-an-agent-drifts-from-its-connection-only-on-filters-the-connection-sets).
  */
 export const getConnectionFilterDriftFields = ({
   pipeline,
