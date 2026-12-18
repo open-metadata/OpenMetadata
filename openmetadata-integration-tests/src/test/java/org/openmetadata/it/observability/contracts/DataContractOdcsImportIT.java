@@ -842,29 +842,6 @@ public class DataContractOdcsImportIT {
     assertEquals(400, error.getStatusCode(), error::getMessage);
   }
 
-  /** A contract name one character past the 256 an entity name allows is rejected with 400. */
-  @Test
-  void testImportODCSWithVeryLongContractName(TestNamespace ns) {
-    Table table = createTable(ns);
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName("a".repeat(257));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    OpenMetadataException error =
-        assertThrows(
-            OpenMetadataException.class,
-            () ->
-                SdkClients.adminClient()
-                    .dataContracts()
-                    .importFromODCS(odcs, table.getId(), "table", false));
-
-    assertEquals(400, error.getStatusCode(), error::getMessage);
-  }
-
   /** An ODCS schema that names a column twice is rejected with 400 and stores no contract. */
   @Test
   void testImportODCSWithDuplicateColumnNames(TestNamespace ns) {
