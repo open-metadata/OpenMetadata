@@ -289,6 +289,7 @@
   --om-green-500: #17b26a;
   --om-warning-100: #fef0c7;
   --om-warning-400: #fdb022;
+  --om-heading-color: rgba(0, 0, 0, 0.85);
 
   /* Legacy @orange-7 / @orange-50 / @orange-200 — no upstream palette
      step matches.
@@ -408,6 +409,7 @@
   --om-grey-15: var(--color-border-subtle);
   --om-grey-38: var(--color-border-subtle);
   --om-grey-7: var(--color-text-quaternary);
+  --om-heading-color: var(--color-text-primary);
   /* @blue-29/@blue-30 are the fill/edge of legacy neutral chips (column data
      type, tag/glossary chips, async-select tags) — dark uses the core gray Badge pair. */
   --om-blue-29: var(--tw-color-utility-gray-50);
