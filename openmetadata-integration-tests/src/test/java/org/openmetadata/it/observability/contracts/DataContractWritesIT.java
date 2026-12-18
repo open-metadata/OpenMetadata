@@ -171,11 +171,14 @@ class DataContractWritesIT {
             .withEntity(table.getEntityReference())
             .withSchema(columns);
 
-    // Should throw error for non-existent field
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.adminClient().dataContracts().create(request),
-        "Schema validation should fail for non-existent field");
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> SdkClients.adminClient().dataContracts().create(request));
+    assertEquals(400, error.getStatusCode());
+    assertTrue(
+        error.getMessage().contains("non_existent_field"),
+        "the error names the missing column: " + error.getMessage());
   }
 
   @Test
