@@ -280,7 +280,7 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
             if not self._step_meets_success_threshold(step):
                 raise WorkflowExecutionError(f"{step.name} reported errors: {Summary.from_step(step)}")
 
-            if raise_warnings and step.status.counts()["warnings"]:
+            if raise_warnings and step.status.total_warnings:
                 raise WorkflowExecutionError(f"{step.name} reported warning: {Summary.from_step(step)}")
 
     def _log_workflow_execution_info(self) -> None:
@@ -463,14 +463,13 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
         """
         try:
             for step in self.workflow_steps():
-                counts = step.status.counts()
                 logger.info(
                     "%s: Processed %s records, updated %s records, filtered %s records, found %s errors",
                     step.name,
-                    counts["records"],
-                    counts["updated_records"],
-                    counts["filtered"],
-                    counts["errors"],
+                    step.status.total_records,
+                    step.status.total_updated_records,
+                    step.status.total_filtered,
+                    step.status.total_errors,
                 )
 
             # Only calculate resource metrics when debug is enabled

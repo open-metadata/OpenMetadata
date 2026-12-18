@@ -355,7 +355,7 @@ def test_restart_uses_persisted_table_outcomes(
         workflows.append(retry)
         retry.execute_internal()
         assert len(retry.steps[0].status.records) == 1
-        assert retry.steps[0].status.counts()["records"] == 2
+        assert retry.steps[0].status.total_records == 2
         assert retry.calculate_success() == 100
         markers = bot_metadata.lookup_checkpoints(
             pipeline.fullyQualifiedName.root, config["pipelineRunId"], "table", table_ids

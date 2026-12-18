@@ -351,14 +351,14 @@ def test_restart_retries_returned_sink_failure_and_restores_completed_outcomes()
     first.execute_internal()
     assert set(catalog.rows) == {tables[0].id.root, tables[2].id.root}
     replacement = checkpoint_workflow(catalog, list(reversed(tables)), run_id)
-    assert replacement.source.status.counts()["records"] == 0
+    assert replacement.source.status.total_records == 0
     assert replacement.source.progress_tracking.registry.assets_ingested() == 0
     replacement.execute_internal()
     assert replacement.steps[0].received == [tables[1].id.root]
     assert len(catalog.rows) == 3
-    assert replacement.source.status.counts()["records"] == 3
-    assert replacement.steps[-1].status.counts()["warnings"] == 1
-    assert replacement.steps[-1].status.counts()["errors"] == 0
+    assert replacement.source.status.total_records == 3
+    assert replacement.steps[-1].status.total_warnings == 1
+    assert replacement.steps[-1].status.total_errors == 0
     assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 3, 3)]
     repeated = checkpoint_workflow(catalog, tables, run_id)
     repeated.execute_internal()
@@ -375,7 +375,7 @@ def test_missing_result_without_errors_is_retried():
     first = checkpoint_workflow(catalog, tables, run_id)
     first.steps[-1].skipped = {tables[0].id.root}
     first.execute_internal()
-    assert first.steps[-1].status.counts()["errors"] == 0
+    assert first.steps[-1].status.total_errors == 0
     assert tables[0].id.root not in catalog.rows
     retry = checkpoint_workflow(catalog, tables, run_id)
     retry.execute_internal()
@@ -392,8 +392,8 @@ def test_batch_lookup_restores_warnings_and_counts_once():
     retry = checkpoint_workflow(catalog, tables, run_id)
     retry.execute_internal()
     assert retry.steps[0].received == []
-    assert retry.source.status.counts()["records"] == 2
-    assert retry.steps[-1].status.counts()["warnings"] == 1
+    assert retry.source.status.total_records == 2
+    assert retry.steps[-1].status.total_warnings == 1
     assert retry.source.progress_tracking.registry.assets_ingested() == 2
 
 
@@ -426,10 +426,10 @@ def test_recovered_sampler_errors_do_not_affect_final_threshold(errors):
     replacement = checkpoint_workflow(catalog, tables, run_id, classification=True)
     replacement.execute_internal()
     assert len(replacement.steps[0].received) == errors
-    assert replacement.source.status.counts()["records"] == 100
+    assert replacement.source.status.total_records == 100
     for step in replacement.steps:
-        assert step.status.counts()["records"] == 100
-        assert step.status.counts()["errors"] == 0
+        assert step.status.total_records == 100
+        assert step.status.total_errors == 0
         assert replacement._step_meets_success_threshold(step)
     assert replacement.calculate_success() == 100
     assert replacement.source.progress_tracking.registry.assets_ingested() == 100
@@ -447,8 +447,8 @@ def test_unresolved_sampler_errors_keep_existing_threshold(errors, score, passes
     replacement = checkpoint_workflow(catalog, tables, run_id, classification=True)
     replacement.steps[0].failed = failures
     replacement.execute_internal()
-    assert replacement.steps[0].status.counts()["records"] == 100 - errors
-    assert replacement.steps[0].status.counts()["errors"] == errors
+    assert replacement.steps[0].status.total_records == 100 - errors
+    assert replacement.steps[0].status.total_errors == errors
     assert replacement.steps[0].status.calculate_success() == score
     assert replacement._step_meets_success_threshold(replacement.steps[0]) is passes
     assert len(catalog.rows) == 100 - errors
@@ -552,7 +552,7 @@ def test_checkpoint_lookup_chunks_large_discovery_batch():
 
     assert batch_sizes == [100, 100, 5]
     assert replacement.steps[0].received == []
-    assert replacement.source.status.counts()["records"] == 205
+    assert replacement.source.status.total_records == 205
     assert replacement.source.progress_tracking.registry.assets_ingested() == 205
 
 
@@ -592,7 +592,7 @@ def test_failed_lookup_does_not_inflate_success_from_previous_markers():
         replacement = checkpoint_workflow(catalog, tables, run_id)
         replacement.steps[0].failed = failures
         replacement.execute_internal()
-    assert replacement.steps[0].status.counts()["records"] == 75
+    assert replacement.steps[0].status.total_records == 75
     assert replacement.steps[0].status.calculate_success() == 75
     assert not replacement._step_meets_success_threshold(replacement.steps[0])
     assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 75, 100)]
@@ -642,7 +642,7 @@ def test_recovery_deduplicates_batch_before_counting_inventory_and_restored_tabl
     replacement = checkpoint_workflow(catalog, [tables[0], tables[0], tables[1], tables[1]], run_id)
     replacement.execute_internal()
     assert replacement._recovery.inventory == 2
-    assert replacement.source.status.counts()["records"] == 2
+    assert replacement.source.status.total_records == 2
     assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 2, 2)]
     assert replacement.source.progress_tracking.registry.restored_counts() == {"Table": 1}
     assert len(replacement.steps[0].received) == 1
@@ -677,7 +677,7 @@ def test_model_load_failure_leaves_unclassified_tables_for_same_run_retry(failur
     completed = max(failure_at - 1, 0)
     assert set(catalog.rows) == {table.id.root for table in tables[:completed]}
     assert first.source.progress_tracking.registry.global_counters() == [("Table", completed, len(tables))]
-    assert first.steps[-1].status.counts()["records"] == len(tables)
+    assert first.steps[-1].status.total_records == len(tables)
     assert len(processor.status.failures) == 1
     assert not first._step_meets_success_threshold(processor)
 
@@ -690,7 +690,7 @@ def test_model_load_failure_leaves_unclassified_tables_for_same_run_retry(failur
     assert set(catalog.rows) == {table.id.root for table in tables}
     assert len(replacement.steps[0].received) == len(tables) - completed
     assert replacement.source.progress_tracking.registry.global_counters() == [("Table", len(tables), len(tables))]
-    assert healthy.status.counts()["records"] == len(tables)
+    assert healthy.status.total_records == len(tables)
     assert not healthy.status.failures
     assert replacement._step_meets_success_threshold(healthy)
 

@@ -14,7 +14,7 @@ Status output utilities
 
 import pprint
 import time
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, Field, PrivateAttr
 
@@ -44,14 +44,6 @@ class TruncatedStackTraceError(StackTraceError):
 
     error: TruncatedStr
     stackTrace: TruncatedStr = None  # noqa: N815
-
-
-class StatusCounts(TypedDict):
-    records: int
-    updated_records: int
-    errors: int
-    warnings: int
-    filtered: int
 
 
 class Status(BaseModel):
@@ -164,16 +156,26 @@ class Status(BaseModel):
         self._prior_records += records
         self._prior_warnings += warnings
 
-    def counts(self) -> StatusCounts:
-        return {
-            "records": (self.record_count if self.record_count > 0 else len(self.records)) + self._prior_records,
-            "updated_records": len(self.updated_records),
-            "errors": len(self.failures),
-            "warnings": len(self.warnings) + self._prior_warnings,
-            "filtered": len(self.filtered),
-        }
+    @property
+    def total_records(self) -> int:
+        return (self.record_count if self.record_count > 0 else len(self.records)) + self._prior_records
+
+    @property
+    def total_updated_records(self) -> int:
+        return len(self.updated_records)
+
+    @property
+    def total_errors(self) -> int:
+        return len(self.failures)
+
+    @property
+    def total_warnings(self) -> int:
+        return len(self.warnings) + self._prior_warnings
+
+    @property
+    def total_filtered(self) -> int:
+        return len(self.filtered)
 
     def calculate_success(self) -> float:
-        counts = self.counts()
-        success = max(counts["records"] + counts["updated_records"], 1)
-        return round(success * 100 / (success + counts["errors"]), 2)
+        success = max(self.total_records + self.total_updated_records, 1)
+        return round(success * 100 / (success + self.total_errors), 2)

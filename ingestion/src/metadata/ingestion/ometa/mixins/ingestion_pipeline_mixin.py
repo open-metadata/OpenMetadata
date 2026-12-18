@@ -14,7 +14,8 @@ Mixin class containing ingestion pipeline specific methods
 To be used by OpenMetadata class
 """
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+from typing import Any
 from uuid import UUID
 
 from metadata.generated.schema.api.services.ingestionPipelines.lookupIngestionPipelineCheckpoints import (
@@ -46,10 +47,7 @@ class OMetaIngestionPipelineMixin:
     """
 
     client: REST
-    if TYPE_CHECKING:
-
-        @staticmethod
-        def get_suffix(entity: type) -> str: ...
+    get_suffix: Callable[..., str]
 
     def create_or_update_pipeline_status(
         self, ingestion_pipeline_fqn: str, pipeline_status: PipelineStatus, *, retries: int | None = None

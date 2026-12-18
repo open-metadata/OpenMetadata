@@ -204,9 +204,9 @@ def test_prior_counts_merge_without_changing_serialized_status():
     original = status.model_dump()
     status.add_prior_counts(70)
     status.add_prior_counts(27, warnings=2)
-    assert status.counts()["records"] == 100
-    assert status.counts()["errors"] == 0
-    assert status.counts()["warnings"] == 2
+    assert status.total_records == 100
+    assert status.total_errors == 0
+    assert status.total_warnings == 2
     assert status.calculate_success() == 100
-    assert status.counts()["records"] == 100
+    assert status.total_records == 100
     assert status.model_dump() == original
