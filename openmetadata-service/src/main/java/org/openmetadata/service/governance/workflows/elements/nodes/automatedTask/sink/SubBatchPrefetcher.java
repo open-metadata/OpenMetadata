@@ -23,13 +23,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.service.jdbi3.WorkflowConnections;
 
 /**
  * Fetches the entities of a batch sink one sub-batch ahead, so the next sub-batch is loaded while
  * the current one is being written. A sub-batch is split into up to {@link #FETCH_THREADS}
  * contiguous slices loaded in parallel by a small pool; {@link #take} joins them back in input
  * order. At most one sub-batch is pending at a time: {@link #prefetch} may only be called again
- * once {@link #take} has returned.
+ * once {@link #take} has returned. The pool's reads take their connections from the workflow
+ * engine's pool, as the sink job that starts it does.
  */
 @Slf4j
 final class SubBatchPrefetcher implements AutoCloseable {
@@ -51,7 +53,7 @@ final class SubBatchPrefetcher implements AutoCloseable {
             runnable -> {
               Thread thread =
                   new Thread(
-                      runnable,
+                      WorkflowConnections.routedToEnginePool(runnable),
                       "%s%s-%d"
                           .formatted(
                               THREAD_NAME_PREFIX, workflowName, threadNumber.incrementAndGet()));

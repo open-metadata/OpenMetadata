@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,7 +20,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.service.jdbi3.WorkflowConnections;
 
 class BatchParallelismTest {
   private static final String NODE = "checkNode";
@@ -230,11 +233,21 @@ class BatchParallelismTest {
   }
 
   @Test
-  void theBudgetIsAQuarterOfTheDatabasePoolCappedAtEight() {
-    assertEquals(8, BatchParallelism.threadsFor(100));
-    assertEquals(5, BatchParallelism.threadsFor(20));
-    assertEquals(1, BatchParallelism.threadsFor(3));
-    assertEquals(1, BatchParallelism.threadsFor(0));
+  void poolThreadsTakeTheirConnectionsFromTheEnginePool() {
+    DataSource enginePool = mock(DataSource.class);
+    Set<Boolean> routes = ConcurrentHashMap.newKeySet();
+    WorkflowConnections.register(enginePool);
+    try {
+      BatchParallelism.run(
+          NODE,
+          LINKS,
+          entityLink -> routes.add(WorkflowConnections.isOnEnginePool()),
+          BatchParallelism.Budget.of(BOUND));
+    } finally {
+      WorkflowConnections.unregister(enginePool);
+    }
+
+    assertEquals(Set.of(true), routes);
   }
 
   @Test

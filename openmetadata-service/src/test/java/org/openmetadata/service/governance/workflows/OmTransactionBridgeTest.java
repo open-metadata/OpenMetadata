@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -53,6 +54,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.service.jdbi3.DeadlockRetry;
 import org.openmetadata.service.jdbi3.TransactionRollbackTracker;
+import org.openmetadata.service.jdbi3.WorkflowConnections;
 import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
@@ -64,6 +66,7 @@ class OmTransactionBridgeTest {
   private final CommandExecutor executor = mock(CommandExecutor.class);
   private final AtomicReference<Transaction> sessionTransaction = new AtomicReference<>();
   private final List<String> workflowTransactions = new ArrayList<>();
+  private final List<Boolean> enginePoolRoutes = new ArrayList<>();
   private OmTransactionBridge bridge;
   private MockedStatic<WorkflowTransaction> transaction;
   private boolean omTransactionOpen;
@@ -92,16 +95,19 @@ class OmTransactionBridgeTest {
     when(next.execute(any(), any(), any()))
         .thenAnswer(
             invocation -> {
+              enginePoolRoutes.add(WorkflowConnections.isOnEnginePool());
               sessionTransaction.set(bridge.newTransaction(enginePool, null, false));
               return "done";
             });
     bridge.setNext(next);
+    WorkflowConnections.register(enginePool);
   }
 
   @AfterEach
   void tearDown() {
     transaction.close();
     PostCommitActionQueue.clear();
+    WorkflowConnections.unregister(enginePool);
   }
 
   private String execute(CommandConfig config) {
@@ -122,6 +128,34 @@ class OmTransactionBridgeTest {
     verify(omConnection, never()).commit();
     verify(omConnection, never()).rollback();
     verify(omConnection, never()).close();
+  }
+
+  @Test
+  void aTransactionTheBridgeOpensTakesItsConnectionFromTheEnginePool() {
+    execute(new CommandConfig());
+
+    assertEquals(List.of(true), enginePoolRoutes);
+    assertFalse(WorkflowConnections.isOnEnginePool(), "the route ends with the command");
+  }
+
+  @Test
+  void aJoinedCommandStaysOnTheConnectionOfTheTransactionItJoins() {
+    omTransactionOpen = true;
+
+    execute(new CommandConfig());
+
+    assertEquals(List.of(false), enginePoolRoutes);
+  }
+
+  @Test
+  void aFailedCommandTheBridgeOpenedLeavesTheThreadOffTheEnginePool() {
+    transaction
+        .when(() -> WorkflowTransaction.run(any()))
+        .thenThrow(new IllegalStateException("deadlock retries exhausted"));
+
+    assertThrows(IllegalStateException.class, () -> execute(new CommandConfig()));
+
+    assertFalse(WorkflowConnections.isOnEnginePool());
   }
 
   @Test

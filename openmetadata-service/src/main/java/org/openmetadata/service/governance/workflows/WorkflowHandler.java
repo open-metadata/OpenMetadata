@@ -92,6 +92,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.exception.UnhandledServerException;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.BatchParallelism;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 import org.openmetadata.service.governance.workflows.flowable.MainWorkflow;
 import org.openmetadata.service.governance.workflows.flowable.sql.SqlMapper;
@@ -105,6 +106,7 @@ import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory.PoolWorkload;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.WorkflowConnections;
 import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
@@ -139,13 +141,12 @@ public class WorkflowHandler {
 
   private static final String RUNTIME_POOL_NAME = "flowable-runtime-pool";
 
-  // Headroom above the async executor's worker pool for Flowable's three standing background
-  // threads (async job acquisition, timer job acquisition, reset-expired-jobs) plus the history
-  // cleanup job. Every command that writes runs in the OpenMetadata transaction, on OpenMetadata's
-  // pool; this one serves only commands with a connection of their own: the id generator and
-  // after-commit listeners (REQUIRES_NEW), NOT_SUPPORTED commands, and queries run with no
-  // OpenMetadata transaction open, as every engine command did before the bridge. A worker holds
-  // at most one of these at a time, so the executor's size still bounds what jobs take from it
+  // Flowable's three standing background threads (async job acquisition, timer job acquisition,
+  // reset-expired-jobs) plus the history cleanup job. Every connection an engine job, timer or
+  // batch helper opens comes from the runtime pool, never from the request pool, so the pool is
+  // sized to HikariCP's deadlock floor, T x (Cm - 1) + 1: T threads (the executor's workers, the
+  // batch helpers every batch node shares, these four) each holding at most Cm = 2 connections, its
+  // transaction's and one REQUIRES_NEW command's (the id generator, an after-commit listener)
   // (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction).
   private static final int RUNTIME_POOL_HEADROOM = 4;
 
@@ -217,7 +218,8 @@ public class WorkflowHandler {
    * run.
    */
   private DataSource runtimeDataSource(String databaseType, int asyncExecutorMaxPoolSize) {
-    int maxPoolSize = asyncExecutorMaxPoolSize + RUNTIME_POOL_HEADROOM;
+    int maxPoolSize =
+        asyncExecutorMaxPoolSize + BatchParallelism.MAX_THREADS + RUNTIME_POOL_HEADROOM + 1;
     if (runtimePool == null || runtimePool.isClosed()) {
       runtimePool =
           dataSourceFactory.buildSubsystemPool(
@@ -237,6 +239,7 @@ public class WorkflowHandler {
           maxPoolSize);
       runtimePool.getHikariConfigMXBean().setMaximumPoolSize(maxPoolSize);
     }
+    WorkflowConnections.register(runtimePool);
     return runtimePool;
   }
 
@@ -328,6 +331,7 @@ public class WorkflowHandler {
   }
 
   private void closeRuntimePool() {
+    WorkflowConnections.unregister(runtimePool);
     runtimePool = closePool(runtimePool);
   }
 

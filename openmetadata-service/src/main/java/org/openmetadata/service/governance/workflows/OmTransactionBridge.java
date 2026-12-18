@@ -43,6 +43,7 @@ import org.flowable.common.engine.impl.interceptor.CommandExecutor;
 import org.flowable.common.engine.impl.query.AbstractQuery;
 import org.flowable.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.openmetadata.service.jdbi3.TransactionRollbackTracker;
+import org.openmetadata.service.jdbi3.WorkflowConnections;
 import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
@@ -56,6 +57,8 @@ import org.openmetadata.service.util.PostCommitActionQueue;
  * command flushes on the OpenMetadata connection and never commits, rolls back or closes it.
  * {@code REQUIRES_NEW} commands (the id generator, after-commit listeners) and {@code
  * NOT_SUPPORTED} ones keep their own connection from the engine's pool and commit on their own.
+ * A transaction the bridge opens runs on the engine's pool too ({@link WorkflowConnections}): a
+ * job, a timer or an acquisition never takes a connection from the pool API requests use.
  */
 final class OmTransactionBridge extends AbstractCommandInterceptor
     implements TransactionFactory, TransactionContextFactory {
@@ -109,7 +112,8 @@ final class OmTransactionBridge extends AbstractCommandInterceptor
             ? Join.OWN
             : enclosed ? Join.ENCLOSED : Join.OPENED;
     return join == Join.OPENED
-        ? WorkflowTransaction.run(() -> runMarked(join, config, command, executor))
+        ? WorkflowConnections.onEnginePool(
+            () -> WorkflowTransaction.run(() -> runMarked(join, config, command, executor)))
         : runMarked(join, config, command, executor);
   }
 
