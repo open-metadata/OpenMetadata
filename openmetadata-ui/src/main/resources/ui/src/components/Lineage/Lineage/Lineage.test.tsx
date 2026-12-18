@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ReactNode, useEffect } from 'react';
+import { ReactNode, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { Edge, Node } from 'reactflow';
 import {
@@ -245,12 +245,12 @@ describe('Lineage', () => {
 
   it('mounts its children after the URL range is in the store, so their first fetch is filtered', () => {
     const firstFetchRanges: unknown[] = [];
-    // Fetches on mount from the store, as LineageTable does in impact analysis.
+    // Fetches on mount from the store, as LineageTable does in impact analysis: its
+    // first request uses the range it read in its first render. A child mounted
+    // before the store is seeded records {} (this fails without the children gate).
     const StoreFetchingChild = () => {
       const timeFilter = useLineageStore((s) => s.timeFilter);
-      useEffect(() => {
-        firstFetchRanges.push(timeFilter);
-      }, []);
+      useState(() => firstFetchRanges.push(timeFilter));
 
       return null;
     };

@@ -111,9 +111,13 @@ export const UserTeamSelectableList = ({
   } | null>(null);
 
   const [selectedUsers, setSelectedUsers] = useState<EntityReference[]>([]);
-  // Latest list for onRemove, so removals batched before a re-render each see the previous one.
+  // Latest list for onRemove, so removals batched before a re-render each see the
+  // previous one. Written wherever the list is set, never in render.
   const selectedUsersRef = useRef(selectedUsers);
-  selectedUsersRef.current = selectedUsers;
+  const updateSelectedUsers = (users: EntityReference[]) => {
+    selectedUsersRef.current = users;
+    setSelectedUsers(users);
+  };
 
   const ownerType = useMemo(() => {
     if (owner) {
@@ -326,8 +330,7 @@ export const UserTeamSelectableList = ({
     const isUserId = removedUser && removedUser.type === 'user';
     const updatedUsers = currentUsers.filter((user) => user.id !== id);
 
-    selectedUsersRef.current = updatedUsers;
-    setSelectedUsers(updatedUsers);
+    updateSelectedUsers(updatedUsers);
     // Called outside the state updater so the parent's onUpdate never runs during render.
     if ((isTeamId && !isMultiTeam) || (isUserId && !isMultiUser)) {
       handleUpdate(updatedUsers);
@@ -339,9 +342,9 @@ export const UserTeamSelectableList = ({
       const { itemsFromOtherTab, itemsFromCurrentTab } =
         getOwnerItemBasedOnTab(selectedItems);
 
-      setSelectedUsers([...itemsFromOtherTab, ...itemsFromCurrentTab]);
+      updateSelectedUsers([...itemsFromOtherTab, ...itemsFromCurrentTab]);
     } else {
-      setSelectedUsers(selectedItems);
+      updateSelectedUsers(selectedItems);
     }
   };
 
@@ -352,7 +355,7 @@ export const UserTeamSelectableList = ({
     } else if (owner) {
       activeOwners = [owner];
     }
-    setSelectedUsers(activeOwners);
+    updateSelectedUsers(activeOwners);
   }, [owner]);
 
   useEffect(() => {

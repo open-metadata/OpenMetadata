@@ -111,9 +111,13 @@ export const SelectableList = ({
   });
 
   // Latest selection for selectionHandler, so toggles batched before a re-render each
-  // build on the previous one instead of the same render's map.
+  // build on the previous one. Written wherever the selection is set, never in render,
+  // so a render that has not applied a queued toggle cannot reset it.
   const selectedItemsRef = useRef(selectedItemsInternal);
-  selectedItemsRef.current = selectedItemsInternal;
+  const updateSelectedItems = (items: Map<string, EntityReference>) => {
+    selectedItemsRef.current = items;
+    setSelectedItemsInternal(items);
+  };
 
   const [fetching, setFetching] = useState(false);
   const [fetchOptionFailed, setFetchOptionFailed] = useState(false);
@@ -127,13 +131,10 @@ export const SelectableList = ({
   };
 
   useEffect(() => {
-    setSelectedItemsInternal(() => {
-      const selectedItemMap = new Map();
+    const selectedItemMap = new Map<string, EntityReference>();
 
-      selectedItems.forEach((item) => selectedItemMap.set(item.id, item));
-
-      return selectedItemMap;
-    });
+    selectedItems.forEach((item) => selectedItemMap.set(item.id, item));
+    updateSelectedItems(selectedItemMap);
   }, [selectedItems]);
 
   const sortUniqueListFromSelectedList = useCallback(
@@ -259,8 +260,7 @@ export const SelectableList = ({
 
       // Notify the parent here, not inside a state updater: updaters run during
       // render, so a parent setState there updates another component mid-render.
-      selectedItemsRef.current = newItemsMap;
-      setSelectedItemsInternal(newItemsMap);
+      updateSelectedItems(newItemsMap);
       onChange?.([...newItemsMap.values()]);
     } else {
       handleUpdate(selectedItemsInternal.has(item.id) ? [] : [item]);
@@ -281,7 +281,7 @@ export const SelectableList = ({
   }, [handleUpdate]);
 
   const handleClearAllClick = () => {
-    setSelectedItemsInternal(new Map());
+    updateSelectedItems(new Map());
     onChange?.([]);
   };
 
