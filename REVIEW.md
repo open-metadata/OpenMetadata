@@ -157,6 +157,12 @@ self-review. They answer "is the change worth it?", which the per-finding list d
 
   An empty Elasticsearch `bool` is `match_all`, so "no domains" must emit `match_none`. A Deny rule
   whose attribute is missing must not quietly stop applying.
+- **Turning enforcement on is never refused because the backend cannot apply it yet.** Refusing the
+  toggle leaves the surface unenforced for every caller, and a slow or unreachable backend must not
+  decide that either. Save the toggle, return a warning to the administrator (and log it), and let
+  the reads it governs fail closed until the backend can filter them. Errors those reads return to
+  ordinary callers say the feature is unavailable; the deployment detail (image, header, endpoint)
+  goes to the log, the system status (Health page) and the administrator's answer.
 - **A check with no entity cannot decide a rule that reads one.** An `authorize` on a type alone
   sees no owners, domains or tags, so `isOwner()` is false there and `!isOwner()` denies. A search
   or listing that checks each result on its own entity must not refuse up front on such a check: a
@@ -351,6 +357,15 @@ Run `python3 .github/scripts/check_pr_workflow_security.py` after workflow chang
   - Nested `children` mapped `enabled: false` cannot be queried; select the holder documents by
     `_id`.
   - Compare ids case-insensitively: legacy documents may hold uppercase UUIDs.
+  - An update- or delete-by-query with `conflicts=proceed` whose outcome matters treats
+    `version_conflicts` and a cancelled task as incomplete, and retries or reports it: a skipped
+    document may have kept its old value. Treating only `failures` or a task error as a failure
+    leaves it stale.
+  - A retry of such a write is built from the source entity as it is when the retry is sent, not
+    from the value queued with the failure, and checks afterwards that the source did not change
+    meanwhile; otherwise it can write an older value over a newer one.
+  - Two update-by-queries over the same documents submitted together conflict with each other;
+    send one, or let a script leave a document it would not change as a `noop`.
 - **Field changes need an upgrade-window plan.**
   - Documents written before the upgrade must still deserialize until the reindex finishes
     (`SEARCH_FIELDS_EXCLUDE`).

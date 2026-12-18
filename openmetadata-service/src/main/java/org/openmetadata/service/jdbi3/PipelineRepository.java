@@ -569,17 +569,18 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     Map<String, Object> doc = pipelineExecutionIndex.buildSearchIndexDoc();
     String docId = PipelineExecutionIndex.getDocumentId(pipeline, pipelineStatus);
     String docJson = JsonUtils.pojoToJson(doc);
-    String indexName =
-        searchRepository.routeToStagedIfActive(
+    List<String> indexNames =
+        searchRepository.writeIndexesFor(
             searchRepository.getIndexOrAliasName("pipeline_status_search_index"));
-
-    searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    for (String indexName : indexNames) {
+      searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    }
 
     LOG.debug(
-        "Indexed pipeline execution for {} with executionId {} to index {}",
+        "Indexed pipeline execution for {} with executionId {} to {}",
         pipeline.getFullyQualifiedName(),
         pipelineStatus.getExecutionId(),
-        indexName);
+        indexNames);
   }
 
   public Pipeline deletePipelineStatus(String fqn, Long timestamp) {
@@ -1650,14 +1651,14 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       LOG.warn("Invalid timestamp filter value: {}", e.getMessage());
     }
 
-    // Calculate offset for pagination
+    // Both cursors encode the absolute offset where the requested page starts
     int offset = 0;
-    if (after != null && !after.isEmpty()) {
+    String cursor = nullOrEmpty(before) ? after : before;
+    if (!nullOrEmpty(cursor)) {
       try {
-        String decodedAfter = RestUtil.decodeCursor(after);
-        offset = Integer.parseInt(decodedAfter);
-      } catch (Exception e) {
-        LOG.warn("Invalid after cursor: {}", after);
+        offset = Math.max(0, Integer.parseInt(RestUtil.decodeCursor(cursor)));
+      } catch (IllegalArgumentException e) {
+        LOG.warn("Invalid pagination cursor: {}", cursor);
       }
     }
 

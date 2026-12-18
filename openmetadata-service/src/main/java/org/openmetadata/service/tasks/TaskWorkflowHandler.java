@@ -73,9 +73,11 @@ import org.openmetadata.service.governance.approval.ApprovalDecisionService;
 import org.openmetadata.service.governance.approval.ApprovalDecisionService.ReviewOutcome;
 import org.openmetadata.service.governance.approval.ChangeRequestReview;
 import org.openmetadata.service.governance.approval.ChangeRequestTasks;
+import org.openmetadata.service.governance.workflows.LifecycleRestart;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.OntologyWorkflowDecision;
+import org.openmetadata.service.governance.workflows.StatusUpdateTasks;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.TaskResolutionOutcome;
@@ -197,6 +199,7 @@ public class TaskWorkflowHandler {
       ChangeRequestReview review) {
     Task resolved;
     try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
+      requireNotCancelled(task);
       resolved =
           resolveInScope(
               task,
@@ -209,6 +212,21 @@ public class TaskWorkflowHandler {
               review);
     }
     return resolved;
+  }
+
+  /**
+   * Refuses a task that is Cancelled as committed now: before this request read it, or since, when
+   * a newer run of its workflow superseded it. Checked once the scope holds the task, so no newer
+   * run on any server can cancel it from here on, and before anything records the resolver's
+   * decision or drives the cancelled run.
+   */
+  private static void requireNotCancelled(Task task) {
+    TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    Task committed = taskRepository.findCommittedTask(task.getId());
+    if (committed != null && committed.getStatus() == TaskEntityStatus.Cancelled) {
+      throw TaskStateConflictException.of(
+          "Task '%s' is already in status '%s'".formatted(task.getId(), committed.getStatus()));
+    }
   }
 
   private Task resolveInScope(
@@ -922,6 +940,10 @@ public class TaskWorkflowHandler {
       }
 
       executeConfiguredActions(actions, task, entity, repository, user, effectivePayload, newValue);
+      if (approved && taskType == TaskEntityType.StatusUpdate) {
+        LifecycleRestart.afterApprovedRequest(
+            aboutRef, StatusUpdateTasks.requestedStage(task), user);
+      }
     } catch (Exception e) {
       LOG.error(
           "[TaskWorkflowHandler] Failed to apply entity changes for task '{}'", task.getId(), e);

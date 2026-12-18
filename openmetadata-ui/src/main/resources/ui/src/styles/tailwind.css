@@ -53,7 +53,7 @@ rule rather than an injected <style>, which a strict style-src CSP would block. 
   transition: none !important;
 }
 
-/* These are global overrided by antd, so adding default values here */
+/* Keeps svg inline, the layout legacy screens were built against */
 svg {
   display: inline;
   vertical-align: baseline;

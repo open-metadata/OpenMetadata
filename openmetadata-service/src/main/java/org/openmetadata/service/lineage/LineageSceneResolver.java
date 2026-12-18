@@ -22,6 +22,7 @@ import jakarta.ws.rs.core.SecurityContext;
 import java.io.IOException;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.openmetadata.schema.api.lineage.LineageBand;
 import org.openmetadata.schema.api.lineage.LineageLens;
 import org.openmetadata.schema.api.lineage.LineageScene;
@@ -55,6 +56,7 @@ public class LineageSceneResolver {
   public LineageScene getScene(
       String focusFqn,
       String entityType,
+      UUID focusId,
       LineageLens lens,
       LineageBand band,
       int upstreamDepth,
@@ -69,6 +71,7 @@ public class LineageSceneResolver {
         new LineageSceneRequest(
             focusFqn,
             entityType,
+            focusId,
             lens,
             band,
             upstreamDepth,
