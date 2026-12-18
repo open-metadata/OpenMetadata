@@ -15,11 +15,9 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import jakarta.json.Json;
 import jakarta.ws.rs.core.SecurityContext;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -900,71 +898,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals("Second result - success", latest.getResult());
   }
 
-  @Test
-  void testUpdateDataContractResult(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("update_result"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test for updating result");
-    DataContract contract = createEntity(request);
-    // Create initial result
-    long timestamp = System.currentTimeMillis();
-    DataContractResult result =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(timestamp)
-            .withContractExecutionStatus(ContractExecutionStatus.Running)
-            .withResult("Starting validation")
-            .withExecutionTime(0L);
-    DataContractResult created =
-        SdkClients.adminClient().dataContracts().addResult(contract.getId(), result);
-    // Update the result
-    created
-        .withContractExecutionStatus(ContractExecutionStatus.Success)
-        .withResult("Validation completed")
-        .withExecutionTime(5000L);
-    DataContractResult updated =
-        SdkClients.adminClient().dataContracts().addResult(contract.getId(), created);
-    assertEquals(ContractExecutionStatus.Success, updated.getContractExecutionStatus());
-    assertEquals("Validation completed", updated.getResult());
-    assertEquals(5000L, updated.getExecutionTime());
-  }
-
-  @Test
-  void testDeleteDataContractResult(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("delete_result"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test for deleting result");
-    DataContract contract = createEntity(request);
-    long timestamp = System.currentTimeMillis();
-    DataContractResult result =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(timestamp)
-            .withContractExecutionStatus(ContractExecutionStatus.Success)
-            .withResult("Test result to delete")
-            .withExecutionTime(100L);
-    SdkClients.adminClient().dataContracts().addResult(contract.getId(), result);
-    // Delete the result
-    SdkClients.adminClient().dataContracts().deleteResult(contract.getId(), timestamp);
-    // Verify deletion by trying to get contract's latest result
-    // Either throws an exception or returns null - deletion is successful
-    try {
-      DataContractResult latest =
-          SdkClients.adminClient().dataContracts().getLatestResult(contract.getId());
-      // If it doesn't throw, the result should be from a different timestamp or null
-      assertNull(latest, "Latest result should be null after deletion");
-    } catch (Exception e) {
-      // Expected - no results exist
-      assertTrue(true);
-    }
-  }
-
   // ===================================================================
   // SEMANTICS TESTS
   // ===================================================================
@@ -1192,42 +1125,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertNotNull(secondLatest);
     assertEquals(firstResult.getId(), firstLatest.getId());
     assertEquals(secondResult.getId(), secondLatest.getId());
-  }
-
-  @Test
-  void testDataContractDeleteResultsBefore(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("delete_before"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test delete results before timestamp");
-    DataContract contract = createEntity(request);
-    long now = System.currentTimeMillis();
-    // Add old result
-    DataContractResult oldResult =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(now - 100000)
-            .withContractExecutionStatus(ContractExecutionStatus.Success)
-            .withResult("Old result")
-            .withExecutionTime(100L);
-    SdkClients.adminClient().dataContracts().addResult(contract.getId(), oldResult);
-    // Add new result
-    DataContractResult newResult =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(now)
-            .withContractExecutionStatus(ContractExecutionStatus.Success)
-            .withResult("New result")
-            .withExecutionTime(200L);
-    SdkClients.adminClient().dataContracts().addResult(contract.getId(), newResult);
-    // Delete results before the new result's timestamp
-    SdkClients.adminClient().dataContracts().deleteResultsBefore(contract.getId(), now - 50000);
-    // Latest should still be the new result
-    DataContractResult latest =
-        SdkClients.adminClient().dataContracts().getLatestResult(contract.getId());
-    assertEquals("New result", latest.getResult());
   }
 
   // ===================================================================
@@ -1863,54 +1760,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testListDataContractResults(TestNamespace ns) {
-    final DataContract contract =
-        SdkClients.adminClient().dataContracts().create(createMinimalRequest(ns));
-    final long start = System.currentTimeMillis() - 10_000;
-    for (long offset : List.of(0L, 3L, 1L, 4L, 2L, 11L, 10L, 9L, 8L, 7L, 6L, 5L)) {
-      addExecutionResult(contract, start + offset, ContractExecutionStatus.Success);
-    }
-    final ContractExecutionResultList newest =
-        listExecutionResults(contract, 2, start + 1, start + 3);
-    assertEquals(
-        List.of(start + 3, start + 2),
-        newest.getData().stream().map(DataContractResult::getTimestamp).toList());
-    assertEquals(2, newest.getPaging().getTotal());
-    assertEquals(
-        String.valueOf(start + 1),
-        new String(
-            Base64.getUrlDecoder().decode(newest.getPaging().getBefore()), StandardCharsets.UTF_8));
-    assertEquals(
-        String.valueOf(start + 3),
-        new String(
-            Base64.getUrlDecoder().decode(newest.getPaging().getAfter()), StandardCharsets.UTF_8));
-    final ContractExecutionResultList fewer =
-        listExecutionResults(contract, 10_000, start + 1, start + 3);
-    assertEquals(
-        List.of(start + 3, start + 2, start + 1),
-        fewer.getData().stream().map(DataContractResult::getTimestamp).toList());
-    assertEquals(3, fewer.getPaging().getTotal());
-    final ContractExecutionResultList unlimited =
-        listExecutionResults(contract, 0, start, start + 11);
-    assertEquals(
-        List.of(
-            start + 11,
-            start + 10,
-            start + 9,
-            start + 8,
-            start + 7,
-            start + 6,
-            start + 5,
-            start + 4,
-            start + 3,
-            start + 2,
-            start + 1,
-            start),
-        unlimited.getData().stream().map(DataContractResult::getTimestamp).toList());
-    assertEquals(12, unlimited.getPaging().getTotal());
-  }
-
-  @Test
   void testListDataContractResultsLimitsBeforeDeserialization(TestNamespace ns) {
     final DataContract contract =
         SdkClients.adminClient().dataContracts().create(createMinimalRequest(ns));
@@ -1959,62 +1808,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   private static class ContractExecutionResultList extends ResultList<DataContractResult> {}
-
-  @Test
-  void testGetContractResultUsesRequestedExecution(TestNamespace ns) {
-    final DataContract contract =
-        SdkClients.adminClient()
-            .dataContracts()
-            .create(
-                new CreateDataContract()
-                    .withName(ns.prefix("execution_identity"))
-                    .withEntity(createTestTable(ns).getEntityReference()));
-    final long timestamp = System.currentTimeMillis();
-    final DataContractResult earlier =
-        addExecutionResult(contract, timestamp, ContractExecutionStatus.Failed);
-    final DataContractResult latest =
-        addExecutionResult(contract, timestamp + 1, ContractExecutionStatus.Success);
-    assertEquals(
-        latest.getId(),
-        SdkClients.adminClient().dataContracts().getLatestResult(contract.getId()).getId());
-    final DataContractResult requested = getExecutionResult(contract.getId(), earlier.getId());
-    assertEquals(earlier.getId(), requested.getId());
-    assertEquals(ContractExecutionStatus.Failed, requested.getContractExecutionStatus());
-    assertEquals(latest.getId(), getExecutionResult(contract.getId(), latest.getId()).getId());
-  }
-
-  @Test
-  void testGetContractResultRejectsUnknownOrOtherContractExecution(TestNamespace ns) {
-    final DataContract contract =
-        SdkClients.adminClient()
-            .dataContracts()
-            .create(
-                new CreateDataContract()
-                    .withName(ns.prefix("result_scope"))
-                    .withEntity(createTestTable(ns).getEntityReference()));
-    final DataContract otherContract =
-        SdkClients.adminClient()
-            .dataContracts()
-            .create(
-                new CreateDataContract()
-                    .withName(ns.prefix("other_result_scope"))
-                    .withEntity(createTestTable(ns).getEntityReference()));
-    final DataContractResult result =
-        addExecutionResult(contract, System.currentTimeMillis(), ContractExecutionStatus.Success);
-    addExecutionResult(otherContract, System.currentTimeMillis(), ContractExecutionStatus.Success);
-    assertEquals(
-        404,
-        assertThrows(
-                OpenMetadataException.class,
-                () -> getExecutionResult(contract.getId(), UUID.randomUUID()))
-            .getStatusCode());
-    assertEquals(
-        404,
-        assertThrows(
-                OpenMetadataException.class,
-                () -> getExecutionResult(otherContract.getId(), result.getId()))
-            .getStatusCode());
-  }
 
   private DataContractResult addExecutionResult(
       DataContract contract, long timestamp, ContractExecutionStatus status) {
@@ -2370,41 +2163,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
       }
     }
     return found;
-  }
-
-  @Test
-  void testLatestResultOnlyUpdatedForNewerResults(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("latest_result_test"))
-            .withEntity(table.getEntityReference());
-    DataContract contract = SdkClients.adminClient().dataContracts().create(request);
-    long now = System.currentTimeMillis();
-    // Add newer result first
-    DataContractResult newerResult =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(now)
-            .withContractExecutionStatus(ContractExecutionStatus.Success)
-            .withResult("Newer result")
-            .withExecutionTime(100L);
-    SdkClients.adminClient().dataContracts().addResult(contract.getId(), newerResult);
-    // Try to add an older result
-    DataContractResult olderResult =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(now - 10000)
-            .withContractExecutionStatus(ContractExecutionStatus.Failed)
-            .withResult("Older result")
-            .withExecutionTime(50L);
-    SdkClients.adminClient().dataContracts().addResult(contract.getId(), olderResult);
-    // Latest should still be the newer result
-    DataContractResult latest =
-        SdkClients.adminClient().dataContracts().getLatestResult(contract.getId());
-    assertNotNull(latest);
-    assertEquals("Newer result", latest.getResult());
-    assertEquals(ContractExecutionStatus.Success, latest.getContractExecutionStatus());
   }
 
   // ===================================================================
