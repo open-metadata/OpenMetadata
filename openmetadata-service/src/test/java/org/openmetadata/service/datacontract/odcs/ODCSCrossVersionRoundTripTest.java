@@ -14,6 +14,7 @@
 package org.openmetadata.service.datacontract.odcs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -293,6 +294,35 @@ class ODCSCrossVersionRoundTripTest {
     assertEquals(
         Set.copyOf(imported.getOdcsQualityRules()),
         Set.copyOf(read(exported, entity).getOdcsQualityRules()));
+  }
+
+  @Test
+  void specCompliantV310RootRulePropertiesAndServersSurviveExport() throws JsonProcessingException {
+    JsonNode source =
+        JSON.readTree(
+            """
+            {"apiVersion": "v3.1.0", "kind": "DataContract", "id": "spec-compliant",
+             "name": "Spec compliant", "version": "1.0.0", "status": "active",
+             "schema": [{"name": "customers", "logicalType": "object",
+               "properties": [{"name": "id", "logicalType": "integer"}]}],
+             "quality": [{"id": "row_count", "type": "library", "metric": "rowCount",
+               "mustBeGreaterThan": 0,
+               "customProperties": [{"property": "engine", "value": "soda"}]}],
+             "servers": [{"server": "prod", "type": "snowflake", "account": "sample-account",
+               "database": "ecommerce", "schema": "shopify",
+               "customProperties": [{"property": "account", "value": "svc-account"}]}]}
+            """);
+
+    JsonNode exported =
+        exporter
+            .export(read(source, fixture().getEntity()), "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid();
+
+    assertEquals(
+        source.at("/quality/0/customProperties"),
+        exported.at("/schema/0/quality/0/customProperties"));
+    assertEquals(source.path("servers"), exported.path("servers"));
+    assertFalse(exported.toString().contains("[]"), exported::toString);
   }
 
   private static DataContract read(JsonNode source, EntityReference entity) {
