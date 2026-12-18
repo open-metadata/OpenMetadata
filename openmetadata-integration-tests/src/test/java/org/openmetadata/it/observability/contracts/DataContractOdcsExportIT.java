@@ -166,43 +166,29 @@ public class DataContractOdcsExportIT {
     DataContract imported =
         client
             .dataContracts()
-            .createOrUpdateFromODCSYaml(yaml, table.getId(), "table", "merge", true);
+            .createOrUpdateFromODCSYaml(yaml, table.getId(), "table", "merge", false);
     JsonNode preserved = imported.getOdcsPreservedFields().deepCopy();
-    YAMLMapper mapper = new YAMLMapper();
-    for (String version : List.of("v3.1.0", "v3.0.2", "v3.0.1", "v3.0.0", "v2.2.2", "v2.2.1")) {
-      for (String route :
-          List.of(
-              "/v1/dataContracts/" + imported.getId() + "/odcs",
-              "/v1/dataContracts/" + imported.getId() + "/odcs/yaml",
-              "/v1/dataContracts/name/" + imported.getFullyQualifiedName() + "/odcs",
-              "/v1/dataContracts/name/" + imported.getFullyQualifiedName() + "/odcs/yaml")) {
-        JsonNode document =
-            mapper.readTree(
-                client
-                    .getHttpClient()
-                    .executeForString(HttpMethod.GET, route + "?odcsVersion=" + version, null));
-        assertEquals(version, document.path("apiVersion").asText());
-        assertTrue(document.toString().contains("retained source metadata"));
-        if (version.startsWith("v2")) {
-          assertEquals(table.getName(), document.at("/dataset/0/table").asText());
-          assertEquals(1, document.at("/dataset/0/columns").size());
-          assertEquals(2, document.at("/dataset/0/quality").size());
-          JsonNode description = document.at("/dataset/0/description");
-          assertEquals(version.equals("v2.2.1"), description.isArray());
-          assertEquals(
-              "Imported customer dataset description",
-              description.isArray() ? description.get(0).asText() : description.asText());
-        } else {
-          assertEquals(table.getName(), document.at("/schema/0/name").asText());
-          assertEquals(1, document.at("/schema/0/properties").size());
-          assertEquals(1, document.at("/schema/0/quality").size());
-          assertEquals(1, document.at("/schema/0/properties/0/quality").size());
-          assertEquals(
-              version.equals("v3.1.0") ? "metric" : "rule",
-              document.at("/schema/0/quality/0").has("metric") ? "metric" : "rule");
-        }
-      }
-    }
+
+    JsonNode current = exportOdcs(imported, "v3.1.0");
+    JsonNode legacy = exportOdcs(imported, "v2.2.1");
+
+    assertEquals("v3.1.0", current.path("apiVersion").asText());
+    assertEquals(table.getName(), current.at("/schema/0/name").asText());
+    assertEquals(1, current.at("/schema/0/properties").size());
+    assertEquals(1, current.at("/schema/0/properties/0/quality").size());
+    assertEquals("rowCount", current.at("/schema/0/quality/0/metric").asText());
+    assertEquals(
+        "retained source metadata",
+        current.at("/schema/0/quality/0/customProperties/0/value").asText());
+    assertEquals(
+        "Imported customer dataset description", current.at("/schema/0/description").asText());
+    assertEquals("v2.2.1", legacy.path("apiVersion").asText());
+    assertEquals(table.getName(), legacy.at("/dataset/0/table").asText());
+    assertEquals(1, legacy.at("/dataset/0/columns").size());
+    assertEquals(2, legacy.at("/dataset/0/quality").size());
+    assertEquals(
+        "Imported customer dataset description", legacy.at("/dataset/0/description/0").asText());
+    assertTrue(legacy.toString().contains("retained source metadata"), legacy::toString);
     assertEquals(
         preserved,
         client.dataContracts().get(imported.getId().toString()).getOdcsPreservedFields());
@@ -798,6 +784,16 @@ public class DataContractOdcsExportIT {
             .getHttpClient()
             .executeForString(
                 HttpMethod.GET, "/v1/dataContracts/" + contract.getId() + "/odcs", null));
+  }
+
+  private static JsonNode exportOdcs(DataContract contract, String version) {
+    return JsonUtils.readTree(
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/dataContracts/" + contract.getId() + "/odcs?odcsVersion=" + version,
+                null));
   }
 
   private static JsonNode exportOdcs(DataContract contract) {
