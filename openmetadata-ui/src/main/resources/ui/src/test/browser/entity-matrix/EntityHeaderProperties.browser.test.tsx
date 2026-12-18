@@ -50,7 +50,13 @@ describe('Entity header properties', suiteTimeout(60_000), () => {
         {
           ...table,
           make: () => {
-            const withUsage = { ...table.make(), usageSummary: USAGE };
+            // Columns is a table's seventh property, so it sits behind Show
+            // more. Usage is the query usage strip, not a property.
+            const withUsage = {
+              ...table.make(),
+              usageSummary: USAGE,
+              profile: { timestamp: 1764460800000, columnCount: 12 },
+            };
 
             return withUsage;
           },
@@ -64,16 +70,17 @@ describe('Entity header properties', suiteTimeout(60_000), () => {
 
       await expect.element(cell('type')).toHaveTextContent('Regular');
       await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
-      await expect.element(cell('usage')).not.toBeInTheDocument();
+      await expect.element(cell('columns')).not.toBeInTheDocument();
 
       await userEvent.click(toggle);
 
       await expect.element(toggle).toHaveAttribute('aria-expanded', 'true');
-      await expect.element(cell('usage')).toHaveTextContent('75th pctile');
+      await expect.element(cell('columns')).toHaveTextContent('12');
+      await expect.element(cell('usage')).not.toBeInTheDocument();
 
       await userEvent.click(toggle);
 
-      await expect.element(cell('usage')).not.toBeInTheDocument();
+      await expect.element(cell('columns')).not.toBeInTheDocument();
     });
 
     test('lines up every Add on one line', async () => {

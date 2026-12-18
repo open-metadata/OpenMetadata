@@ -22,15 +22,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.sso.MockHttp;
 import org.openmetadata.it.sso.MockRequestJournal.RecordedRequest;
 import org.openmetadata.it.sso.MockResponseGate;
@@ -57,10 +62,16 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.service.security.session.SessionStatus;
 import org.openmetadata.service.security.session.UserSession;
+import org.pac4j.core.context.HttpConstants;
 
 /**
  * Confidential-client OIDC logins against an in-JVM identity provider: the browser signs in through
  * the server's authorization-code flow and receives the provider's own ID token.
+ *
+ * <p>The world it relies on: the server gives up on the provider's answer after pac4j's {@code
+ * HttpConstants.DEFAULT_READ_TIMEOUT} (5 s)
+ * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). OC-17 waits a held token exchange
+ * out; OC-24 releases two held exchanges before the first one times out.
  */
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
@@ -71,8 +82,12 @@ class SsoOidcConfidentialLoginIT {
   private static final String CODE_CHALLENGE = "code_challenge";
   private static final String PROMPT = "prompt";
   private static final Duration TOKEN_EXCHANGE_ARRIVAL = Duration.ofSeconds(10);
-  // The server gives up on a token request after 5 s, so a held exchange must be released sooner.
-  private static final Duration SECOND_TOKEN_EXCHANGE_ARRIVAL = Duration.ofSeconds(4);
+  // The first held exchange times out DEFAULT_READ_TIMEOUT after it arrives, so the second
+  // must arrive, and both be released, sooner.
+  private static final Duration SECOND_TOKEN_EXCHANGE_ARRIVAL =
+      Duration.ofMillis(HttpConstants.DEFAULT_READ_TIMEOUT).minusSeconds(1);
+  // A released answer reaches the mock at once; this only bounds a mock that never answers.
+  private static final Duration RELEASED_EXCHANGE_COMPLETION = Duration.ofSeconds(10);
   // What the sign-in page is told about a failed sign-in: a fixed code, never the provider's text.
   private static final String PROVIDER_REFUSED = "provider_refused";
   private static final String TOKEN_EXCHANGE_FAILED = "token_exchange_failed";
@@ -127,14 +142,23 @@ class SsoOidcConfidentialLoginIT {
         SsoServer.url(SsoServer.CALLBACK_PATH), tokenRequests.getFirst().parameter(REDIRECT_URI));
   }
 
-  @Test
-  @DisplayName("OC-04 a login only returns to a trusted single-page-app callback")
-  void loginOnlyReturnsToATrustedCallback() throws Throwable {
-    SsoBrowser browser = new SsoBrowser();
-    assertEquals(400, browser.get(SsoServer.url(SsoServer.LOGIN_PATH)).statusCode());
-    assertEquals(
-        400, browser.get(loginReturningTo("https://evil.example.com/auth/callback")).statusCode());
+  @ParameterizedTest(name = "OC-04 a login with {0} is refused")
+  @MethodSource("loginsWithoutATrustedCallback")
+  void loginWithoutATrustedCallbackIsRefused(String loginUrl) {
+    assertEquals(400, new SsoBrowser().get(loginUrl).statusCode());
+  }
 
+  static Stream<Named<String>> loginsWithoutATrustedCallback() {
+    return Stream.of(
+        Named.of("no return address", SsoServer.url(SsoServer.LOGIN_PATH)),
+        Named.of(
+            "an untrusted return address",
+            loginReturningTo("https://evil.example.com/auth/callback")));
+  }
+
+  @Test
+  @DisplayName("OC-04 a login returns to a callback the configuration adds to the trusted ones")
+  void loginReturnsToAnAdditionalTrustedCallback() throws Throwable {
     String extraCallback = "https://app.example.com/auth/callback";
     securityConfig.withVariant(
         config -> {
@@ -239,18 +263,27 @@ class SsoOidcConfidentialLoginIT {
   }
 
   @Test
-  @DisplayName("OC-14 client_secret_basic and client_secret_post authenticate as configured")
-  void clientAuthenticationFollowsTheConfiguredMethod(TestNamespace ns) throws Throwable {
-    signInAs(ns, "clientauth");
+  @DisplayName("OC-14 client_secret_basic sends the client credentials in the Authorization header")
+  void clientSecretBasicSendsTheCredentialsInTheHeader(TestNamespace ns) throws Throwable {
+    signInAs(ns, "basicauth");
+
     loginWithClientAuthentication(ClientAuthenticationMethod.CLIENT_SECRET_BASIC);
-    RecordedRequest basic = provider.tokenRequests().getLast();
-    assertTrue(basic.authorization().startsWith("Basic "), "credentials go in the header");
-    assertNull(basic.parameter("client_secret"));
+
+    RecordedRequest exchange = provider.tokenRequests().getLast();
+    assertTrue(exchange.authorization().startsWith("Basic "), "credentials go in the header");
+    assertNull(exchange.parameter("client_secret"));
+  }
+
+  @Test
+  @DisplayName("OC-14 client_secret_post sends the client credentials in the request body")
+  void clientSecretPostSendsTheCredentialsInTheBody(TestNamespace ns) throws Throwable {
+    signInAs(ns, "postauth");
 
     loginWithClientAuthentication(ClientAuthenticationMethod.CLIENT_SECRET_POST);
-    RecordedRequest post = provider.tokenRequests().getLast();
-    assertNull(post.authorization(), "credentials go in the body");
-    assertEquals(MockOidcProvider.CLIENT_SECRET, post.parameter("client_secret"));
+
+    RecordedRequest exchange = provider.tokenRequests().getLast();
+    assertNull(exchange.authorization(), "credentials go in the body");
+    assertEquals(MockOidcProvider.CLIENT_SECRET, exchange.parameter("client_secret"));
   }
 
   @Test
@@ -284,29 +317,43 @@ class SsoOidcConfidentialLoginIT {
   }
 
   @Test
-  @DisplayName("OC-17 a failing or silent token endpoint sends the browser back to sign in")
-  void failingTokenEndpointEndsOnTheSignInPage(TestNamespace ns) {
+  @DisplayName(
+      "OC-17 a token endpoint that answers with an error sends the browser back to sign in")
+  void tokenEndpointErrorEndsOnTheSignInPage(TestNamespace ns) {
     MockOidcIdentity identity = signInAs(ns, "tokenfail");
     provider.answerNextCodeExchangeWith(RefreshOutcome.serverError());
-    SsoBrowser failed = new SsoBrowser();
-    assertLoginEndsOnSignIn(failed, login(failed), TOKEN_EXCHANGE_FAILED);
+    SsoBrowser browser = new SsoBrowser();
 
+    assertLoginEndsOnSignIn(browser, login(browser), TOKEN_EXCHANGE_FAILED);
+
+    assertNoAccountFor(identity);
+  }
+
+  /** The server gives up on the held exchange after {@code HttpConstants.DEFAULT_READ_TIMEOUT}. */
+  @Test
+  @DisplayName(
+      "OC-17 a token endpoint that does not answer in time sends the browser back to sign in")
+  void tokenEndpointTimeoutEndsOnTheSignInPage(TestNamespace ns) {
+    MockOidcIdentity identity = signInAs(ns, "tokentimeout");
     MockResponseGate unanswered = provider.holdNextTokenResponse();
+    SsoBrowser browser = new SsoBrowser();
     try {
-      SsoBrowser timedOut = new SsoBrowser();
-      assertLoginEndsOnSignIn(timedOut, login(timedOut), TOKEN_EXCHANGE_FAILED);
+      SsoNavigation navigation = login(browser);
+
+      assertTrue(unanswered.awaitArrival(Duration.ZERO), "the login reached the held exchange");
+      assertLoginEndsOnSignIn(browser, navigation, TOKEN_EXCHANGE_FAILED);
     } finally {
       unanswered.release();
       // The released exchange still mints an ID token; let it land before the next test reads the
       // provider's last issued token.
-      unanswered.awaitCompletion(Duration.ofSeconds(10));
+      unanswered.awaitCompletion(RELEASED_EXCHANGE_COMPLETION);
     }
     assertNoAccountFor(identity);
   }
 
   @Test
-  @DisplayName("ID-13 a sign-in the server may not provision sends the browser back to sign in")
-  void refusedProvisioningEndsOnTheSignInPage(TestNamespace ns) throws Throwable {
+  @DisplayName("ID-13 a new user signing in with self-signup off is sent back to sign in")
+  void newUserWithSelfSignupOffEndsOnTheSignInPage(TestNamespace ns) throws Throwable {
     MockOidcIdentity stranger = signInAs(ns, "stranger");
     securityConfig.withVariant(
         config -> {
@@ -317,6 +364,13 @@ class SsoOidcConfidentialLoginIT {
           SsoBrowser browser = new SsoBrowser();
           assertLoginEndsOnSignIn(browser, login(browser), ACCOUNT_NOT_ALLOWED);
         });
+    assertNoAccountFor(stranger);
+  }
+
+  @Test
+  @DisplayName("ID-13 a new user from an email domain that is not allowed is sent back to sign in")
+  void newUserFromADomainThatIsNotAllowedEndsOnTheSignInPage(TestNamespace ns) throws Throwable {
+    MockOidcIdentity outsider = signInAs(ns, "outsider");
     securityConfig.withVariant(
         config -> {
           config
@@ -328,42 +382,55 @@ class SsoOidcConfidentialLoginIT {
           SsoBrowser browser = new SsoBrowser();
           assertLoginEndsOnSignIn(browser, login(browser), ACCOUNT_NOT_ALLOWED);
         });
-    assertNoAccountFor(stranger);
+    assertNoAccountFor(outsider);
   }
 
-  @Test
-  @DisplayName("OC-15 a client authentication method the server cannot use is refused at save")
-  void unusableClientAuthenticationMethodIsRefusedAtSave(TestNamespace ns) {
-    for (ClientAuthenticationMethod unusable :
-        List.of(
-            ClientAuthenticationMethod.CLIENT_SECRET_JWT,
-            ClientAuthenticationMethod.PRIVATE_KEY_JWT)) {
-      SecurityConfiguration candidate = securityConfig.baselineCopy();
-      oidcOf(candidate).withClientAuthenticationMethod(unusable);
-      try {
-        Answer put = SecurityConfigSwap.attemptPut(candidate);
-        assertEquals(400, put.status(), unusable + " was saved: " + put.body());
-        Answer patch =
-            SecurityConfigSwap.attemptPatch(
-                "[{\"op\":\"add\",\"path\":\""
-                    + CLIENT_AUTHENTICATION_PATH
-                    + "\",\"value\":\""
-                    + unusable.value()
-                    + "\"}]");
-        assertEquals(400, patch.status(), unusable + " was patched in: " + patch.body());
-        Answer validate = SecurityConfigSwap.attemptValidate(candidate);
-        assertEquals(200, validate.status(), validate.body());
-        assertEquals(
-            SecurityValidationResponse.Status.FAILED,
-            JsonUtils.readValue(validate.body(), SecurityValidationResponse.class).getStatus(),
-            unusable + " passed validation: " + validate.body());
-      } finally {
-        securityConfig.restoreBaseline();
-      }
-    }
+  @ParameterizedTest(name = "OC-15 a security config with {0} is refused by a PUT")
+  @EnumSource(
+      value = ClientAuthenticationMethod.class,
+      names = {"CLIENT_SECRET_JWT", "PRIVATE_KEY_JWT"})
+  void unusableClientAuthenticationMethodIsRefusedByPut(ClientAuthenticationMethod unusable) {
+    try {
+      Answer put = SecurityConfigSwap.attemptPut(withClientAuthentication(unusable));
 
-    signInAs(ns, "unchanged");
-    idTokenFrom(login(new SsoBrowser()));
+      assertEquals(400, put.status(), unusable + " was saved: " + put.body());
+    } finally {
+      securityConfig.restoreBaseline();
+    }
+  }
+
+  @ParameterizedTest(name = "OC-15 a patch to {0} is refused")
+  @EnumSource(
+      value = ClientAuthenticationMethod.class,
+      names = {"CLIENT_SECRET_JWT", "PRIVATE_KEY_JWT"})
+  void unusableClientAuthenticationMethodIsRefusedByPatch(ClientAuthenticationMethod unusable) {
+    try {
+      Answer patch =
+          SecurityConfigSwap.attemptPatch(
+              "[{\"op\":\"add\",\"path\":\""
+                  + CLIENT_AUTHENTICATION_PATH
+                  + "\",\"value\":\""
+                  + unusable.value()
+                  + "\"}]");
+
+      assertEquals(400, patch.status(), unusable + " was patched in: " + patch.body());
+    } finally {
+      securityConfig.restoreBaseline();
+    }
+  }
+
+  @ParameterizedTest(name = "OC-15 a security config with {0} fails validation")
+  @EnumSource(
+      value = ClientAuthenticationMethod.class,
+      names = {"CLIENT_SECRET_JWT", "PRIVATE_KEY_JWT"})
+  void unusableClientAuthenticationMethodFailsValidation(ClientAuthenticationMethod unusable) {
+    Answer validate = SecurityConfigSwap.attemptValidate(withClientAuthentication(unusable));
+
+    assertEquals(200, validate.status(), validate.body());
+    assertEquals(
+        SecurityValidationResponse.Status.FAILED,
+        JsonUtils.readValue(validate.body(), SecurityValidationResponse.class).getStatus(),
+        unusable + " passed validation: " + validate.body());
   }
 
   @Test
@@ -384,15 +451,24 @@ class SsoOidcConfidentialLoginIT {
   }
 
   @Test
+  @DisplayName("OC-21 logout refuses a GET")
+  void logoutRefusesAGet(TestNamespace ns) {
+    signInAs(ns, "logoutget");
+    SsoBrowser browser = new SsoBrowser();
+    idTokenFrom(login(browser));
+
+    assertEquals(405, browser.get(SsoServer.url(SsoServer.LOGOUT_PATH)).statusCode());
+  }
+
+  @Test
   @DisplayName("OC-21 logout revokes the session locally and never calls the provider")
   void logoutRevokesTheSessionWithoutCallingTheProvider(TestNamespace ns) {
     signInAs(ns, "logout");
     SsoBrowser browser = new SsoBrowser();
-    String idToken = idTokenFrom(login(browser));
+    idTokenFrom(login(browser));
     String sessionId = requireActiveSession(browser).getId();
     provider.clearJournal();
 
-    assertEquals(405, browser.get(SsoServer.url(SsoServer.LOGOUT_PATH)).statusCode());
     HttpResponse<String> logout = browser.post(SsoServer.url(SsoServer.LOGOUT_PATH));
 
     assertEquals(302, logout.statusCode());
@@ -400,22 +476,37 @@ class SsoOidcConfidentialLoginIT {
         SsoServer.url("/logout"), logout.headers().firstValue(MockHttp.LOCATION).orElseThrow());
     assertEquals(SessionStatus.REVOKED, StoredSessions.require(sessionId).getStatus());
     assertTrue(provider.requests().isEmpty(), "logout must not call the provider");
-    assertEquals(
-        200,
-        loggedInUser(browser, idToken).statusCode(),
-        "OC-27: the provider's ID token stays valid until it expires");
   }
 
   @Test
-  @DisplayName(
-      "OC-22 the session cookie is HttpOnly and Lax over http, None and Secure when forced")
-  void sessionCookieAttributesFollowTheConfiguration(TestNamespace ns) throws Throwable {
+  @DisplayName("OC-27 the provider's ID token stays valid after logout until it expires")
+  void providersIdTokenStaysValidAfterLogout(TestNamespace ns) {
+    signInAs(ns, "afterlogout");
+    SsoBrowser browser = new SsoBrowser();
+    String idToken = idTokenFrom(login(browser));
+    assertEquals(302, browser.post(SsoServer.url(SsoServer.LOGOUT_PATH)).statusCode());
+
+    HttpResponse<String> afterLogout = loggedInUser(browser, idToken);
+
+    assertEquals(200, afterLogout.statusCode(), afterLogout.body());
+  }
+
+  @Test
+  @DisplayName("OC-22 over http the session cookie is HttpOnly and SameSite=Lax, not Secure")
+  void sessionCookieIsHttpOnlyAndLaxByDefault(TestNamespace ns) {
     signInAs(ns, "cookie");
+
     String lax = sessionCookieSetBy(login(new SsoBrowser()));
+
     assertTrue(
         lax.contains("HttpOnly") && lax.contains("Path=/") && lax.contains("SameSite=Lax"), lax);
     assertFalse(lax.contains("Secure"), lax);
+  }
 
+  @Test
+  @DisplayName("OC-22 a forced secure session cookie is SameSite=None and Secure")
+  void forcedSecureSessionCookieIsSameSiteNoneAndSecure(TestNamespace ns) throws Throwable {
+    signInAs(ns, "securecookie");
     securityConfig.withVariant(
         config -> {
           config.getAuthenticationConfiguration().withForceSecureSessionCookie(true);
@@ -576,6 +667,12 @@ class SsoOidcConfidentialLoginIT {
     MockOidcIdentity identity = MockOidcIdentity.forEmail(ns.shortPrefix(name) + EMAIL_DOMAIN);
     provider.signIn(identity);
     return identity;
+  }
+
+  private static SecurityConfiguration withClientAuthentication(ClientAuthenticationMethod method) {
+    SecurityConfiguration candidate = securityConfig.baselineCopy();
+    oidcOf(candidate).withClientAuthenticationMethod(method);
+    return candidate;
   }
 
   private static OidcClientConfig oidcOf(SecurityConfiguration config) {

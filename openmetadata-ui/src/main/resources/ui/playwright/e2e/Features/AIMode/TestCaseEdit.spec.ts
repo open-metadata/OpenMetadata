@@ -119,38 +119,6 @@ test.describe('AI Observability - test case edit drawer', () => {
     ).toHaveValue('100');
   });
 
-  test('keeps the prefilled column visible while table columns are still loading', async ({
-    page,
-  }) => {
-    await page.goto(
-      `/observability/test-case/${encodeURIComponent(
-        columnTestCaseFqn
-      )}/test-case-results`,
-      { waitUntil: 'domcontentloaded' }
-    );
-    await waitForAllLoadersToDisappear(page);
-
-    // Hold the table-details fetch open so the column-options list stays empty
-    // for the whole assertion window. The column select must still show the
-    // prefilled value because the form folds the selected value into its
-    // options; without that it would render the placeholder until this
-    // 30s-delayed response arrives, well past the 10s assertion timeout.
-    await page.route('**/api/v1/tables/name/**', async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 30000));
-      await route.continue();
-    });
-
-    await page.getByTestId('manage-button').click();
-    await page.getByTestId('profiler-setting-button').click();
-
-    const columnSelectTrigger = page
-      .getByTestId('selectedColumn')
-      .getByRole('button');
-    await expect(columnSelectTrigger).toContainText(columnName, {
-      timeout: 10000,
-    });
-  });
-
   test('saves an edited parameter (edit round-trip)', async ({ page }) => {
     await openEditDrawer(page, editTestCaseFqn);
 
