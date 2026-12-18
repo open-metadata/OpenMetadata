@@ -15,6 +15,8 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
@@ -227,40 +229,29 @@ class DataContractResultsIT {
             .getStatusCode());
   }
 
-  @Test
-  void testLatestResultOnlyUpdatedForNewerResults(TestNamespace ns) {
+  /** The newest result is the latest whichever order the two results are added in. */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "older result added first, 1765000000000, 1765000010000",
+    "newer result added first, 1765000010000, 1765000000000"
+  })
+  void testLatestResultOnlyUpdatedForNewerResults(
+      String order, long firstAdded, long secondAdded, TestNamespace ns) {
     DataContract contract = createContract(ns, "latest_result_test");
+    addExecutionResult(contract, firstAdded, ContractExecutionStatus.Success);
+    addExecutionResult(contract, secondAdded, ContractExecutionStatus.Success);
 
-    long now = System.currentTimeMillis();
-
-    // Add newer result first
-    DataContractResult newerResult =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(now)
-            .withContractExecutionStatus(ContractExecutionStatus.Success)
-            .withResult("Newer result")
-            .withExecutionTime(100L);
-
-    SdkClients.adminClient().dataContracts().addResult(contract.getId(), newerResult);
-
-    // Try to add an older result
-    DataContractResult olderResult =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(now - 10000)
-            .withContractExecutionStatus(ContractExecutionStatus.Failed)
-            .withResult("Older result")
-            .withExecutionTime(50L);
-
-    SdkClients.adminClient().dataContracts().addResult(contract.getId(), olderResult);
-
-    // Latest should still be the newer result
-    DataContractResult latest =
-        SdkClients.adminClient().dataContracts().getLatestResult(contract.getId());
-
-    assertEquals("Newer result", latest.getResult());
-    assertEquals(ContractExecutionStatus.Success, latest.getContractExecutionStatus());
+    assertEquals(
+        1_765_000_010_000L,
+        SdkClients.adminClient().dataContracts().getLatestResult(contract.getId()).getTimestamp());
+    assertEquals(
+        1_765_000_010_000L,
+        SdkClients.adminClient()
+            .dataContracts()
+            .get(contract.getId().toString())
+            .getLatestResult()
+            .getTimestamp(),
+        "the contract's latestResult");
   }
 
   private static class ContractExecutionResultList extends ResultList<DataContractResult> {}
