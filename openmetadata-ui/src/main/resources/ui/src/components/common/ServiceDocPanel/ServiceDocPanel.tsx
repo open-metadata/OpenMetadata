@@ -236,10 +236,9 @@ const scrollDocElementIntoView = (
 ): void => {
   const scrollParent = getScrollParent(element);
   if ((scrollParent ?? document).querySelector(POPUP_FIELD)) {
-    scrollParent?.scrollTo({
-      top: scrollParent.scrollTop,
-      behavior: 'instant',
-    });
+    // With no scroll parent, the running scroll is scrollIntoView's on the page.
+    const scroller = scrollParent ?? document.scrollingElement;
+    scroller?.scrollTo({ top: scroller.scrollTop, behavior: 'instant' });
 
     return;
   }
