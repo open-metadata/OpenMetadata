@@ -106,7 +106,7 @@ def test_struct_fields_become_child_columns():
     assert parsed["dataType"] == "STRUCT"
     assert [(child["name"], child["dataType"]) for child in parsed["children"]] == [
         ("street", "VARCHAR"),
-        ("zipcode", "VARCHAR"),
+        ("zip code", "VARCHAR"),
         ("geo", "STRUCT"),
     ]
     assert [(child["name"], child["dataType"]) for child in parsed["children"][2]["children"]] == [

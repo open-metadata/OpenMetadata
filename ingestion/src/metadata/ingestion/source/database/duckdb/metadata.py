@@ -99,7 +99,7 @@ class DuckDBSource(CommonDbSourceService):
 
 
 def _restore_field_names(children: list[dict] | None, names: FieldNames | None) -> None:
-    """Put back the field names ``ColumnTypeParser`` lowercased and stripped of spaces."""
+    """Put back the field names ``ColumnTypeParser`` lowercased."""
     if not children or not names or len(children) != len(names):
         return
     for child, (name, nested_names) in zip(children, names, strict=True):

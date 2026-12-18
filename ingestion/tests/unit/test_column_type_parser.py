@@ -248,3 +248,51 @@ class TestDecimalPrecisionContract:
 
         assert parsed["dataType"] == "ARRAY"
         assert parsed["arrayDataType"] == "DECIMAL"
+
+
+@pytest.mark.parametrize(
+    "type_string,expected",
+    [
+        ("double precision", "DOUBLE"),
+        ("character varying(255)", "VARCHAR"),
+        ("timestamp with time zone", "TIMESTAMP"),
+        ("timestamp(6) with time zone", "TIMESTAMP"),
+        ("interval day to second", "INTERVAL"),
+        ("array<interval year to month>", "ARRAY"),
+        ("struct<field1:interval day to second>", "STRUCT"),
+        ("struct<a:double precision,b:character varying(10)>", "STRUCT"),
+    ],
+)
+def test_multiword_type_names_are_not_unknown(type_string, expected):
+    parsed = ColumnTypeParser._parse_datatype_string(type_string)
+    assert parsed["dataType"] == expected
+    if type_string.startswith("array<"):
+        assert parsed["arrayDataType"] == "INTERVAL"
+    if type_string.startswith("struct<"):
+        assert all(child["dataType"] != "UNKNOWN" for child in parsed["children"])
+
+
+def test_multiword_struct_children_exact_types_and_spaced_names():
+    parsed = ColumnTypeParser._parse_datatype_string(
+        "struct<first name:double precision,code:character varying(10),at:timestamp with time zone>"
+    )
+    assert [(c["name"], c["dataType"]) for c in parsed["children"]] == [
+        ("first name", "DOUBLE"),
+        ("code", "VARCHAR"),
+        ("at", "TIMESTAMP"),
+    ]
+    assert parsed["children"][1]["dataLength"] == 10
+
+
+@pytest.mark.parametrize(
+    "type_string,expected",
+    [
+        ("struct<a : int, b : string>", "STRUCT"),
+        ("map<string, double precision>", "MAP"),
+        ("decimal (10, 2)", "DECIMAL"),
+        ("array< int >", "ARRAY"),
+        ("double\tprecision", "DOUBLE"),
+    ],
+)
+def test_spaced_type_strings_keep_old_results(type_string, expected):
+    assert ColumnTypeParser._parse_datatype_string(type_string)["dataType"] == expected

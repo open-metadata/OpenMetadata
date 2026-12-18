@@ -349,8 +349,12 @@ class ColumnTypeParser:
         data_type: str,
         **kwargs: Any,  # pylint: disable=unused-argument
     ) -> object | dict[str, object]:
-        data_type = data_type.lower().strip()
-        data_type = data_type.replace(" ", "")
+        data_type = re.sub(r"\s+", " ", data_type.lower().strip())
+        # Spaces inside multi-word type names (double precision, interval day to
+        # second) are significant for the type lookup, so only drop the spaces
+        # around structural punctuation.
+        data_type = re.sub(r"\s*([<,:(\[{])\s*", r"\1", data_type)
+        data_type = re.sub(r"\s*([>)\]}])", r"\1", data_type)
         if data_type.startswith("array<"):
             if data_type[-1] != ">":
                 raise ValueError(f"expected '>' found: {data_type}")
