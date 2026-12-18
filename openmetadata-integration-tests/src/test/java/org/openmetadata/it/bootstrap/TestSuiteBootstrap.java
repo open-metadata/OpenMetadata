@@ -372,7 +372,7 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
         // The parallel lane outgrew 2g at its very tail: InnoDB reports "The table ... is full",
         // every COMMIT then stalls, and the lane idles into its job timeout. tmpfs only consumes
         // memory for what is written, so the larger cap costs nothing until it is needed.
-        mysql.withTmpFs(java.util.Map.of("/var/lib/mysql", "rw,size=3g"));
+        mysql.withTmpFs(Map.of("/var/lib/mysql", "rw,size=3g"));
       }
       mysql.withCreateContainerCmdModifier(
           cmd ->
@@ -428,7 +428,7 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
           "-c",
           "work_mem=32MB");
       if (Boolean.parseBoolean(System.getProperty("dbContainerTmpfs", "true"))) {
-        postgres.withTmpFs(java.util.Map.of("/var/lib/postgresql/data", "rw,size=2g"));
+        postgres.withTmpFs(Map.of("/var/lib/postgresql/data", "rw,size=2g"));
       }
       postgres.withCreateContainerCmdModifier(
           cmd -> {
@@ -477,8 +477,7 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       // into whichever test runs next. 2g heap + 2g tmpfs gives the headroom to absorb that load.
       opensearch.withEnv("OPENSEARCH_JAVA_OPTS", "-Xms2g -Xmx2g");
       opensearch.withStartupAttempts(3);
-      opensearch.withTmpFs(
-          java.util.Map.of("/usr/share/opensearch/data", "rw,size=2g,uid=1000,gid=1000"));
+      opensearch.withTmpFs(Map.of("/usr/share/opensearch/data", "rw,size=2g,uid=1000,gid=1000"));
       opensearch.withCreateContainerCmdModifier(
           cmd ->
               cmd.getHostConfig()
@@ -502,9 +501,12 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       elasticsearch.withEnv("discovery.type", "single-node");
       elasticsearch.withEnv("xpack.security.enabled", "false");
       elasticsearch.withEnv("search.max_open_scroll_context", MAX_OPEN_SCROLL_CONTEXTS);
-      elasticsearch.withEnv("ES_JAVA_OPTS", "-Xms1g -Xmx1g");
+      // The same 2g heap and 2g tmpfs as OpenSearch above, for the same load. At 1g the parallel
+      // lane's update-by-query tasks ran 5 to 20 times longer than on OpenSearch, and a single
+      // lineage or search call outlasted the wait of the test that sent it.
+      elasticsearch.withEnv("ES_JAVA_OPTS", "-Xms2g -Xmx2g");
       elasticsearch.withStartupAttempts(3);
-      elasticsearch.withTmpFs(java.util.Map.of("/usr/share/elasticsearch/data", "rw,size=1g"));
+      elasticsearch.withTmpFs(Map.of("/usr/share/elasticsearch/data", "rw,size=2g"));
       elasticsearch.setWaitStrategy(
           new LogMessageWaitStrategy()
               .withRegEx(".*(\"message\":\\s?\"started[\\s?|\"].*|] started\n$)")

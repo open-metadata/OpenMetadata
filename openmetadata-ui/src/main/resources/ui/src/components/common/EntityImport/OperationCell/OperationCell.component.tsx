@@ -21,15 +21,15 @@ import {
 } from './OperationCell.interface';
 
 const BADGE_CLASS = classNames(
-  'bulk-edit-operation-badge tw:inline-flex tw:items-center tw:gap-1.5 tw:rounded-full tw:border tw:py-[3px]',
-  'tw:pr-2.5 tw:pl-2 tw:text-[11px] tw:leading-[14px] tw:font-semibold tw:tracking-[0.04em] tw:whitespace-nowrap tw:uppercase'
+  'bulk-edit-operation-badge tw:inline-flex tw:items-center tw:gap-1.5 tw:rounded-full tw:border tw:py-0.75',
+  'tw:pr-2.5 tw:pl-2 tw:text-xs tw:leading-3.5 tw:font-semibold tw:tracking-wider tw:whitespace-nowrap tw:uppercase'
 );
 const SUMMARY_ITEM_CLASS = classNames(
-  'bulk-edit-operation-summary-item tw:inline-flex tw:min-h-14 tw:flex-col tw:items-start tw:justify-center',
+  'tw:inline-flex tw:min-h-14 tw:flex-col tw:items-start tw:justify-center',
   'tw:gap-0.5 tw:bg-surface tw:px-4.5 tw:py-2.5 tw:not-last:border-r tw:not-last:border-subtle'
 );
 const COUNT_CLASS =
-  'bulk-edit-operation-summary-count tw:text-[length:var(--tw-text-lg)] tw:leading-[22px] tw:font-bold tw:tracking-[-0.01em] tw:tabular-nums';
+  'bulk-edit-operation-summary-count tw:text-[length:var(--tw-text-lg)] tw:leading-5.5 tw:font-bold tw:tabular-nums';
 
 export const getOperationLabel = (
   operation: BulkActionOperation,
@@ -58,18 +58,18 @@ export const OperationBadge = ({
     operation === 'CREATE' && originalName && originalName !== currentName;
 
   return (
-    <div className="bulk-edit-operation-cell tw:flex tw:min-w-0 tw:flex-col tw:items-start tw:gap-1.5">
+    <div className="tw:flex tw:min-w-0 tw:flex-col tw:items-start tw:gap-1.5">
       <span
         className={classNames(
           BADGE_CLASS,
           `bulk-edit-operation-badge-${operation.toLowerCase()}`
         )}>
-        <span className="bulk-edit-operation-dot tw:size-[7px] tw:rounded-full" />
+        <span className="bulk-edit-operation-dot tw:size-1.75 tw:rounded-full" />
         {getOperationLabel(operation, t)}
       </span>
       {showRenameHint && (
-        <span className="bulk-edit-operation-rename-hint tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:text-[11px] tw:leading-[14px] tw:whitespace-nowrap tw:text-utility-gray-500">
-          <span className="bulk-edit-operation-old-name tw:max-w-26 tw:truncate tw:line-through">
+        <span className="bulk-edit-operation-rename-hint tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:text-xs tw:leading-3.5 tw:whitespace-nowrap tw:text-utility-gray-500">
+          <span className="tw:max-w-26 tw:truncate tw:line-through">
             {originalName}
           </span>
           <span className="bulk-edit-operation-new-name">
@@ -100,7 +100,7 @@ export const OperationSummary = ({
             )}>
             {summary[operation]}
           </span>
-          <span className="bulk-edit-operation-summary-label tw:text-[length:var(--tw-text-xs)] tw:leading-4 tw:font-medium tw:text-utility-gray-600">
+          <span className="tw:text-[length:var(--tw-text-xs)] tw:leading-4 tw:font-medium tw:text-utility-gray-600">
             {getOperationLabel(operation, t).toLowerCase()}
           </span>
         </div>

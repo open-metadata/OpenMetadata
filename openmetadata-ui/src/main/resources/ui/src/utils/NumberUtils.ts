@@ -11,11 +11,14 @@
  *  limitations under the License.
  */
 
-import { round, toNumber } from 'lodash';
+import { isNil, round, toNumber } from 'lodash';
+import { NO_DATA_PLACEHOLDER } from '../constants/constants';
 import i18n from './i18next/LocalUtil';
 
-export const formatNumberWithComma = (number: number) => {
-  return new Intl.NumberFormat(i18n.language).format(number);
+export const formatNumberWithComma = (number?: number | null) => {
+  return isNil(number)
+    ? NO_DATA_PLACEHOLDER
+    : new Intl.NumberFormat(i18n.language).format(number);
 };
 
 /**
