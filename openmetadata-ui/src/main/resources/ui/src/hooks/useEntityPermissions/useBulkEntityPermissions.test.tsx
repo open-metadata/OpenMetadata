@@ -22,7 +22,10 @@ import {
   getEntityPermissionsByFqns,
 } from '../../rest/permissionAPI';
 import { getOperationPermissions } from '../../utils/PermissionsUtils';
-import { permissionQueryKeys } from './permissionQueryKeys';
+import {
+  permissionQueryKeys,
+  PERMISSION_STALE_TIME,
+} from './permissionQueryKeys';
 import {
   PERMISSIONS_BY_NAME_BATCH_SIZE,
   useBulkEntityPermissions,
@@ -94,6 +97,63 @@ describe('useBulkEntityPermissions', () => {
 
     expect(result.current.flagsByFqn['a'].canEditAll).toBe(false);
     expect(result.current.flagsByFqn['c'].canEditAll).toBe(false);
+  });
+
+  it('asks again on the next mount after a failed request', async () => {
+    const queryClient = createClient();
+    mockBatch.mockRejectedValueOnce(new Error('502'));
+    const first = renderBulk(['a'], queryClient);
+    await waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(first.result.current.isLoading).toBe(false));
+
+    expect(first.result.current.flagsByFqn['a'].canEditAll).toBe(false);
+
+    first.unmount();
+    const again = renderBulk(['a'], queryClient);
+    await waitFor(() =>
+      expect(again.result.current.flagsByFqn['a'].canEditAll).toBe(true)
+    );
+
+    expect(mockBatch).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the answers of the batches that succeeded when another fails', async () => {
+    const fqns = Array.from(
+      { length: PERMISSIONS_BY_NAME_BATCH_SIZE + 1 },
+      (_, index) => `case_${index}`
+    );
+    mockBatch.mockImplementation(async (_resource, names: string[]) => {
+      if (names.length === 1) {
+        throw new Error('502');
+      }
+
+      return {
+        data: names.map((name) => ({ name, permission: EDIT_ALL })),
+      };
+    });
+    const { result } = renderBulk(fqns);
+    await waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(result.current.flagsByFqn['case_0'].canEditAll).toBe(true)
+    );
+
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('asks again on the next mount for a row whose answer went stale', async () => {
+    const queryClient = createClient();
+    const first = renderBulk(['a'], queryClient);
+    await waitFor(() => expect(first.result.current.isLoading).toBe(false));
+    first.unmount();
+    queryClient.setQueryData(
+      permissionQueryKeys.entity(ResourceEntity.TEST_CASE, 'a'),
+      getOperationPermissions(EDIT_ALL),
+      { updatedAt: Date.now() - PERMISSION_STALE_TIME - 1 }
+    );
+
+    renderBulk(['a'], queryClient);
+
+    await waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(2));
   });
 
   it('does not refetch when the fqns array identity changes but content is equal', async () => {

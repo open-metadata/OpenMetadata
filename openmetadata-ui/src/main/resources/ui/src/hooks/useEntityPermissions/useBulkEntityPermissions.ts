@@ -66,7 +66,9 @@ const hasFreshPermission = (
 /**
  * Fetches, in batches of PERMISSIONS_BY_NAME_BATCH_SIZE, the FQNs the cache
  * has no fresh answer for, and seeds each answer under the single-entity key.
- * A batch or an entry that fails seeds nothing, so its rows degrade.
+ * An entry the server could not evaluate seeds nothing, so its row degrades.
+ * A failed batch still lets the others seed, then fails the query so React
+ * Query retries it instead of keeping the gap as a success.
  */
 const seedMissingPermissions = async (
   queryClient: QueryClient,
@@ -83,8 +85,11 @@ const seedMissingPermissions = async (
       getEntityPermissionsByFqns(resource, names)
     )
   );
+  let failure: unknown;
   batches.forEach((batch) => {
-    if (batch.status === 'fulfilled') {
+    if (batch.status === 'rejected') {
+      failure = batch.reason;
+    } else {
       batch.value.data.forEach(({ name, permission }) => {
         if (permission) {
           queryClient.setQueryData(
@@ -95,6 +100,9 @@ const seedMissingPermissions = async (
       });
     }
   });
+  if (failure) {
+    throw failure;
+  }
 
   return missing;
 };
@@ -132,7 +140,8 @@ export const useBulkEntityPermissions = (
     queryKey: permissionQueryKeys.bulk(resource, sortedFqns),
     queryFn: () => seedMissingPermissions(queryClient, resource, sortedFqns),
     enabled: sortedFqns.length > 0,
-    staleTime: PERMISSION_STALE_TIME,
+    // No staleTime of its own: each run re-checks every row's freshness and
+    // asks only for the stale ones, so a run with nothing stale sends nothing.
   });
 
   return useQueries({
