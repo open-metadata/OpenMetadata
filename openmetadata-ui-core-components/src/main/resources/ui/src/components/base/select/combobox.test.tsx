@@ -5,6 +5,15 @@ import { ComboBox } from './combobox';
 import type { SelectItemType } from './select';
 import { SelectItem } from './select-item';
 
+// The test env registers no i18n backend, so resolve the empty-state key to its
+// en-us text; every other key falls through as the raw key.
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { entity?: string }) =>
+      key === 'label.no-entity-found' ? `No ${options?.entity} found` : key,
+  }),
+}));
+
 describe('ComboBox', () => {
   it('keeps the native input text transparent when disabled', () => {
     const items = [{ id: 'email', label: 'Email' }];
@@ -144,5 +153,35 @@ describe('ComboBox – scroll position across the virtualization threshold', () 
     rerender(renderWithItems(OPTIONS));
 
     expect(screen.getByRole('listbox').scrollTop).toBe(0);
+  });
+});
+
+describe('ComboBox – empty and loading states', () => {
+  const renderEmpty = (props: {
+    isLoading?: boolean;
+    entityLabel?: string;
+    allowsEmptyCollection?: boolean;
+  }) =>
+    render(
+      <ComboBox aria-label="Owner" items={[]} {...props}>
+        {(item) => <SelectItem id={item.id}>{item.label}</SelectItem>}
+      </ComboBox>
+    );
+
+  it('shows loading instead of the empty state while isLoading', async () => {
+    renderEmpty({ isLoading: true, entityLabel: 'Owners' });
+
+    await userEvent.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('No Owners found')).not.toBeInTheDocument();
+  });
+
+  it('names the entity in the empty state once loading ends', async () => {
+    renderEmpty({ allowsEmptyCollection: true, entityLabel: 'Owners' });
+
+    await userEvent.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByText('No Owners found')).toBeInTheDocument();
   });
 });

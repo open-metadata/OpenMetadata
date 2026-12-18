@@ -342,6 +342,51 @@ export const Disabled: StoryObj = {
   },
 };
 
+/** An async search in flight: the empty list shows loading, not "No data found". */
+export const Loading: StoryObj = {
+  render: () => {
+    const selectedItems = useListData<SelectItemType>({ initialItems: [] });
+
+    return (
+      <div style={{ width: 360 }}>
+        <Autocomplete
+          isLoading
+          filterOption={() => true}
+          items={[]}
+          label="Owners"
+          placeholder="Search owners..."
+          selectedItems={selectedItems}>
+          {(item) => (
+            <Autocomplete.Item id={item.id} key={item.id} label={item.label} />
+          )}
+        </Autocomplete>
+      </div>
+    );
+  },
+};
+
+/** `entityLabel` names what is missing when the caller passes no `emptyState`. */
+export const EmptyWithEntityLabel: StoryObj = {
+  render: () => {
+    const selectedItems = useListData<SelectItemType>({ initialItems: [] });
+
+    return (
+      <div style={{ width: 360 }}>
+        <Autocomplete
+          entityLabel="owners"
+          items={[]}
+          label="Owners"
+          placeholder="Search owners..."
+          selectedItems={selectedItems}>
+          {(item) => (
+            <Autocomplete.Item id={item.id} key={item.id} label={item.label} />
+          )}
+        </Autocomplete>
+      </div>
+    );
+  },
+};
+
 export const WithInvalidState: StoryObj = {
   render: () => {
     const selectedItems = useListData<SelectItemType>({ initialItems: [] });

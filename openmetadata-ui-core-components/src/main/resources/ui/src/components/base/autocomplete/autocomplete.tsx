@@ -6,6 +6,7 @@ import {
   type SelectItemType,
   SelectContext,
   SelectEmptyState,
+  SelectLoadingState,
   sizes,
 } from '@/components/base/select/select';
 import { Typography } from '@/components/foundations/typography';
@@ -125,8 +126,12 @@ export interface AutocompleteProps
   popoverHeader?: ReactNode;
   /** Pinned below the dropdown list (e.g. keyboard hints). */
   popoverFooter?: ReactNode;
-  /** Shown when the list is empty, in place of the default "no data" state (e.g. while loading). */
+  /** Shown when the list is empty, in place of the default "no data" state. */
   emptyState?: ReactNode;
+  /** Names what the list holds; the default empty state reads "No {entityLabel} found". */
+  entityLabel?: string;
+  /** An async search is in flight: an empty list shows loading instead of the empty state. */
+  isLoading?: boolean;
   selectedItems: SelectItemType[] | ListData<SelectItemType>;
   icon?: IconComponentType | null;
   children: AriaListBoxProps<SelectItemType>['children'];
@@ -503,6 +508,8 @@ export const AutocompleteBase = ({
   popoverHeader,
   popoverFooter,
   emptyState,
+  entityLabel,
+  isLoading = false,
   renderTag,
   filterOption,
   onFocus,
@@ -777,7 +784,13 @@ export const AutocompleteBase = ({
         isVirtualized && 'tw:max-h-80 tw:overflow-y-auto tw:py-1'
       )}
       ref={listBoxRef}
-      renderEmptyState={() => emptyState ?? <SelectEmptyState />}
+      renderEmptyState={() =>
+        isLoading ? (
+          <SelectLoadingState />
+        ) : (
+          emptyState ?? <SelectEmptyState entityLabel={entityLabel} />
+        )
+      }
       selectionMode="multiple"
       onScroll={isVirtualized ? handleScroll : undefined}>
       {visibleChildren}

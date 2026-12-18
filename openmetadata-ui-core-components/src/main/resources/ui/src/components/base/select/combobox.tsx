@@ -32,6 +32,7 @@ import {
   SelectContext,
   SelectEmptyState,
   type SelectItemType,
+  SelectLoadingState,
   sizes,
 } from '@/components/base/select/select';
 import { useCoreTranslation } from '@/i18n/useCoreTranslation';
@@ -50,6 +51,8 @@ interface ComboBoxProps
   showSearchIcon?: boolean;
   /** Shows a button that clears the typed text and the selection. */
   allowClear?: boolean;
+  /** An async search is in flight: an empty list shows loading instead of the empty state. */
+  isLoading?: boolean;
   children: AriaListBoxProps<SelectItemType>['children'];
 }
 
@@ -263,6 +266,8 @@ export const ComboBox = ({
   items,
   shortcutClassName,
   emptyState,
+  entityLabel,
+  isLoading = false,
   ...otherProps
 }: ComboBoxProps) => {
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -320,6 +325,8 @@ export const ComboBox = ({
         items={items}
         menuTrigger="focus"
         {...otherProps}
+        // Without this react-aria keeps an empty list closed, so loading never shows.
+        allowsEmptyCollection={otherProps.allowsEmptyCollection ?? isLoading}
         onInputChange={handleInputChange}
         onOpenChange={handleOpenChange}>
         {(state) => (
@@ -353,9 +360,16 @@ export const ComboBox = ({
               onScroll={isVirtualized ? undefined : handleScroll}>
               <SelectListBox
                 ref={listBoxRef}
-                renderEmptyState={() => (
-                  <SelectEmptyState emptyState={emptyState} />
-                )}
+                renderEmptyState={() =>
+                  isLoading ? (
+                    <SelectLoadingState />
+                  ) : (
+                    <SelectEmptyState
+                      emptyState={emptyState}
+                      entityLabel={entityLabel}
+                    />
+                  )
+                }
                 size={size}
                 virtualize={isVirtualized}
                 onScroll={isVirtualized ? handleScroll : undefined}>
