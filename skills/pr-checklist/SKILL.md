@@ -171,7 +171,7 @@ cd openmetadata-ui/src/main/resources/ui
 yarn test <ChangedComponent> --coverage
 ```
 
-**Playwright (UI E2E):** PR checks no longer run Playwright (the merge queue runs the full suite),
+**Playwright (UI E2E):** PR checks no longer run Playwright (the merge queue runs only the specs the plan selects),
 so inspect the impact-mapped specs and select relevant workflow regressions for PR creation.
 Record exact commands/results and list outstanding specs; merge readiness runs all impacted specs:
 ```bash

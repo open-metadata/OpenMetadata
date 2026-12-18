@@ -161,7 +161,7 @@ async function renderPlaywrightSummary({ github, context, core }) {
   // 32500973433: all 142 tests passed, one wedged retry teardown pushed the
   // shard past the old blocking ceiling, PR ejected). Budget breaches are
   // escalated separately by the `Signal Playwright budget breaches` workflow
-  // step (annotations + tracked issue).
+  // step (annotations + job summary).
   const describeTargetDetail = (name, detail) => {
     const label = detail?.label ?? name;
     const threshold = detail?.threshold;

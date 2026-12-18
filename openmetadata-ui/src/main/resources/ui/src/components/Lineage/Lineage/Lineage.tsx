@@ -762,6 +762,7 @@ export const Lineage = ({
 
   const fetchDataQualityLineage = async (
     fqn: string,
+    type?: EntityType,
     config?: LineageConfig
   ) => {
     if (!tableClassBase.getAlertEnableStatus()) {
@@ -770,7 +771,7 @@ export const Lineage = ({
     try {
       const dqLineageResp = await getDataQualityLineage(
         fqn,
-        config,
+        { ...config, type },
         queryFilter
       );
       setDataQualityLineage(dqLineageResp);
@@ -1713,11 +1714,16 @@ export const Lineage = ({
         setActiveNode(node);
         setSelectedNode(toDrawerEntity(node));
         openDrawer();
-        handleLineageTracing(node);
+        // Scene nodes are keyed by scene id (`table:<uuid>`) while scene edges
+        // carry entity UUIDs, so tracing here would dim every edge.
+        if (!isPlatformLineage) {
+          handleLineageTracing(node);
+        }
       }
     },
     [
       handleLineageTracing,
+      isPlatformLineage,
       openDrawer,
       selectLoadMoreNode,
       setActiveNode,
@@ -2214,9 +2220,9 @@ export const Lineage = ({
 
   useEffect(() => {
     if (isDQEnabled) {
-      fetchDataQualityLineageRef.current(entityFqn, lineageConfig);
+      fetchDataQualityLineageRef.current(entityFqn, entityType, lineageConfig);
     }
-  }, [isDQEnabled, entityFqn, lineageConfig]);
+  }, [isDQEnabled, entityFqn, entityType, lineageConfig]);
 
   useEffect(() => {
     if (

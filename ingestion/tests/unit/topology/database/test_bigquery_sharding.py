@@ -24,6 +24,7 @@ from uuid import uuid4
 import pytest
 from google.cloud.bigquery import Table as BigQueryTable
 from sqlalchemy import create_engine, select, text
+from sqlalchemy.orm import Session
 from sqlalchemy_bigquery import BigQueryDialect
 
 from metadata.data_quality.validations.models import EvaluationScopeRuntimeParameters
@@ -496,7 +497,8 @@ def test_sharded_system_metrics_do_not_invoke_the_operation_collector():
             raise AssertionError("Sharded operation collector must not query the warehouse")
 
     interface.system_metrics_class = OperationCollector
-    assert interface._compute_system_metrics(None, None) == []
+    with Session() as worker_session:
+        assert interface._compute_system_metrics(None, None, session=worker_session) == []
     assert "not supported" in interface.status.warning.call_args[0][1]
 
 
