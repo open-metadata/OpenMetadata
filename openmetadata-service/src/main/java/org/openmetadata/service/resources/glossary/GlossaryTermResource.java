@@ -1696,7 +1696,9 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     ResultList<GlossaryTerm> page = graphSeeds(uriInfo, securityContext, query);
     return repository
         .relationPage(
-            securityContext, viewPermissionFilter, query.toRequest(page.getData(), relationAccess(securityContext)))
+            securityContext,
+            viewPermissionFilter,
+            query.toRequest(page.getData(), relationAccess(securityContext)))
         .withPaging(page.getPaging());
   }
 

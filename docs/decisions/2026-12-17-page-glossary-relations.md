@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-17 (initial) · v2 2026-12-18 (the global ontology graph pages the same way)
 - **Deciders:** OpenMetadata contributors
-- **Guard:** `GlossaryTermRelationEdgeIT.relationPagingCountsOnlyReadableEdges`, useRelationPages.test.ts, GlossaryRelationsGraph.browser.test.tsx, useOntologyExplorer.test.ts, OntologyExplorer.test.tsx
+- **Guard:** `GlossaryTermRelationEdgeIT.relationPagingCountsOnlyReadableEdges`, useRelationPages.test.ts, useOntologyExplorer.test.ts, OntologyExplorer.test.tsx
 - **Related:** #32962
 
 ## Context
@@ -23,9 +23,9 @@ paging with `includeHierarchy=true`.
 Count only relationships whose two endpoints the caller can view. Both
 `edgeOffset` and `nextEdgeOffset` index that readable sequence. Unreadable
 relationships never affect `truncated`, `truncationReason` or the continuation
-offset. Apply the caller's access predicates to both endpoints before SQL
-pagination. When the predicates are inexact, check candidate rows in batches
-of 100 and count only authorized rows toward the offset and lookahead.
+offset. Admins page relationships directly in SQL. For other callers, check
+candidate rows in batches of 100 and count only authorized rows toward the
+offset and lookahead (2.1 has no SQL access predicates to push down).
 
 Start the UI with 50 terms, a 100-node budget and a 200-edge budget. This leaves
 room for neighbors while keeping the first layout small. For expansion, allow

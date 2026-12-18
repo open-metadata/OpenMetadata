@@ -356,7 +356,10 @@ public class GlossaryTermRelationEdgeIT {
     GlossaryTerm root = createTerm("ReadableRoot");
     OpenMetadataClient reader =
         DenyPolicyPrincipals.clientDeniedWhen(
-            ns, "glossaryTerm", MetadataOperation.VIEW_ALL, "matchAnyTag('PII.Sensitive')");
+            ns.shortPrefix("relation_reader"),
+            "glossaryTerm",
+            MetadataOperation.VIEW_ALL,
+            "matchAnyTag('PII.Sensitive')");
     addHiddenNeighbors(root);
     String path = oneHopPath(root.getId());
     assertTrue(graphPage(SdkClients.getServerUrl() + path).getTruncated());
