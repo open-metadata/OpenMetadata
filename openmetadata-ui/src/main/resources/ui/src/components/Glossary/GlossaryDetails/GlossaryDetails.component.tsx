@@ -201,6 +201,7 @@ const GlossaryDetails = ({
                   owners={glossary.owners}
                   onFeedUpdate={getEntityFeedCount}
                   onUpdateEntityDetails={noop}
+                  onUpdateFeedCount={handleFeedCount}
                 />
               ),
             },
@@ -220,6 +221,7 @@ const GlossaryDetails = ({
     // the complete count object as well as the total shown in its label.
     feedCount,
     fetchTaskCounts,
+    handleFeedCount,
     activeTab,
     isVersionView,
   ]);
@@ -249,6 +251,7 @@ const GlossaryDetails = ({
       gap={3}>
       <div className="tw:flex-none">
         <GlossaryHeader
+          openTaskCount={feedCount.openTaskCount}
           updateVote={updateVote}
           onAddGlossaryTerm={onAddGlossaryTerm}
           onDelete={handleGlossaryDelete}
