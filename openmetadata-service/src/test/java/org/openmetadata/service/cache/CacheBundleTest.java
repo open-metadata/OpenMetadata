@@ -42,9 +42,11 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
+import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.lineage.LineageCacheKey;
 import org.openmetadata.service.search.lineage.LineageGraphConfiguration;
 import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
+import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
 /**
@@ -188,6 +190,73 @@ class CacheBundleTest {
     assertFalse(
         searchLineageCache.get(key).isPresent(),
         "EntityRepository.invalidateCacheForEntity must evict cached search-lineage graphs");
+  }
+
+  @Test
+  void entityRepositoryIndirectInvalidationDropsSearchLineageForNonCacheableEntityType()
+      throws ReflectiveOperationException {
+    InMemoryCacheProvider provider = new InMemoryCacheProvider();
+    CacheConfig config = new CacheConfig();
+    config.provider = CacheConfig.Provider.redis;
+    config.lineageTtlSeconds = 60;
+    config.redis.keyspace = "om:test";
+    setStaticField("cacheProvider", provider);
+    setStaticField("cacheConfig", config);
+
+    RedisLineageGraphCache searchLineageCache =
+        new RedisLineageGraphCache(LineageGraphConfiguration.getDefault());
+    LineageCacheKey domainKey =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("finance.domain").withDownstreamDepth(2));
+    searchLineageCache.put(domainKey, new SearchLineageResult().withNodes(java.util.Map.of()));
+    assertTrue(searchLineageCache.get(domainKey).isPresent());
+
+    // Relationship cascades pass fqn=null and must remain a no-op for non-cacheable types.
+    EntityRepository.invalidateCacheForEntity(Entity.DOMAIN, UUID.randomUUID(), null);
+    assertTrue(searchLineageCache.get(domainKey).isPresent());
+
+    EntityRepository.invalidateCacheForEntity(Entity.DOMAIN, UUID.randomUUID(), "finance.domain");
+    assertFalse(
+        searchLineageCache.get(domainKey).isPresent(),
+        "EntityRepository.invalidateCacheForEntity must evict search-lineage cache for non-cacheable entity types when fqn is present");
+  }
+
+  @Test
+  void searchClientsInvalidateRedisLineageCacheBeforeBuilderInitialization()
+      throws ReflectiveOperationException {
+    InMemoryCacheProvider provider = new InMemoryCacheProvider();
+    CacheConfig config = new CacheConfig();
+    config.provider = CacheConfig.Provider.redis;
+    config.lineageTtlSeconds = 60;
+    config.redis.keyspace = "om:test";
+    setStaticField("cacheProvider", provider);
+    setStaticField("cacheConfig", config);
+
+    RedisLineageGraphCache searchLineageCache =
+        new RedisLineageGraphCache(LineageGraphConfiguration.getDefault());
+    LineageCacheKey esKey =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("svc.db.orders").withDownstreamDepth(2));
+    LineageCacheKey osKey =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("svc.db.customers").withDownstreamDepth(2));
+    searchLineageCache.put(esKey, new SearchLineageResult().withNodes(java.util.Map.of()));
+    searchLineageCache.put(osKey, new SearchLineageResult().withNodes(java.util.Map.of()));
+
+    // Passing null config leaves lineageGraphBuilder uninitialized (same state as a freshly
+    // started pod before its first lineage read).
+    ElasticSearchClient esClient = new ElasticSearchClient(null);
+    OpenSearchClient osClient = new OpenSearchClient(null);
+
+    esClient.invalidateLineageCache("svc.db.orders");
+    osClient.invalidateLineageCache("svc.db.customers");
+
+    assertFalse(
+        searchLineageCache.get(esKey).isPresent(),
+        "ElasticSearchClient must evict Redis search-lineage hash even before lineageGraphBuilder initializes");
+    assertFalse(
+        searchLineageCache.get(osKey).isPresent(),
+        "OpenSearchClient must evict Redis search-lineage hash even before lineageGraphBuilder initializes");
   }
 
   private void assertWriteDropsCachedUserContext() {
