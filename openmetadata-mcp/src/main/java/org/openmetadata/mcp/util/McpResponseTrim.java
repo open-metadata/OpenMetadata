@@ -246,7 +246,8 @@ public final class McpResponseTrim {
    * and gains the same instant as UTC text so a caller does not convert it by hand. {@code
    * accessedBy} becomes its FQN like every other reference. {@code updated} is left out on this
    * release line, as the entity header leaves it out: an incremental metadata run does not refresh it
-   * for a table whose data changed without a structure change, so it can be out of date.
+   * for a table whose data changed without a structure change, so it can be out of date. Null when
+   * no stage is left, so callers drop the key instead of returning an empty object.
    * ADR:2026-12-01-mcp-returns-and-filters-source-lifecycle-times
    */
   public static Object slimLifeCycle(Object value) {
@@ -255,7 +256,7 @@ public final class McpResponseTrim {
       Map<String, Object> slim = new LinkedHashMap<>();
       lifeCycle.forEach((stage, details) -> slim.put(String.valueOf(stage), slimStage(details)));
       slim.remove(UPDATED_STAGE);
-      result = slim;
+      result = slim.isEmpty() ? null : slim;
     }
     return result;
   }
