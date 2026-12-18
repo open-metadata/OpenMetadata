@@ -33,6 +33,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -718,6 +719,13 @@ public class DomainRepository extends EntityRepository<Domain> {
   protected DeleteLifecycle beginDeleteLifecycle(
       Domain domain, String deletedBy, boolean hardDelete) {
     DeleteLifecycle usersLifecycle = evictingUsersLifecycle(domain, deletedBy, hardDelete);
+    // Evict the cached `domains` snapshot on every asset that HAS this domain. Runs before the
+    // domain's edges are removed by cleanup()/deleteAll (hard) or marked soft-deleted, while the
+    // HAS rows still exist — so the referencers can still be enumerated. Without it the NON_DELETED
+    // cache-hit path keeps serving the deleted domain reference for the entity TTL (see
+    // EntityRepository#getDomains). Sub-domains deleted through the cascade fan out themselves.
+    EntityRepository.invalidateCacheForReferencersOf(
+        domain.getId(), Entity.DOMAIN, Relationship.HAS);
     // Closes after the domain's edges are deleted (or the delete failed and will roll back), so
     // the assets captured in entitySpecificCleanup are reconciled against what they now inherit,
     // and the captured entry never outlives this delete.
@@ -1013,6 +1021,13 @@ public class DomainRepository extends EntityRepository<Domain> {
       compareAndUpdate(
           "domainType",
           () -> recordChange("domainType", original.getDomainType(), updated.getDomainType()));
+      // A displayName change rewrites the domain reference embedded in every owned asset's cached
+      // `domains` snapshot. Fan out so the next read rebuilds with the new displayName instead of
+      // serving the frozen snapshot until the entity TTL. (A rename is handled in updateName, which
+      // fans out for the domain and its descendants.) Idempotent across consolidation replays.
+      if (!Objects.equals(original.getDisplayName(), updated.getDisplayName())) {
+        invalidateDomainReferencers(updated.getId());
+      }
     }
 
     private void updateName(Domain updated) {
