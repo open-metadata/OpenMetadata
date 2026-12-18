@@ -8,6 +8,7 @@
     "source": "BuiltIn",
     "enabled": false,
     "assessmentCadence": "Annual",
+    "complianceFramework": "UK_AI_Regulation",
     "autoApply": {
       "assetTypes": ["aiApplication", "llmModel"],
       "regions": ["UK"],

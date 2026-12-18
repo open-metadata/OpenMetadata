@@ -38,6 +38,7 @@ import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.type.AICompliance;
 import org.openmetadata.schema.type.AIComplianceRecord;
 import org.openmetadata.schema.type.AIDetection;
+import org.openmetadata.schema.type.ComplianceFramework;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
@@ -206,9 +207,14 @@ final class DashboardRollup {
 
   private static void collectEnabledFramework(EntityInterface<?> entity, Map<String, Long> out) {
     if (entity instanceof AIGovernanceFramework framework
-        && Boolean.TRUE.equals(framework.getEnabled())
-        && framework.getName() != null) {
-      out.put(framework.getName().toUpperCase(Locale.ROOT), framework.getNextDeadline());
+        && Boolean.TRUE.equals(framework.getEnabled())) {
+      // Key the deadline by the resolved ComplianceFramework enum so it matches the readiness
+      // buckets (which are keyed by the enum value stored on each compliance record) even when
+      // the framework's free-form name does not equal an enum value.
+      ComplianceFramework resolved = ComplianceFrameworkResolver.resolve(framework);
+      if (resolved != null) {
+        out.put(resolved.value().toUpperCase(Locale.ROOT), framework.getNextDeadline());
+      }
     }
   }
 

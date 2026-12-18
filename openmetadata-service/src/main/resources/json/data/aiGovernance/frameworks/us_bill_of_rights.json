@@ -8,6 +8,7 @@
     "source": "BuiltIn",
     "enabled": false,
     "assessmentCadence": "Annual",
+    "complianceFramework": "US_AI_Bill_of_Rights",
     "autoApply": {
       "assetTypes": ["aiApplication", "llmModel"],
       "regions": ["US"],

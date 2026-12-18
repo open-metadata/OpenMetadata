@@ -144,6 +144,9 @@ public class AIGovernanceFrameworkRepository extends EntityRepository<AIGovernan
     copy.setForkedFrom(source.getEntityReference());
     copy.setEnabled(false);
     copy.setAssessmentCadence(source.getAssessmentCadence());
+    // Inherit the compliance enum so the fork's records are attributed to it (a fork named
+    // <source>_fork could otherwise never match the closed enum stored on compliance records).
+    copy.setComplianceFramework(source.getComplianceFramework());
     copy.setAutoApply(source.getAutoApply());
     copy.setUpdatedAt(System.currentTimeMillis());
     copy.setUpdatedBy(user);
@@ -218,6 +221,13 @@ public class AIGovernanceFrameworkRepository extends EntityRepository<AIGovernan
                   "assessmentCadence",
                   original.getAssessmentCadence(),
                   updated.getAssessmentCadence()));
+      compareAndUpdate(
+          "complianceFramework",
+          () ->
+              recordChange(
+                  "complianceFramework",
+                  original.getComplianceFramework(),
+                  updated.getComplianceFramework()));
       compareAndUpdate(
           "autoApply",
           () -> recordChange("autoApply", original.getAutoApply(), updated.getAutoApply(), true));
