@@ -859,8 +859,12 @@ public class WorkflowHandler {
     closeTasksOfEndedRuns(endedRuns, reason);
   }
 
-  /** The runs of the processes a delete ends, and the tasks they have open. */
-  private record EndedRuns(Set<String> workflowInstanceIds, List<UUID> openTaskIds) {}
+  /**
+   * The runs of the processes a delete ends, and the tasks each process has open, keyed by process
+   * instance id so only the tasks of processes the delete actually removed are closed.
+   */
+  private record EndedRuns(
+      Set<String> workflowInstanceIds, Map<String, List<UUID>> openTaskIdsByProcess) {}
 
   private EndedRuns findRunsToEnd(List<ProcessDefinition> processDefinitions) {
     RuntimeService runtimeService = processEngine.getRuntimeService();
@@ -879,25 +883,49 @@ public class WorkflowHandler {
         .map(ProcessInstance::getBusinessKey)
         .filter(Objects::nonNull)
         .forEach(workflowInstanceIds::add);
-    List<UUID> openTaskIds =
-        processes.isEmpty()
-            ? List.of()
-            : workflowTaskCloser()
-                .findTaskIds(processes.stream().map(ProcessInstance::getId).toList());
-    return new EndedRuns(workflowInstanceIds, openTaskIds);
+    WorkflowTaskCloser taskCloser = processes.isEmpty() ? null : workflowTaskCloser();
+    Map<String, List<UUID>> openTaskIdsByProcess = new LinkedHashMap<>();
+    processes.forEach(
+        process ->
+            openTaskIdsByProcess.put(
+                process.getId(), taskCloser.findTaskIds(List.of(process.getId()))));
+    return new EndedRuns(workflowInstanceIds, openTaskIdsByProcess);
   }
 
-  // Closed only once the processes are gone; a task a reviewer is resolving right now is closed
-  // when that resolution ends, if it leaves the task undecided.
+  // Closed only once the processes are gone, so a process a failed delete left running keeps its
+  // tasks open and approvable. A task a reviewer is resolving right now is closed when that
+  // resolution ends, if it leaves the task undecided.
   private void closeTasksOfEndedRuns(EndedRuns endedRuns, String reason) {
-    if (!endedRuns.openTaskIds().isEmpty()) {
-      LOG.info(
-          "Closing {} open tasks of the workflow runs ended: {}",
-          endedRuns.openTaskIds().size(),
-          reason);
-      workflowTaskCloser()
-          .closeTasks(endedRuns.openTaskIds(), WorkflowEventConsumer.GOVERNANCE_BOT, reason);
+    Set<String> survivors = processesStillRunning(endedRuns.openTaskIdsByProcess().keySet());
+    if (!survivors.isEmpty()) {
+      LOG.warn(
+          "Workflow delete left {} processes running; their tasks stay open: {}",
+          survivors.size(),
+          survivors);
     }
+    List<UUID> openTaskIds =
+        endedRuns.openTaskIdsByProcess().entrySet().stream()
+            .filter(entry -> !survivors.contains(entry.getKey()))
+            .flatMap(entry -> entry.getValue().stream())
+            .distinct()
+            .toList();
+    if (!openTaskIds.isEmpty()) {
+      LOG.info("Closing {} open tasks of the workflow runs ended: {}", openTaskIds.size(), reason);
+      workflowTaskCloser().closeTasks(openTaskIds, WorkflowEventConsumer.GOVERNANCE_BOT, reason);
+    }
+  }
+
+  private Set<String> processesStillRunning(Set<String> processInstanceIds) {
+    Set<String> running = new HashSet<>();
+    if (!processInstanceIds.isEmpty()) {
+      processEngine
+          .getRuntimeService()
+          .createProcessInstanceQuery()
+          .processInstanceIds(processInstanceIds)
+          .list()
+          .forEach(process -> running.add(process.getId()));
+    }
+    return running;
   }
 
   private WorkflowTaskCloser workflowTaskCloser() {

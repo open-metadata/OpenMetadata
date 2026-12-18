@@ -74,4 +74,11 @@ class PeriodicBatchFiltersTest {
         List.of("filters.default"),
         PeriodicBatchFilters.invalidFilters("{\"default\":\"not json\"}"));
   }
+
+  @Test
+  void aFilterThatIsNeitherTextNorAnObjectIsReportedAndRunsUnfiltered() {
+    List<String> filters = List.of("tag");
+    assertEquals(List.of("filters"), PeriodicBatchFilters.invalidFilters(filters));
+    assertNull(PeriodicBatchFilters.filterFor(filters, "tag"));
+  }
 }

@@ -40,10 +40,15 @@ public final class PeriodicBatchFilters {
   /** The search query the trigger runs for {@code entityType}, or null when it has none. */
   public static String filterFor(Object filters, String entityType) {
     Map<String, String> byEntityType = entityFilters(filters);
-    String filter =
-        byEntityType == null
-            ? WorkflowTriggerFilters.sanitizeFilterValue((String) filters)
-            : forEntityType(byEntityType, entityType);
+    String filter = null;
+    if (byEntityType != null) {
+      filter = forEntityType(byEntityType, entityType);
+    } else if (filters instanceof String text) {
+      // Jackson binds the schema's oneOf (string | object) to Object; any other shape (an array)
+      // is rejected on save by invalidFilters, and runs with no filter rather than failing to
+      // deploy.
+      filter = WorkflowTriggerFilters.sanitizeFilterValue(text);
+    }
     return filter;
   }
 
