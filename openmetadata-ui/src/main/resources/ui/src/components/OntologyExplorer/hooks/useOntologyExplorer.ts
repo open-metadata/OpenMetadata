@@ -13,6 +13,7 @@
 
 import { isAxiosError } from 'axios';
 import { isEqual } from 'lodash';
+import { LRUCache } from 'lru-cache';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityType, TabSpecificField } from '../../../enums/entity.enum';
@@ -368,6 +369,26 @@ const mergeLoadMorePage = (
   };
 };
 
+function applySavedEdit(
+  node: OntologyNode,
+  updatedData: EntityData
+): OntologyNode {
+  const newLabel = updatedData.displayName || updatedData.name || node.label;
+
+  return {
+    ...node,
+    label: newLabel,
+    originalLabel: newLabel,
+    ...('description' in updatedData && {
+      description: updatedData.description,
+    }),
+    searchSource: {
+      ...node.searchSource,
+      ...(updatedData as unknown as Record<string, unknown>),
+    },
+  };
+}
+
 export function useOntologyExplorer({
   scope,
   entityId,
@@ -416,6 +437,9 @@ export function useOntologyExplorer({
     GlossaryTerm[]
   >([]);
 
+  const [savedEdits] = useState(
+    () => new LRUCache<string, EntityData>({ max: MAX_RELATION_NODES })
+  );
   const relationPages = useRelationPages(
     scope === 'glossary' ? glossaryId : undefined,
     scope === 'term' ? entityId : undefined
@@ -468,11 +492,25 @@ export function useOntologyExplorer({
       projected &&
       projected.nodes.length <= MAX_RELATION_NODES &&
       projected.edges.length <= MAX_RELATION_EDGES;
-    setGraphData(withinLimits ? projected : scopedGraph);
+    const graph = withinLimits ? projected : scopedGraph;
+    // Overlapping pages can include a snapshot taken before an edit was saved.
+    setGraphData(
+      graph && savedEdits.size
+        ? {
+            ...graph,
+            nodes: graph.nodes.map((node) => {
+              const edit = savedEdits.peek(node.id);
+
+              return edit ? applySavedEdit(node, edit) : node;
+            }),
+          }
+        : graph
+    );
     if (!scopedGraph) {
+      savedEdits.clear();
       setSelectedNode(null);
     }
-  }, [scope, scopedGraph, relatedMetrics, relationRoot, t]);
+  }, [scope, scopedGraph, relatedMetrics, relationRoot, savedEdits, t]);
 
   useEffect(() => {
     if (scope !== 'global' && explorationMode === 'model') {
@@ -1629,22 +1667,13 @@ export function useOntologyExplorer({
         if (node.id !== nodeId) {
           return node;
         }
-        const newLabel =
-          updatedData.displayName || updatedData.name || node.label;
 
-        return {
-          ...node,
-          label: newLabel,
-          originalLabel: newLabel,
-          ...('description' in updatedData && {
-            description: updatedData.description,
-          }),
-          searchSource: {
-            ...node.searchSource,
-            ...(updatedData as unknown as Record<string, unknown>),
-          },
-        };
+        return applySavedEdit(node, updatedData);
       };
+
+      if (scope !== 'global') {
+        savedEdits.set(nodeId, updatedData);
+      }
 
       setAssetGraphData((prev) =>
         prev ? { ...prev, nodes: prev.nodes.map(applyToNode) } : prev
@@ -1656,7 +1685,7 @@ export function useOntologyExplorer({
 
       setSelectedNode((prev) => (prev ? applyToNode(prev) : prev));
     },
-    []
+    [scope, savedEdits]
   );
 
   return {
