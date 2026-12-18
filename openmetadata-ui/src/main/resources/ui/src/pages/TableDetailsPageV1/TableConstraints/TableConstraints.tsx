@@ -29,6 +29,7 @@ import { ConstraintType, Table } from '../../../generated/entity/data/table';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
+import { toUniqueKeys } from '../../../utils/StringUtils';
 import { tableConstraintRendererBasedOnType } from '../../../utils/TableUtils';
 import ForeignKeyConstraint from './ForeignKeyConstraint';
 import './table-constraints.less';
@@ -94,6 +95,18 @@ const TableConstraints = ({
     );
   }
 
+  // Constraints carry no id, and a table can repeat one.
+  const constraintKeys = useMemo(
+    () =>
+      toUniqueKeys(
+        (data?.tableConstraints ?? []).map(
+          ({ constraintType, columns, referredColumns }) =>
+            JSON.stringify([constraintType, columns, referredColumns])
+        )
+      ),
+    [data?.tableConstraints]
+  );
+
   const content = isEmpty(data?.tableConstraints) ? null : (
     <Box
       inline
@@ -103,13 +116,8 @@ const TableConstraints = ({
       gap={2}
       itemClassName="layout-space-item">
       {data?.tableConstraints?.map(
-        ({ constraintType, columns, referredColumns }) => {
-          // A table can have several constraints of one type, and constraints carry no id.
-          const constraintKey = [
-            constraintType,
-            columns?.join(),
-            referredColumns?.join(),
-          ].join('|');
+        ({ constraintType, columns, referredColumns }, position) => {
+          const constraintKey = constraintKeys[position];
 
           if (
             constraintType &&
