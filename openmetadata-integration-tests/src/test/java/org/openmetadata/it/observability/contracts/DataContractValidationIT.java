@@ -287,18 +287,10 @@ class DataContractValidationIT {
     ContractValidation validation =
         SdkClients.adminClient().dataContracts().validateContract(request);
 
-    assertNotNull(validation);
     assertFalse(validation.getValid());
-    // Validation error may be in entityErrors or constraintErrors depending on which validation
-    // catches it
-    boolean hasNameError =
-        (validation.getEntityErrors() != null
-                && validation.getEntityErrors().stream()
-                    .anyMatch(e -> e.contains("256") || e.contains("name")))
-            || (validation.getConstraintErrors() != null
-                && validation.getConstraintErrors().stream()
-                    .anyMatch(e -> e.contains("256") || e.contains("name")));
-    assertTrue(hasNameError, "Expected validation error about name length");
+    assertTrue(
+        validation.getEntityErrors().contains("name size must be between 1 and 256"),
+        "entityErrors: " + validation.getEntityErrors());
   }
 
   @Test
@@ -322,7 +314,8 @@ class DataContractValidationIT {
     assertNotNull(validation.getConstraintErrors());
     assertTrue(
         validation.getConstraintErrors().stream()
-            .anyMatch(e -> e.contains("not supported for data contracts")));
+            .anyMatch(e -> e.contains("not supported for data contracts")),
+        "constraintErrors: " + validation.getConstraintErrors());
   }
 
   /**
@@ -345,7 +338,9 @@ class DataContractValidationIT {
     assertNotNull(validation);
     assertFalse(validation.getValid());
     assertNotNull(validation.getEntityErrors());
-    assertTrue(validation.getEntityErrors().stream().anyMatch(e -> e.contains("entity")));
+    assertTrue(
+        validation.getEntityErrors().stream().anyMatch(e -> e.contains("entity")),
+        "entityErrors: " + validation.getEntityErrors());
   }
 
   @Test
@@ -435,7 +430,9 @@ class DataContractValidationIT {
     DataContractResult result = SdkClients.adminClient().dataContracts().validate(contract.getId());
 
     assertNull(result.getSlaValidation().getRefreshFrequencyMet());
-    assertTrue(result.getSlaValidation().getMessage().startsWith("Not evaluated"));
+    assertTrue(
+        result.getSlaValidation().getMessage().startsWith("Not evaluated"),
+        "SLA message: " + result.getSlaValidation().getMessage());
     assertEquals(ContractExecutionStatus.Success, result.getContractExecutionStatus());
   }
 
