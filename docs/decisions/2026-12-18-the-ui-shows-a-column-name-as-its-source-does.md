@@ -20,11 +20,14 @@ name.
   constraint matching, search requests and the values edit forms submit.
 - `getEntityName` is not changed: it serves every entity type and many of its call sites use the
   result as a value.
+- Decoding happens at the caller that knows it holds a stored column name, never inside a shared
+  component (`FieldCard`, `DisplayName`), because those also render display names and names of
+  entities ingestion never encodes.
 
 ## Consequences
 - The table Columns tab, the column side panel, the summary panel column cards, the lineage column
-  label, the profiler column list and header, the dashboard data model columns and the `DisplayName`
-  component show readable names.
+  label, the profiler column list and header, and the dashboard data model columns show readable
+  names.
 - Names the UI builds from an FQN or an entity link (data quality test case column, lineage impact
   table, edge drawer, frequently joined labels), search result cards, the column bulk-operations
   grid, constraints, sample data headers and topic, search index and API endpoint fields still show

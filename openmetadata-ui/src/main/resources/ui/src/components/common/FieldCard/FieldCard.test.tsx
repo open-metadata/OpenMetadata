@@ -50,8 +50,6 @@ jest.mock('../../../utils/TableUtils', () => ({
 }));
 
 jest.mock('../../../utils/EntityNameUtils', () => ({
-  getColumnDisplayName: jest.requireActual('../../../utils/EntityNameUtils').getColumnDisplayName,
-  getReadableColumnName: jest.requireActual('../../../utils/EntityNameUtils').getReadableColumnName,
   getEntityName: jest.fn((entity) => entity?.displayName || entity?.name || ''),
 }));
 
@@ -141,6 +139,20 @@ describe('FieldCard', () => {
     expect(screen.getByTestId('rte-previewer')).toHaveTextContent(
       'Field description'
     );
+  });
+
+  it('shows fieldLabel as the name and keeps fieldName as the identifier', () => {
+    render(
+      <FieldCard
+        {...baseProps}
+        fieldLabel="Order Total USD"
+        fieldName="Order Total__reserved__x0b__USD"
+      />
+    );
+
+    expect(
+      screen.getByTestId('field-name-Order Total__reserved__x0b__USD')
+    ).toHaveTextContent('Order Total USD');
   });
 
   it('renders data type badge using utility', () => {

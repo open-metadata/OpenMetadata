@@ -19,6 +19,8 @@ import { TagLabel } from '../../../generated/type/tagLabel';
 
 export interface FieldCardProps {
   fieldName: string;
+  /** Text shown as the field name; defaults to `fieldName`, which stays the identifier */
+  fieldLabel?: string;
   dataType: string;
   description?: string;
   tags?: TagLabel[];
