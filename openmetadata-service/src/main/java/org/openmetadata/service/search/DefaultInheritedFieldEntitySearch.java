@@ -38,6 +38,7 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -68,9 +69,9 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
   private static final String TYPE_KEY = "type";
   private static final String ONTOLOGY_ASSETS_AGGREGATION = "ontology_assets";
   private static final String ONTOLOGY_TERMS_AGGREGATION = "ontology_terms";
-  private static final String TERM_COUNT_AGGREGATION_PREFIX = "term_count_";
+  private static final String TAG_COUNT_AGGREGATION_PREFIX = "tag_count_";
   // Bounds the size of one aggregation request
-  private static final int TERM_COUNTS_CHUNK_SIZE = 500;
+  private static final int TAG_COUNTS_CHUNK_SIZE = 500;
 
   private static final List<String> ENTITY_REFERENCE_FIELDS;
   private static final ObjectMapper ENTITY_REF_MAPPER;
@@ -325,52 +326,53 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
   }
 
   @Override
-  public Map<String, Integer> getGlossaryTermAssetCounts(
-      List<String> termFqns, SubjectContext caller) {
-    List<String> names = termFqns.stream().distinct().toList();
-    Map<String, Integer> counts = new HashMap<>();
+  public Map<String, Integer> getTagAssetCounts(List<String> tagFqns, SubjectContext caller) {
+    List<String> names = tagFqns.stream().distinct().toList();
+    // Request order: the tag counts endpoint has always listed tags in catalog order
+    Map<String, Integer> counts = new LinkedHashMap<>();
     names.forEach(fqn -> counts.put(fqn, 0));
     if (isSearchUnavailable()) {
-      LOG.warn("Search unavailable; counting 0 assets for {} glossary terms", names.size());
+      LOG.warn("Search unavailable; counting 0 assets for {} tags", names.size());
     } else {
-      Lists.partition(names, TERM_COUNTS_CHUNK_SIZE)
-          .forEach(chunk -> counts.putAll(countTermAssets(chunk, caller)));
+      Lists.partition(names, TAG_COUNTS_CHUNK_SIZE)
+          .forEach(chunk -> counts.putAll(countTagAssets(chunk, caller)));
     }
     return counts;
   }
 
-  private Map<String, Integer> countTermAssets(List<String> termFqns, SubjectContext caller) {
+  private Map<String, Integer> countTagAssets(List<String> tagFqns, SubjectContext caller) {
     Map<String, Integer> counts;
     try {
-      counts = parseTermCounts(executeTermCountAggregation(termFqns, caller), termFqns);
+      counts = parseTagCounts(executeTagCountAggregation(tagFqns, caller), tagFqns);
     } catch (IOException | RuntimeException exception) {
       // A search policy the engine can only approximate refuses raw aggregations, not searches
       LOG.info(
-          "Term count aggregation failed for {} terms; counting each", termFqns.size(), exception);
-      counts = countEachTerm(termFqns, caller);
+          "Tag count aggregation failed for {} tags; counting each", tagFqns.size(), exception);
+      counts = countEachTag(tagFqns, caller);
     }
     return counts;
   }
 
-  private Map<String, Integer> countEachTerm(List<String> termFqns, SubjectContext caller) {
+  private Map<String, Integer> countEachTag(List<String> tagFqns, SubjectContext caller) {
     Map<String, Integer> counts = new HashMap<>();
-    for (String fqn : termFqns) {
-      InheritedFieldQuery query = InheritedFieldQuery.forGlossaryTerm(fqn, 0, 0).forCaller(caller);
+    for (String fqn : tagFqns) {
+      // forTag and forGlossaryTerm build the same filter; they differ only in sort order
+      InheritedFieldQuery query = InheritedFieldQuery.forTag(fqn, 0, 0).forCaller(caller);
       counts.put(fqn, getCountForField(query, () -> 0));
     }
     return counts;
   }
 
-  private JsonObject executeTermCountAggregation(List<String> termFqns, SubjectContext caller)
+  private JsonObject executeTagCountAggregation(List<String> tagFqns, SubjectContext caller)
       throws IOException {
-    // One filter per term, each a term query, so the engine applies the field's own normalizer
+    // One filter per tag, each a term query, so the engine applies the field's own normalizer
     SearchAggregationNode root = new SearchAggregationNode("root", "root", null);
-    for (int i = 0; i < termFqns.size(); i++) {
+    for (int i = 0; i < tagFqns.size(); i++) {
       root.addChild(
           SearchAggregation.filter(
-              TERM_COUNT_AGGREGATION_PREFIX + i,
+              TAG_COUNT_AGGREGATION_PREFIX + i,
               JsonUtils.pojoToJson(
-                  Map.of("query", Map.of("term", Map.of(TAGS_FQN, termFqns.get(i)))))));
+                  Map.of("query", Map.of("term", Map.of(TAGS_FQN, tagFqns.get(i)))))));
     }
     return searchRepository.aggregate(
         QueryFilterBuilder.buildGenericAssetsCountFilter(TAGS_FQN, true),
@@ -380,11 +382,11 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
         caller);
   }
 
-  private static Map<String, Integer> parseTermCounts(JsonObject response, List<String> termFqns) {
+  private static Map<String, Integer> parseTagCounts(JsonObject response, List<String> tagFqns) {
     Map<String, Integer> counts = new HashMap<>();
-    for (int i = 0; i < termFqns.size(); i++) {
-      JsonObject filter = findObject(response, TERM_COUNT_AGGREGATION_PREFIX + i);
-      counts.put(termFqns.get(i), filter == null ? 0 : filter.getInt("doc_count", 0));
+    for (int i = 0; i < tagFqns.size(); i++) {
+      JsonObject filter = findObject(response, TAG_COUNT_AGGREGATION_PREFIX + i);
+      counts.put(tagFqns.get(i), filter == null ? 0 : filter.getInt("doc_count", 0));
     }
     return counts;
   }

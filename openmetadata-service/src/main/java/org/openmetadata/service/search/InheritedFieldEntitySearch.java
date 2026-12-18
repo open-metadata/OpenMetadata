@@ -43,13 +43,14 @@ public interface InheritedFieldEntitySearch {
   }
 
   /**
-   * The asset count of each glossary term in {@code termFqns}, from one aggregation per chunk of
-   * terms rather than one search per term. It counts what {@link InheritedFieldQuery#forGlossaryTerm}
-   * counts, deleted assets included, and leaves out assets {@code caller}'s search access policies
-   * deny. When the aggregation is refused or fails, that chunk falls back to one count per term. A
-   * term no asset carries counts 0.
+   * The asset count of each classification tag or glossary term in {@code tagFqns}, in request
+   * order, from one aggregation per chunk of names rather than one search per name. It counts what
+   * {@link InheritedFieldQuery#forTag} and {@link InheritedFieldQuery#forGlossaryTerm} count,
+   * deleted assets included, and leaves out assets {@code caller}'s search access policies deny.
+   * When the aggregation is refused or fails, that chunk falls back to one count per name. A name
+   * no asset carries counts 0.
    */
-  Map<String, Integer> getGlossaryTermAssetCounts(List<String> termFqns, SubjectContext caller);
+  Map<String, Integer> getTagAssetCounts(List<String> tagFqns, SubjectContext caller);
 
   List<GlossaryTermAssetBucket> getAssetBucketsForTerms(
       List<String> termFullyQualifiedNames, int assetPreviewSize, SubjectContext subjectContext);

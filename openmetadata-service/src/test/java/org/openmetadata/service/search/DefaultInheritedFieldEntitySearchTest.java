@@ -381,7 +381,7 @@ class DefaultInheritedFieldEntitySearchTest {
   }
 
   @Test
-  void shouldCountEveryGlossaryTermFromOneAggregationOfTermFilters() throws IOException {
+  void shouldCountEveryTagFromOneAggregationOfTermFilters() throws IOException {
     SubjectContext caller = mock(SubjectContext.class);
     ArgumentCaptor<String> queryFilter = ArgumentCaptor.forClass(String.class);
     ArgumentCaptor<SearchAggregation> aggregation =
@@ -391,16 +391,20 @@ class DefaultInheritedFieldEntitySearchTest {
         .thenReturn(
             jsonObject(
                 """
-                {"filter#term_count_0": {"doc_count": 7},
-                 "filter#term_count_1": {"doc_count": 2},
-                 "filter#term_count_2": {"doc_count": 0}}
+                {"filter#tag_count_0": {"doc_count": 7},
+                 "filter#tag_count_1": {"doc_count": 2},
+                 "filter#tag_count_2": {"doc_count": 0}}
                 """));
 
     var counts =
-        inheritedFieldSearch.getGlossaryTermAssetCounts(
+        inheritedFieldSearch.getTagAssetCounts(
             List.of("Commerce.Café", "Commerce.Order", "Commerce.Unused"), caller);
 
     assertEquals(Map.of("Commerce.Café", 7, "Commerce.Order", 2, "Commerce.Unused", 0), counts);
+    assertEquals(
+        List.of("Commerce.Café", "Commerce.Order", "Commerce.Unused"),
+        List.copyOf(counts.keySet()),
+        "request order");
     var filters = aggregation.getValue().getAggregationTree().getChildren();
     assertEquals(
         List.of("filter", "filter", "filter"),
@@ -412,7 +416,7 @@ class DefaultInheritedFieldEntitySearchTest {
   }
 
   @Test
-  void shouldCountEachGlossaryTermWhenTheAggregationIsRefused() throws IOException {
+  void shouldCountEachTagWhenTheAggregationIsRefused() throws IOException {
     SubjectContext caller = mock(SubjectContext.class);
     when(searchRepository.aggregate(any(), any(), any(), any(), same(caller)))
         .thenThrow(new IllegalStateException("search policy can only be approximated"));
@@ -420,11 +424,11 @@ class DefaultInheritedFieldEntitySearchTest {
     when(searchGateway.search(any(), any())).thenReturn(threeAssets);
 
     var counts =
-        inheritedFieldSearch.getGlossaryTermAssetCounts(
+        inheritedFieldSearch.getTagAssetCounts(
             List.of("Commerce.Customer", "Commerce.Order"), caller);
 
     assertEquals(Map.of("Commerce.Customer", 3, "Commerce.Order", 3), counts);
-    verify(searchGateway, times(2)).search(any(), any());
+    verify(searchGateway, times(2)).search(any(), eq(AccessScope.forUser(caller)));
   }
 
   @Test

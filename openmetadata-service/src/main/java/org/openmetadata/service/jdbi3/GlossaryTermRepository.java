@@ -329,7 +329,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
               .collect(Collectors.toList());
     }
 
-    return inheritedFieldEntitySearch.getGlossaryTermAssetCounts(fqns, caller);
+    return inheritedFieldEntitySearch.getTagAssetCounts(fqns, caller);
   }
 
   public OntologyDataGraph getOntologyDataGraph(
