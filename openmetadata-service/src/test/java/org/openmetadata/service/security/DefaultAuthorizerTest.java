@@ -858,8 +858,13 @@ class DefaultAuthorizerTest {
   void authorizeRequestsDoesNotApplyReviewerBypassOnCreate() {
     SecurityContext securityContext = securityContext("attacker");
     SubjectContext attackerContext = subjectContext("attacker", false, false, null);
+    // Give the caller the same id as the self-assigned reviewer so isReviewer would return true
+    // without the CREATE exclusion; the exclusion is what makes the bypass flag false here.
+    attackerContext.user().setId(UUID.randomUUID());
     EntityInterface<?> entity = mock(EntityInterface.class);
-    when(entity.getReviewers()).thenReturn(List.of(entityReference(Entity.USER, "attacker")));
+    when(entity.getReviewers())
+        .thenReturn(
+            List.of(entityReference(Entity.USER, "attacker").withId(attackerContext.user().getId())));
     CreateResourceContext<?> createResourceContext = mock(CreateResourceContext.class);
     Mockito.<EntityInterface<?>>when(createResourceContext.getEntity()).thenReturn(entity);
     OperationContext operationContext =
