@@ -491,10 +491,10 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             .withName(ns.prefix("contract2"))
             .withEntity(table.getEntityReference())
             .withDescription("Second contract - should fail");
-    assertThrows(
-        Exception.class,
-        () -> createEntity(request2),
-        "Creating second contract for same entity should fail");
+    assertEquals(
+        400,
+        assertThrows(OpenMetadataException.class, () -> createEntity(request2)).getStatusCode(),
+        "a second contract for the same table");
   }
 
   @Test
@@ -506,18 +506,20 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             .withName(ns.prefix("invalid_entity"))
             .withEntity(fakeEntity)
             .withDescription("Should fail");
-    assertThrows(
-        Exception.class, () -> createEntity(request), "Contract with invalid entity should fail");
+    assertEquals(
+        404,
+        assertThrows(OpenMetadataException.class, () -> createEntity(request)).getStatusCode(),
+        "a contract for a table that does not exist");
   }
 
   @Test
   void testDataContractWithNullEntityReference(TestNamespace ns) {
     CreateDataContract request =
         new CreateDataContract().withName(ns.prefix("null_entity")).withDescription("Should fail");
-    assertThrows(
-        Exception.class,
-        () -> createEntity(request),
-        "Contract without entity reference should fail");
+    assertEquals(
+        400,
+        assertThrows(OpenMetadataException.class, () -> createEntity(request)).getStatusCode(),
+        "a contract without an entity");
   }
 
   // #33486: the UI sends only id and type, so the stored reference must be built from the entity.
