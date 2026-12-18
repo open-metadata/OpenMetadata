@@ -103,6 +103,7 @@ import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -2346,11 +2347,16 @@ public class LineageRepository {
               .withStartTime(startTime)
               .withEndTime(endTime)
               .withIncludeSourceFields(SearchUtils.getRequiredLineageFields(includeSourceFields));
+      LineageVisibility visibility =
+          SearchLineagePermissionFilter.visibilityFor(subjectContext, request);
+      // The page is cut from only what the caller may see, as getLineageByEntityCount does.
+      SearchLineageResult page =
+          visibility.isEverything()
+              ? Entity.getSearchRepository().searchLineageByEntityCount(request, subjectContext)
+              : Entity.getSearchRepository()
+                  .searchLineageByEntityCount(request, subjectContext, visibility);
       SearchLineageResult response =
-          SearchLineagePermissionFilter.filterPageFor(
-              subjectContext,
-              Entity.getSearchRepository().searchLineageByEntityCount(request, subjectContext),
-              request);
+          SearchLineagePermissionFilter.filterPageFor(subjectContext, page, request, visibility);
       String jsonResponse = JsonUtils.pojoToJson(response);
       JsonNode rootNode = JsonUtils.readTree(jsonResponse);
 
