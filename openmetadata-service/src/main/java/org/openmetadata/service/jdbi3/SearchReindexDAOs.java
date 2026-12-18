@@ -22,6 +22,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import lombok.Builder;
@@ -1213,20 +1214,22 @@ public interface SearchReindexDAOs {
 
     @ConnectionAwareSqlUpdate(
         value =
-            "INSERT INTO search_index_retry_queue (entityId, entityFqn, status, entityType) "
-                + "VALUES (:entityId, :entityFqn, 'PENDING', :entityType) "
+            "INSERT INTO search_index_retry_queue (entityId, entityFqn, status, entityType, retryCount, claimedAt) "
+                + "VALUES (:entityId, :entityFqn, :status, :entityType, :retryCount, CASE WHEN :retryCount > 0 THEN NOW() ELSE NULL END) "
                 + "ON DUPLICATE KEY UPDATE entityId = entityId",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
         value =
-            "INSERT INTO search_index_retry_queue (entityId, entityFqn, status, entityType) "
-                + "VALUES (:entityId, :entityFqn, 'PENDING', :entityType) "
+            "INSERT INTO search_index_retry_queue (entityId, entityFqn, status, entityType, retryCount, claimedAt) "
+                + "VALUES (:entityId, :entityFqn, :status, :entityType, :retryCount, CASE WHEN :retryCount > 0 THEN NOW() ELSE NULL END) "
                 + "ON CONFLICT (entityId, entityFqn) DO UPDATE SET entityId = EXCLUDED.entityId",
         connectionType = POSTGRES)
-    void lockOrCreatePending(
+    void lockOrCreate(
         @Bind("entityId") String entityId,
         @Bind("entityFqn") String entityFqn,
-        @Bind("entityType") String entityType);
+        @Bind("entityType") String entityType,
+        @Bind("status") String status,
+        @Bind("retryCount") int retryCount);
 
     @SqlUpdate(
         "UPDATE search_index_retry_queue SET failureReason = :failureReason, "
@@ -1257,12 +1260,50 @@ public interface SearchReindexDAOs {
         String entityType,
         Function<SearchIndexRetryRecord, String> reasonForRow) {
       // The insert serializes enqueues even when they start before the row exists.
-      lockOrCreatePending(entityId, entityFqn, entityType);
+      lockOrCreate(entityId, entityFqn, entityType, "PENDING", 0);
       saveEnqueuedReason(
           entityId,
           entityFqn,
           entityType,
           reasonForRow.apply(readLockedRecord(entityId, entityFqn)));
+    }
+
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET failureReason = :failureReason, "
+            + "claimedAt = CASE WHEN :retryCount > retryCount THEN NOW() ELSE claimedAt END, "
+            + "retryCount = :retryCount, status = :status "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn")
+    void saveRetriedReason(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("failureReason") String failureReason,
+        @Bind("status") String status,
+        @Bind("retryCount") int retryCount);
+
+    /** A late retry starts with its counted attempt; a newer enqueue retains its own attempt budget. */
+    @Transaction
+    default String enqueueRetry(
+        SearchIndexRetryRecord failed,
+        String status,
+        Function<SearchIndexRetryRecord, String> reasonForRow) {
+      String entityId = failed.getEntityId();
+      String entityFqn = failed.getEntityFqn();
+      int nextCount = failed.getRetryCount() + 1;
+      lockOrCreate(entityId, entityFqn, failed.getEntityType(), status, nextCount);
+      SearchIndexRetryRecord current = readLockedRecord(entityId, entityFqn);
+      // A late failure may still find the old row deferred after shutdown. Advance its backoff
+      // without consuming another attempt when a newer retry has already advanced it.
+      boolean advance =
+          current.getStatus().startsWith("PENDING_RETRY_")
+              && current.getRetryCount() == failed.getRetryCount()
+              && Objects.equals(current.getFailureReason(), failed.getFailureReason());
+      String savedStatus =
+          "IN_PROGRESS".equals(current.getStatus())
+              ? STATUS_IN_PROGRESS_REQUEUED
+              : advance ? status : current.getStatus();
+      int savedCount = advance ? nextCount : current.getRetryCount();
+      saveRetriedReason(entityId, entityFqn, reasonForRow.apply(current), savedStatus, savedCount);
+      return savedStatus;
     }
 
     /** Releases a replay rejected by the reconcile queue without consuming an attempt. */

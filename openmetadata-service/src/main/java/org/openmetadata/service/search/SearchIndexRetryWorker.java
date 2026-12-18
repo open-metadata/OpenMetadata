@@ -87,7 +87,7 @@ public class SearchIndexRetryWorker implements Managed {
   private final Object staleRecoveryLock = new Object();
 
   private final long renewalIntervalMillis;
-  private ScheduledExecutorService claimRenewal;
+  private volatile ScheduledExecutorService claimRenewal;
   private volatile long lastStaleRecoveryAt;
   private volatile long candidateTypesLastRefreshAt;
   private volatile List<String> cachedCandidateEntityTypes = Collections.emptyList();
@@ -290,11 +290,7 @@ public class SearchIndexRetryWorker implements Managed {
 
   void recordReconcileMissed(final SearchIndexRetryRecord record, final String reason) {
     if (InheritedReferenceReconciler.FAILED.equals(reason)) {
-      final String nextStatus = retryableNextStatus(record.getRetryCount());
-      if (recordRetryFailure(record, InheritedReferenceReconciler.REQUEUE_REASON, nextStatus)
-          && STATUS_FAILED.equals(nextStatus)) {
-        reportExhausted(record, InheritedReferenceReconciler.REQUEUE_REASON);
-      }
+      recordCountedFailure(record, InheritedReferenceReconciler.REQUEUE_REASON);
     } else {
       int released =
           collectionDAO
@@ -303,6 +299,13 @@ public class SearchIndexRetryWorker implements Managed {
       if (released == 0) {
         recordSuperseded(record);
       }
+    }
+  }
+
+  private void recordCountedFailure(SearchIndexRetryRecord record, String reason) {
+    final String nextStatus = retryableNextStatus(record.getRetryCount());
+    if (recordRetryFailure(record, reason, nextStatus) && STATUS_FAILED.equals(nextStatus)) {
+      reportExhausted(record, reason);
     }
   }
 
@@ -582,7 +585,8 @@ public class SearchIndexRetryWorker implements Managed {
   /**
    * Replays the record's propagation context. A replay that queues a reconcile of inherited owners
    * and domains leaves the record claimed: the reconcile completes it when it finishes, or counts a
-   * failed attempt on it when a page fails. Queue rejection and shutdown defer the row. Until the
+   * failed attempt on it when a page or nested chunk refresh fails. Queue rejection and shutdown
+   * defer the row unless a chunk refresh has already failed. Until the
    * reconcile reports, the claim is renewed periodically. A server that dies leaves the claim to
    * go stale, and another worker replays it.
    *
@@ -612,31 +616,54 @@ public class SearchIndexRetryWorker implements Managed {
   /** A record that waits for the reconcile its replay queued. */
   private final class HeldClaim implements InheritedReferenceReconciler.ReplayClaim {
     private final SearchIndexRetryRecord record;
+    private boolean ended;
+    private boolean chunkFailed;
+    private boolean failureCounted;
 
     HeldClaim(final SearchIndexRetryRecord record) {
       this.record = record;
     }
 
     @Override
-    public void finished() {
-      heldClaims.remove(record);
-      completeClaim(record);
+    public synchronized void finished() {
+      if (!ended) {
+        ended = true;
+        heldClaims.remove(record);
+        if (chunkFailed) {
+          recordCountedFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON);
+        } else {
+          completeClaim(record);
+        }
+      }
     }
 
     @Override
-    public void missed(final String reason) {
-      heldClaims.remove(record);
-      recordReconcileMissed(record, reason);
+    public synchronized void missed(final String reason) {
+      if (!ended) {
+        ended = true;
+        heldClaims.remove(record);
+        if (chunkFailed) {
+          recordCountedFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON);
+        } else {
+          failureCounted = InheritedReferenceReconciler.FAILED.equals(reason);
+          recordReconcileMissed(record, reason);
+        }
+      }
     }
 
     @Override
-    public void requeue() {
-      SearchIndexRetryQueue.enqueue(
-          record.getEntityId(),
-          record.getEntityFqn(),
-          record.getEntityType(),
-          SearchIndexRetryQueue.preservePropagationContext(
-              record.getFailureReason(), ChildChunkAccessRefresh.REQUEUE_REASON));
+    public synchronized void requeue() {
+      if (!chunkFailed && !failureCounted) {
+        chunkFailed = true;
+        if (ended) {
+          final String status = retryableNextStatus(record.getRetryCount());
+          if (SearchIndexRetryQueue.enqueueRetry(
+                  collectionDAO, record, status, ChildChunkAccessRefresh.REQUEUE_REASON)
+              && STATUS_FAILED.equals(status)) {
+            reportExhausted(record, ChildChunkAccessRefresh.REQUEUE_REASON);
+          }
+        }
+      }
     }
   }
 

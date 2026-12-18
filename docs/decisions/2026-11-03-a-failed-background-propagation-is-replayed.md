@@ -132,7 +132,9 @@ written again or the index is rebuilt. v1 treated such a task as complete.
   - Past 1,000 propagations being checked at once, a new one goes unchecked (logged).
   - The retry queue keeps one row per (entity id, FQN) key. Same-key enqueues serialize on that row
     and join the fields of waiting changes. For a shared field the operation with the newer catalog
-    `previousVersion` wins (ties take the incoming operation), while tag deltas are combined and
+    `previousVersion` wins (ties take the incoming operation; an omitted version has the model's
+    initial value `0.1`, as in a synthetic domain-move replay, and a null version is treated as `0`),
+    while tag deltas are combined and
     filtered against the current parent at replay. Joined payloads remember the version per field. If a replay already
     holds the claim, its snapshot stays in use and the row holds the joined payload for the next
     replay. The claim holder releases that payload to the queue when it finishes, or stale

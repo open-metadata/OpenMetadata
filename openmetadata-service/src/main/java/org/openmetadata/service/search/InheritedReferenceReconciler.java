@@ -72,7 +72,8 @@ import lombok.extern.slf4j.Slf4j;
  * worker replays each parent's propagation, which queues the reconcile again from the first page;
  * pages that already hold the values are no-ops. A replayed parent goes back to the retry row it
  * was replayed from instead (see {@link ReplayClaim}), and a parent that finishes is reported to
- * it, so that row is neither done before its reconcile ends nor restarted by a failure.
+ * it, so that row stays claimed until its reconcile ends. A failed nested chunk refresh counts
+ * against the replay's retry budget, even if it reports after the reconcile has ended.
  */
 @Slf4j
 final class InheritedReferenceReconciler {
@@ -89,7 +90,7 @@ final class InheritedReferenceReconciler {
   /**
    * The search retry row a replayed change was read from. The row stays claimed until the
    * reconcile the replay queued ends: {@link #finished} completes it, {@link #missed} reports
-   * why it did not finish, and {@link #requeue} independently queues a failed chunk refresh.
+   * why it did not finish, and {@link #requeue} reports a failed chunk refresh of the replay.
    */
   interface ReplayClaim {
     void finished();
@@ -112,8 +113,8 @@ final class InheritedReferenceReconciler {
    * parent's descendants.
    *
    * <p>{@code finished} runs once the parent's descendants are written; a parent that does not
-   * finish reports {@code missed} instead. The {@code requeue} callback independently enqueues a
-   * failed chunk refresh.
+   * finish reports {@code missed} instead. The {@code requeue} callback reports a failed chunk
+   * refresh, either to the replay's claim or to the search retry queue.
    */
   record Parent(String fqn, UUID id, Runnable requeue, Runnable finished, Consumer<String> missed) {
     Parent {

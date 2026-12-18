@@ -706,6 +706,78 @@ class SearchIndexRetryQueueIT {
   }
 
   @Test
+  void testLateChunkFailureRetainsAttemptCountAndBackoff(TestNamespace ns) {
+    final EntityReference parent = retryParent(ns);
+    final String id = parent.getId().toString();
+    final String fqn = parent.getFullyQualifiedName();
+    SearchIndexRetryQueue.enqueueWithPropagation(
+        parent, addedFields(Entity.FIELD_DOMAINS), "first");
+    for (final String status :
+        List.of(
+            SearchIndexRetryQueue.STATUS_PENDING_RETRY_1,
+            SearchIndexRetryQueue.STATUS_PENDING_RETRY_2,
+            SearchIndexRetryQueue.STATUS_FAILED)) {
+      final SearchIndexRetryRecord claimed =
+          retryQueueDAO.claimCandidate(retryQueueDAO.findByEntity(id, fqn));
+      if (SearchIndexRetryQueue.STATUS_PENDING_RETRY_2.equals(status)) {
+        assertEquals(1, retryQueueDAO.deferClaim(id, fqn, claimed.getClaimToken()));
+      } else {
+        assertEquals(1, retryQueueDAO.deleteClaimed(id, fqn, claimed.getClaimToken()));
+      }
+      assertEquals(
+          status,
+          retryQueueDAO.enqueueRetry(claimed, status, ignored -> claimed.getFailureReason()));
+      final SearchIndexRetryRecord queued = retryQueueDAO.findByEntity(id, fqn);
+      assertEquals(claimed.getRetryCount() + 1, queued.getRetryCount());
+      assertEquals(status, queued.getStatus());
+      assertNotNull(queued.getClaimedAt());
+      assertNull(queued.getClaimToken());
+      assertEquals(Set.of(Entity.FIELD_DOMAINS), queuedFields(queued));
+      assertTrue(
+          retryQueueDAO.findRetryCandidates(10, 20, 1000).stream()
+              .noneMatch(candidate -> id.equals(candidate.getEntityId())));
+    }
+  }
+
+  @Test
+  void testLateChunkFailureDoesNotExhaustAFreshWaitingChange(TestNamespace ns) {
+    final EntityReference parent = retryParent(ns);
+    final String id = parent.getId().toString();
+    final String fqn = parent.getFullyQualifiedName();
+    SearchIndexRetryQueue.enqueueWithPropagation(
+        parent, addedFields(Entity.FIELD_DOMAINS), "first");
+    for (final String retryStatus :
+        List.of(
+            SearchIndexRetryQueue.STATUS_PENDING_RETRY_1,
+            SearchIndexRetryQueue.STATUS_PENDING_RETRY_2)) {
+      final SearchIndexRetryRecord attempt =
+          retryQueueDAO.claimCandidate(retryQueueDAO.findByEntity(id, fqn));
+      assertEquals(
+          1,
+          retryQueueDAO.updateFailureAndRetryCount(
+              id, fqn, attempt.getFailureReason(), retryStatus, attempt.getClaimToken()));
+    }
+    final SearchIndexRetryRecord initial =
+        retryQueueDAO.claimCandidate(retryQueueDAO.findByEntity(id, fqn));
+    assertEquals(2, initial.getRetryCount());
+    assertEquals(1, retryQueueDAO.deleteClaimed(id, fqn, initial.getClaimToken()));
+    SearchIndexRetryQueue.enqueueWithPropagation(parent, addedFields(Entity.FIELD_TAGS), "fresh");
+    final SearchIndexRetryRecord fresh =
+        retryQueueDAO.claimCandidate(retryQueueDAO.findByEntity(id, fqn));
+    assertEquals(
+        SearchIndexRetryQueueDAO.STATUS_IN_PROGRESS_REQUEUED,
+        retryQueueDAO.enqueueRetry(
+            initial,
+            SearchIndexRetryQueue.STATUS_FAILED,
+            SearchIndexRetryRecord::getFailureReason));
+    final SearchIndexRetryRecord staged = retryQueueDAO.findByEntity(id, fqn);
+    assertEquals(SearchIndexRetryQueueDAO.STATUS_IN_PROGRESS_REQUEUED, staged.getStatus());
+    assertEquals(fresh.getClaimToken(), staged.getClaimToken());
+    assertEquals(0, staged.getRetryCount());
+    assertEquals(Set.of(Entity.FIELD_TAGS), queuedFields(staged));
+  }
+
+  @Test
   void testConcurrentFirstEnqueuesKeepBothFieldSets(TestNamespace ns) throws Exception {
     final EntityReference parent = retryParent(ns);
     final var start = new CountDownLatch(1);

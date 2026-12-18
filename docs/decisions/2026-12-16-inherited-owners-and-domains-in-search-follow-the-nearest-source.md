@@ -87,10 +87,11 @@ domains then disagreed with what the API returns.
   replaced by a later domain change of the same parent; a replay therefore reconciles every
   reference list its level passes down, whatever its change names. The row stays claimed while the reconcile it queued waits and runs, and the retry worker
   renews held reconcile claims on an independent timer (every minute; a claim goes stale after 10).
-  The reconcile completes the row when it finishes. A failed page consumes an attempt, while a full
-  queue or server stop defers the row with backoff without consuming an attempt. A later enqueue can reset the
-  row's retry count, so repeated failures without another enqueue reach `FAILED` after three
-  attempts. A server that dies with the reconcile queued leaves the claim to go stale, and another
+  The reconcile completes the row when it finishes unless a nested chunk refresh has failed.
+  A failed page or chunk refresh consumes one attempt per replay, while a full reconcile queue or
+  server stop defers the row with backoff without consuming an attempt unless work has failed.
+  A fresh change can reset the row's retry count; repeated failed replays without a fresh change
+  reach `FAILED` after three attempts. A server that dies with the reconcile queued leaves the claim to go stale, and another
   server replays the row. A replay whose level has nothing to reconcile completes its row at once.
   Asynchronous tag tasks can outlive that completion and may overlap a later replay.
 - **A move whose assets cannot be read.** A database error while a domain or data product move
@@ -114,8 +115,10 @@ domains then disagreed with what the API returns.
   vector chunks of its nested terms, from the pages the reconcile writes: the chunk refresh of
   ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity lists only the
   children that name the term in their parent field, and a term below a nested term does not. Those
-  pages include soft-deleted terms. A chunk refresh that fails independently enqueues the term's
-  propagation, including when a replay's reconcile is still running or has already completed. At a
+  pages include soft-deleted terms. A failed chunk refresh of a fresh change queues the term's
+  propagation. During a replay, it records a failure on the claim when the reconcile ends. A first
+  failure reported after completion queues the replay's original payload with its incremented attempt
+  count and backoff (or `FAILED` at the cap); a fresh waiting change retains its attempt budget. At a
   server stop the reconcile is closed before the chunk refresh, because its pages queue chunk
   refreshes.
 

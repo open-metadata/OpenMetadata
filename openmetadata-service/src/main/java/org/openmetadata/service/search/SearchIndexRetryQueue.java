@@ -123,13 +123,43 @@ public final class SearchIndexRetryQueue {
                       current -> reasonForRow(current, reason)));
       Metrics.counter("search.retry.enqueued").increment();
     } catch (RuntimeException e) {
-      Metrics.counter("search.retry.enqueue_failed").increment();
-      LOG.warn(
-          "Failed to record search retry queue row for entityId={} entityFqn={}: {}",
-          normalizedEntityId,
-          normalizedEntityFqn,
-          e.getMessage());
+      reportEnqueueFailure(normalizedEntityId, normalizedEntityFqn, e);
     }
+  }
+
+  /** A failed chunk refresh reported after its replay ended retains the attempt it came from. */
+  static boolean enqueueRetry(
+      CollectionDAO collectionDAO,
+      SearchIndexRetryRecord record,
+      String status,
+      String failureReason) {
+    boolean exhausted = false;
+    try {
+      String reason = preservePropagationContext(record.getFailureReason(), failureReason);
+      String savedStatus =
+          DeadlockRetry.execute(
+              () ->
+                  collectionDAO
+                      .searchIndexRetryQueueDAO()
+                      .enqueueRetry(
+                          record,
+                          status,
+                          current -> mergePropagationContext(current.getFailureReason(), reason)));
+      Metrics.counter("search.retry.enqueued").increment();
+      exhausted = STATUS_FAILED.equals(savedStatus);
+    } catch (RuntimeException e) {
+      reportEnqueueFailure(record.getEntityId(), record.getEntityFqn(), e);
+    }
+    return exhausted;
+  }
+
+  private static void reportEnqueueFailure(String entityId, String entityFqn, RuntimeException e) {
+    Metrics.counter("search.retry.enqueue_failed").increment();
+    LOG.warn(
+        "Failed to record search retry queue row for entityId={} entityFqn={}: {}",
+        entityId,
+        entityFqn,
+        e.getMessage());
   }
 
   private static String reasonForRow(SearchIndexRetryRecord current, String reason) {
