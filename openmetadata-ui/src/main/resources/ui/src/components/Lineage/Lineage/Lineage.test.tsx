@@ -60,6 +60,16 @@ const ExportTrigger = ({ exportTypes }: { exportTypes: ExportTypes[] }) => {
   );
 };
 
+const NodeClickTrigger = ({ node }: { node: Node }) => {
+  const { onNodeClick } = useLineageHandlers();
+
+  return (
+    <button data-testid="trigger-node-click" onClick={() => onNodeClick(node)}>
+      Click node
+    </button>
+  );
+};
+
 jest.mock('../../../rest/lineageAPI', () => ({
   getDataQualityLineage: jest.fn(),
   getLineageDataByFQN: jest.fn(),
@@ -205,6 +215,27 @@ describe('Lineage', () => {
       expect(useLineageStore.getState().edges).toEqual(MAP_EDGES);
     });
   });
+
+  it.each([
+    [true, 0],
+    [false, 1],
+  ])(
+    'node click with platform=%s traces %s node(s)',
+    (isPlatformLineage, tracedCount) => {
+      render(
+        <MemoryRouter>
+          <Lineage entityFqn="x" isPlatformLineage={isPlatformLineage}>
+            <NodeClickTrigger node={MAP_NODES[0]} />
+          </Lineage>
+        </MemoryRouter>
+      );
+
+      fireEvent.click(screen.getByTestId('trigger-node-click'));
+
+      expect(useLineageStore.getState().tracedNodes.size).toBe(tracedCount);
+      expect(useLineageStore.getState().isDrawerOpen).toBe(true);
+    }
+  );
 
   describe('on an asset Lineage tab', () => {
     it.each([

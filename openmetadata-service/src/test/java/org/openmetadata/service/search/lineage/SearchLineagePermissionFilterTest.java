@@ -14,6 +14,7 @@
 package org.openmetadata.service.search.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -26,6 +27,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +46,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
@@ -62,6 +65,41 @@ class SearchLineagePermissionFilterTest {
 
     assertEquals(Set.of(ROOT), view.getNodes().keySet());
     assertEquals(0, view.getUpstreamEdges().size());
+  }
+
+  @Test
+  void aKeptNodesUpstreamEntryKeepsAPipelineTheCallerCanView() {
+    SubjectContext restricted = mock(SubjectContext.class);
+    when(restricted.isAdmin()).thenReturn(false);
+    UUID rootId = UUID.randomUUID();
+    UUID upstreamId = UUID.randomUUID();
+    UUID viewablePipeline = UUID.randomUUID();
+    UUID hiddenPipeline = UUID.randomUUID();
+    ViewPermissionFilter decisions = mock(ViewPermissionFilter.class);
+    when(decisions.viewableIds(any(), anyList()))
+        .thenReturn(Set.of(rootId, upstreamId, viewablePipeline));
+    Map<String, Object> root =
+        new HashMap<>(
+            Map.of("id", rootId.toString(), "entityType", "table", "fullyQualifiedName", ROOT));
+    root.put(
+        "upstreamLineage",
+        new ArrayList<>(
+            List.of(
+                UpstreamLineageEntriesTest.entry(upstreamId, viewablePipeline),
+                UpstreamLineageEntriesTest.entry(upstreamId, hiddenPipeline))));
+    SearchLineageResult lineage =
+        new SearchLineageResult()
+            .withNodes(new HashMap<>(Map.of(ROOT, new NodeInformation().withEntity(root))))
+            .withUpstreamEdges(new HashMap<>())
+            .withDownstreamEdges(new HashMap<>());
+
+    new SearchLineagePermissionFilter(decisions)
+        .filter(mock(SecurityContext.class), restricted, lineage, ROOT);
+
+    List<?> entries = (List<?>) root.get("upstreamLineage");
+    assertEquals(2, entries.size());
+    assertTrue(((Map<?, ?>) entries.get(0)).containsKey("pipeline"));
+    assertFalse(((Map<?, ?>) entries.get(1)).containsKey("pipeline"));
   }
 
   /**

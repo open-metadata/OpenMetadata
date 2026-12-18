@@ -198,6 +198,38 @@ describe('useUserProfile', () => {
     expect(mockUpdateCurrentUser).not.toHaveBeenCalled();
   });
 
+  it('takes the personas a teams save makes the user inherit', async () => {
+    const oldPersona = { id: 'p1', type: 'persona', inherited: true };
+    const newPersona = { id: 'p2', type: 'persona', inherited: true };
+    mockGetUserByName.mockResolvedValue({
+      id: 'u2',
+      name: 'alice',
+      teams: [{ id: 't1', type: 'team' }],
+      inheritedPersonas: [oldPersona],
+      defaultPersona: oldPersona,
+    });
+    mockUpdateUserDetail.mockResolvedValue({
+      id: 'u2',
+      name: 'alice',
+      teams: [{ id: 't2', type: 'team' }],
+      inheritedPersonas: [newPersona],
+      defaultPersona: newPersona,
+    });
+
+    const { result } = renderHook(() => useUserProfile('alice'));
+    await waitFor(() => expect(result.current.userData).toBeDefined());
+
+    await act(async () => {
+      await result.current.updateUserDetails(
+        { teams: [{ id: 't2', type: 'team' }] },
+        'teams'
+      );
+    });
+
+    expect(result.current.userData?.inheritedPersonas).toEqual([newPersona]);
+    expect(result.current.userData?.defaultPersona).toEqual(newPersona);
+  });
+
   it('syncs the application store when you edit your own profile', async () => {
     mockGetLoggedInUser.mockResolvedValue({ id: 'me', name: 'harsh' });
     mockUpdateUserDetail.mockResolvedValue({
