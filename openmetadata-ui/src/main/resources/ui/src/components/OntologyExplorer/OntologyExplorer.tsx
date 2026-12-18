@@ -51,7 +51,6 @@ import { buildOntologySlideoutEntityDetails } from './buildOntologySlideoutEntit
 import ExportGraphPanel from './ExportGraphPanel';
 import GraphSettingsPanel from './GraphSettingsPanel';
 import { useOntologyExplorer } from './hooks/useOntologyExplorer';
-import { MAX_RELATION_NODES } from './hooks/useRelationPages';
 import OntologyAuthoringInspector from './OntologyAuthoringInspector';
 import OntologyControlButtons from './OntologyControlButtons';
 import OntologyDataGraph from './OntologyDataGraph';
@@ -864,20 +863,14 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
             })}
           </Typography>
         )}
-        {loadedTermCount >= MAX_RELATION_NODES ? (
-          <Typography size="text-sm">
-            {t('server.entity-limit-reached', { entity: t('label.graph') })}
-          </Typography>
-        ) : (
-          <Button
-            color="secondary"
-            data-testid="ontology-load-more-terms"
-            isLoading={isLoadingMore}
-            size="sm"
-            onPress={handleLoadMore}>
-            {t('label.load-more')}
-          </Button>
-        )}
+        <Button
+          color="secondary"
+          data-testid="ontology-load-more-terms"
+          isLoading={isLoadingMore}
+          size="sm"
+          onPress={handleLoadMore}>
+          {t('label.load-more')}
+        </Button>
       </Card>
     ) : null;
 
