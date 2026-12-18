@@ -23,6 +23,7 @@ import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { useArticleDraftStore } from '../../../hooks/useArticleDraftStore';
 import { KnowledgePage } from '../../../interface/knowledge-center.interface';
+import { serveShellChrome } from '../../../test/browser/app-mode/appMode';
 import {
   replaceEditorText,
   sentSearches,
@@ -41,9 +42,13 @@ import {
   Persona,
   servePersona,
 } from '../../../test/browser/fixtures/personas';
-import { worker } from '../../../test/browser/msw';
+import { EMPTY_LIST, worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
-import { currentUrl, renderApp } from '../../../test/browser/renderWithApp';
+import {
+  currentUrl,
+  renderAiApp,
+  renderApp,
+} from '../../../test/browser/renderWithApp';
 import { scaled, suiteTimeout } from '../../../test/browser/timeouts';
 
 // The body and title save 3 s after the last keystroke.
@@ -437,3 +442,96 @@ describe('Context Center article page', suiteTimeout(120_000), () => {
     }
   );
 });
+
+// AskCollateContextCenter.spec.ts (Collate) moves around an article in the AI
+// shell: its tabs, version page and breadcrumb all keep the shell.
+describe(
+  'Context Center article page in AI mode',
+  suiteTimeout(120_000),
+  () => {
+    const article = makeArticle(1);
+    const detail = `/context-center/articles/${article.fullyQualifiedName}`;
+
+    const openAiArticle = async () => {
+      serveShellChrome();
+      const server = serve([article]);
+      // The sub-nav's counts, and the dashboard the breadcrumb leads to.
+      worker.use(
+        http.get('/api/v1/contextCenter/drive/files', () =>
+          HttpResponse.json(EMPTY_LIST)
+        ),
+        http.get('/api/v1/contextCenter/drive/folders', () =>
+          HttpResponse.json(EMPTY_LIST)
+        )
+      );
+
+      await renderAiApp(detail, ADMIN.user);
+
+      await expect
+        .element(title(), { timeout: scaled(60_000) })
+        .toHaveValue(article.displayName ?? '');
+      await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
+
+      await networkIdle();
+
+      return server;
+    };
+
+    const openVersion = async () => {
+      await userEvent.click(header().getByTestId('version-btn'));
+      await arrivesAt(`${detail}/versions/${article.version}`);
+
+      await expect
+        .element(page.getByTestId('article-version-header'))
+        .toBeVisible();
+    };
+
+    test('the activity tab keeps the article URL in the shell', async () => {
+      await openAiArticle();
+
+      await userEvent.click(header().getByRole('tab', { name: /activity/i }));
+
+      await arrivesAt(`${detail}/activity_feed`);
+
+      await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
+    });
+
+    test('the version button opens the version page', async () => {
+      await openAiArticle();
+
+      await openVersion();
+
+      await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
+    });
+
+    test('closing the version timeline returns to the article', async () => {
+      const server = await openAiArticle();
+
+      await openVersion();
+      const reads = server.reads.length;
+      await userEvent.click(page.getByTestId('version-history-close'));
+
+      await arrivesAt(detail);
+
+      await expect.element(header()).toBeVisible();
+      await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
+      await expect.poll(() => server.reads.length).toBeGreaterThan(reads);
+    });
+
+    test('the Context Center breadcrumb leads back to the dashboard', async () => {
+      await openAiArticle();
+
+      await userEvent.click(
+        header().getByTestId('breadcrumb').getByRole('link', {
+          name: 'Context Center',
+        })
+      );
+
+      await arrivesAt('/context-center/overview');
+
+      await expect
+        .element(page.getByTestId('context-center-dashboard-page'))
+        .toBeVisible();
+    });
+  }
+);
