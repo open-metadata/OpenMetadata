@@ -1903,6 +1903,26 @@ class ODCSConverterTest {
   }
 
   @Test
+  void smartMergeKeepsTheExistingOdcsQualityRules() {
+    ODCSQualityRule existingRule =
+        new ODCSQualityRule()
+            .withName("id_not_null")
+            .withType(ODCSQualityRule.Type.LIBRARY)
+            .withMetric(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES)
+            .withColumn("id");
+    DataContract existing =
+        new DataContract()
+            .withId(UUID.randomUUID())
+            .withName("existing_contract")
+            .withOdcsQualityRules(List.of(existingRule));
+
+    DataContract merged =
+        ODCSConverter.smartMerge(existing, new DataContract().withName("imported_contract"));
+
+    assertEquals(List.of(existingRule), merged.getOdcsQualityRules());
+  }
+
+  @Test
   void testSmartMerge_OverridesExtension() {
     DataContract existing = new DataContract();
     existing.setId(UUID.randomUUID());
