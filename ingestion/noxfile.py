@@ -409,6 +409,7 @@ def cli_e2e(session):
             "dbt_cloud": "4",
             "datalake_s3": "4",
             "athena": "4",
+            "quicksight": "4",
         }.get(connector)
         if workers:
             pytest_args.extend(["-n", workers])
