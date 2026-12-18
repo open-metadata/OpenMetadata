@@ -41,6 +41,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 public class GcpCredentialsClassConverter extends ClassConverter {
 
   private static final String GCP_CONFIG = "gcpConfig";
+  private static final String GCP_ADC_TYPE = "gcp_adc";
   private static final List<Class<?>> CONNECTION_CLASSES =
       List.of(GCPValues.class, GCPCredentialsPath.class, GCPExternalAccount.class);
 
@@ -52,7 +53,7 @@ public class GcpCredentialsClassConverter extends ClassConverter {
   public Object convert(Object object) {
     GCPCredentials gcpCredentials = (GCPCredentials) JsonUtils.convertValue(object, this.clazz);
 
-    Object gcpConfig = gcpCredentials.getGcpConfig();
+    final Object gcpConfig = gcpCredentials.getGcpConfig();
     if (gcpConfig != null && !isGcpAdc(gcpConfig)) {
       tryToConvert(GCP_CONFIG, gcpConfig, CONNECTION_CLASSES)
           .ifPresent(gcpCredentials::setGcpConfig);
@@ -66,7 +67,7 @@ public class GcpCredentialsClassConverter extends ClassConverter {
    * generated POJO and must be left as the {@link java.util.LinkedHashMap} Jackson produced. See
    * the class-level Javadoc.
    */
-  private static boolean isGcpAdc(Object gcpConfig) {
-    return gcpConfig instanceof Map<?, ?> map && "gcp_adc".equals(map.get("type"));
+  private static boolean isGcpAdc(final Object gcpConfig) {
+    return gcpConfig instanceof Map<?, ?> map && GCP_ADC_TYPE.equals(map.get("type"));
   }
 }

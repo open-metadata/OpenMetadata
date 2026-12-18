@@ -48,7 +48,7 @@ class GcpCredentialsClassConverterTest {
    */
   @Test
   void convertServiceAccountTypesIntoGcpValues() {
-    Map<String, Object> gcpConfig =
+    final Map<String, Object> gcpConfig =
         new LinkedHashMap<>(
             Map.of(
                 "type", "service_account",
@@ -56,10 +56,10 @@ class GcpCredentialsClassConverterTest {
                 "privateKey", PRIVATE_KEY,
                 "clientEmail", "sa@my-project.iam.gserviceaccount.com"));
 
-    Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
+    final Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
 
-    GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
-    GCPValues values = assertInstanceOf(GCPValues.class, credentials.getGcpConfig());
+    final GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
+    final GCPValues values = assertInstanceOf(GCPValues.class, credentials.getGcpConfig());
     assertEquals("service_account", values.getType());
     assertEquals("my-project", values.getProjectId());
     assertEquals(PRIVATE_KEY, values.getPrivateKey());
@@ -72,15 +72,15 @@ class GcpCredentialsClassConverterTest {
    */
   @Test
   void convertAdcLeavesUntypedMapWithoutInjectedDefaults() {
-    Map<String, Object> gcpConfig =
+    final Map<String, Object> gcpConfig =
         new LinkedHashMap<>(Map.of("type", "gcp_adc", "projectId", "my-project"));
 
-    Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
+    final Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
 
-    GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
+    final GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
     assertFalse(
         credentials.getGcpConfig() instanceof GCPValues, "ADC must not bind into GCPValues");
-    Map<?, ?> gcpConfigMap = assertInstanceOf(Map.class, credentials.getGcpConfig());
+    final Map<?, ?> gcpConfigMap = assertInstanceOf(Map.class, credentials.getGcpConfig());
     // Exactly the user's payload -- no injected Google endpoint defaults.
     assertEquals(Map.of("type", "gcp_adc", "projectId", "my-project"), gcpConfigMap);
     assertFalse(gcpConfigMap.containsKey("authUri"));
@@ -96,14 +96,14 @@ class GcpCredentialsClassConverterTest {
    */
   @Test
   void convertCredentialsPathTypesIntoGcpCredentialsPath() {
-    Map<String, Object> gcpConfig =
+    final Map<String, Object> gcpConfig =
         new LinkedHashMap<>(
             Map.of("type", "gcp_credential_path", "path", "/tmp/creds.json", "projectId", "p"));
 
-    Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
+    final Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
 
-    GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
-    GCPCredentialsPath path =
+    final GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
+    final GCPCredentialsPath path =
         assertInstanceOf(GCPCredentialsPath.class, credentials.getGcpConfig());
     assertEquals("gcp_credential_path", path.getType());
     assertEquals("/tmp/creds.json", path.getPath());
@@ -113,7 +113,7 @@ class GcpCredentialsClassConverterTest {
   /** The {@code external_account} branch has a generated POJO and must be typed into it. */
   @Test
   void convertExternalAccountTypesIntoGcpExternalAccount() {
-    Map<String, Object> gcpConfig =
+    final Map<String, Object> gcpConfig =
         new LinkedHashMap<>(
             Map.of(
                 "type", "external_account",
@@ -123,10 +123,10 @@ class GcpCredentialsClassConverterTest {
                 "tokenURL", "https://sts.googleapis.com/v1/token",
                 "credentialSource", Map.of("file", "/tmp/token")));
 
-    Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
+    final Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
 
-    GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
-    GCPExternalAccount external =
+    final GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
+    final GCPExternalAccount external =
         assertInstanceOf(GCPExternalAccount.class, credentials.getGcpConfig());
     assertEquals("external_account", external.getType());
     assertEquals(
@@ -142,13 +142,13 @@ class GcpCredentialsClassConverterTest {
    */
   @Test
   void convertMissingTypeDefaultsToServiceAccount() {
-    Map<String, Object> gcpConfig =
+    final Map<String, Object> gcpConfig =
         new LinkedHashMap<>(Map.of("projectId", "my-project", "privateKey", PRIVATE_KEY));
 
-    Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
+    final Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
 
-    GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
-    GCPValues values = assertInstanceOf(GCPValues.class, credentials.getGcpConfig());
+    final GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
+    final GCPValues values = assertInstanceOf(GCPValues.class, credentials.getGcpConfig());
     assertEquals("service_account", values.getType());
     assertEquals("my-project", values.getProjectId());
   }
@@ -161,14 +161,14 @@ class GcpCredentialsClassConverterTest {
    */
   @Test
   void convertUnrecognisedTypeFallsBackToGcpValues() {
-    Map<String, Object> gcpConfig =
+    final Map<String, Object> gcpConfig =
         new LinkedHashMap<>(
             Map.of("type", "not_a_real_branch", "projectId", "p", "privateKey", PRIVATE_KEY));
 
-    Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
+    final Object result = converter.convert(Map.of("gcpConfig", gcpConfig));
 
-    GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
-    GCPValues values = assertInstanceOf(GCPValues.class, credentials.getGcpConfig());
+    final GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
+    final GCPValues values = assertInstanceOf(GCPValues.class, credentials.getGcpConfig());
     assertEquals("not_a_real_branch", values.getType());
     assertEquals("p", values.getProjectId());
     assertEquals(PRIVATE_KEY, values.getPrivateKey());
@@ -177,9 +177,9 @@ class GcpCredentialsClassConverterTest {
   /** A {@code null} {@code gcpConfig} is a no-op (no {@code NullPointerException}). */
   @Test
   void convertNullGcpConfigIsNoOp() {
-    Object result = converter.convert(Map.of());
+    final Object result = converter.convert(Map.of());
 
-    GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
+    final GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, result);
     assertNull(credentials.getGcpConfig());
   }
 
@@ -190,19 +190,20 @@ class GcpCredentialsClassConverterTest {
    */
   @Test
   void datalakeGcsConfigKeepsAdcUntyped() {
-    Map<String, Object> gcpConfig =
+    final Map<String, Object> gcpConfig =
         new LinkedHashMap<>(Map.of("type", "gcp_adc", "projectId", "my-project"));
-    Map<String, Object> securityConfig = Map.of("gcpConfig", gcpConfig);
+    final Map<String, Object> securityConfig = Map.of("gcpConfig", gcpConfig);
 
-    Object result =
+    final Object result =
         ClassConverterFactory.getConverter(GCSConfig.class)
             .convert(Map.of("securityConfig", securityConfig));
 
-    GCSConfig gcs = assertInstanceOf(GCSConfig.class, result);
-    GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, gcs.getSecurityConfig());
+    final GCSConfig gcs = assertInstanceOf(GCSConfig.class, result);
+    final GCPCredentials credentials =
+        assertInstanceOf(GCPCredentials.class, gcs.getSecurityConfig());
     assertFalse(
         credentials.getGcpConfig() instanceof GCPValues, "ADC must not bind into GCPValues");
-    Map<?, ?> gcpConfigMap = assertInstanceOf(Map.class, credentials.getGcpConfig());
+    final Map<?, ?> gcpConfigMap = assertInstanceOf(Map.class, credentials.getGcpConfig());
     assertEquals(Map.of("type", "gcp_adc", "projectId", "my-project"), gcpConfigMap);
     assertFalse(gcpConfigMap.containsKey("authUri"));
     assertFalse(gcpConfigMap.containsKey("tokenUri"));
@@ -216,19 +217,20 @@ class GcpCredentialsClassConverterTest {
    */
   @Test
   void datalakeGcsConfigTypesServiceAccount() {
-    Map<String, Object> gcpConfig =
+    final Map<String, Object> gcpConfig =
         new LinkedHashMap<>(
             Map.of(
                 "type", "service_account", "projectId", "my-project", "privateKey", PRIVATE_KEY));
-    Map<String, Object> securityConfig = Map.of("gcpConfig", gcpConfig);
+    final Map<String, Object> securityConfig = Map.of("gcpConfig", gcpConfig);
 
-    Object result =
+    final Object result =
         ClassConverterFactory.getConverter(GCSConfig.class)
             .convert(Map.of("securityConfig", securityConfig));
 
-    GCSConfig gcs = assertInstanceOf(GCSConfig.class, result);
-    GCPCredentials credentials = assertInstanceOf(GCPCredentials.class, gcs.getSecurityConfig());
-    GCPValues values = assertInstanceOf(GCPValues.class, credentials.getGcpConfig());
+    final GCSConfig gcs = assertInstanceOf(GCSConfig.class, result);
+    final GCPCredentials credentials =
+        assertInstanceOf(GCPCredentials.class, gcs.getSecurityConfig());
+    final GCPValues values = assertInstanceOf(GCPValues.class, credentials.getGcpConfig());
     assertEquals(PRIVATE_KEY, values.getPrivateKey());
   }
 }
