@@ -256,36 +256,39 @@ describe('GenericProvider', () => {
   it.each([
     [false, 'ActivityThreadPanel', ActivityThreadPanel],
     [true, 'ConversationDrawer', ConversationDrawer],
-  ])('opens a thread link (AI mode: %s) in %s', (isAiMode, name, drawer) => {
-    mockIsAiMode = isAiMode;
-    render(
-      <MemoryRouter>
-        <GenericProvider {...defaultProps}>
-          <TestComponent />
-        </GenericProvider>
-      </MemoryRouter>
-    );
+  ])(
+    'opens a thread link (AI mode: %s) in %s',
+    async (isAiMode, name, drawer) => {
+      mockIsAiMode = isAiMode;
+      render(
+        <MemoryRouter>
+          <GenericProvider {...defaultProps}>
+            <TestComponent />
+          </GenericProvider>
+        </MemoryRouter>
+      );
 
-    // Initially, thread panel should not be visible
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      // Initially, thread panel should not be visible
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    // Open thread panel
-    fireEvent.click(screen.getByText('Open Thread'));
+      // Open thread panel
+      fireEvent.click(screen.getByText('Open Thread'));
 
-    expect(screen.getByText(name)).toBeInTheDocument();
-    expect(drawer).toHaveBeenCalledWith(
-      expect.objectContaining({
-        open: true,
-        threadLink: 'test-link',
-      }),
-      {}
-    );
-    expect(
-      screen.queryByText(
-        isAiMode ? 'ActivityThreadPanel' : 'ConversationDrawer'
-      )
-    ).not.toBeInTheDocument();
-  });
+      expect(await screen.findByText(name)).toBeInTheDocument();
+      expect(drawer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          open: true,
+          threadLink: 'test-link',
+        }),
+        {}
+      );
+      expect(
+        screen.queryByText(
+          isAiMode ? 'ActivityThreadPanel' : 'ConversationDrawer'
+        )
+      ).not.toBeInTheDocument();
+    }
+  );
 
   it('should update context values when props change', () => {
     const { rerender } = render(

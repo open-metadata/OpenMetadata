@@ -37,7 +37,6 @@ import {
 } from '../../../utils/TablePureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
-import ThreadLinkDrawer from '../../activity-feed/ConversationDrawer/ThreadLinkDrawer';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import {
   ColumnFieldUpdate,
@@ -45,6 +44,10 @@ import {
 } from '../../Database/ColumnDetailPanel/ColumnDetailPanel.interface';
 import { createGenericContext } from './GenericContext';
 import { GenericProviderProps } from './GenericProvider.interface';
+
+const ThreadLinkDrawer = withSuspenseFallback(
+  lazy(() => import('../../activity-feed/ConversationDrawer/ThreadLinkDrawer'))
+);
 
 const ColumnDetailPanel = withSuspenseFallback(
   lazy(() =>
