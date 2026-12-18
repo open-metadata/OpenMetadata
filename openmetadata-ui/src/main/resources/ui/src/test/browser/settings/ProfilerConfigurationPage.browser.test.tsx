@@ -15,9 +15,14 @@
  * (`/settings/preferences/profiler-configuration`). The platform-settings
  * version of the same form is in ProfilePlatformSettings.browser.test.tsx.
  */
+import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { MetricType } from '../../../generated/configuration/profilerConfiguration';
+import {
+  DataType,
+  MetricType,
+} from '../../../generated/configuration/profilerConfiguration';
+import { worker } from '../msw';
 import { currentUrl } from '../renderWithApp';
 import { closeToastsAfterEach, renderWithToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
@@ -213,5 +218,71 @@ describe('Preferences › Profiler Configuration', suiteTimeout(150_000), () => 
     await expect
       .element(page.getByText(/Profiler Configuration updated successfully/))
       .toBeVisible();
+  });
+
+  // https://github.com/open-metadata/OpenMetadata/issues/40503: saving the
+  // empty form shown after a failed load wiped the stored rules.
+  test('a failed load shows an error with Reload and no Save; Reload restores the stored rules', async () => {
+    const stored = {
+      metricConfiguration: [
+        {
+          dataType: DataType.Int,
+          metrics: [MetricType.Mean, MetricType.Max, MetricType.Min],
+        },
+        {
+          dataType: DataType.Varchar,
+          metrics: [MetricType.MaxLength],
+          disabled: true,
+        },
+      ],
+      sampleDataConfig: { storeSampleData: true, readSampleData: true },
+    };
+    const settings = serveSetting('profilerConfiguration', stored);
+    let failLoad = true;
+    worker.use(
+      http.get('/api/v1/system/settings/profilerConfiguration', () =>
+        failLoad
+          ? HttpResponse.json(
+              { code: 500, message: 'Settings store is unavailable' },
+              { status: 500 }
+            )
+          : undefined
+      )
+    );
+    await renderWithToasts('/settings/preferences');
+    await userEvent.click(byTestId('preferences.profiler-configuration'));
+
+    await expect
+      .element(byTestId('profiler-config-load-error'), {
+        timeout: scaled(30_000),
+      })
+      .toBeVisible();
+    await expect
+      .element(page.getByText('Error while fetching Profiler Configuration'))
+      .toBeVisible();
+    await expect
+      .element(page.getByText('Settings store is unavailable'))
+      .toBeVisible();
+    await expect.element(byTestId('breadcrumb')).toBeVisible();
+    await expect.element(byTestId('save-button')).not.toBeInTheDocument();
+    await expect.element(byTestId('add-fields')).not.toBeInTheDocument();
+
+    failLoad = false;
+    await userEvent.click(page.getByRole('button', { name: 'Reload' }));
+
+    await expect
+      .element(byTestId('profiler-data-type-1'), { timeout: scaled(30_000) })
+      .toHaveTextContent('VARCHAR');
+    await expect
+      .element(byTestId('profiler-data-type-0'))
+      .toHaveTextContent('INT');
+
+    expect(settings.puts).toEqual([]);
+
+    await userEvent.click(byTestId('save-button'));
+
+    await expect.poll(() => settings.puts).toHaveLength(1);
+
+    expect(settings.puts[0].config_value).toEqual(stored);
   });
 });

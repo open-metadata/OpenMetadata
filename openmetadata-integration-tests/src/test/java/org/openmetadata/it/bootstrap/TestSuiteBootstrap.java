@@ -54,6 +54,7 @@ import org.junit.platform.launcher.LauncherSession;
 import org.junit.platform.launcher.LauncherSessionListener;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.configuration.pipelineServiceClient.Parameters;
 import org.openmetadata.schema.api.configuration.pipelineServiceClient.PipelineServiceClientConfiguration;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
@@ -371,7 +372,7 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
         // The parallel lane outgrew 2g at its very tail: InnoDB reports "The table ... is full",
         // every COMMIT then stalls, and the lane idles into its job timeout. tmpfs only consumes
         // memory for what is written, so the larger cap costs nothing until it is needed.
-        mysql.withTmpFs(java.util.Map.of("/var/lib/mysql", "rw,size=3g"));
+        mysql.withTmpFs(Map.of("/var/lib/mysql", "rw,size=3g"));
       }
       mysql.withCreateContainerCmdModifier(
           cmd ->
@@ -427,7 +428,7 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
           "-c",
           "work_mem=32MB");
       if (Boolean.parseBoolean(System.getProperty("dbContainerTmpfs", "true"))) {
-        postgres.withTmpFs(java.util.Map.of("/var/lib/postgresql/data", "rw,size=2g"));
+        postgres.withTmpFs(Map.of("/var/lib/postgresql/data", "rw,size=2g"));
       }
       postgres.withCreateContainerCmdModifier(
           cmd -> {
@@ -476,8 +477,7 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       // into whichever test runs next. 2g heap + 2g tmpfs gives the headroom to absorb that load.
       opensearch.withEnv("OPENSEARCH_JAVA_OPTS", "-Xms2g -Xmx2g");
       opensearch.withStartupAttempts(3);
-      opensearch.withTmpFs(
-          java.util.Map.of("/usr/share/opensearch/data", "rw,size=2g,uid=1000,gid=1000"));
+      opensearch.withTmpFs(Map.of("/usr/share/opensearch/data", "rw,size=2g,uid=1000,gid=1000"));
       opensearch.withCreateContainerCmdModifier(
           cmd ->
               cmd.getHostConfig()
@@ -501,9 +501,12 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       elasticsearch.withEnv("discovery.type", "single-node");
       elasticsearch.withEnv("xpack.security.enabled", "false");
       elasticsearch.withEnv("search.max_open_scroll_context", MAX_OPEN_SCROLL_CONTEXTS);
-      elasticsearch.withEnv("ES_JAVA_OPTS", "-Xms1g -Xmx1g");
+      // The same 2g heap and 2g tmpfs as OpenSearch above, for the same load. At 1g the parallel
+      // lane's update-by-query tasks ran 5 to 20 times longer than on OpenSearch, and a single
+      // lineage or search call outlasted the wait of the test that sent it.
+      elasticsearch.withEnv("ES_JAVA_OPTS", "-Xms2g -Xmx2g");
       elasticsearch.withStartupAttempts(3);
-      elasticsearch.withTmpFs(java.util.Map.of("/usr/share/elasticsearch/data", "rw,size=1g"));
+      elasticsearch.withTmpFs(Map.of("/usr/share/elasticsearch/data", "rw,size=2g"));
       elasticsearch.setWaitStrategy(
           new LogMessageWaitStrategy()
               .withRegEx(".*(\"message\":\\s?\"started[\\s?|\"].*|] started\n$)")
@@ -1535,7 +1538,23 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
     configurePipelineServiceClient(config);
     configureCache(config);
     configureRdf(config);
+    configureMcp(config);
     return config;
+  }
+
+  // Parallel IT classes share one server and mostly one admin user, so the per-user tool-call
+  // limit would refuse their calls (ADR:2026-12-15-mcp-limits-tool-calls-per-user). Unit tests
+  // cover the limit itself.
+  // The OIDC sign-in client also takes its HTTP timeouts from this block
+  // (AuthenticationCodeFlowHandler). Before the block existed it ran on pac4j's defaults, 500 ms to
+  // connect and 5 s to read; the schema defaults of 30 s would let a stalled provider outlast the
+  // SSO tests' 30 s request timeout, so keep pac4j's values.
+  private static void configureMcp(OpenMetadataApplicationConfig config) {
+    if (config.getMcpConfiguration() == null) {
+      config.setMcpConfiguration(
+          new MCPConfiguration().withConnectTimeout(500).withReadTimeout(5000));
+    }
+    config.getMcpConfiguration().setToolCallsPerMinute(0);
   }
 
   private static String getProjectRoot() {

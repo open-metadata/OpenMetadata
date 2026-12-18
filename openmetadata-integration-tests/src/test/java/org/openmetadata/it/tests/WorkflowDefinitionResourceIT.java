@@ -13272,8 +13272,8 @@ public class WorkflowDefinitionResourceIT {
 
   @RetryingTest(2)
   @Order(39)
-  void test_reviewerChangeKeepsApprovalTaskAssignees(TestNamespace ns) throws Exception {
-    LOG.info("Starting test_reviewerChangeKeepsApprovalTaskAssignees");
+  void test_reviewerChangeMovesApprovalTaskToTheNewReviewer(TestNamespace ns) throws Exception {
+    LOG.info("Starting test_reviewerChangeMovesApprovalTaskToTheNewReviewer");
 
     OpenMetadataClient client = SdkClients.adminClient();
     String suffix = UUID.randomUUID().toString().substring(0, 8);
@@ -13447,28 +13447,25 @@ public class WorkflowDefinitionResourceIT {
         "reviewer2 should now be the reviewer");
     LOG.debug("Tag reviewer changed from reviewer1 to reviewer2");
 
-    // Task assignees are a point-in-time snapshot owned by the workflow: a reviewer change neither
-    // patches the open task nor (with "reviewers" excluded) re-triggers the workflow.
+    // With "reviewers" excluded the change does not start the workflow again, so the open approval
+    // step follows the entity: the same task is now asked of the new reviewer
+    // (ADR:2026-12-09-derived-task-assignees-follow-the-entity).
     final UUID taskId = approvalTask.getId();
-    await("task " + taskId + " keeps its original assignees after the reviewer change")
-        .during(Duration.ofSeconds(3))
-        .atMost(Duration.ofSeconds(10))
+    await("task " + taskId + " follows the reviewer change")
+        .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofSeconds(1))
         .untilAsserted(
             () -> {
               Task task = openApprovalTaskById(tag.getFullyQualifiedName(), taskId);
               assertNotNull(task, "The approval task should still be open");
               assertEquals(taskId, task.getId(), "The reviewer change must not supersede the task");
-              Set<UUID> taskAssignees = assigneeIds(task);
-              assertTrue(
-                  taskAssignees.contains(reviewer1.getId()),
-                  "reviewer1 should remain assigned, assignees=" + taskAssignees);
-              assertFalse(
-                  taskAssignees.contains(reviewer2.getId()),
-                  "reviewer2 must not be injected into the open task, assignees=" + taskAssignees);
+              assertEquals(
+                  Set.of(reviewer2.getId()),
+                  assigneeIds(task),
+                  "the open task is asked of the new reviewer only");
             });
 
-    LOG.info("test_reviewerChangeKeepsApprovalTaskAssignees completed successfully");
+    LOG.info("test_reviewerChangeMovesApprovalTaskToTheNewReviewer completed successfully");
   }
 
   @RetryingTest(2)

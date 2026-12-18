@@ -22,6 +22,7 @@ java-unit:
   - '.github/scripts/summarize_surefire.py'
   - 'specs/tla/**'
   - 'openmetadata-service/**'
+  - 'openmetadata-mcp/**'
   - 'openmetadata-spec/**'
   - 'openmetadata-shaded-deps/**'
   - 'common/**'
@@ -165,6 +166,13 @@ python-backend:
 airflow-apis:
   - openmetadata-airflow-apis/**/!(*.md)
   - .github/actions/python-airflow-apis/**
+  - ingestion/setup.py
+  - ingestion/pyproject.toml
+  - openmetadata-airflow-apis/pyproject.toml
+  - openmetadata-airflow-apis/uv.lock
+  - scripts/python_tools.py
+  - .github/actions/setup-uv/**
+  - .github/scripts/check_airflow_api_lock.py
 python-static:
   - scripts/update_version.py
   - .github/scripts/tests/test_python_ci.py
@@ -235,6 +243,7 @@ ci-rules:
   - ".github/ci/**"
   - ".github/workflows/**"
   - ".github/scripts/check_pr_workflow_security.py"
+  - ".github/scripts/check_airflow_api_lock.py"
   - ".github/scripts/configure_docker_storage.sh"
   - ".github/scripts/nightly_summary.py"
   - ".github/scripts/prune_ghcr_package.py"

@@ -154,14 +154,18 @@ export const postService = async (
   return response.data;
 };
 
-export const addServiceFollower = async (id: string, userId: string) => {
+export const addServiceFollower = async (
+  id: string,
+  userId: string,
+  serviceCat: string
+) => {
   const response = await APIClient.put<
     string,
     AxiosResponse<{
       changeDescription: { fieldsAdded: { newValue: EntityReference[] }[] };
     }>
   >(
-    `/services/databaseServices/${id}/followers`,
+    `/services/${serviceCat}/${id}/followers`,
     userId,
     APPLICATION_JSON_CONTENT_TYPE_HEADER
   );
@@ -169,14 +173,18 @@ export const addServiceFollower = async (id: string, userId: string) => {
   return response.data;
 };
 
-export const removeServiceFollower = async (id: string, userId: string) => {
+export const removeServiceFollower = async (
+  id: string,
+  userId: string,
+  serviceCat: string
+) => {
   const response = await APIClient.delete<
     string,
     AxiosResponse<{
       changeDescription: { fieldsDeleted: { oldValue: EntityReference[] }[] };
     }>
   >(
-    `/services/databaseServices/${id}/followers/${userId}`,
+    `/services/${serviceCat}/${id}/followers/${userId}`,
     APPLICATION_JSON_CONTENT_TYPE_HEADER
   );
 

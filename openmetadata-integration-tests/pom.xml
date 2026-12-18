@@ -11,7 +11,7 @@
   <packaging>jar</packaging>
   <properties>
     <maven.surefire.version>3.1.2</maven.surefire.version>
-    <maven.failsafe.version>3.6.1</maven.failsafe.version>
+    <maven.failsafe.version>3.7.0</maven.failsafe.version>
     <junit.jupiter.version>${org.junit.jupiter.version}</junit.jupiter.version>
     <junit.platform.version>${org.junit.platform.version}</junit.platform.version>
     <dockerjava.version>3.7.1</dockerjava.version>
@@ -27,7 +27,7 @@
     <integrationTests.skipIsolated>${skipITs}</integrationTests.skipIsolated>
     <integrationTests.skipParallel>${skipITs}</integrationTests.skipParallel>
     <integrationTests.forkTimeoutSeconds>3600</integrationTests.forkTimeoutSeconds>
-    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,ActivityFeedPipelineIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,NativeOntologyEveryPackInstallIT,NativeOntologyPackSubclassIT,DataProductDeleteRaceIT,TaskAssigneeCleanupConcurrentEdgeEditIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT</integrationTests.globalStateTests>
+    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,ActivityFeedPipelineIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,VectorChunkParentChangeIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,DataProductDeleteRaceIT,TaskAssigneeCleanupConcurrentEdgeEditIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,PipelineStatusTableSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT</integrationTests.globalStateTests>
     <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT,DomainAuthContextTwoProcessIT</integrationTests.multiNodeTests>
     <integrationTests.retryQueueTests>SearchIndexRetryQueueIT</integrationTests.retryQueueTests>
     <!-- Tests that need the RDF store. The rdf lane runs them against the published
@@ -201,7 +201,7 @@
     <dependency>
       <groupId>com.microsoft.playwright</groupId>
       <artifactId>playwright</artifactId>
-      <version>1.65.1</version>
+      <version>1.65.2</version>
       <scope>test</scope>
     </dependency>
     <!--
@@ -288,13 +288,13 @@
     <dependency>
       <groupId>org.apache.poi</groupId>
       <artifactId>poi</artifactId>
-      <version>6.0.0</version>
+      <version>6.0.1</version>
       <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>org.apache.poi</groupId>
       <artifactId>poi-ooxml</artifactId>
-      <version>6.0.0</version>
+      <version>6.0.1</version>
       <scope>test</scope>
     </dependency>
   </dependencies>
@@ -493,6 +493,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -511,7 +512,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -584,6 +584,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -602,7 +603,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -705,6 +705,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -723,7 +724,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -795,6 +795,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -813,7 +814,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -917,6 +917,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -935,7 +936,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1008,6 +1008,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -1026,7 +1027,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1130,6 +1130,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -1148,7 +1149,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1220,6 +1220,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -1238,7 +1239,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1341,6 +1341,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -1359,7 +1360,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1431,6 +1431,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -1449,7 +1450,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1551,6 +1551,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -1569,7 +1570,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1642,6 +1642,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -1660,7 +1661,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1779,6 +1779,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -1797,7 +1798,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1871,6 +1871,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -1889,7 +1890,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1999,6 +1999,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -2017,7 +2018,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -2090,6 +2090,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -2108,7 +2109,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
