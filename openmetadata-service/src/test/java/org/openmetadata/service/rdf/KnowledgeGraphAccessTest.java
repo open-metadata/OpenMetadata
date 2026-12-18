@@ -154,6 +154,17 @@ class KnowledgeGraphAccessTest {
   }
 
   @Test
+  void theHealthEntryAddsNoHintWhenEnforcementIsOffAndTheFilterIsConfirmed() {
+    final RdfRepository repository = servingRepository();
+    when(repository.refreshPolicyAstSupport()).thenReturn(true);
+
+    final StepValidation entry = healthEntry(repository, false);
+
+    assertTrue(entry.getPassed());
+    assertEquals(KnowledgeGraphAccess.POLICY_FILTER_PASSED_MESSAGE, entry.getMessage());
+  }
+
+  @Test
   void anUnconfirmedEnablementWarningIsLoggedOnce() {
     final RdfRepository repository = servingRepository();
     when(repository.refreshPolicyAstSupport()).thenThrow(new IllegalStateException("Unavailable"));
@@ -167,11 +178,11 @@ class KnowledgeGraphAccessTest {
               repository, graphEnforcement(false), graphEnforcement(true));
       assertEquals(List.of(KnowledgeGraphAccess.UNVERIFIED_FILTER_WARNING), warnings);
       assertEquals(
-          1,
+          warnings,
           appender.list.stream()
               .filter(event -> event.getLevel() == Level.WARN)
-              .filter(event -> warnings.contains(event.getFormattedMessage()))
-              .count());
+              .map(ILoggingEvent::getFormattedMessage)
+              .toList());
     } finally {
       logger.detachAppender(appender);
       appender.stop();

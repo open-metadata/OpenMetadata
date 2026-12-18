@@ -39,11 +39,11 @@ public final class KnowledgeGraphAccess {
   static final String POLICY_FILTER_ENFORCEMENT_OFF_HINT =
       " The policy filter is needed before enabling Knowledge Graph enforcement.";
   static final String MISSING_FILTER_WARNING =
-      "Knowledge Graph enforcement is saved and on, but %s Until then, knowledge graph reads by"
+      "Knowledge Graph enforcement is saved and on. %s Until then, knowledge graph reads by"
           + " users who are not administrators answer 503.";
   static final String UNVERIFIED_FILTER_WARNING =
       "Knowledge Graph enforcement is saved and on, but the RDF policy filter could not be"
-          + " verified because the RDF store did not answer. If the filter is missing, knowledge"
+          + " verified. If the filter is missing, knowledge"
           + " graph reads by users who are not administrators answer 503 until it is installed;"
           + " the OpenMetadata Health page reports the Knowledge Graph policy filter.";
 
@@ -53,7 +53,7 @@ public final class KnowledgeGraphAccess {
     AVAILABLE,
     /** The store answered and does not advertise the filter. */
     MISSING,
-    /** The store did not answer, so nothing is known. */
+    /** The probe could not confirm filter support. */
     UNCONFIRMED
   }
 
@@ -72,7 +72,7 @@ public final class KnowledgeGraphAccess {
               ? PolicyFilterState.AVAILABLE
               : PolicyFilterState.MISSING;
     } catch (RuntimeException exception) {
-      LOG.warn("Could not confirm whether the RDF store applies the policy filter", exception);
+      LOG.debug("Could not confirm whether the RDF store applies the policy filter", exception);
       state = PolicyFilterState.UNCONFIRMED;
     }
     return state;
@@ -81,7 +81,8 @@ public final class KnowledgeGraphAccess {
   /**
    * The Health page entry for the policy filter: passed when the serving store advertises it,
    * failed with guidance when it is missing or unconfirmed while enforcement is on. When
-   * enforcement is off the step passes with a reminder about the prerequisite.
+   * enforcement is off the step passes; if the filter is missing or unconfirmed it adds a reminder
+   * about the prerequisite.
    */
   public static StepValidation policyFilterValidation(final RdfRepository repository) {
     final StepValidation validation =
@@ -98,6 +99,8 @@ public final class KnowledgeGraphAccess {
     }
     if (!enforced && state != PolicyFilterState.AVAILABLE) {
       validation.setMessage(validation.getMessage() + POLICY_FILTER_ENFORCEMENT_OFF_HINT);
+    } else if (state == PolicyFilterState.UNCONFIRMED) {
+      LOG.warn(POLICY_FILTER_UNCONFIRMED_MESSAGE);
     }
     return validation;
   }
@@ -126,17 +129,14 @@ public final class KnowledgeGraphAccess {
   }
 
   private static String policyFilterWarning(final RdfRepository repository) {
-    String warning = null;
-    switch (checkPolicyFilter(repository)) {
-      case MISSING -> {
-        warning = String.format(MISSING_FILTER_WARNING, missingFilter(repository));
-        LOG.warn(warning);
-      }
-      case UNCONFIRMED -> {
-        warning = UNVERIFIED_FILTER_WARNING;
-        LOG.warn(warning);
-      }
-      case AVAILABLE -> {}
+    final String warning =
+        switch (checkPolicyFilter(repository)) {
+          case MISSING -> String.format(MISSING_FILTER_WARNING, missingFilter(repository));
+          case UNCONFIRMED -> UNVERIFIED_FILTER_WARNING;
+          case AVAILABLE -> null;
+        };
+    if (warning != null) {
+      LOG.warn(warning);
     }
     return warning;
   }
