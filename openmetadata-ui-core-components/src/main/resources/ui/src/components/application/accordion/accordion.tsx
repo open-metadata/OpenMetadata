@@ -196,9 +196,15 @@ export const AccordionHeader = ({
   );
 
   return actions ? (
-    <div className="tw:grid tw:grid-cols-[minmax(0,1fr)_auto_auto] tw:gap-x-3">
+    <div
+      className={cx(
+        'tw:grid tw:gap-x-3',
+        showChevron
+          ? 'tw:grid-cols-[minmax(0,1fr)_auto_auto]'
+          : 'tw:grid-cols-[minmax(0,1fr)_auto]'
+      )}>
       {header}
-      <div className="tw:col-start-2 tw:row-start-1 tw:flex tw:items-center">
+      <div className="tw:relative tw:z-10 tw:col-start-2 tw:row-start-1 tw:flex tw:items-center">
         {actions}
       </div>
     </div>
