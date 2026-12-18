@@ -41,8 +41,20 @@ public record GlossaryTermPropertyChange(
             .toList(),
         after.values().stream()
             .filter(def -> before.containsKey(def.getName()))
-            .filter(def -> !def.equals(before.get(def.getName())))
+            .filter(def -> !normalized(def).equals(normalized(before.get(def.getName()))))
             .toList());
+  }
+
+  /**
+   * A definition with its flags read the way the rest of the feature reads them, so a literal
+   * {@link GlossaryTermProperty#equals(Object)} does not treat an absent flag as different from its
+   * default: {@code inheritable} defaults to true, {@code multiValued} and {@code required} to
+   * false.
+   */
+  private static GlossaryTermProperty normalized(final GlossaryTermProperty def) {
+    return def.withInheritable(GlossaryTermPropertyResolver.isInheritable(def))
+        .withMultiValued(Boolean.TRUE.equals(def.getMultiValued()))
+        .withRequired(GlossaryTermPropertyResolver.isRequired(def));
   }
 
   /** Definitions whose inheritance starts below the declaring term, so old entries must go. */
