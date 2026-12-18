@@ -37,7 +37,6 @@ from metadata.generated.schema.api.data.createDashboardDataModel import (
 from metadata.generated.schema.api.data.createDataContract import (
     CreateDataContractRequest,
 )
-from metadata.generated.schema.api.data.createDirectory import CreateDirectoryRequest
 from metadata.generated.schema.api.data.createGlossary import CreateGlossaryRequest
 from metadata.generated.schema.api.data.createMetric import CreateMetricRequest
 from metadata.generated.schema.api.data.createPipeline import CreatePipelineRequest
@@ -255,10 +254,7 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
         if (
             "ServiceRequest" in entity_request.__class__.__name__
             # These are CreateRequest that either do not have a `/bulk`
-            # endpoint, are processed sequentially within the topology itself,
-            # or can name a parent of their own type: a bulk batch resolves every
-            # parent before it stores any entity, so a child whose parent sits in
-            # the same batch fails
+            # endpoint or are processed sequentially within the topology itself
             or isinstance(
                 entity_request,
                 (
@@ -267,7 +263,6 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
                     CreateDataContractRequest,
                     CreateTeamRequest,
                     CreateContainerRequest,
-                    CreateDirectoryRequest,
                     CreatePipelineRequest,
                     CreateTestCaseRequest,
                     CreateTestSuiteRequest,

@@ -1,15 +1,14 @@
 # SharePoint reads every library of a site and downloads workbooks to read their sheets, and OSS merges before the Collate connector
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial) · v2 2026-12-16 (the metadata sink sends directories one at a time)
+- **Revisions:** v1 2026-12-08 (initial)
 - **Deciders:** Akash Verma
 - **Guard:** Collate `ingestion-extension/tests/unit/topology/drive/sharepoint/test_sharepoint.py` (`test_every_definition_step_has_a_check`, `test_drive_id_limits_ingestion_to_that_library`, `test_oversized_workbook_is_not_downloaded`, `test_site_is_the_top_directory`, `test_root_site_is_named_after_its_host`, `test_csv_download_stops_at_the_byte_limit_and_drops_the_cut_line`,
   `test_descriptions_come_from_the_site_the_library_and_the_description_column`,
   `test_file_type_follows_the_extension`, `test_files_carry_checksum_and_version_and_workbooks_their_version`,
   `test_worksheet_id_is_the_sheet_id_excel_keeps_across_moves`, `test_legacy_xls_is_a_spreadsheet`,
-  `test_stale_worksheets_are_reconciled_across_the_service`); `ingestion/tests/unit/test_sink_directory_parents.py`;
-  merge-order review
-- **Related:** [OpenMetadata #40101](https://github.com/open-metadata/OpenMetadata/pull/40101), [Collate #9438](https://github.com/open-metadata/openmetadata-collate/pull/9438), ADR:2026-11-02-ssis-package-storage-accepts-adls-and-oss-merges-before-collate
+  `test_stale_worksheets_are_reconciled_across_the_service`); merge-order review
+- **Related:** [OpenMetadata #40101](https://github.com/open-metadata/OpenMetadata/pull/40101), [OpenMetadata #41001](https://github.com/open-metadata/OpenMetadata/pull/41001) (stores nested directories), [Collate #9438](https://github.com/open-metadata/openmetadata-collate/pull/9438), ADR:2026-11-02-ssis-package-storage-accepts-adls-and-oss-merges-before-collate
 
 ## Context
 
@@ -30,11 +29,6 @@ on neither answer.
 
 Every other drive connector stores folders, files, spreadsheets and worksheets under the service.
 SharePoint users find content by site first, then library, so the hierarchy keeps both levels.
-
-The metadata sink sends create requests to the server in bulk, up to 100 per call, and the server
-resolves the parent of every directory in a call before it stores any of them. On a live run with
-the default batch size, every folder whose parent was in the same call failed with
-`Entity not found: directory …`, and the files below it with it.
 
 ## Decision
 
@@ -70,8 +64,6 @@ the default batch size, every folder whose parent was in the same call failed wi
   SharePoint's version label (`_UIVersionString`), read in the same `$expand` as the Description
   column. A worksheet's `worksheetId` is Excel's `sheetId` from the workbook, which stays with the
   sheet when it is renamed or moved.
-- The metadata sink sends directories one at a time, as it already does containers, so a folder is
-  stored before anything that names it as parent. This applies to every drive connector.
 - `testConnections/drive/sharePoint.json` declares `GetSite`, `GetDrives` and `ListItems`. The one
   application permission the connector needs is `Sites.Read.All`.
 - This OSS change merges before the Collate connector. `SharePoint` stays in
