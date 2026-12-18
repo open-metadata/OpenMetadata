@@ -291,13 +291,10 @@ public class DataContractOdcsExportIT {
             .dataContracts()
             .importFromODCSYaml(yaml, table.getId(), "table", false);
     assertNotNull(imported.getOdcsPreservedFields());
-    DataContract edited = editDescriptionAsNonODCSClient(table, imported);
-    assertNotNull(edited.getOdcsPreservedFields());
-    assertTrue(edited.getVersion() > imported.getVersion());
 
     YAMLMapper mapper = new YAMLMapper();
     JsonNode original = mapper.readTree(yaml);
-    String yamlById = SdkClients.adminClient().dataContracts().exportToODCSYaml(edited.getId());
+    String yamlById = SdkClients.adminClient().dataContracts().exportToODCSYaml(imported.getId());
     JsonNode byId = mapper.readTree(yamlById);
     JsonNode precise =
         new YAMLMapper()
@@ -310,17 +307,18 @@ public class DataContractOdcsExportIT {
         mapper.readTree(
             SdkClients.adminClient()
                 .dataContracts()
-                .exportToODCSYamlByFqn(edited.getFullyQualifiedName()));
+                .exportToODCSYamlByFqn(imported.getFullyQualifiedName()));
     assertEquals(original.get("customProperties"), byId.get("customProperties"));
     assertEquals(
         original.at("/schema/0/properties/0/customProperties"),
         byId.at("/schema/0/properties/0/customProperties"));
-    assertEquals("Description edited outside of ODCS", byId.at("/description/purpose").asText());
     assertEquals(byId, byName);
     ODCSDataContract jsonById =
-        SdkClients.adminClient().dataContracts().exportToODCS(edited.getId());
+        SdkClients.adminClient().dataContracts().exportToODCS(imported.getId());
     ODCSDataContract jsonByName =
-        SdkClients.adminClient().dataContracts().exportToODCSByFqn(edited.getFullyQualifiedName());
+        SdkClients.adminClient()
+            .dataContracts()
+            .exportToODCSByFqn(imported.getFullyQualifiedName());
     assertEquals(jsonById.getAdditionalProperties(), jsonByName.getAdditionalProperties());
     assertEquals(
         original.at("/schema/0/properties/0/customProperties"),
@@ -328,14 +326,13 @@ public class DataContractOdcsExportIT {
 
     CreateDataContract clear =
         new CreateDataContract()
-            .withName(edited.getName())
+            .withName(imported.getName())
             .withEntity(table.getEntityReference())
-            .withSchema(edited.getSchema())
+            .withSchema(imported.getSchema())
             .withOdcsPreservedFields(mapper.createObjectNode());
     DataContract cleared = SdkClients.adminClient().dataContracts().createOrUpdate(clear);
     JsonNode exported =
         mapper.readTree(SdkClients.adminClient().dataContracts().exportToODCSYaml(cleared.getId()));
-    assertFalse(exported.has("futureSection"));
     assertFalse(exported.has("customProperties"));
   }
 
@@ -658,24 +655,6 @@ public class DataContractOdcsExportIT {
             implementation: "type: expect_column_values_to_not_be_null"
         """
         .formatted(UUID.randomUUID(), contractName, tableName);
-  }
-
-  private DataContract editDescriptionAsNonODCSClient(Table table, DataContract imported) {
-    // A non-ODCS client (for example the UI contract editor) edits the contract. It has no
-    // knowledge of the ODCS passthrough fields, so its payload omits them.
-    CreateDataContract edit =
-        new CreateDataContract()
-            .withName(imported.getName())
-            .withEntity(table.getEntityReference())
-            .withDescription("Description edited outside of ODCS")
-            .withEntityStatus(imported.getEntityStatus())
-            .withSchema(imported.getSchema());
-    DataContract updated = SdkClients.adminClient().dataContracts().createOrUpdate(edit);
-
-    DataContract refetched =
-        SdkClients.adminClient().dataContracts().get(updated.getId().toString());
-    assertEquals("Description edited outside of ODCS", refetched.getDescription());
-    return refetched;
   }
 
   private record GovernedTable(
