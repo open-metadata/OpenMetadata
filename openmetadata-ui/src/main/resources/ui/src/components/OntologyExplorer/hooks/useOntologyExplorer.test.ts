@@ -234,7 +234,7 @@ describe('useOntologyExplorer', () => {
           fullyQualifiedName: 'revenue',
           tags: [
             {
-              tagFQN: filteredTerm.fullyQualifiedName,
+              tagFQN: filteredTerm.fullyQualifiedName ?? '',
               source: TagSource.Glossary,
               labelType: LabelType.Manual,
               state: State.Confirmed,
