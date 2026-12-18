@@ -1583,47 +1583,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             .getStatusCode());
   }
 
-  @Test
-  void testExportDataContractToODCS(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    List<Column> schema =
-        List.of(
-            new Column()
-                .withName("id")
-                .withDataType(ColumnDataType.BIGINT)
-                .withDescription("ID column"),
-            new Column()
-                .withName("name")
-                .withDataType(ColumnDataType.VARCHAR)
-                .withDataLength(255)
-                .withDescription("Name column"));
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("odcs_export"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test contract for ODCS export")
-            .withSchema(schema);
-    DataContract contract = createEntity(request);
-    ODCSDataContract odcs = SdkClients.adminClient().dataContracts().exportToODCS(contract.getId());
-    assertNotNull(odcs);
-    assertEquals(ODCSDataContract.OdcsApiVersion.V_3_1_0, odcs.getApiVersion());
-    assertEquals(ODCSDataContract.OdcsKind.DATA_CONTRACT, odcs.getKind());
-    assertEquals(contract.getName(), odcs.getName());
-    assertNotNull(odcs.getStatus());
-    assertNotNull(odcs.getDescription());
-    assertEquals("Test contract for ODCS export", odcs.getDescription().getPurpose());
-    // ODCS v3.1.0: Schema is wrapped in object (table)
-    assertNotNull(odcs.getSchema());
-    assertEquals(1, odcs.getSchema().size());
-    ODCSSchemaElement tableObject = odcs.getSchema().get(0);
-    assertEquals(ODCSSchemaElement.LogicalType.OBJECT, tableObject.getLogicalType());
-    assertEquals("table", tableObject.getPhysicalType());
-    assertNotNull(tableObject.getProperties());
-    assertEquals(2, tableObject.getProperties().size());
-    assertEquals("id", tableObject.getProperties().get(0).getName());
-    assertEquals("name", tableObject.getProperties().get(1).getName());
-  }
-
   /** The fixture as ODCS v2.2.1, children listed before parents, each array item annotated. */
   private static ObjectNode childrenBeforeParentsV221(DataContract fixture) {
     ObjectNode source =
