@@ -27,6 +27,9 @@ import org.openmetadata.sdk.models.ListParams;
  */
 class EntityListParamsFilterTest {
 
+  private static final String DOMAIN_ANALYTICS = "analytics";
+  private static final String DATABASE_DWH_DB = "dwh.db";
+
   // =========================================================================
   // Table: domain, database, databaseSchema
   // =========================================================================
@@ -35,8 +38,8 @@ class EntityListParamsFilterTest {
   void tableListParams_forwardsDomainDatabaseAndDatabaseSchemaToFilters() {
     final ListParams listParams =
         Table.TableListParams.builder()
-            .domain("analytics")
-            .database("dwh.db")
+            .domain(DOMAIN_ANALYTICS)
+            .database(DATABASE_DWH_DB)
             .databaseSchema("dwh.db.sales")
             .limit(50)
             .fields("owners,tags")
@@ -45,8 +48,8 @@ class EntityListParamsFilterTest {
             .build()
             .toListParams();
 
-    assertFilterOnWire(listParams, "domain", "analytics");
-    assertFilterOnWire(listParams, "database", "dwh.db");
+    assertFilterOnWire(listParams, "domain", DOMAIN_ANALYTICS);
+    assertFilterOnWire(listParams, "database", DATABASE_DWH_DB);
     assertFilterOnWire(listParams, "databaseSchema", "dwh.db.sales");
     assertEquals(50, listParams.getLimit());
     assertEquals("owners,tags", listParams.getFields());
@@ -188,13 +191,13 @@ class EntityListParamsFilterTest {
   void databaseSchemaListParams_forwardsDomainAndDatabaseToFilters() {
     final ListParams listParams =
         DatabaseSchema.DatabaseSchemaListParams.builder()
-            .domain("analytics")
-            .database("dwh.db")
+            .domain(DOMAIN_ANALYTICS)
+            .database(DATABASE_DWH_DB)
             .build()
             .toListParams();
 
-    assertFilterOnWire(listParams, "domain", "analytics");
-    assertFilterOnWire(listParams, "database", "dwh.db");
+    assertFilterOnWire(listParams, "domain", DOMAIN_ANALYTICS);
+    assertFilterOnWire(listParams, "database", DATABASE_DWH_DB);
   }
 
   // =========================================================================

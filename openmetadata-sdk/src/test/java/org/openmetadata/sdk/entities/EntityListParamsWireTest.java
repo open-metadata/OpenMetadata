@@ -34,6 +34,12 @@ class EntityListParamsWireTest {
 
   private static final String EMPTY_LIST = "{\"data\":[],\"paging\":{\"total\":0}}";
 
+  private static final String DATABASE_DWH_DB = "dwh.db";
+  private static final String DOMAIN_ANALYTICS = "analytics";
+  private static final String SERVICE_KAFKA_PROD = "kafka-prod";
+  private static final String DOMAIN_DATA = "data";
+  private static final String DOMAIN_OPS = "ops";
+
   @Test
   void tableListParams_databaseAndDatabaseSchemaAndDomainReachTheWire() throws IOException {
     try (EmbeddedHttpServer server = EmbeddedHttpServer.start("/v1/tables")) {
@@ -41,9 +47,9 @@ class EntityListParamsWireTest {
 
       final Table.TableListParams params =
           Table.TableListParams.builder()
-              .database("dwh.db")
+              .database(DATABASE_DWH_DB)
               .databaseSchema("dwh.db.sales")
-              .domain("analytics")
+              .domain(DOMAIN_ANALYTICS)
               .limit(50)
               .fields("owners")
               .build();
@@ -52,9 +58,9 @@ class EntityListParamsWireTest {
 
       final ReceivedRequest request = server.requests().getFirst();
       final Map<String, String> queryParams = request.query();
-      assertEquals("dwh.db", queryParams.get("database"));
+      assertEquals(DATABASE_DWH_DB, queryParams.get("database"));
       assertEquals("dwh.db.sales", queryParams.get("databaseSchema"));
-      assertEquals("analytics", queryParams.get("domain"));
+      assertEquals(DOMAIN_ANALYTICS, queryParams.get("domain"));
       assertEquals("50", queryParams.get("limit"));
       assertEquals("owners", queryParams.get("fields"));
       assertEquals("GET", request.method());
@@ -67,7 +73,7 @@ class EntityListParamsWireTest {
       server.respond(200, EMPTY_LIST);
 
       final Team.TeamListParams params =
-          Team.TeamListParams.builder().isJoinable(true).domain("ops").build();
+          Team.TeamListParams.builder().isJoinable(true).domain(DOMAIN_OPS).build();
 
       new Team.TeamCollection(new TeamService(server.httpClient()), params)
           .autoPagingIterable()
@@ -77,7 +83,7 @@ class EntityListParamsWireTest {
       final ReceivedRequest request = server.requests().getFirst();
       final Map<String, String> queryParams = request.query();
       assertEquals("true", queryParams.get("isJoinable"));
-      assertEquals("ops", queryParams.get("domain"));
+      assertEquals(DOMAIN_OPS, queryParams.get("domain"));
     }
   }
 
@@ -87,7 +93,7 @@ class EntityListParamsWireTest {
       server.respond(200, EMPTY_LIST);
 
       final Topic.TopicListParams params =
-          Topic.TopicListParams.builder().service("kafka-prod").domain("data").build();
+          Topic.TopicListParams.builder().service(SERVICE_KAFKA_PROD).domain(DOMAIN_DATA).build();
 
       new Topic.TopicCollection(new TopicService(server.httpClient()), params)
           .autoPagingIterable()
@@ -96,8 +102,8 @@ class EntityListParamsWireTest {
 
       final ReceivedRequest request = server.requests().getFirst();
       final Map<String, String> queryParams = request.query();
-      assertEquals("kafka-prod", queryParams.get("service"));
-      assertEquals("data", queryParams.get("domain"));
+      assertEquals(SERVICE_KAFKA_PROD, queryParams.get("service"));
+      assertEquals(DOMAIN_DATA, queryParams.get("domain"));
     }
   }
 
@@ -128,8 +134,8 @@ class EntityListParamsWireTest {
 
       final DatabaseSchema.DatabaseSchemaListParams params =
           DatabaseSchema.DatabaseSchemaListParams.builder()
-              .database("dwh.db")
-              .domain("analytics")
+              .database(DATABASE_DWH_DB)
+              .domain(DOMAIN_ANALYTICS)
               .build();
 
       new DatabaseSchema.DatabaseSchemaCollection(
@@ -140,8 +146,8 @@ class EntityListParamsWireTest {
 
       final ReceivedRequest request = server.requests().getFirst();
       final Map<String, String> queryParams = request.query();
-      assertEquals("dwh.db", queryParams.get("database"));
-      assertEquals("analytics", queryParams.get("domain"));
+      assertEquals(DATABASE_DWH_DB, queryParams.get("database"));
+      assertEquals(DOMAIN_ANALYTICS, queryParams.get("domain"));
     }
   }
 
@@ -168,7 +174,11 @@ class EntityListParamsWireTest {
       respondTwoEmptyPages(server, "server-cursor");
 
       final Topic.TopicListParams params =
-          Topic.TopicListParams.builder().service("kafka-prod").domain("data").limit(10).build();
+          Topic.TopicListParams.builder()
+              .service(SERVICE_KAFKA_PROD)
+              .domain(DOMAIN_DATA)
+              .limit(10)
+              .build();
 
       new Topic.TopicCollection(new TopicService(server.httpClient()), params)
           .autoPagingIterable()
@@ -177,12 +187,12 @@ class EntityListParamsWireTest {
 
       final List<ReceivedRequest> requests = server.requests();
       assertEquals(2, requests.size(), "auto-paging must issue two requests for two pages");
-      assertEquals("kafka-prod", requests.get(0).query().get("service"));
-      assertEquals("data", requests.get(0).query().get("domain"));
-      assertEquals("10", requests.get(0).query().get("limit"));
-      assertNull(requests.get(0).query().get("after"));
-      assertEquals("kafka-prod", requests.get(1).query().get("service"));
-      assertEquals("data", requests.get(1).query().get("domain"));
+      assertEquals(SERVICE_KAFKA_PROD, requests.getFirst().query().get("service"));
+      assertEquals(DOMAIN_DATA, requests.getFirst().query().get("domain"));
+      assertEquals("10", requests.getFirst().query().get("limit"));
+      assertNull(requests.getFirst().query().get("after"));
+      assertEquals(SERVICE_KAFKA_PROD, requests.get(1).query().get("service"));
+      assertEquals(DOMAIN_DATA, requests.get(1).query().get("domain"));
       assertEquals("server-cursor", requests.get(1).query().get("after"));
     }
   }
@@ -193,7 +203,7 @@ class EntityListParamsWireTest {
       respondTwoEmptyPages(server, "cursor-2");
 
       final Team.TeamListParams params =
-          Team.TeamListParams.builder().isJoinable(true).domain("ops").build();
+          Team.TeamListParams.builder().isJoinable(true).domain(DOMAIN_OPS).build();
 
       new Team.TeamCollection(new TeamService(server.httpClient()), params)
           .autoPagingIterable()
@@ -202,11 +212,11 @@ class EntityListParamsWireTest {
 
       final List<ReceivedRequest> requests = server.requests();
       assertEquals(2, requests.size(), "auto-paging must issue two requests for two pages");
-      assertEquals("true", requests.get(0).query().get("isJoinable"));
-      assertEquals("ops", requests.get(0).query().get("domain"));
-      assertNull(requests.get(0).query().get("after"));
+      assertEquals("true", requests.getFirst().query().get("isJoinable"));
+      assertEquals(DOMAIN_OPS, requests.getFirst().query().get("domain"));
+      assertNull(requests.getFirst().query().get("after"));
       assertEquals("true", requests.get(1).query().get("isJoinable"));
-      assertEquals("ops", requests.get(1).query().get("domain"));
+      assertEquals(DOMAIN_OPS, requests.get(1).query().get("domain"));
       assertEquals("cursor-2", requests.get(1).query().get("after"));
     }
   }

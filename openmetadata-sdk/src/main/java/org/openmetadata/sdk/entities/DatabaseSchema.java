@@ -225,8 +225,12 @@ public class DatabaseSchema extends org.openmetadata.schema.entity.data.Database
       if (before != null) listParams.setBefore(before);
       if (after != null) listParams.setAfter(after);
       if (fields != null) listParams.setFields(fields);
-      if (domain != null) listParams.setDomain(domain);
-      if (database != null) listParams.setDatabase(database);
+      if (domain != null) {
+        listParams.setDomain(domain);
+      }
+      if (database != null) {
+        listParams.setDatabase(database);
+      }
       return listParams;
     }
   }

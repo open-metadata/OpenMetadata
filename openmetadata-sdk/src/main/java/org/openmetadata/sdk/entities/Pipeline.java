@@ -201,8 +201,12 @@ public class Pipeline extends org.openmetadata.schema.entity.data.Pipeline {
       if (before != null) listParams.setBefore(before);
       if (after != null) listParams.setAfter(after);
       if (fields != null) listParams.setFields(fields);
-      if (domain != null) listParams.setDomain(domain);
-      if (service != null) listParams.setService(service);
+      if (domain != null) {
+        listParams.setDomain(domain);
+      }
+      if (service != null) {
+        listParams.setService(service);
+      }
       return listParams;
     }
   }
