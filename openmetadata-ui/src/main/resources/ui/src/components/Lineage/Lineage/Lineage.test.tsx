@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ReactNode } from 'react';
+import { ReactNode, useEffect } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { Edge, Node } from 'reactflow';
 import {
@@ -241,6 +241,34 @@ describe('Lineage', () => {
     ).toBe(false);
 
     consoleError.mockRestore();
+  });
+
+  it('mounts its children after the URL range is in the store, so their first fetch is filtered', () => {
+    const firstFetchRanges: unknown[] = [];
+    // Fetches on mount from the store, as LineageTable does in impact analysis.
+    const StoreFetchingChild = () => {
+      const timeFilter = useLineageStore((s) => s.timeFilter);
+      useEffect(() => {
+        firstFetchRanges.push(timeFilter);
+      }, []);
+
+      return null;
+    };
+
+    render(
+      <MemoryRouter
+        initialEntries={['/lineage?lineageStartTime=100&lineageEndTime=200']}>
+        <Lineage
+          entity={{ id: 't1', fullyQualifiedName: 'svc.db.s.t' } as never}
+          entityFqn="svc.db.s.t"
+          entityType={EntityType.TABLE}
+          isPlatformLineage={false}>
+          <StoreFetchingChild />
+        </Lineage>
+      </MemoryRouter>
+    );
+
+    expect(firstFetchRanges).toEqual([{ startTime: 100, endTime: 200 }]);
   });
 
   describe('on the Lineage page, where the lineage map draws the graph', () => {

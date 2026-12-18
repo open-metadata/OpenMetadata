@@ -110,6 +110,11 @@ export const SelectableList = ({
     return selectedItemMap;
   });
 
+  // Latest selection for selectionHandler, so toggles batched before a re-render each
+  // build on the previous one instead of the same render's map.
+  const selectedItemsRef = useRef(selectedItemsInternal);
+  selectedItemsRef.current = selectedItemsInternal;
+
   const [fetching, setFetching] = useState(false);
   const [fetchOptionFailed, setFetchOptionFailed] = useState(false);
   const [updating, setUpdating] = useState(false);
@@ -245,7 +250,7 @@ export const SelectableList = ({
 
   const selectionHandler = (item: EntityReference) => {
     if (multiSelect) {
-      const newItemsMap = cloneDeep(selectedItemsInternal);
+      const newItemsMap = cloneDeep(selectedItemsRef.current);
       if (newItemsMap.has(item.id)) {
         newItemsMap.delete(item.id);
       } else {
@@ -254,6 +259,7 @@ export const SelectableList = ({
 
       // Notify the parent here, not inside a state updater: updaters run during
       // render, so a parent setState there updates another component mid-render.
+      selectedItemsRef.current = newItemsMap;
       setSelectedItemsInternal(newItemsMap);
       onChange?.([...newItemsMap.values()]);
     } else {

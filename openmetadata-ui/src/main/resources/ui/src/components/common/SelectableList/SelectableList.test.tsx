@@ -294,4 +294,38 @@ describe('SelectableList Component Test', () => {
 
     consoleError.mockRestore();
   });
+
+  it('keeps both picks when two multi-select toggles land before a re-render', async () => {
+    const onChange = jest.fn();
+    mockFetchOptions.mockResolvedValueOnce({
+      data: [
+        { id: '1', name: 'alpha', type: 'user' },
+        { id: '2', name: 'beta', type: 'user' },
+      ],
+      paging: { total: 2 },
+    });
+
+    render(
+      <SelectableList
+        multiSelect
+        fetchOptions={mockFetchOptions}
+        selectedItems={[]}
+        onCancel={mockOnCancel}
+        onChange={onChange}
+        onUpdate={mockOnUpdate}
+      />
+    );
+
+    await screen.findAllByTestId('owner-option');
+    const [alpha, beta] = screen.getAllByTestId('owner-option');
+    act(() => {
+      fireEvent.click(alpha);
+      fireEvent.click(beta);
+    });
+
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: '1' }),
+      expect.objectContaining({ id: '2' }),
+    ]);
+  });
 });

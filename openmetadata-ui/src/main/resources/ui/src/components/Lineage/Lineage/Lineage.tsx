@@ -593,7 +593,8 @@ export const Lineage = ({
   // The URL range is read on mount and used until the store is seeded with it, so the
   // first fetch already carries the saved range. Seeding happens in a layout effect
   // (before paint) because writing the store during render updates its other
-  // subscribers mid-render.
+  // subscribers mid-render. Children mount only once it is seeded, because they
+  // fetch on mount from the store (LineageTable in impact analysis).
   const [urlTimeFilter, setUrlTimeFilter] = useState<
     LineageTimeRange | undefined
   >(() => {
@@ -2372,7 +2373,7 @@ export const Lineage = ({
         })}
         ref={fullScreenRef}
         style={fullScreenBounds}>
-        {children}
+        {urlTimeFilter ? null : children}
         <LineageOverlays handlers={overlayHandlers} />
       </div>
     </LineageHandlersContext.Provider>
