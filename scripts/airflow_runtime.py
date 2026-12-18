@@ -143,7 +143,8 @@ def build_constraints(path, environment):
 
 
 def build_wheels(uv, directory, python, constraints):
-    for project in (SDK, APIS):
+    wheels = []
+    for project, name in ((SDK, SDK_NAME), (APIS, APIS_NAME)):
         subprocess.run(
             [
                 uv,
@@ -160,7 +161,11 @@ def build_wheels(uv, directory, python, constraints):
             ],
             check=True,
         )
-    return next(directory.glob("openmetadata_ingestion-*.whl")), next(directory.glob("openmetadata_managed_apis-*.whl"))
+        matches = list(directory.glob(f"{name.replace('-', '_')}-*.whl"))
+        if len(matches) != 1:
+            raise ValueError(f"Expected exactly one {name} wheel in {directory}, found {len(matches)}")
+        wheels.append(matches[0])
+    return wheels
 
 
 def resolve(uv, directory, wheels, config, environment, sdk_build, *, python_options, refresh=False):
