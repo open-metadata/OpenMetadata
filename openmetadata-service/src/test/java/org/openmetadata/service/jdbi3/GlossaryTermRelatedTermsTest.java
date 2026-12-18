@@ -52,28 +52,14 @@ class GlossaryTermRelatedTermsTest {
   }
 
   @Test
-  void aRowFoundFromItsSourceGivesTheSourceTheStoredTypeAndTheTargetItsInverse() {
+  void givesTheRowSourceTheStoredTypeAndTheTargetItsInverse() {
     final UUID source = UUID.randomUUID();
     final UUID target = UUID.randomUUID();
 
     final Map<UUID, List<TermRelation>> relations =
         relationsOf(
             GlossaryTermRepository.relatedTermEdge(
-                row(source, target), true, METADATA, BROADER, NARROWER));
-
-    assertRelation(relations, source, target, "broader");
-    assertRelation(relations, target, source, "narrower");
-  }
-
-  @Test
-  void aRowFoundFromItsTargetGivesTheSameTypesAsFromItsSource() {
-    final UUID source = UUID.randomUUID();
-    final UUID target = UUID.randomUUID();
-
-    final Map<UUID, List<TermRelation>> relations =
-        relationsOf(
-            GlossaryTermRepository.relatedTermEdge(
-                row(source, target), false, METADATA, BROADER, NARROWER));
+                row(source, target), METADATA, BROADER, NARROWER));
 
     assertRelation(relations, source, target, "broader");
     assertRelation(relations, target, source, "narrower");
@@ -92,9 +78,9 @@ class GlossaryTermRelatedTermsTest {
   private static Map<UUID, List<TermRelation>> relationsOf(final RelatedTermEdge edge) {
     final Map<UUID, List<TermRelation>> relations = new HashMap<>();
     GlossaryTermRepository.addRelation(
-        relations, edge, edge.termId(), reference(edge.relatedTermId()));
+        relations, edge, edge.sourceId(), reference(edge.targetId()));
     GlossaryTermRepository.addRelation(
-        relations, edge, edge.relatedTermId(), reference(edge.termId()));
+        relations, edge, edge.targetId(), reference(edge.sourceId()));
     return relations;
   }
 
@@ -116,8 +102,8 @@ class GlossaryTermRelatedTermsTest {
         .build();
   }
 
-  private static RelatedTermEdge edge(final UUID termId, final UUID relatedTermId) {
-    return new RelatedTermEdge(termId, relatedTermId, METADATA, BROADER, NARROWER);
+  private static RelatedTermEdge edge(final UUID sourceId, final UUID targetId) {
+    return new RelatedTermEdge(sourceId, targetId, METADATA, BROADER, NARROWER);
   }
 
   private static RelationshipType type(final String name) {
