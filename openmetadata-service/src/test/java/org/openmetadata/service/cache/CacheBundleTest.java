@@ -14,8 +14,10 @@
 package org.openmetadata.service.cache;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -32,11 +34,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
+import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
+import org.openmetadata.service.search.lineage.LineageCacheKey;
+import org.openmetadata.service.search.lineage.LineageGraphConfiguration;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
 /**
@@ -70,6 +78,8 @@ class CacheBundleTest {
   @AfterEach
   void restoreGlobalState() throws ReflectiveOperationException {
     clearInvalidatables();
+    setStaticField("cacheProvider", null);
+    setStaticField("cacheConfig", null);
     SubjectCache.invalidateAll();
   }
 
@@ -127,6 +137,59 @@ class CacheBundleTest {
     assertNotEquals(warm.getDisplayName(), refreshed.getDisplayName());
   }
 
+  @Test
+  void redisInvalidatablesFanOutEntityWritesToSearchLineageGraphCache()
+      throws ReflectiveOperationException {
+    InMemoryCacheProvider provider = new InMemoryCacheProvider();
+    CacheConfig config = new CacheConfig();
+    config.provider = CacheConfig.Provider.redis;
+    config.lineageTtlSeconds = 60;
+    config.redis.keyspace = "om:test";
+    setStaticField("cacheProvider", provider);
+    setStaticField("cacheConfig", config);
+    CacheBundle.registerRedisInvalidatables();
+
+    RedisLineageGraphCache searchLineageCache =
+        new RedisLineageGraphCache(LineageGraphConfiguration.getDefault());
+    LineageCacheKey key =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("svc.db.orders").withDownstreamDepth(2));
+    searchLineageCache.put(key, new SearchLineageResult().withNodes(java.util.Map.of()));
+    assertTrue(searchLineageCache.get(key).isPresent());
+
+    CacheBundle.invalidateEntity(Entity.TABLE, UUID.randomUUID(), "svc.db.orders");
+
+    assertFalse(
+        searchLineageCache.get(key).isPresent(),
+        "CacheBundle.invalidateEntity must fan out to RedisLineageGraphCache.invalidator()");
+  }
+
+  @Test
+  void entityRepositoryIndirectInvalidationDropsSearchLineageGraphHash()
+      throws ReflectiveOperationException {
+    InMemoryCacheProvider provider = new InMemoryCacheProvider();
+    CacheConfig config = new CacheConfig();
+    config.provider = CacheConfig.Provider.redis;
+    config.lineageTtlSeconds = 60;
+    config.redis.keyspace = "om:test";
+    setStaticField("cacheProvider", provider);
+    setStaticField("cacheConfig", config);
+
+    RedisLineageGraphCache searchLineageCache =
+        new RedisLineageGraphCache(LineageGraphConfiguration.getDefault());
+    LineageCacheKey key =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("svc.db.orders").withDownstreamDepth(2));
+    searchLineageCache.put(key, new SearchLineageResult().withNodes(java.util.Map.of()));
+    assertTrue(searchLineageCache.get(key).isPresent());
+
+    EntityRepository.invalidateCacheForEntity(Entity.TABLE, UUID.randomUUID(), "svc.db.orders");
+
+    assertFalse(
+        searchLineageCache.get(key).isPresent(),
+        "EntityRepository.invalidateCacheForEntity must evict cached search-lineage graphs");
+  }
+
   private void assertWriteDropsCachedUserContext() {
     String before = SubjectCache.getUserContext(USER_NAME).getDisplayName();
 
@@ -147,5 +210,12 @@ class CacheBundleTest {
     Field registry = CacheBundle.class.getDeclaredField("INVALIDATABLES");
     registry.setAccessible(true);
     ((List<Invalidatable>) registry.get(null)).clear();
+  }
+
+  private static void setStaticField(String name, Object value)
+      throws ReflectiveOperationException {
+    Field field = CacheBundle.class.getDeclaredField(name);
+    field.setAccessible(true);
+    field.set(null, value);
   }
 }

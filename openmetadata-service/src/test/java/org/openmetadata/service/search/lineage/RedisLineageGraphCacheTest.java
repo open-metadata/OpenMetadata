@@ -21,6 +21,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.common.cache.CacheStats;
@@ -163,6 +164,16 @@ class RedisLineageGraphCacheTest {
     cacheConfig.lineageTtlSeconds = 120;
     cache.put(keyB, createResult(4));
     assertEquals(Duration.ofSeconds(60), provider.ttlFor(hashKey).orElseThrow());
+
+    // When CacheConfig.lineageTtlSeconds exceeds LineageGraphConfiguration.cacheTTLSeconds (300s),
+    // the shorter LineageSettings TTL must cap the new root hash.
+    cacheConfig.lineageTtlSeconds = 600;
+    LineageCacheKey cappedKey =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("svc.db.capped").withUpstreamDepth(1));
+    cache.put(cappedKey, createResult(2));
+    String cappedHashKey = keys.searchLineageGraphHash("svc.db.capped");
+    assertEquals(Duration.ofSeconds(300), provider.ttlFor(cappedHashKey).orElseThrow());
   }
 
   @Test
@@ -269,6 +280,34 @@ class RedisLineageGraphCacheTest {
 
     resilient.put(key, createResult(3));
     assertFalse(resilient.get(key).isPresent());
+  }
+
+  @Test
+  void pointInvalidationsStillReachProviderWhileCircuitBreakerIsOpen() {
+    CacheProvider unavailable = mock(CacheProvider.class);
+    when(unavailable.available()).thenReturn(false);
+    RedisLineageGraphCache outageCache =
+        new RedisLineageGraphCache(lineageConfig, () -> unavailable, () -> cacheConfig);
+    LineageCacheKey key =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("svc.db.orders").withDownstreamDepth(2));
+    CacheKeys keys = new CacheKeys(KEYSPACE);
+    String hashKey = keys.searchLineageGraphHash("svc.db.orders");
+    String field = RedisLineageGraphCache.fieldForKey(key);
+
+    outageCache.invalidate(key);
+    verify(unavailable).hdel(hashKey, field);
+
+    outageCache.invalidateIfGraphContains("svc.db.orders");
+    verify(unavailable).del(hashKey);
+
+    try (MockedStatic<CacheBundle> bundle = mockStatic(CacheBundle.class)) {
+      bundle.when(CacheBundle::getCacheProvider).thenReturn(unavailable);
+      bundle.when(CacheBundle::getCacheConfig).thenReturn(cacheConfig);
+
+      RedisLineageGraphCache.invalidator().invalidate("table", UUID.randomUUID(), "svc.db.other");
+    }
+    verify(unavailable).del(keys.searchLineageGraphHash("svc.db.other"));
   }
 
   @Test

@@ -63,7 +63,10 @@ public class RedisLineageGraphCache implements LineageGraphCache {
         if (fqn != null && !fqn.isEmpty()) {
           CacheProvider provider = CacheBundle.getCacheProvider();
           CacheConfig cacheConfig = CacheBundle.getCacheConfig();
-          if (isCacheUsable(provider, cacheConfig)) {
+          // Intentionally omit provider.available(): RedisCacheProvider records del() calls made
+          // while its circuit breaker is open in unconfirmedWrites so stale keys are evicted on
+          // recovery, while NoopCacheProvider handles del() as a no-op.
+          if (isCacheConfigured(provider, cacheConfig)) {
             invalidateRootHash(provider, new CacheKeys(cacheConfig.redis.keyspace), fqn);
           }
         }
@@ -129,12 +132,12 @@ public class RedisLineageGraphCache implements LineageGraphCache {
 
   @Override
   public void invalidate(LineageCacheKey key) {
-    ActiveCache active = resolveActiveCache();
-    if (key != null && active != null) {
-      String hashKey = active.keys().searchLineageGraphHash(key.getFqn());
+    ActiveCache configured = resolveConfiguredCache();
+    if (key != null && configured != null) {
+      String hashKey = configured.keys().searchLineageGraphHash(key.getFqn());
       String field = fieldForKey(key);
       try {
-        active.provider().hdel(hashKey, field);
+        configured.provider().hdel(hashKey, field);
         LOG.debug("Search lineage cache HDEL key={} field={}", hashKey, field);
       } catch (Exception e) {
         LOG.debug("Search lineage cache HDEL failed key={} field={}", hashKey, field, e);
@@ -160,9 +163,9 @@ public class RedisLineageGraphCache implements LineageGraphCache {
 
   @Override
   public void invalidateIfGraphContains(String fqn) {
-    ActiveCache active = resolveActiveCache();
-    if (fqn != null && !fqn.isEmpty() && active != null) {
-      invalidateRootHash(active.provider(), active.keys(), fqn);
+    ActiveCache configured = resolveConfiguredCache();
+    if (fqn != null && !fqn.isEmpty() && configured != null) {
+      invalidateRootHash(configured.provider(), configured.keys(), fqn);
     }
   }
 
@@ -288,24 +291,29 @@ public class RedisLineageGraphCache implements LineageGraphCache {
   }
 
   private ActiveCache resolveActiveCache() {
-    ActiveCache active = null;
+    ActiveCache configured = resolveConfiguredCache();
+    return configured != null && configured.provider().available() ? configured : null;
+  }
+
+  private ActiveCache resolveConfiguredCache() {
+    ActiveCache configured = null;
     CacheProvider provider = providerSupplier.get();
     CacheConfig cacheConfig = cacheConfigSupplier.get();
-    if (isCacheUsable(provider, cacheConfig)) {
+    if (isCacheConfigured(provider, cacheConfig)) {
       int ttlSeconds = effectiveTtlSeconds(cacheConfig);
       if (ttlSeconds > 0) {
-        active =
+        configured =
             new ActiveCache(
                 provider, cacheConfig, new CacheKeys(cacheConfig.redis.keyspace), ttlSeconds);
       }
     }
-    return active;
+    return configured;
   }
 
-  private static boolean isCacheUsable(CacheProvider provider, CacheConfig cacheConfig) {
+  private static boolean isCacheConfigured(CacheProvider provider, CacheConfig cacheConfig) {
     return provider != null
-        && provider.available()
         && cacheConfig != null
+        && cacheConfig.provider != CacheConfig.Provider.none
         && cacheConfig.redis != null
         && cacheConfig.redis.keyspace != null
         && !cacheConfig.redis.keyspace.isEmpty()

@@ -95,7 +95,12 @@ public class InMemoryCacheProvider implements CacheProvider {
           for (String field : fields) {
             hash.remove(field);
           }
-          return hash;
+          Map<String, String> remaining = hash;
+          if (hash.isEmpty()) {
+            ttls.remove(key);
+            remaining = null;
+          }
+          return remaining;
         });
   }
 
