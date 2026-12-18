@@ -202,18 +202,25 @@ describe('IncidentGroupDrawer', () => {
     expect(mockOnClose).toHaveBeenCalledTimes(2);
   });
 
-  it('should page through the incidents', async () => {
+  it('should page through an empty result with a continuation', async () => {
+    mockList.mockResolvedValueOnce({
+      data: [],
+      paging: { total: 0, after: 'cursor-2' },
+    });
     await act(async () => {
       renderDrawer(GROUP);
     });
+
+    expect(screen.getByTestId('incident-list-empty')).toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('next'));
     });
 
     expect(mockList).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 2 })
+      expect.objectContaining({ offset: 'cursor-2' })
     );
+    expect(screen.getByTestId('incident-row-incident-1')).toBeInTheDocument();
   });
 
   it('should name the owner bucket of no entity', async () => {

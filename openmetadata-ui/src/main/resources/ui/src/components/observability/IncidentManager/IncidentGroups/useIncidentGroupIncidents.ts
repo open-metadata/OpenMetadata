@@ -12,20 +12,22 @@
  */
 
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useState } from 'react';
 import { DEFAULT_DOMAIN_VALUE } from '../../../../constants/constants';
 import { TestCaseIncidentGroup } from '../../../../generated/tests/testCaseIncidentGroup';
 import { TestCaseResolutionStatus } from '../../../../generated/tests/testCaseResolutionStatus';
+import { Paging } from '../../../../generated/type/paging';
+import { usePageSizeState } from '../../../../hooks/paging/usePageSizeState';
 import { useDomainStore } from '../../../../hooks/useDomainStore';
-import { getListTestCaseIncidentStatus } from '../../../../rest/incidentManagerAPI';
+import {
+  getListTestCaseIncidentStatus,
+  IncidentCursor,
+} from '../../../../rest/incidentManagerAPI';
 import { incidentGroupIncidentsQueryKey } from '../../../../rest/queries/incidentGroupsQuery';
+import { computeTotalPages } from '../../../../utils/PaginationUtils';
 import { getIncidentGroupIncidentsQuery } from './IncidentGroupIncidents.utils';
 import { IncidentGroupFilters } from './IncidentGroups.types';
-import {
-  getIncidentGroupKey,
-  getPageAfterEmptyRead,
-} from './IncidentGroups.utils';
-import { useIncidentPaging } from './useIncidentPaging';
+import { getIncidentGroupKey } from './IncidentGroups.utils';
 
 interface UseIncidentGroupIncidentsProps {
   /** The group whose incidents to list; nothing is fetched without one. */
@@ -36,14 +38,47 @@ interface UseIncidentGroupIncidentsProps {
 
 const NO_INCIDENTS: TestCaseResolutionStatus[] = [];
 
+interface IncidentPage {
+  number: number;
+  offset?: IncidentCursor;
+  previous?: IncidentPage;
+}
+
+interface IncidentNavigation {
+  scope: string;
+  page: IncidentPage;
+  endTs: number;
+}
+
+const FIRST_PAGE: IncidentPage = { number: 1 };
+
+const getNextPage = (
+  page: IncidentPage,
+  paging?: Paging
+): IncidentPage | undefined => {
+  const after = paging?.after;
+
+  return after && after !== page.offset
+    ? { number: page.number + 1, offset: after, previous: page }
+    : undefined;
+};
+
+const getTotalPages = (
+  page: IncidentPage,
+  pageSize: number,
+  next?: IncidentPage,
+  paging?: Paging
+) =>
+  next
+    ? Math.max(next.number, computeTotalPages(pageSize, paging?.total ?? 0))
+    : page.number;
+
 /**
  * The incidents of one group, a page at a time. Nothing is read without a
  * group.
  *
- * Rows are kept with the group they were read for: the drawer outlives each
- * preview, and another group's rows must not sit under this one's header while
- * it loads. The read is keyed on the group's identity rather than its object,
- * which a re-read of the groups replaces without changing the group.
+ * The query identity includes the group and its filters so the drawer can
+ * retain rows while advancing within a group.
  */
 export const useIncidentGroupIncidents = ({
   group,
@@ -55,76 +90,92 @@ export const useIncidentGroupIncidents = ({
   const groupKey = group
     ? `${group.groupBy}|${getIncidentGroupKey(group)}`
     : '';
-  const { currentPage, pageSize, setPageSize, goToPage } = useIncidentPaging(
-    `${groupKey}|${domain}|${JSON.stringify(filters)}`
-  );
-  // The group object changes with every re-read of the groups; the read is
-  // keyed on its identity, and takes the latest object when it runs.
-  const groupRef = useRef(group);
-  groupRef.current = group;
-
+  const [pageSize, setPageSize] = usePageSizeState();
+  const scope = JSON.stringify([groupKey, domain, filters, pageSize]);
+  const [navigation, setNavigation] = useState<IncidentNavigation>();
+  const activeNavigation = navigation?.scope === scope ? navigation : undefined;
+  const { page, endTs } = activeNavigation ?? {
+    page: FIRST_PAGE,
+    endTs: undefined,
+  };
   const incidentsQuery = useQuery({
     queryKey: incidentGroupIncidentsQueryKey({
-      groupKey,
-      filters,
-      domain,
-      page: currentPage,
-      limit: pageSize,
+      scope,
+      offset: page.offset,
+      endTs,
     }),
     // Nothing to read without a group; `skipToken` also keeps a refetch from
     // running one.
     queryFn: group
-      ? () =>
-          getListTestCaseIncidentStatus({
+      ? async () => {
+          // A cursor continues the same time range, even if the group has been refreshed.
+          const upperBound = endTs ?? Date.now();
+          const result = await getListTestCaseIncidentStatus({
             ...getIncidentGroupIncidentsQuery(
-              groupRef.current ?? group,
+              group,
               filters,
-              Date.now(),
+              upperBound,
               domain
             ),
             limit: pageSize,
-            page: currentPage,
-          })
+            offset: page.offset,
+          });
+
+          return { ...result, upperBound };
+        }
       : skipToken,
     placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[2].groupKey === groupKey ? previous : undefined,
+      previousQuery?.queryKey[2].scope === scope ? previous : undefined,
   });
-
-  // Resolving the last incidents on a page leaves it past the end.
-  const pageAfterEmptyRead =
-    incidentsQuery.data && !incidentsQuery.isPlaceholderData
-      ? getPageAfterEmptyRead(
-          incidentsQuery.data.data.length,
-          currentPage,
-          pageSize,
-          incidentsQuery.data.paging.total
-        )
-      : undefined;
-  useEffect(() => {
-    if (pageAfterEmptyRead !== undefined) {
-      goToPage(pageAfterEmptyRead);
-    }
-  }, [pageAfterEmptyRead, goToPage]);
 
   const { refetch } = incidentsQuery;
   const refresh = useCallback(() => {
-    refetch();
-  }, [refetch]);
+    void refetch().then(({ data }) => {
+      const previous = page.previous;
+      if (previous && data && data.data.length === 0 && !data.paging.after) {
+        setNavigation((current) =>
+          current?.scope === scope && current.page === page
+            ? { ...current, page: previous }
+            : current
+        );
+      }
+    });
+  }, [page, refetch, scope]);
 
-  const shown =
-    incidentsQuery.isError && !incidentsQuery.isFetching
-      ? undefined
-      : incidentsQuery.data;
+  const {
+    data: shown,
+    isFetching,
+    isError,
+    isPlaceholderData,
+  } = incidentsQuery;
+  const hasError = isError && !isFetching;
+  const response = hasError ? undefined : shown;
+  const paging = response?.paging;
+  const next = getNextPage(page, isPlaceholderData ? undefined : paging);
+
+  const handlePageChange = (nextPage: number) => {
+    const target = nextPage < page.number ? page.previous : next;
+    const upperBound = endTs ?? shown?.upperBound;
+    if (
+      target &&
+      upperBound !== undefined &&
+      !isFetching &&
+      !isPlaceholderData
+    ) {
+      setNavigation({ scope, page: target, endTs: upperBound });
+    }
+  };
 
   return {
-    incidents: shown?.data ?? NO_INCIDENTS,
-    paging: shown?.paging,
-    currentPage,
+    incidents: response?.data ?? NO_INCIDENTS,
+    paging,
+    currentPage: page.number,
+    totalPages: getTotalPages(page, pageSize, next, paging),
     pageSize,
-    isLoading: incidentsQuery.isFetching,
+    isLoading: isFetching,
     // A retry clears the error while it runs, so the list shows it working.
-    isError: incidentsQuery.isError && !incidentsQuery.isFetching,
-    handlePageChange: goToPage,
+    isError: hasError,
+    handlePageChange,
     handlePageSizeChange: setPageSize,
     refresh,
   };

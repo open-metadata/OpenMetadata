@@ -2,6 +2,7 @@ package org.openmetadata.service.resources.dqtests;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
+import static org.openmetadata.service.util.jdbi.JdbiUtils.getOffset;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -41,19 +42,31 @@ final class TestCaseRowAuthorization {
         throw new IllegalArgumentException("The page offset and limit must be non-negative");
       }
     }
+  }
 
-    long endOffset() {
-      return (long) offset + limit;
+  record ScanPosition(int rowOffset, int readableBefore, int requestedOffset) {
+    ScanPosition {
+      if (rowOffset < 0
+          || readableBefore < 0
+          || readableBefore > rowOffset
+          || requestedOffset < readableBefore) {
+        throw new IllegalArgumentException("Invalid incident paging cursor");
+      }
+    }
+
+    static ScanPosition start(final int requestedOffset) {
+      return new ScanPosition(0, 0, requestedOffset);
     }
   }
 
-  record VisiblePage<R>(List<R> data, int total) {}
+  record VisiblePage<R>(List<R> data, int total, ScanPosition next) {}
 
   /** The contexts a test case's results and incidents are authorized on. */
   record TestCaseContexts(
       ResourceContextInterface testCase, ResourceContextInterface testedEntity) {
-    static TestCaseContexts of(String testCaseFQN) {
-      TestCase testCase = Entity.getEntityByName(Entity.TEST_CASE, testCaseFQN, "", Include.ALL);
+    static TestCaseContexts of(final String testCaseFQN) {
+      final TestCase testCase =
+          Entity.getEntityByName(Entity.TEST_CASE, testCaseFQN, "", Include.ALL);
       return new TestCaseContexts(
           TestCaseResourceContext.builder().name(testCase.getFullyQualifiedName()).build(),
           TestCaseResourceContext.builder()
@@ -72,9 +85,9 @@ final class TestCaseRowAuthorization {
    * @param requestsForTestCase the item endpoint's requests for the test case a row belongs to
    */
   TestCaseRowAuthorization(
-      Authorizer authorizer,
-      List<AuthRequest> unscopedRequests,
-      Function<String, List<AuthRequest>> requestsForTestCase) {
+      final Authorizer authorizer,
+      final List<AuthRequest> unscopedRequests,
+      final Function<String, List<AuthRequest>> requestsForTestCase) {
     this.viewPermissionFilter = new ViewPermissionFilter(authorizer);
     this.grants =
         unscopedRequests.stream()
@@ -87,43 +100,41 @@ final class TestCaseRowAuthorization {
   }
 
   /**
-   * Apply the caller's offset to readable rows. The first batch provides the bounded count, and
-   * later batches are read when needed to fill the page or confirm that another readable row
-   * exists. The count is a lower bound if the scan stops before exhausting the listing.
+   * Apply the caller's offset to readable rows within one candidate batch. A continuation starts
+   * at the first unread readable row or at the next candidate batch. Even an empty page can have
+   * a continuation. The total is a lower bound until the candidate listing is exhausted.
    */
   <R> VisiblePage<R> readablePage(
       final SecurityContext securityContext,
-      final PageWindow window,
+      final ScanPosition start,
+      final int limit,
       final Function<R, String> testCaseFqn,
-      final Function<String, ResultList<R>> readBatch) {
+      final ResultList<R> batch) {
     final Predicate<R> canRead = readableRows(securityContext, testCaseFqn);
     final List<R> data = new ArrayList<>();
-    int total = 0;
-    String cursor = null;
-    do {
-      final ResultList<R> batch = readBatch.apply(cursor);
-      total = collectReadableRows(batch.getData(), window, canRead, data, total);
-      cursor = batch.getPaging().getAfter();
-    } while (cursor != null && window.limit() > 0 && total <= window.endOffset());
-    return new VisiblePage<>(List.copyOf(data), total);
-  }
-
-  private static <R> int collectReadableRows(
-      final List<R> rows,
-      final PageWindow window,
-      final Predicate<R> canRead,
-      final List<R> data,
-      final int previouslyReadable) {
-    int total = previouslyReadable;
-    for (final R row : rows) {
+    final long endOffset = (long) start.requestedOffset() + limit;
+    int total = start.readableBefore();
+    int rowOffset = start.rowOffset();
+    ScanPosition next = null;
+    for (final R row : batch.getData()) {
       if (canRead.test(row)) {
-        if (total >= window.offset() && total < window.endOffset()) {
+        if (total >= start.requestedOffset() && total < endOffset) {
           data.add(row);
+        } else if (limit > 0 && total >= endOffset && next == null) {
+          next = new ScanPosition(rowOffset, total, total);
         }
         total++;
       }
+      rowOffset++;
     }
-    return total;
+    if (limit > 0 && next == null && batch.getPaging().getAfter() != null) {
+      next =
+          new ScanPosition(
+              getOffset(batch.getPaging().getAfter()),
+              total,
+              Math.max(start.requestedOffset(), total));
+    }
+    return new VisiblePage<>(List.copyOf(data), total, next);
   }
 
   private <R> Predicate<R> readableRows(

@@ -6,7 +6,6 @@ import static org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.
 import static org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.resolveFilterEntityId;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 import static org.openmetadata.service.util.jdbi.JdbiUtils.getBeforeOffset;
-import static org.openmetadata.service.util.jdbi.JdbiUtils.getOffset;
 
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
@@ -42,10 +41,12 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
 import org.openmetadata.schema.tests.TestCase;
@@ -60,6 +61,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.schema.type.api.BulkResponse;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
@@ -72,7 +74,7 @@ import org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.Inciden
 import org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.IncidentListRange;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityTimeSeriesResource;
-import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.PageWindow;
+import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.ScanPosition;
 import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.VisiblePage;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.search.SearchListFilter;
@@ -103,15 +105,26 @@ public class TestCaseResolutionStatusResource
   public static final String COLLECTION_PATH = "/v1/dataQuality/testCases/testCaseIncidentStatus";
   private static final int MAX_BULK_CREATE_SIZE = 100;
   private static final String MAX_BULK_CREATE_SIZE_TEXT = "100";
-  private static final int INCIDENT_SCAN_BATCH_SIZE = 10_000;
+  private static final int MAX_SCANNED_INCIDENTS = 1_000;
   private final TestCaseResolutionStatusMapper mapper = new TestCaseResolutionStatusMapper();
   private final TestCaseRowAuthorization incidentRows;
 
-  private record IncidentListing(ListFilter filter, boolean latest, IncidentListRange range) {}
+  private record IncidentListing(ListFilter filter, boolean latest, IncidentListRange range) {
+    String cursorScope(final SecurityContext securityContext) {
+      return DigestUtils.sha256Hex(
+          JsonUtils.pojoToJson(
+              List.of(
+                  securityContext.getUserPrincipal().getName(),
+                  filter.getInclude(),
+                  new TreeMap<>(filter.getQueryParams()),
+                  latest,
+                  range)));
+    }
+  }
 
-  public TestCaseResolutionStatusResource(Authorizer authorizer) {
+  public TestCaseResolutionStatusResource(final Authorizer authorizer) {
     super(Entity.TEST_CASE_RESOLUTION_STATUS, authorizer);
-    ResourceContextInterface noResource = TestCaseResourceContext.builder().build();
+    final ResourceContextInterface noResource = TestCaseResourceContext.builder().build();
     this.incidentRows =
         new TestCaseRowAuthorization(
             authorizer,
@@ -135,8 +148,9 @@ public class TestCaseResolutionStatusResource
       description =
           "Get a list of all the test case failure statuses, optionally filtered by `startTs` and `endTs` of the status creation, "
               + "status, assignee, test case id, and the test definition of the test case. "
-              + "Use cursor-based pagination to limit the number of "
-              + "entries in the list using `limit` and `before` or `after` query params.",
+              + "Pass `paging.after` back as `offset` to continue with the same filters, "
+              + "including when a page is empty. The total may be a lower bound while "
+              + "the caller's readable rows are being counted.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -283,37 +297,37 @@ public class TestCaseResolutionStatusResource
     repository.addTestCaseOwnerFilter(filter, owner, unowned);
     final IncidentListRange range = new IncidentListRange(dateField, startTs, endTs);
     final String pageCursor = cursorForPage(page, limitParam, offset);
-    return incidentRows.rowsMayDiffer(securityContext)
+    final String decoded = IncidentListCursor.decode(pageCursor);
+    return IncidentListCursor.isScoped(decoded) || incidentRows.rowsMayDiffer(securityContext)
         ? listReadableIncidents(
-            securityContext,
-            new PageWindow(getOffset(pageCursor), limitParam),
-            new IncidentListing(filter, latest, range))
+            securityContext, decoded, limitParam, new IncidentListing(filter, latest, range))
         : repository.listIncidentRecords(pageCursor, limitParam, filter, latest, range);
   }
 
   private ResultList<TestCaseResolutionStatus> listReadableIncidents(
       final SecurityContext securityContext,
-      final PageWindow window,
+      final String decoded,
+      final int limit,
       final IncidentListing listing) {
+    final String scope = listing.cursorScope(securityContext);
+    final ScanPosition start = IncidentListCursor.position(decoded, scope);
+    final ResultList<TestCaseResolutionStatus> batch =
+        repository.listIncidentRecords(
+            RestUtil.encodeCursor(String.valueOf(start.rowOffset())),
+            MAX_SCANNED_INCIDENTS,
+            listing.filter(),
+            listing.latest(),
+            listing.range());
     final VisiblePage<TestCaseResolutionStatus> incidents =
         incidentRows.readablePage(
-            securityContext,
-            window,
-            TestCaseResolutionStatusResource::testCaseFQNOf,
-            cursor ->
-                repository.listIncidentRecords(
-                    cursor,
-                    INCIDENT_SCAN_BATCH_SIZE,
-                    listing.filter(),
-                    listing.latest(),
-                    listing.range()));
-    final String before =
-        window.limit() > 0 ? getBeforeOffset(window.offset(), window.limit()) : null;
-    final String after =
-        window.limit() > 0 && window.endOffset() < incidents.total()
-            ? String.valueOf(window.endOffset())
-            : null;
-    return new ResultList<>(incidents.data(), before, after, incidents.total());
+            securityContext, start, limit, TestCaseResolutionStatusResource::testCaseFQNOf, batch);
+    final String before = limit > 0 ? getBeforeOffset(start.requestedOffset(), limit) : null;
+    final ResultList<TestCaseResolutionStatus> result =
+        new ResultList<>(incidents.data(), before, null, incidents.total());
+    if (incidents.next() != null) {
+      result.getPaging().setAfter(IncidentListCursor.encode(scope, incidents.next()));
+    }
+    return result;
   }
 
   private static String testCaseFQNOf(final TestCaseResolutionStatus incident) {

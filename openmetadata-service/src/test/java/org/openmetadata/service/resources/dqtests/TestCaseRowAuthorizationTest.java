@@ -1,7 +1,6 @@
 package org.openmetadata.service.resources.dqtests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 
@@ -12,7 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.PageWindow;
+import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.ScanPosition;
 import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.VisiblePage;
 import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationLogic;
@@ -29,31 +28,44 @@ class TestCaseRowAuthorizationTest {
   private final TestCaseRowAuthorization rows = scopedRows();
 
   @Test
-  void findsTheNextReadableRowAcrossCandidateBatches() {
-    final ResultList<String> first = new ResultList<>(List.of(FIRST, EXCLUDED), null, "next", 4);
+  void continuesAcrossAnEmptyCandidateBatch() {
+    final ResultList<String> first = new ResultList<>(List.of(EXCLUDED, EXCLUDED), null, "2", 4);
     final ResultList<String> last = new ResultList<>(List.of(EXCLUDED, SECOND), null, null, 4);
-    final Function<String, ResultList<String>> read = cursor -> cursor == null ? first : last;
+    final VisiblePage<String> empty =
+        rows.readablePage(caller, ScanPosition.start(0), 1, Function.identity(), first);
+    assertEquals(new VisiblePage<>(List.of(), 0, new ScanPosition(2, 0, 0)), empty);
+    assertEquals(
+        new VisiblePage<>(List.of(SECOND), 1, null),
+        rows.readablePage(caller, empty.next(), 1, Function.identity(), last));
+  }
 
+  @Test
+  void resumesAtTheFirstUnreadReadableRow() {
+    final ResultList<String> candidates =
+        new ResultList<>(List.of(FIRST, EXCLUDED, SECOND), null, null, 3);
     assertEquals(
-        new VisiblePage<>(List.of(FIRST), 2),
-        rows.readablePage(caller, new PageWindow(0, 1), Function.identity(), read));
+        new VisiblePage<>(List.of(FIRST), 2, new ScanPosition(2, 1, 1)),
+        rows.readablePage(caller, ScanPosition.start(0), 1, Function.identity(), candidates));
+  }
+
+  @Test
+  void carriesForwardAnOffsetBeyondTheFirstScan() {
+    final ResultList<String> candidates = new ResultList<>(List.of(FIRST, EXCLUDED), null, "2", 4);
     assertEquals(
-        new VisiblePage<>(List.of(SECOND), 2),
-        rows.readablePage(caller, new PageWindow(1, 1), Function.identity(), read));
+        new VisiblePage<>(List.of(), 1, new ScanPosition(2, 1, 2)),
+        rows.readablePage(caller, ScanPosition.start(2), 1, Function.identity(), candidates));
   }
 
   @Test
   void countOnlyUsesTheFirstCandidateBatch() {
     assertEquals(
-        new VisiblePage<>(List.of(), 1),
+        new VisiblePage<>(List.of(), 1, null),
         rows.readablePage(
             caller,
-            new PageWindow(0, 0),
+            ScanPosition.start(0),
+            0,
             Function.identity(),
-            cursor -> {
-              assertNull(cursor);
-              return new ResultList<>(List.of(FIRST, EXCLUDED), null, "next", 4);
-            }));
+            new ResultList<>(List.of(FIRST, EXCLUDED), null, "2", 4)));
   }
 
   private TestCaseRowAuthorization scopedRows() {

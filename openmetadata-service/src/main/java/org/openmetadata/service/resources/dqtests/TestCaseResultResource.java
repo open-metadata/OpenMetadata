@@ -52,6 +52,7 @@ import org.openmetadata.service.jdbi3.TestCaseResultRepository;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityTimeSeriesResource;
 import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.PageWindow;
+import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.ScanPosition;
 import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.VisiblePage;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.search.SearchListFilter;
@@ -377,7 +378,11 @@ public class TestCaseResultResource
         allLatest ? new PageWindow(0, candidates.getData().size()) : window;
     final VisiblePage<TestCaseResult> results =
         resultRows.readablePage(
-            securityContext, visibleWindow, TestCaseResult::getTestCaseFQN, ignored -> candidates);
+            securityContext,
+            ScanPosition.start(visibleWindow.offset()),
+            visibleWindow.limit(),
+            TestCaseResult::getTestCaseFQN,
+            candidates);
     final Integer offset = window.limit() == 0 && !allLatest ? null : window.offset();
     return new ResultList<>(results.data(), offset, window.limit(), results.total());
   }
