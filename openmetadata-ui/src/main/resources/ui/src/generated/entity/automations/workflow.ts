@@ -1134,7 +1134,9 @@ export interface AirflowConnectionObject {
      */
     docURL?: string;
     /**
-     * OpenAPI Schema source config. Either a URL or a file path must be provided.
+     * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+     * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+     * awsCredentials).
      */
     openAPISchemaConnection?: OpenAPISchemaConnection;
     /**
@@ -5669,7 +5671,9 @@ export interface NifiCredentialsConfiguration {
 }
 
 /**
- * OpenAPI Schema source config. Either a URL or a file path must be provided.
+ * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+ * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+ * awsCredentials).
  *
  * Open API Schema URL Connection Config
  *
