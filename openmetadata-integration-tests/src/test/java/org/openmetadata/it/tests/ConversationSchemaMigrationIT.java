@@ -51,7 +51,9 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.fluent.DatabaseSchemas;
 import org.openmetadata.sdk.fluent.Databases;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.MigrationDAO;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
+import org.openmetadata.service.migration.utils.DataMigrationStep;
 import org.openmetadata.service.migration.utils.v210.ConversationMigration;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -192,6 +194,102 @@ class ConversationSchemaMigrationIT {
                 dropTemporaryLegacyThreadTable(handle, connectionType);
               }
             });
+  }
+
+  @Test
+  void conversationCutoverMarkerPreventsResurrectingHardDeletedContent(TestNamespace ns)
+      throws Exception {
+    ConnectionType connectionType = currentConnectionType();
+    Table table = createTestTable(ns);
+    User admin = SdkClients.adminClient().users().getByName("admin");
+    UUID conversationId = UUID.randomUUID();
+    UUID replyId = UUID.randomUUID();
+    long createdAt = System.currentTimeMillis() - 1_000;
+    String deletedAuthor = "deleted-author-" + conversationId;
+    String adminMention = "<#E::user::" + admin.getFullyQualifiedName() + ">";
+    Thread legacy =
+        new Thread()
+            .withId(conversationId)
+            .withType(ThreadType.Conversation)
+            .withGeneratedBy(Thread.GeneratedBy.USER)
+            .withAbout("<#E::table::" + table.getFullyQualifiedName() + ">")
+            .withEntityRef(table.getEntityReference())
+            .withMessage("Legacy root " + adminMention)
+            .withCreatedBy(deletedAuthor)
+            .withUpdatedBy(deletedAuthor)
+            .withThreadTs(createdAt)
+            .withUpdatedAt(createdAt + 100)
+            .withResolved(true)
+            .withReactions(
+                List.of(
+                    new Reaction()
+                        .withReactionType(ReactionType.HEART)
+                        .withUser(admin.getEntityReference())))
+            .withPosts(
+                List.of(
+                    new Post()
+                        .withId(replyId)
+                        .withFrom(deletedAuthor)
+                        .withMessage("Legacy reply " + adminMention)
+                        .withPostTs(createdAt + 100)));
+
+    // A test-only version keeps this marker out of the real v210 migration's namespace.
+    String testVersion = "2.1.0-conversation-cutover-it";
+    String marker = DataMigrationStep.markerFor(testVersion, ConversationMigration.STEP_NAME);
+    Jdbi jdbi = TestSuiteBootstrap.getJdbi();
+    try {
+      jdbi.useHandle(
+          handle -> {
+            MigrationDAO migrationDAO = jdbi.onDemand(MigrationDAO.class);
+            createTemporaryLegacyThreadTable(handle, connectionType);
+            insertLegacyThread(handle, connectionType, legacy);
+            try {
+              // First cutover: migrate the legacy thread, then record the runOnce marker.
+              DataMigrationStep.runOnce(
+                  migrationDAO,
+                  testVersion,
+                  ConversationMigration.STEP_NAME,
+                  () -> ConversationMigration.migrate(handle, connectionType));
+              assertEquals(1, conversationCount(handle, conversationId));
+              assertEquals(1, count(handle, "conversation_reply", conversationId));
+              assertEquals(2, count(handle, "conversation_mention", conversationId));
+
+              // A hard delete through the V2 storage cascades to replies, mentions and domains.
+              handle
+                  .createUpdate("DELETE FROM conversation_entity WHERE id = :id")
+                  .bind("id", conversationId.toString())
+                  .execute();
+              assertEquals(0, conversationCount(handle, conversationId));
+              assertEquals(0, count(handle, "conversation_reply", conversationId));
+              assertEquals(0, count(handle, "conversation_mention", conversationId));
+
+              // Re-run: the marker is already recorded, so runOnce skips the cutover and the
+              // hard-deleted conversation is not resurrected from the legacy snapshot.
+              DataMigrationStep.runOnce(
+                  migrationDAO,
+                  testVersion,
+                  ConversationMigration.STEP_NAME,
+                  () -> ConversationMigration.migrate(handle, connectionType));
+              assertEquals(0, conversationCount(handle, conversationId));
+              assertEquals(0, count(handle, "conversation_reply", conversationId));
+              assertEquals(0, count(handle, "conversation_mention", conversationId));
+            } finally {
+              handle
+                  .createUpdate("DELETE FROM conversation_entity WHERE id = :id")
+                  .bind("id", conversationId.toString())
+                  .execute();
+              dropTemporaryLegacyThreadTable(handle, connectionType);
+            }
+          });
+    } finally {
+      // Remove the test marker so it cannot leak into other tests or the real migration state.
+      jdbi.useHandle(
+          handle ->
+              handle
+                  .createUpdate("DELETE FROM SERVER_MIGRATION_SQL_LOGS WHERE checksum = :marker")
+                  .bind("marker", marker)
+                  .execute());
+    }
   }
 
   private void insertConversationGraph(
@@ -399,6 +497,14 @@ class ConversationSchemaMigrationIT {
     return handle
         .createQuery("SELECT COUNT(*) FROM " + table + " WHERE conversationId = :conversationId")
         .bind("conversationId", conversationId.toString())
+        .mapTo(Integer.class)
+        .one();
+  }
+
+  private int conversationCount(Handle handle, UUID conversationId) {
+    return handle
+        .createQuery("SELECT COUNT(*) FROM conversation_entity WHERE id = :id")
+        .bind("id", conversationId.toString())
         .mapTo(Integer.class)
         .one();
   }

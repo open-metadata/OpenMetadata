@@ -59,6 +59,9 @@ public final class ConversationMigration {
   private static final String ROOT_TARGET = "Root";
   private static final String REPLY_TARGET = "Reply";
 
+  /** The renamed snapshot of {@code thread_entity_legacy} left by {@code archiveLegacyThreadStorage}. */
+  private static final String ARCHIVED_TABLE = "thread_entity_archived";
+
   private final Handle handle;
   private final ConnectionType connectionType;
   private final Map<String, EntityReference> users = boundedCache();
@@ -89,6 +92,14 @@ public final class ConversationMigration {
     MigrationSummary summary = MigrationSummary.empty();
     if (table == null) {
       LOG.info("No legacy thread table found, skipping Conversation V2 migration");
+    } else if (ARCHIVED_TABLE.equals(table)) {
+      // The legacy thread storage was already archived in an earlier release, so the cutover has
+      // already run on this database. Re-reading the never-emptied archived snapshot would
+      // re-insert threads, replies and mentions a user hard-deleted through the V2 API after that
+      // cutover. The runOnce marker guards databases that adopt it against future re-runs; this
+      // branch covers databases that ran the cutover before the marker existed, so the re-run a
+      // fingerprint change triggers records the marker instead of re-running the cutover.
+      LOG.info("Legacy thread storage already archived, skipping Conversation V2 cutover");
     } else {
       MigrationCounts counts = new MigrationCounts(table);
       counts.chatbotsSkipped = countChatbotThreads(table);
