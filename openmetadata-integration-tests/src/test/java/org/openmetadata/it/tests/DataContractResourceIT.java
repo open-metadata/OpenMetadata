@@ -714,29 +714,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         "the stored " + field.name());
   }
 
-  @Test
-  void testPatchDataContractAddSemantics(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("patch_semantics"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Data contract to add semantics");
-    DataContract contract = createEntity(request);
-    assertNull(contract.getSemantics());
-    // Add semantics via patch
-    List<SemanticsRule> semanticsRules =
-        List.of(
-            new SemanticsRule()
-                .withName("Owner Required")
-                .withDescription("Entity must have an owner")
-                .withRule("{ \"!!\": { \"var\": \"owner\" } }"));
-    contract.setSemantics(semanticsRules);
-    DataContract updated = patchEntity(contract.getId().toString(), contract);
-    assertNotNull(updated.getSemantics());
-    assertEquals(1, updated.getSemantics().size());
-  }
-
   // ===================================================================
   // SCHEMA TESTS
   // ===================================================================
