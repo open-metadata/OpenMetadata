@@ -16,6 +16,8 @@ public class AzureConfiguration {
   @JsonProperty("connectionString")
   private String connectionString;
 
+  // Unread: DefaultAzureCredential authenticates. Kept so configs that still set these keys bind,
+  // since Dropwizard rejects unknown keys.
   @JsonProperty("useManagedIdentity")
   private boolean useManagedIdentity = false;
 

@@ -23,18 +23,10 @@ class ObjectStorageConfigurationTest {
   }
 
   @Test
-  void azureProviderIgnoresAnIncompleteS3Block() {
+  void azureProviderNeedsNoCredentialsAndIgnoresAnIncompleteS3Block() {
     ObjectStorageConfiguration config = storage("azure", new S3Configuration(), validAzure());
 
     assertTrue(VALIDATOR.validate(config).isEmpty());
-  }
-
-  @Test
-  void azureProviderNeedsNoCredentialFields() {
-    AzureConfiguration azure = validAzure();
-    azure.setBlobEndpoint("https://account.blob.core.windows.net");
-
-    assertTrue(VALIDATOR.validate(storage("azure", null, azure)).isEmpty());
   }
 
   @Test
