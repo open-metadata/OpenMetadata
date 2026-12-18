@@ -42,6 +42,7 @@ import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
+import org.openmetadata.schema.api.tests.CreateTestDefinition;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
@@ -50,11 +51,14 @@ import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.TestDefinition;
+import org.openmetadata.schema.tests.TestPlatform;
 import org.openmetadata.schema.tests.type.Severity;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.TestDefinitionEntityType;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -82,7 +86,6 @@ public class DataQualityTimeSeriesDomainScopeIT {
       "/v1/dataQuality/testCases/testCaseResults/search/latest";
   private static final String INCIDENT_LIST_PATH =
       "/v1/dataQuality/testCases/testCaseIncidentStatus";
-  private static final String NOT_NULL_TEST_DEFINITION = "columnValuesToBeNotNull";
   private static final Column ID_COLUMN =
       new Column().withName("id").withDataType(ColumnDataType.INT);
   private static final Duration SEARCH_TIMEOUT = Duration.ofSeconds(120);
@@ -93,10 +96,9 @@ public class DataQualityTimeSeriesDomainScopeIT {
 
   private record DomainCase(Domain domain, Table table, TestCase testCase, String resultText) {}
 
-  /**
-   * {@code createdFrom} and {@code createdTo} bound the unscoped listings to the rows written while
-   * the fixture was built, so they fit one page.
-   */
+  private record CaseScope(DatabaseSchema schema, String testDefinition) {}
+
+  /** {@code createdFrom} and {@code createdTo} narrow the time window for unfiltered assertions. */
   private record Fixture(
       DomainCase own,
       DomainCase foreign,
@@ -252,7 +254,8 @@ public class DataQualityTimeSeriesDomainScopeIT {
     assertAll(
         "Incident rows and counts agree when latest=" + latest,
         () -> assertTrue(adminRows.contains(foreignFqn)),
-        () -> assertEquals(Set.of(ownFqn), unscoped),
+        () -> assertTrue(unscoped.contains(ownFqn)),
+        () -> assertFalse(unscoped.contains(foreignFqn)),
         () -> assertEquals(Set.of(ownFqn), own),
         () -> assertTrue(incidentFqns(foreign).isEmpty()),
         () -> assertEquals(0, total(foreign)));
@@ -272,7 +275,11 @@ public class DataQualityTimeSeriesDomainScopeIT {
   }
 
   private void assertReadableIncidentPages(final Fixture fixture, final boolean latest) {
-    final Map<String, String> params = incidentParams(fixture, Map.of(), latest);
+    final String testDefinition =
+        fixture.own().testCase().getTestDefinition().getFullyQualifiedName();
+    // The fixture's definition keeps counts stable while other tests create readable incidents.
+    final Map<String, String> params =
+        incidentParams(fixture, Map.of("testDefinition", testDefinition), latest);
     final JsonNode firstPage = readPage(fixture.member(), INCIDENT_LIST_PATH, params, 1);
     final String ownFqn = fixture.own().testCase().getFullyQualifiedName();
     assertEquals(Set.of(ownFqn), incidentFqns(firstPage));
@@ -317,19 +324,40 @@ public class DataQualityTimeSeriesDomainScopeIT {
   private Fixture createFixture(
       final OpenMetadataClient admin, final String prefix, final Deque<Runnable> cleanup) {
     final long createdFrom = System.currentTimeMillis();
+    final TestDefinition definition = createTestDefinition(admin, prefix, cleanup);
     final DatabaseSchema schema = createShortNamedSchema(admin, prefix, cleanup);
-    final DomainCase own = createDomainCase(admin, prefix + "_a", schema, cleanup, createdFrom + 1);
+    final CaseScope scope = new CaseScope(schema, definition.getFullyQualifiedName());
+    final DomainCase own = createDomainCase(admin, prefix + "_a", scope, cleanup, createdFrom + 1);
     final DomainCase foreign =
-        createDomainCase(admin, prefix + "_b", schema, cleanup, createdFrom + 2);
+        createDomainCase(admin, prefix + "_b", scope, cleanup, createdFrom + 2);
     final OpenMetadataClient member = createTeamMember(admin, prefix + "_a", own.domain(), cleanup);
     return new Fixture(own, foreign, member, createdFrom, System.currentTimeMillis());
+  }
+
+  private TestDefinition createTestDefinition(
+      final OpenMetadataClient admin, final String prefix, final Deque<Runnable> cleanup) {
+    final TestDefinition definition =
+        admin
+            .testDefinitions()
+            .create(
+                new CreateTestDefinition()
+                    .withName(prefix + "_definition")
+                    .withDescription("DQ time series domain scope")
+                    .withEntityType(TestDefinitionEntityType.COLUMN)
+                    .withTestPlatforms(List.of(TestPlatform.OPEN_METADATA)));
+    cleanup.push(
+        () ->
+            admin
+                .testDefinitions()
+                .delete(definition.getId().toString(), Map.of("hardDelete", "true")));
+    return definition;
   }
 
   /** A domain with one table in it, and a test case on that table with a result and an incident. */
   private DomainCase createDomainCase(
       final OpenMetadataClient admin,
       final String name,
-      final DatabaseSchema schema,
+      final CaseScope scope,
       final Deque<Runnable> cleanup,
       final long resultTimestamp) {
     final Domain domain =
@@ -347,7 +375,7 @@ public class DataQualityTimeSeriesDomainScopeIT {
             .create(
                 new CreateTable()
                     .withName(name + "_tbl")
-                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withDatabaseSchema(scope.schema().getFullyQualifiedName())
                     .withColumns(List.of(ID_COLUMN))
                     .withDomains(List.of(domain.getFullyQualifiedName())));
     final TestCase testCase =
@@ -358,7 +386,7 @@ public class DataQualityTimeSeriesDomainScopeIT {
                     .withName(name + "_tc")
                     .withEntityLink(
                         "<#E::table::" + table.getFullyQualifiedName() + "::columns::id>")
-                    .withTestDefinition(NOT_NULL_TEST_DEFINITION));
+                    .withTestDefinition(scope.testDefinition()));
     final String resultText = name + " result text";
     addResult(admin, testCase, resultTimestamp, resultText);
     admin
