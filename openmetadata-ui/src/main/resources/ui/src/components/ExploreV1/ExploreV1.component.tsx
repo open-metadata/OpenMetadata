@@ -552,6 +552,9 @@ const ExploreResultsListPanel = ({
           page={validCurrentPage}
           pageSize={pageSize}
           pageSizeOptions={LIST_PAGE_SIZE_OPTIONS}
+          // Two fewer page buttons keep page, pages and records on one row
+          // in the AI-mode results column (~450px wide at 1512px).
+          siblingCount={0}
           total={totalPages}
           onPageChange={handleExplorePageChange}
           onPageSizeChange={handleExplorePageSizeChange}
