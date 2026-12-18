@@ -2018,54 +2018,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals(400, error.getStatusCode());
   }
 
-  /**
-   * A stored minute freshness exports as legacy ODCS and imports back onto the same contract with
-   * its column. The shape of the property in every version is covered by
-   * ODCSVersionedExportTest#minuteFreshnessFollowsTheRequestedVersionAndReadsBack.
-   */
-  @Test
-  void testMinuteFreshnessRoundTripsThroughVersionedODCS(TestNamespace ns) throws Exception {
-    String timestamp = "updated_at";
-    List<Column> columns =
-        List.of(new Column().withName(timestamp).withDataType(ColumnDataType.TIMESTAMP));
-    Table table = createTestTable(ns, columns);
-    OpenMetadataClient client = SdkClients.adminClient();
-    ContractSLA freshness =
-        new ContractSLA().withRefreshFrequency(minuteFrequency(15)).withColumnName(timestamp);
-    DataContract contract =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("minute_export"))
-                .withEntity(table.getEntityReference())
-                .withSla(freshness));
-
-    String document =
-        client
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                "/v1/dataContracts/" + contract.getId() + "/odcs/yaml?odcsVersion=v2.2.1",
-                null);
-    JsonNode property = new YAMLMapper().readTree(document).at("/slaProperties/0");
-    assertEquals("freshness", property.path("property").asText());
-    assertEquals("15", property.path("value").textValue());
-    assertEquals("minute", property.path("unit").asText());
-    assertEquals(timestamp, property.path("column").asText());
-
-    DataContract cleared =
-        client
-            .dataContracts()
-            .patch(contract.getId(), JsonUtils.readTree("[{\"op\":\"remove\",\"path\":\"/sla\"}]"));
-    assertNull(cleared.getSla());
-    DataContract imported = reimportMinuteFreshness(client, table, document);
-    assertEquals(contract.getId(), imported.getId());
-    DataContract stored = client.dataContracts().get(contract.getId().toString(), "sla");
-    assertEquals(freshness.getRefreshFrequency(), stored.getSla().getRefreshFrequency());
-    assertEquals(
-        FullyQualifiedName.add(table.getFullyQualifiedName(), timestamp),
-        stored.getSla().getColumnName());
-  }
-
   private static DataContract reimportMinuteFreshness(
       OpenMetadataClient client, Table table, String document) {
     RequestOptions options =
