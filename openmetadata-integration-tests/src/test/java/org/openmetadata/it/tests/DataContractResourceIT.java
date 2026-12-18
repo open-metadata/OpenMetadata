@@ -106,6 +106,7 @@ import org.openmetadata.it.factories.TableTestFactory;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.function.UnaryOperator;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 
 
 /**
@@ -1671,8 +1672,9 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         List.of(ownerTest.getId()),
         ownerSuite.getTests().stream().map(EntityReference::getId).toList());
     assertEquals(owner.getId(), ownerSuite.getDataContract().getId());
-    assertFalse(
-        suiteLinksTo(ownerSuite, borrower),
+    assertEquals(
+        0,
+        containsLinksBetween(ownerSuite, borrower),
         "the owner's suite must no longer link back to the borrowing contract");
   }
 
@@ -1698,9 +1700,26 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         List.of(ownerTest.getId()),
         ownerSuite.getTests().stream().map(EntityReference::getId).toList());
     assertEquals(owner.getId(), ownerSuite.getDataContract().getId());
-    assertFalse(
-        suiteLinksTo(ownerSuite, borrower),
+    assertEquals(
+        0,
+        containsLinksBetween(ownerSuite, borrower),
         "the owner's suite must not link back to the deleted contract");
+  }
+
+  /** Live CONTAINS rows from {@code suite} to {@code contract}, read from the server's database. */
+  private static int containsLinksBetween(TestSuite suite, DataContract contract) {
+    return TestSuiteBootstrap.getJdbi()
+        .withHandle(
+            handle ->
+                handle
+                    .createQuery(
+                        "SELECT COUNT(*) FROM entity_relationship WHERE fromId = :suiteId"
+                            + " AND toId = :contractId AND relation = :contains AND deleted = FALSE")
+                    .bind("suiteId", suite.getId().toString())
+                    .bind("contractId", contract.getId().toString())
+                    .bind("contains", Relationship.CONTAINS.ordinal())
+                    .mapTo(Integer.class)
+                    .one());
   }
 
   private static boolean suiteLinksTo(TestSuite suite, DataContract contract) {
