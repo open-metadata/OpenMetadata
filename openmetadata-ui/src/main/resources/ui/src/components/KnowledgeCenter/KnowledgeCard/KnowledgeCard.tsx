@@ -88,13 +88,13 @@ const KnowledgeCardFooter: FC<KnowledgeCardFooterProps> = ({
   return (
     <Box
       align="center"
-      className="tw:relative tw:z-10 tw:pt-2"
+      className="tw:pt-2"
       data-testid="knowledge-footer"
       gap={3}>
       {owners?.[0] ? (
         <UserPopOverCard
           showUserName
-          className="tw:text-xs tw:font-medium tw:text-secondary tw:gap-2 tw:max-w-40"
+          className="tw:relative tw:z-10 tw:text-xs tw:font-medium tw:text-secondary tw:gap-2 tw:max-w-40"
           displayName={owners[0].displayName}
           profileWidth={20}
           type={owners?.[0]?.type === 'team' ? OwnerType.TEAM : OwnerType.USER}
@@ -127,7 +127,7 @@ const KnowledgeCardFooter: FC<KnowledgeCardFooterProps> = ({
       </div>
 
       <span className="tw:flex-1" />
-      <Box align="center" className="tw:gap-1.5">
+      <Box align="center" className="tw:relative tw:z-10 tw:gap-1.5">
         {tagList.slice(0, 2).map((tag) => {
           const isGlossaryTerm = tag.source === TagSource.Glossary;
           const TagComponent = isGlossaryTerm ? GlossaryTag : ClassificationTag;
