@@ -58,7 +58,7 @@ const DeleteDimensionModal = ({
       <span>{t('message.delete-dimension-confirmation')}</span>
       {/* The delete modal renders this message inside a <p>, so the block uses flex spans. */}
       {(isImpactUnknown || hasReferences) && (
-        <span className="dimension-delete-warning tw:mt-3 tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:border tw:border-warning-subtle tw:bg-warning-primary tw:p-3 tw:text-left">
+        <span className="tw:mt-3 tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:border tw:border-warning-subtle tw:bg-warning-primary tw:p-3 tw:text-left">
           {isImpactUnknown && (
             <Typography as="span" size="text-sm">
               {t('message.dimension-impact-unknown')}

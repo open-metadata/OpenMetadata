@@ -162,7 +162,7 @@ const DataObservabilityTab = (props: TableProfilerProps) => {
   return (
     <TableProfilerProvider {...props}>
       <Card
-        className="data-observability-tab-container tw:h-full tw:grow tw:overflow-y-scroll"
+        className="tw:h-full tw:grow tw:overflow-y-scroll"
         data-testid="table-profiler-container"
         id="profilerDetails">
         <Card.Content>

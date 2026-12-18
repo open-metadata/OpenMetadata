@@ -63,7 +63,7 @@ export const FrequentlyJoinedTables = ({
   const content = useMemo(() => {
     return joinedTables.slice(0, visibleCount).map((table) => (
       <div
-        className="frequently-joint-data tw:mb-2 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:[&>a]:min-w-0 tw:[&>a]:flex-1"
+        className="tw:mb-2 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:[&>a]:min-w-0 tw:[&>a]:flex-1"
         data-testid="related-tables-data"
         key={table.name}>
         <Link

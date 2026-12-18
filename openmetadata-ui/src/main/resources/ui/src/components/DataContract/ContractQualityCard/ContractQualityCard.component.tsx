@@ -120,20 +120,15 @@ const ContractQualityCard: React.FC<{
   }
 
   return (
-    <Grid
-      className="layout-row layout-grid data-quality-card-container"
-      style={{ ...getLayoutGutter(20) }}>
+    <Grid className="layout-row layout-grid" style={{ ...getLayoutGutter(20) }}>
       <Grid.Item className="layout-column" span={12}>
         {showTestCaseSummaryChart && (
           <>
-            <Typography
-              className="data-quality-total-test"
-              color="secondary"
-              size="text-sm">
+            <Typography color="secondary" size="text-sm">
               {`${t('label.total-entity', {
                 entity: t('label.test'),
               })}:`}{' '}
-              <span className="data-quality-total-test-value tw:font-semibold tw:text-secondary">
+              <span className="tw:font-semibold tw:text-secondary">
                 {testCaseSummary?.total || 8000}
               </span>
             </Typography>
@@ -159,7 +154,7 @@ const ContractQualityCard: React.FC<{
               />
             </div>
 
-            <div className="data-quality-legends-container tw:flex tw:items-center tw:gap-8">
+            <div className="tw:flex tw:items-center tw:gap-8">
               <div className="data-quality-legends-item tw:flex tw:items-center tw:gap-2">
                 <div className="data-quality-legends-dot success tw:size-2 tw:rounded-full tw:bg-utility-success-500" />
                 <Typography
@@ -203,17 +198,15 @@ const ContractQualityCard: React.FC<{
         <Box
           inline
           align="stretch"
-          className="layout-space data-quality-test-item-container tw:mt-6.5"
+          className="layout-space tw:mt-6.5"
           direction="col"
           itemClassName="layout-space-item"
           style={{ gap: 'var(--om-space-14)' }}>
           {testCaseResult.map((item) => {
             return (
-              <div
-                className="data-quality-item tw:gap-3 d-flex items-center"
-                key={item.id}>
+              <div className="tw:gap-3 d-flex items-center" key={item.id}>
                 {getTestCaseStatusIcon(item)}
-                <div className="data-quality-item-content tw:flex tw:flex-col">
+                <div className="tw:flex tw:flex-col">
                   <Link
                     className="data-quality-item-name-link tw:font-medium"
                     to={getTestCaseDetailPagePath(

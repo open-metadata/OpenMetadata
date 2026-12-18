@@ -398,7 +398,7 @@ const DataQualitySettingsPage = () => {
 
   return (
     <PageLayoutV1 pageTitle={t('label.data-quality')}>
-      <div className="m-b-mlg">
+      <div>
         <TitleBreadcrumb titleLinks={breadcrumbs} />
       </div>
       <Grid className="data-quality-settings-page" rowGap="4">

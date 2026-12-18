@@ -197,7 +197,7 @@ const IncidentManagerPageHeader = ({
   );
 
   return (
-    <div className="incident-manager-header tw:flex tw:w-full tw:flex-wrap tw:items-start tw:gap-3">
+    <div className="tw:flex tw:w-full tw:flex-wrap tw:items-start tw:gap-3">
       <DomainLabel
         headerLayout
         showDashPlaceholder

@@ -207,7 +207,7 @@ const EntityHeaderTitle = ({
       {icon && <div className="flex-center">{icon}</div>}
       <div
         className={classNames(
-          'd-flex flex-col w-min-0 entity-header-container tw:relative tw:max-w-full',
+          'd-flex flex-col w-min-0 tw:relative tw:max-w-full',
           {
             'w-max-full-200': deleted || badge,
           }
@@ -263,7 +263,7 @@ const EntityHeaderTitle = ({
 
   return link ? (
     <Link
-      className="no-underline d-inline-block w-max-full tw:min-w-0 entity-header-title-link"
+      className="no-underline d-inline-block w-max-full tw:min-w-0"
       data-testid="entity-link"
       target={openEntityInNewPage ? '_blank' : '_self'}
       to={link}

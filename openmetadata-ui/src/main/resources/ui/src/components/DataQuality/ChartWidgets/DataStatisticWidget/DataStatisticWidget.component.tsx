@@ -105,7 +105,7 @@ const DataStatisticWidget = ({
       </div>
       {renderFooter && (
         <>
-          <Divider className="data-statistic-widget-divider tw:mt-3 tw:mb-1" />
+          <Divider className="tw:mt-3 tw:mb-1" />
           <div className="data-statistic-widget-footer">{renderFooter}</div>
         </>
       )}
