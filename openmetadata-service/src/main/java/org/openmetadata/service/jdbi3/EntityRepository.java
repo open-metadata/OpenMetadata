@@ -4385,6 +4385,15 @@ public abstract class EntityRepository<T extends EntityInterface> {
     ListCountCache.invalidate(entityType);
   }
 
+  /**
+   * Runs instead of {@link #postUpdate(Object, Object)} when an update changes nothing, so a
+   * repository can still fill the response-only fields postUpdate would have filled. It must not
+   * write anything: nothing changed.
+   */
+  protected void postUnchangedUpdate(T updated) {
+    // Most entities carry no response-only fields.
+  }
+
   @SuppressWarnings("unused")
   protected void postUpdate(T original, T updated) {
     try (var ignored = phase("lifecycleDispatch")) {
@@ -9784,6 +9793,8 @@ public abstract class EntityRepository<T extends EntityInterface> {
       // needs to be reconciled in ES even when the consolidated version doesn't change.
       if (versionChanged || entityChanged || incrementalFieldsChanged()) {
         runAfterUpdate(deferRestoreSideEffects, this::runUpdateReactions);
+      } else {
+        postUnchangedUpdate(updated);
       }
     }
 

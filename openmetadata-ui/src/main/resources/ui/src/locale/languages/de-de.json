@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "dbt führt die Ergebnisse auf einem HTTP-Pfad aus, um die Testergebnisse zu extrahieren.",
     "deeply-understand-table-relations-message": "Erhalten Sie die Produzenten und Verbraucher von Daten auf einer einzigen Plattform und steigern Sie die Produktivität. Die Zusammenarbeit wird besser mit Menschen und Daten aus verschiedenen Tools an zentraler Stelle.",
     "default-landing-page-description": "Wohin Benutzer beim Öffnen der App gelangen. Standard ist Startseite (Meine Daten).",
+    "default-persona-inherited-description": "Stammt von Ihrem Team.",
+    "default-persona-inherited-description-of-user": "Stammt vom Team von {{name}}.",
     "default-persona-removed-successfully": "Standard-Persona wurde erfolgreich entfernt.",
     "default-persona-set-successfully": "Standard-Persona wurde erfolgreich gesetzt.",
     "default-persona-update-error": "Fehler beim Aktualisieren der Standard-Persona. Bitte versuchen Sie es erneut.",

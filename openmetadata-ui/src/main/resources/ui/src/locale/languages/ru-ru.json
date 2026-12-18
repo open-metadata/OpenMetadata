@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "dbt запускает результаты по http-пути для извлечения результатов теста.",
     "deeply-understand-table-relations-message": "Отслеживайте связи между таблицами на уровне отдельных столбцов",
     "default-landing-page-description": "Куда пользователи попадают при открытии приложения. По умолчанию — Домой (Мои данные).",
+    "default-persona-inherited-description": "Задана вашей командой.",
+    "default-persona-inherited-description-of-user": "Задана командой {{name}}.",
     "default-persona-removed-successfully": "Персона по умолчанию была успешно удалена.",
     "default-persona-set-successfully": "Персона по умолчанию была успешно установлена.",
     "default-persona-update-error": "Не удалось обновить персону по умолчанию. Попробуйте снова.",

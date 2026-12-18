@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "يقوم dbt بتشغيل النتائج على مسار http لاستخراج نتائج الاختبار.",
     "deeply-understand-table-relations-message": "احصل على منتجي ومستهلكي البيانات في منصة واحدة وقم بتسريع الإنتاجية. يصبح التعاون أفضل مع الأشخاص والبيانات من أدوات متعددة في موقع مركزي.",
     "default-landing-page-description": "المكان الذي ينتقل إليه المستخدمون عند فتح التطبيق. القيمة الافتراضية هي الرئيسية (بياناتي).",
+    "default-persona-inherited-description": "مصدرها فريقك.",
+    "default-persona-inherited-description-of-user": "مصدرها فريق {{name}}.",
     "default-persona-removed-successfully": "تمت إزالة الشخصية الافتراضية بنجاح.",
     "default-persona-set-successfully": "تم تعيين الشخصية الافتراضية بنجاح.",
     "default-persona-update-error": "فشل تحديث الشخصية الافتراضية. الرجاء المحاولة مرة أخرى.",

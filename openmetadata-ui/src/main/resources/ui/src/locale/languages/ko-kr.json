@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "dbt는 테스트 결과를 추출하기 위해 http 경로에서 결과를 실행합니다.",
     "deeply-understand-table-relations-message": "단일 플랫폼에서 데이터의 생산자와 소비자를 파악하고 생산성을 향상시키세요. 중앙 집중식 위치에서 여러 도구의 사람들과 데이터로 협업이 더욱 좋아집니다.",
     "default-landing-page-description": "사용자가 앱을 열 때 처음 보게 되는 페이지입니다. 기본값은 홈 (내 데이터)입니다.",
+    "default-persona-inherited-description": "팀에서 지정된 페르소나입니다.",
+    "default-persona-inherited-description-of-user": "{{name}}의 팀에서 지정된 페르소나입니다.",
     "default-persona-removed-successfully": "기본 페르소나가 성공적으로 제거되었습니다.",
     "default-persona-set-successfully": "기본 페르소나가 성공적으로 설정되었습니다.",
     "default-persona-update-error": "기본 페르소나 업데이트에 실패했습니다. 다시 시도해 주세요.",

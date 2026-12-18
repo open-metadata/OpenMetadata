@@ -3299,6 +3299,8 @@
     "dbt-run-result-http-path-message": "चाचणी परिणाम काढण्यासाठी dbt परिणाम http पथ चालवतो.",
     "deeply-understand-table-relations-message": "डेटा उत्पादक आणि ग्राहकांना एका प्लॅटफॉर्मवर मिळवा आणि उत्पादकता वाढवा. एक केंद्रीकृत ठिकाणी एकाधिक साधनांमधील लोक आणि डेटासह सहयोग फक्त चांगले होते.",
     "default-landing-page-description": "ॲप उघडल्यावर वापरकर्ते कुठे पोहोचतात. डीफॉल्ट मुख्यपृष्ठ (माझा डेटा) आहे.",
+    "default-persona-inherited-description": "तुमच्या टीमकडून आले आहे.",
+    "default-persona-inherited-description-of-user": "{{name}} च्या टीमकडून आले आहे.",
     "default-persona-removed-successfully": "डीफॉल्ट व्यक्तिमत्व यशस्वीरित्या काढले गेले.",
     "default-persona-set-successfully": "डीफॉल्ट व्यक्तिमत्व यशस्वीरित्या सेट केले गेले.",
     "default-persona-update-error": "डीफॉल्ट व्यक्तिमत्व अपडेट करण्यात अयशस्वी. कृपया पुन्हा प्रयत्न करा.",

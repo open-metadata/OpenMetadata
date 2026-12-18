@@ -20,6 +20,7 @@ import { EntityReference, User } from '../../../../generated/entity/teams/user';
 import { useAuth } from '../../../../hooks/authHooks';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { useFqn } from '../../../../hooks/useFqn';
+import { getEntityName } from '../../../../utils/EntityNameUtils';
 import Chip from '../../../common/Chip/Chip.component';
 import { PersonaSelectableList } from '../../../MyData/Persona/PersonaSelectableList/PersonaSelectableList.component';
 import '../users.less';
@@ -57,9 +58,12 @@ const UserProfilePersonas = ({
 
   const handleDefaultPersonaUpdate = useCallback(
     async (defaultPersona?: EntityReference) => {
-      await updateUserDetails({ defaultPersona }, 'defaultPersona');
+      // Clearing a team default stores nothing, so the team persona would come straight back.
+      if (defaultPersona || !activeDefaultPersona?.inherited) {
+        await updateUserDetails({ defaultPersona }, 'defaultPersona');
+      }
     },
-    [updateUserDetails]
+    [activeDefaultPersona, updateUserDetails]
   );
 
   const combinedPersonas = useMemo(() => {
@@ -115,10 +119,23 @@ const UserProfilePersonas = ({
             noDataPlaceholder={t('message.no-default-persona')}
           />
         </div>
+        {/* The server marks a default that comes from the user's team, not their own choice. */}
+        {activeDefaultPersona?.inherited && (
+          <Typography.Text
+            className="d-block m-b-sm ml-8 text-xs text-grey-muted"
+            data-testid="default-persona-inherited">
+            {isLoggedInUser
+              ? t('message.default-persona-inherited-description')
+              : t('message.default-persona-inherited-description-of-user', {
+                  name: getEntityName(userData),
+                })}
+          </Typography.Text>
+        )}
       </>
     ),
     [
       activeDefaultPersona,
+      isLoggedInUser,
       userData,
       hasEditPermission,
       combinedPersonas,
@@ -167,6 +184,37 @@ const UserProfilePersonas = ({
           data={userData.personas ?? []}
           entityType={EntityType.PERSONA}
           noDataPlaceholder={t('message.no-persona-assigned')}
+        />
+      </div>
+
+      <div className="user-profile-card-header d-flex items-center justify-start gap-2 w-full">
+        <div className="d-flex flex-center user-page-icon">
+          <PersonaIcon height={16} style={{ paddingLeft: '2px' }} />
+        </div>
+        <Typography.Text className="text-sm font-medium">
+          {t('label.inherited-entity', { entity: t('label.persona-plural') })}
+        </Typography.Text>
+      </div>
+      <div
+        className="user-profile-card-body d-flex justify-start gap-2"
+        data-testid="inherited-persona-chip">
+        <div className="d-flex flex-center user-page-icon">
+          <Divider
+            style={{
+              height: '100%',
+              width: '1px',
+              background: '#D9D9D9',
+            }}
+            type="vertical"
+          />
+        </div>
+        <Chip
+          showNoDataPlaceholder
+          data={userData.inheritedPersonas ?? []}
+          entityType={EntityType.PERSONA}
+          noDataPlaceholder={t('label.no-entity', {
+            entity: t('label.persona-plural'),
+          })}
         />
       </div>
 
