@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.event import listen
 from sqlalchemy.sql.elements import TextClause
 
-from metadata.ingestion.connections.headers import _executable_start
+from metadata.ingestion.connections.headers import FIRST_WORD, _executable_start
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.operation_metrics import OperationMetricsState
 
@@ -127,8 +127,8 @@ class QueryLogger:
         if start is None:
             return "UNKNOWN"
 
-        tokens = statement[start:].upper().split()
-        return tokens[0] if tokens else "UNKNOWN"
+        match = FIRST_WORD.search(statement, start)
+        return match.group(0).upper() if match else "UNKNOWN"
 
 
 def attach_query_tracker(engine: Any) -> QueryLogger:

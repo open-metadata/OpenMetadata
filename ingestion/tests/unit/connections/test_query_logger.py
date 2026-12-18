@@ -315,6 +315,21 @@ class TestEngineWithPrependQueryHeader:
         assert ops["INSERT"]["_default"]["count"] == 1
         assert ops["CREATE"]["_default"]["count"] == 1
 
+    def test_no_space_after_keyword_collapses_into_one_bucket(self, tmp_path):
+        engine = self._build_engine(tmp_path)
+        assert self._header_listeners(engine), "prepend header listener not attached"
+
+        with engine.connect() as conn:
+            conn.execute(text("SELECT(1)"))
+            conn.execute(text("SELECT(2)"))
+
+        ops = OperationMetricsState().get_summary().get("source_db_queries", {})
+        assert "/*" not in ops
+        assert "SELECT(1)" not in ops
+        assert "SELECT(2)" not in ops
+        assert set(ops) == {"SELECT"}
+        assert ops["SELECT"]["_default"]["count"] == 2
+
     def test_duration_is_recorded(self, tmp_path):
         engine = self._build_engine(tmp_path)
 
