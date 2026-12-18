@@ -93,29 +93,27 @@ class DataContractCustomPropertiesIT {
       // A subsequent edit gives session consolidation a previous version with the extension.
       request.setDescription("Reviewed contract");
       contract = client.dataContracts().createOrUpdate(request);
-      assertTrue(contract.getVersion() > 0.1);
+      assertTrue(contract.getVersion() > 0.1, "version after the edit: " + contract.getVersion());
 
       DataContractResult result =
           new DataContractResult()
               .withDataContractFQN(contract.getFullyQualifiedName())
               .withTimestamp(System.currentTimeMillis())
               .withExecutionTime(100L);
-      for (ContractExecutionStatus status :
-          List.of(ContractExecutionStatus.Running, ContractExecutionStatus.Success)) {
-        result =
-            client
-                .dataContracts()
-                .addResult(contract.getId(), result.withContractExecutionStatus(status));
-        DataContract stored =
-            client.dataContracts().get(contract.getId().toString(), "extension,reviewers");
-        assertEquals(
-            extension, stored.getExtension(), "Recording a result must preserve custom properties");
-        assertEquals("Reviewed contract", stored.getDescription());
-        assertEquals(
-            SharedEntities.get().USER1_REF.getId(), stored.getReviewers().getFirst().getId());
-        assertEquals(result.getId(), stored.getLatestResult().getResultId());
-        assertEquals(status, stored.getLatestResult().getStatus());
-      }
+      DataContractResult running =
+          client
+              .dataContracts()
+              .addResult(
+                  contract.getId(),
+                  result.withContractExecutionStatus(ContractExecutionStatus.Running));
+      assertMetadataKept(contract, extension, running);
+      DataContractResult success =
+          client
+              .dataContracts()
+              .addResult(
+                  contract.getId(),
+                  running.withContractExecutionStatus(ContractExecutionStatus.Success));
+      assertMetadataKept(contract, extension, success);
     } finally {
       CustomPropertyTestSupport.removeProperty(client, "dataContract", propertyName);
     }
@@ -339,6 +337,19 @@ class DataContractCustomPropertiesIT {
     }
   }
 
+  private static void assertMetadataKept(
+      DataContract contract, Map<String, String> extension, DataContractResult recorded) {
+    DataContract stored =
+        SdkClients.adminClient()
+            .dataContracts()
+            .get(contract.getId().toString(), "extension,reviewers");
+    assertEquals(
+        extension, stored.getExtension(), "Recording a result must preserve custom properties");
+    assertEquals("Reviewed contract", stored.getDescription());
+    assertEquals(SharedEntities.get().USER1_REF.getId(), stored.getReviewers().getFirst().getId());
+    assertEquals(recorded.getId(), stored.getLatestResult().getResultId());
+    assertEquals(recorded.getContractExecutionStatus(), stored.getLatestResult().getStatus());
+  }
   private Table createTable(TestNamespace ns) {
     return SdkClients.adminClient()
         .tables()
