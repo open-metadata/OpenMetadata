@@ -75,7 +75,7 @@ SYSTEM_PROPS_METRICS = {"system"}
 RUNTIME_PROPS_METRICS = {
     "countInSet",
     "likeCount",
-    "ilikeCount",
+    "iLikeCount",
     "notLikeCount",
     "regexCount",
     "notRegexCount",
