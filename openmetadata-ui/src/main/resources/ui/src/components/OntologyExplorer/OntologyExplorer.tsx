@@ -344,6 +344,9 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
     isHierarchyView,
     exportableGlossaryId,
     hasMoreDataTerms,
+    hasMoreTerms,
+    loadedTermCount,
+    totalTermCount,
     setFilters,
     setSelectedNode,
     handleZoomIn,
@@ -357,7 +360,6 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
     handleModeChange,
     handleRefresh,
     handleLoadMore,
-    handleScrollNearEdge,
     handleSettingsChange,
     handleGraphNodeClick,
     handleGraphNodeDoubleClick,
@@ -378,11 +380,11 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
   const searchText = filters.searchQuery.trim();
   useEffect(() => {
     setMatches([]);
+    // The global graph searches every glossary; the others wait for theirs.
     if (
-      scope === 'global' ||
       !searchText ||
-      !searchGlossary ||
-      explorationMode !== 'model'
+      explorationMode !== 'model' ||
+      (scope !== 'global' && !searchGlossary)
     ) {
       return;
     }
@@ -706,7 +708,6 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                   setSelectedEdge(null);
                   handleGraphPaneClick();
                 }}
-                onScrollNearEdge={handleScrollNearEdge}
               />
             )}
           </ErrorBoundary>
@@ -793,42 +794,74 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
     />
   );
 
-  const renderConceptSearch = () => (
-    <Input
-      aria-label={t('label.find-concept')}
-      autoComplete="off"
-      icon={SearchInputIcon}
-      inputDataTestId="ontology-graph-search"
-      placeholder={`${t('label.find-concept')}…`}
-      size="sm"
-      trailingSlot={clearSearchButton}
-      value={searchInput}
-      wrapperClassName="tw:absolute tw:left-3.5 tw:top-3.5 tw:z-6 tw:w-[216px]"
-      onChange={setSearchInput}
-    />
-  );
+  const renderSearchMatches = (placement: string) =>
+    matches.length > 0 && searchInput.trim() === searchText ? (
+      <Card
+        className={classNames(
+          'tw:absolute tw:z-7 tw:flex tw:max-h-64 tw:w-72 tw:flex-col tw:overflow-auto tw:p-1',
+          placement
+        )}
+        data-testid="ontology-search-matches">
+        {matches.map((term) => (
+          <Button
+            color="tertiary"
+            key={term.id}
+            size="sm"
+            onPress={() => focusTerm(term.id)}>
+            <span className="tw:truncate">
+              {term.fullyQualifiedName ?? term.name}
+            </span>
+          </Button>
+        ))}
+      </Card>
+    ) : null;
 
-  const renderGlobalScopeToolbar = () => (
+  const renderConceptSearch = () => (
     <>
-      {explorationMode === 'model' ? renderConceptSearch() : null}
-      <Tabs
-        className="tw:absolute tw:right-3.5 tw:top-3.5 tw:z-6 tw:w-fit!"
-        data-testid="ontology-layer-switch"
-        selectedKey={explorationMode}
-        onSelectionChange={handleExplorationModeSelection}>
-        <Tabs.List size="sm" type="button-border">
-          <Tabs.Item id="model" label={t('label.model')} />
-          <Tabs.Item
-            id="data"
-            isDisabled={loading || isLoadingMore}
-            label={t('label.data')}
-          />
-        </Tabs.List>
-        <Tabs.Panel className="tw:hidden" id="model" />
-        <Tabs.Panel className="tw:hidden" id="data" />
-      </Tabs>
+      <Input
+        aria-label={t('label.find-concept')}
+        autoComplete="off"
+        icon={SearchInputIcon}
+        inputDataTestId="ontology-graph-search"
+        placeholder={`${t('label.find-concept')}…`}
+        size="sm"
+        trailingSlot={clearSearchButton}
+        value={searchInput}
+        wrapperClassName="tw:absolute tw:left-3.5 tw:top-3.5 tw:z-6 tw:w-[216px]"
+        onChange={setSearchInput}
+      />
+      {renderSearchMatches('tw:left-3.5 tw:top-14')}
     </>
   );
+
+  // The glossary filter loads whole glossaries, so it has no next page.
+  const renderGlobalPageControls = () =>
+    hasMoreTerms &&
+    withoutOntologyAutocompleteAll(filters.glossaryIds).length === 0 ? (
+      <Card
+        className={classNames(
+          'tw:absolute tw:top-3.5 tw:left-1/2 tw:z-6 tw:flex tw:-translate-x-1/2 tw:items-center tw:gap-2 tw:p-2',
+          ONTOLOGY_TOOLBAR_CARD_CLASS
+        )}>
+        {totalTermCount !== undefined && (
+          <Typography size="text-sm">
+            {t('label.showing-count-of-total-entity', {
+              count: loadedTermCount,
+              total: totalTermCount,
+              entity: t('label.term-plural'),
+            })}
+          </Typography>
+        )}
+        <Button
+          color="secondary"
+          data-testid="ontology-load-more-terms"
+          isLoading={isLoadingMore}
+          size="sm"
+          onPress={handleLoadMore}>
+          {t('label.load-more')}
+        </Button>
+      </Card>
+    ) : null;
 
   const renderTermScopeToolbar = () => {
     const rdfExportEnabled = Boolean(rdfEnabled && exportableGlossaryId);
@@ -872,21 +905,7 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
               value={searchInput}
               onChange={setSearchInput}
             />
-            {matches.length > 0 && searchInput.trim() === searchText && (
-              <Card className="tw:absolute tw:bottom-full tw:mb-2 tw:flex tw:max-h-64 tw:w-72 tw:flex-col tw:overflow-auto tw:p-1">
-                {matches.map((term) => (
-                  <Button
-                    color="tertiary"
-                    key={term.id}
-                    size="sm"
-                    onPress={() => focusTerm(term.id)}>
-                    <span className="tw:truncate">
-                      {term.fullyQualifiedName ?? term.name}
-                    </span>
-                  </Button>
-                ))}
-              </Card>
-            )}
+            {renderSearchMatches('tw:bottom-full tw:mb-2')}
           </div>
           <ExportGraphPanel
             onExportJsonLd={rdfExportEnabled ? handleExportJsonLd : undefined}
@@ -949,7 +968,6 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
 
   const renderBranchControls = (node: OntologyNode) => {
     if (
-      scope === 'global' ||
       explorationMode !== 'model' ||
       !isTermNode(node) ||
       node.id === relationPages.rootId
@@ -958,8 +976,10 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
     }
     const selected = node.id;
     const { busy } = relationPages;
-    const expanded = relationPages.expanded(selected);
-    const canExpand = relationPages.canExpand(selected);
+    // The paged global graph has no branches to grow; it can only focus a term.
+    const branching = scope !== 'global' || Boolean(relationPages.focus);
+    const expanded = branching && relationPages.expanded(selected);
+    const canExpand = branching && relationPages.canExpand(selected);
 
     return (
       <div className="tw:flex tw:flex-wrap tw:gap-2 tw:p-3">
@@ -1007,7 +1027,11 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
     return (
       <Card
         className={classNames(
-          'tw:absolute tw:top-4 tw:left-4 tw:flex tw:max-w-full tw:flex-wrap tw:items-center tw:gap-2 tw:p-2',
+          'tw:absolute tw:flex tw:max-w-full tw:flex-wrap tw:items-center tw:gap-2 tw:p-2',
+          // The global search box holds the top-left corner.
+          scope === 'global'
+            ? 'tw:top-3.5 tw:left-1/2 tw:z-6 tw:-translate-x-1/2'
+            : 'tw:top-4 tw:left-4',
           ONTOLOGY_TOOLBAR_CARD_CLASS
         )}>
         {total !== undefined && (
@@ -1051,6 +1075,34 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
       </Card>
     );
   };
+
+  const renderGlobalScopeToolbar = () => (
+    <>
+      {explorationMode === 'model' ? renderConceptSearch() : null}
+      {explorationMode === 'model' && !relationPages.focus
+        ? renderGlobalPageControls()
+        : null}
+      {explorationMode === 'model' && relationPages.focus
+        ? renderRelationControls()
+        : null}
+      <Tabs
+        className="tw:absolute tw:right-3.5 tw:top-3.5 tw:z-6 tw:w-fit!"
+        data-testid="ontology-layer-switch"
+        selectedKey={explorationMode}
+        onSelectionChange={handleExplorationModeSelection}>
+        <Tabs.List size="sm" type="button-border">
+          <Tabs.Item id="model" label={t('label.model')} />
+          <Tabs.Item
+            id="data"
+            isDisabled={loading || isLoadingMore}
+            label={t('label.data')}
+          />
+        </Tabs.List>
+        <Tabs.Panel className="tw:hidden" id="model" />
+        <Tabs.Panel className="tw:hidden" id="data" />
+      </Tabs>
+    </>
+  );
 
   const renderGraphToolbar = () => (
     <Fragment>
