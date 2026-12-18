@@ -83,6 +83,7 @@ const mockDefaultStoreValue = {
     | typeof mockReactFlowInstance
     | undefined,
   activeLayer: [LineageLayer.ColumnLevelLineage],
+  isColumnLevelLineage: true,
   platformView: LineagePlatformView.None,
   setPlatformView: jest.fn(),
   isPlatformLineage: false,
@@ -155,6 +156,36 @@ describe('LineageSearchSelect', () => {
 
     expect(await screen.findByTestId('option-test1')).toBeInTheDocument();
     expect(screen.getByTestId('option-column1')).toBeInTheDocument();
+  });
+
+  it('lists only assets, not columns, while column lineage is off', async () => {
+    setStoreState({ activeLayer: [], isColumnLevelLineage: false });
+    render(<LineageSearchSelect />);
+    await openDropdown();
+
+    expect(await screen.findByTestId('option-test1')).toBeInTheDocument();
+    expect(screen.queryByTestId('option-column1')).not.toBeInTheDocument();
+
+    await user.type(screen.getByRole('combobox'), 'column1');
+    await act(async () => jest.advanceTimersByTime(DEBOUNCE_TIMEOUT));
+
+    expect(screen.queryByTestId('option-column1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('lineage-search-no-results')).toHaveTextContent(
+      'message.lineage-search-enable-column-lineage'
+    );
+  });
+
+  it('shows no column lineage hint when nothing matches with column lineage on', async () => {
+    render(<LineageSearchSelect />);
+    await openDropdown();
+    await screen.findByTestId('option-test1');
+    await user.type(screen.getByRole('combobox'), 'zz_nomatch');
+    await act(async () => jest.advanceTimersByTime(DEBOUNCE_TIMEOUT));
+
+    expect(screen.getByText('label.no-data-found')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('lineage-search-no-results')
+    ).not.toBeInTheDocument();
   });
 
   it('should call onNodeClick and center the node', async () => {

@@ -128,6 +128,7 @@ const LineageSearchSelect = () => {
     downstreamDepth,
     timeFilter,
     selectedQuickFilters,
+    isColumnLevelLineage,
   } = useLineageStore(
     useShallow((s) => ({
       reactFlowInstance: s.reactFlowInstance,
@@ -141,6 +142,7 @@ const LineageSearchSelect = () => {
       downstreamDepth: s.lineageConfig.downstreamDepth,
       timeFilter: s.timeFilter,
       selectedQuickFilters: s.selectedQuickFilters,
+      isColumnLevelLineage: s.isColumnLevelLineage,
     }))
   );
   const { activeDomain, isDomainRestricted } = useDomainStore();
@@ -187,6 +189,12 @@ const LineageSearchSelect = () => {
 
       const nodeOption = getNodeOption(node);
       optionsMap.set(nodeOption.id, nodeOption);
+
+      // Columns are searchable only while column lineage is drawn; otherwise
+      // a table's columns would fill the list whenever its name is typed.
+      if (!isColumnLevelLineage) {
+        return;
+      }
 
       const { children: childrenFlatten } = getEntityChildrenAndLabel(node);
 
@@ -239,7 +247,7 @@ const LineageSearchSelect = () => {
     });
 
     return Array.from(optionsMap.values());
-  }, []);
+  }, [isColumnLevelLineage]);
 
   const searchRemoteOptions = useCallback(
     async (value: string) => {
@@ -505,6 +513,19 @@ const LineageSearchSelect = () => {
     </Box>
   );
 
+  const noResultsState = isColumnLevelLineage ? (
+    t('label.no-data-found')
+  ) : (
+    <Box align="center" data-testid="lineage-search-no-results" direction="col">
+      <Typography color="secondary" size="text-sm">
+        {t('label.no-data-found')}
+      </Typography>
+      <Typography color="secondary" size="text-xs">
+        {t('message.lineage-search-enable-column-lineage')}
+      </Typography>
+    </Box>
+  );
+
   return (
     <Box align="center" gap={2}>
       <Select.ComboBox
@@ -515,12 +536,14 @@ const LineageSearchSelect = () => {
         })}
         className="tw:w-80"
         data-testid="lineage-search"
-        emptyState={isSearching ? searchingIndicator : t('label.no-data-found')}
+        emptyState={isSearching ? searchingIndicator : noResultsState}
         fontSize="sm"
         inputValue={inputValue}
         items={displayedOptions}
         placeholder={t('label.search-entity', {
-          entity: t('label.lineage'),
+          entity: isColumnLevelLineage
+            ? t('label.assets-and-columns')
+            : t('label.asset-plural'),
         })}
         popoverClassName="tw:min-w-96"
         shortcut={false}
