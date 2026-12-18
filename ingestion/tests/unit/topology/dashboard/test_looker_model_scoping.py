@@ -11,6 +11,7 @@
 """Model scoping edge cases: extends-only parents, `${view.SQL_TABLE_NAME}`, shared model names."""
 
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -30,6 +31,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.source.dashboard.looker.bulk_parser import BulkLkmlParser
 from metadata.ingestion.source.dashboard.looker.metadata import (
@@ -423,3 +425,77 @@ explore: child {}
     assert "orders" in looker._processed_view_names
     assert created_names.count("main_orders_view") == 1, f"created data models: {created_names}"
     assert created_names.count("main_child_view") == 1, f"created data models: {created_names}"
+
+
+def _extends_only_project(tmp_path):
+    return parse(
+        tmp_path,
+        {
+            "views/orders.view.lkml": "view: orders { sql_table_name: raw.orders ;; }",
+            "views/child.view.lkml": "view: child { extends: [orders] }",
+            "models/main.model.lkml": """
+include: "/views/orders.view.lkml"
+include: "/views/child.view.lkml"
+explore: child {}
+""",
+        },
+    )
+
+
+def _sweep_explore_and_lineage(looker, parser, extra_patches=()):
+    looker._project_parsers = {"my_project": parser}
+    looker._all_lookml_models = [SimpleNamespace(name="main", explores=[SimpleNamespace(name="child")])]
+    assert parser.find_view("orders", model_name="main") is not None
+
+    records = []
+    flushed = False
+
+    def build_data_model(name):
+        return data_model(name) if flushed else None
+
+    with (
+        ExitStack() as stack,
+        patch.object(LookerSource, "register_record_datamodel", return_value=None),
+        patch.object(LookerSource, "_get_explore_sql", return_value=None),
+        patch.object(LookerSource, "_build_data_model", side_effect=build_data_model),
+        patch.object(LookerSource, "get_db_service_prefixes", return_value=[]),
+    ):
+        for extra in extra_patches:
+            stack.enter_context(extra)
+        for node_entity in (explore("child", "main", "child"), DATAMODEL_LINEAGE_SENTINEL):
+            for either in looker.yield_bulk_datamodel(node_entity):
+                records.append(either)
+                if either.right is not None and isinstance(either.right, Barrier):
+                    flushed = True
+    return records
+
+
+def test_extends_parent_is_queued_for_standalone_lineage(looker, tmp_path):
+    """An `extends`-only parent keeps its table/`extends` lineage even though the standalone
+    pass no longer emits its data model."""
+    queued = []
+    original = LookerSource._add_standalone_view_lineage
+
+    def spy(self, view, project_name, model_name):
+        queued.append((view.name, model_name))
+        yield from original(self, view, project_name, model_name)
+
+    parser = _extends_only_project(tmp_path)
+    _sweep_explore_and_lineage(
+        looker,
+        parser,
+        extra_patches=(patch.object(LookerSource, "_add_standalone_view_lineage", spy),),
+    )
+
+    assert ("orders", "main") in queued
+
+
+def test_extends_parent_honours_data_model_filter_pattern(looker, tmp_path):
+    """A filtered-out parent view must not be published through the `extends` path."""
+    looker.source_config.dataModelFilterPattern = FilterPattern(excludes=["^orders$"])
+
+    records = _sweep_explore_and_lineage(looker, _extends_only_project(tmp_path))
+    created_names = [request.name.root for request in rights(records, CreateDashboardDataModelRequest)]
+
+    assert "main_orders_view" not in created_names, f"created data models: {created_names}"
+    assert "main_child_view" in created_names, f"created data models: {created_names}"

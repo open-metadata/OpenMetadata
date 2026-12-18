@@ -1209,6 +1209,9 @@ class LookerSource(DashboardServiceSource):
                 parent = self._find_project_view(project_parser, ViewName(extended_view_name), model_name)
                 if parent is None:
                     continue
+                if filter_by_datamodel(self.source_config.dataModelFilterPattern, parent.name):
+                    self.status.filter(parent.name, "Data model (View) filtered out.")
+                    continue
                 datamodel_view_name = build_datamodel_name(model_name, parent.name) + "_view"
                 if datamodel_view_name in self._yielded_view_datamodels:
                     continue
@@ -1220,6 +1223,10 @@ class LookerSource(DashboardServiceSource):
                 self._yielded_view_datamodels.add(datamodel_view_name)
                 self._collect_view_measures(parent, project_name)
                 self._pending_views.append((project_name or "", parent.name, datamodel_view_name))
+                # The parent's own table and `extends` lineage belongs to this data model; the
+                # standalone pass would have emitted it, but the mark below stops that pass from
+                # creating the model again, so queue the lineage here.
+                self._pending_standalone_lineage.append((parent, project_name or "", model_name, datamodel_view_name))
                 # `_processed_view_names` is only read by `yield_standalone_datamodels` (a single
                 # first-model pass keyed on bare view names), never by `_process_view`: recording
                 # the parent here stops that pass from emitting a second, first-model-scoped copy
