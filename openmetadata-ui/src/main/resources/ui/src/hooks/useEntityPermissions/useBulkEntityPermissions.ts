@@ -68,12 +68,15 @@ const hasFreshPermission = (
  * has no fresh answer for, and seeds each answer under the single-entity key.
  * An entry the server could not evaluate seeds nothing, so its row degrades.
  * A failed batch still lets the others seed, then fails the query so React
- * Query retries it instead of keeping the gap as a success.
+ * Query retries it instead of keeping the gap as a success. Nothing is seeded
+ * once `signal` aborts: removing the permission cache (as logout does) aborts
+ * it, and a late answer must not re-create the previous user's entries.
  */
 const seedMissingPermissions = async (
   queryClient: QueryClient,
   resource: ResourceEntity,
-  fqns: string[]
+  fqns: string[],
+  signal: AbortSignal
 ) => {
   const missing = fqns.filter(
     (fqn) => !hasFreshPermission(queryClient, resource, fqn)
@@ -82,9 +85,12 @@ const seedMissingPermissions = async (
     chunk(missing, PERMISSIONS_BY_NAME_BATCH_SIZE).map((names) =>
       // One request per batch of PERMISSIONS_BY_NAME_BATCH_SIZE names, not per row.
       // eslint-disable-next-line openmetadata-imports/no-api-calls-in-iteration
-      getEntityPermissionsByFqns(resource, names)
+      getEntityPermissionsByFqns(resource, names, signal)
     )
   );
+  if (signal.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
   let failure: unknown;
   batches.forEach((batch) => {
     if (batch.status === 'rejected') {
@@ -138,7 +144,8 @@ export const useBulkEntityPermissions = (
 
   const batch = useQuery({
     queryKey: permissionQueryKeys.bulk(resource, sortedFqns),
-    queryFn: () => seedMissingPermissions(queryClient, resource, sortedFqns),
+    queryFn: ({ signal }) =>
+      seedMissingPermissions(queryClient, resource, sortedFqns, signal),
     enabled: sortedFqns.length > 0,
     // No staleTime of its own: each run re-checks every row's freshness and
     // asks only for the stale ones, so a run with nothing stale sends nothing.

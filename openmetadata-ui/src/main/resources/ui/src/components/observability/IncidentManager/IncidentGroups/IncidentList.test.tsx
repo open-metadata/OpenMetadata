@@ -35,14 +35,15 @@ import IncidentList from './IncidentList';
 // Per-row answers; the batched request the list sends is answered from them.
 const mockGetEntityPermissionByFqn = jest.fn();
 const mockGetEntityPermissionsByFqns = jest.fn(
-  (...args: [ResourceEntity, string[]]) =>
-    mockPermissionsByFqnsFrom(mockGetEntityPermissionByFqn)(...args)
+  (resource: ResourceEntity, names: string[], _signal?: AbortSignal) =>
+    mockPermissionsByFqnsFrom(mockGetEntityPermissionByFqn)(resource, names)
 );
 const mockOnIncidentChange = jest.fn();
 
 jest.mock('../../../../rest/permissionAPI', () => ({
-  getEntityPermissionsByFqns: (...args: [ResourceEntity, string[]]) =>
-    mockGetEntityPermissionsByFqns(...args),
+  getEntityPermissionsByFqns: (
+    ...args: [ResourceEntity, string[], AbortSignal?]
+  ) => mockGetEntityPermissionsByFqns(...args),
 }));
 
 // The permission API answers with operation/access pairs.
@@ -181,7 +182,8 @@ describe('IncidentList', () => {
       ResourceEntity.TEST_CASE,
       incidents
         .map((incident) => incident.testCaseReference.fullyQualifiedName)
-        .sort()
+        .sort(),
+      expect.any(AbortSignal)
     );
   });
 

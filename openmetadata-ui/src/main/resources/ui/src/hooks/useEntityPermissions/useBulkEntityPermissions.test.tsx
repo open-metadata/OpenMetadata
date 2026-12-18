@@ -12,7 +12,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { ResourceEntity } from '../../enums/permissions.enum';
 import { Access } from '../../generated/entity/policies/accessControl/resourcePermission';
@@ -78,11 +78,11 @@ describe('useBulkEntityPermissions', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     expect(mockBatch).toHaveBeenCalledTimes(1);
-    expect(mockBatch).toHaveBeenCalledWith(ResourceEntity.TEST_CASE, [
-      'a',
-      'bad',
-      'c',
-    ]);
+    expect(mockBatch).toHaveBeenCalledWith(
+      ResourceEntity.TEST_CASE,
+      ['a', 'bad', 'c'],
+      expect.any(AbortSignal)
+    );
     expect(mockSingle).not.toHaveBeenCalled();
     expect(result.current.flagsByFqn['a'].canEditAll).toBe(true);
     expect(result.current.flagsByFqn['c'].canEditAll).toBe(true);
@@ -154,6 +154,36 @@ describe('useBulkEntityPermissions', () => {
     renderBulk(['a'], queryClient);
 
     await waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(2));
+  });
+
+  it('writes nothing when the permission cache is removed while the request is in flight', async () => {
+    const queryClient = createClient();
+    let answer: () => void = () => undefined;
+    mockBatch.mockImplementationOnce(
+      (_resource, names: string[]) =>
+        new Promise((resolve) => {
+          answer = () =>
+            resolve({
+              data: names.map((name) => ({ name, permission: EDIT_ALL })),
+            });
+        })
+    );
+    const { unmount } = renderBulk(['a'], queryClient);
+    await waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(1));
+
+    // Logout: the list goes away and the permission cache is removed.
+    unmount();
+    queryClient.removeQueries({ queryKey: permissionQueryKeys.all });
+    answer();
+    await act(async () => undefined);
+
+    expect((mockBatch.mock.calls[0][2] as AbortSignal).aborted).toBe(true);
+
+    expect(
+      queryClient.getQueryData(
+        permissionQueryKeys.entity(ResourceEntity.TEST_CASE, 'a')
+      )
+    ).toBeUndefined();
   });
 
   it('does not refetch when the fqns array identity changes but content is equal', async () => {

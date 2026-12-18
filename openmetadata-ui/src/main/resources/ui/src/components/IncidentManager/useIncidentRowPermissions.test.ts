@@ -82,10 +82,11 @@ describe('useIncidentRowPermissions', () => {
     await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
 
     expect(mockBatch).toHaveBeenCalledTimes(1);
-    expect(mockBatch).toHaveBeenCalledWith(ResourceEntity.TEST_CASE, [
-      'fqn1',
-      'fqn2',
-    ]);
+    expect(mockBatch).toHaveBeenCalledWith(
+      ResourceEntity.TEST_CASE,
+      ['fqn1', 'fqn2'],
+      expect.any(AbortSignal)
+    );
     expect(
       result.current.testCasePermissions.map(
         ({ fullyQualifiedName, EditStatus }) => ({
@@ -126,7 +127,11 @@ describe('useIncidentRowPermissions', () => {
 
     await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
 
-    expect(mockBatch).toHaveBeenCalledWith(ResourceEntity.TEST_CASE, ['fqn1']);
+    expect(mockBatch).toHaveBeenCalledWith(
+      ResourceEntity.TEST_CASE,
+      ['fqn1'],
+      expect.any(AbortSignal)
+    );
   });
 
   it('should keep the latest rows permissions when an older batch resolves last', async () => {

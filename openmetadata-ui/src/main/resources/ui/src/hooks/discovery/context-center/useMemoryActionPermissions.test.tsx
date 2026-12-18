@@ -176,7 +176,8 @@ describe('useMemoryActionPermissions', () => {
     rerender({ targets: [next] });
     await waitFor(() => expect(queryStatus('next')).toBe('success'));
     own.resolve(answer(Access.Allow));
-    await waitFor(() => expect(queryStatus('own')).toBe('success'));
+    // The request for the memory no longer shown was aborted when it left.
+    await act(async () => undefined);
 
     expect(result.current.getMemoryActions(next)).toEqual(NO_MEMORY_ACTIONS);
     expect(result.current.getMemoryActions(OWN)).toEqual(NO_MEMORY_ACTIONS);

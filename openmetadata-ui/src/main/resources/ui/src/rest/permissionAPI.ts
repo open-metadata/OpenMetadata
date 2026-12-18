@@ -58,12 +58,13 @@ export const getEntityPermissionByFqn = async (
 
 export const getEntityPermissionsByFqns = async (
   resource: ResourceEntity,
-  names: string[]
+  names: string[],
+  signal?: AbortSignal
 ) => {
   const response = await APIClient.post<
     ResourcePermissionsByNameRequest,
     AxiosResponse<ResourcePermissionsByName>
-  >(`/permissions/${resource}/names`, { names });
+  >(`/permissions/${resource}/names`, { names }, { signal });
 
   return response.data;
 };
