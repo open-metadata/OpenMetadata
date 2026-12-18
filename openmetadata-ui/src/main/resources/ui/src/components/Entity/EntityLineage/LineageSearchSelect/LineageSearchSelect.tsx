@@ -61,7 +61,9 @@ import {
 
 type LineageSearchOption = SelectItemType & {
   label: string;
-  content: ReactNode;
+  // Built only when the list renders the option: the subtitle parses the FQN,
+  // and a large lineage rebuilds every option whenever a node is drawn.
+  renderContent: () => ReactNode;
 };
 
 /**
@@ -70,36 +72,39 @@ type LineageSearchOption = SelectItemType & {
  */
 const getNodeOption = (match: LineageSearchMatch): LineageSearchOption => {
   const name = getEntityName(match);
-  const subtitle = getNodeOptionSubtitle(match);
 
   return {
     id: match.fullyQualifiedName,
     label: name,
-    content: (
-      <Box
-        align="center"
-        className="tw:w-full tw:min-w-0"
-        data-testid={`option-${match.fullyQualifiedName}`}
-        gap={2}>
-        <img
-          alt={match.serviceType}
-          className="tw:shrink-0"
-          height="16px"
-          src={serviceUtilClassBase.getServiceTypeLogo(match)}
-          width="16px"
-        />
-        <Box className="tw:min-w-0 tw:flex-1" direction="col">
-          <Typography ellipsis size="text-sm">
-            {name}
-          </Typography>
-          {subtitle && (
-            <Typography ellipsis color="secondary" size="text-xs">
-              {subtitle}
+    renderContent: () => {
+      const subtitle = getNodeOptionSubtitle(match);
+
+      return (
+        <Box
+          align="center"
+          className="tw:w-full tw:min-w-0"
+          data-testid={`option-${match.fullyQualifiedName}`}
+          gap={2}>
+          <img
+            alt={match.serviceType}
+            className="tw:shrink-0"
+            height="16px"
+            src={serviceUtilClassBase.getServiceTypeLogo(match)}
+            width="16px"
+          />
+          <Box className="tw:min-w-0 tw:flex-1" direction="col">
+            <Typography ellipsis size="text-sm">
+              {name}
             </Typography>
-          )}
+            {subtitle && (
+              <Typography ellipsis color="secondary" size="text-xs">
+                {subtitle}
+              </Typography>
+            )}
+          </Box>
         </Box>
-      </Box>
-    ),
+      );
+    },
   };
 };
 
@@ -197,7 +202,7 @@ const LineageSearchSelect = () => {
         const columnOption: LineageSearchOption = {
           id: column.fullyQualifiedName ?? '',
           label: getEntityName(column),
-          content: (
+          renderContent: () => (
             <Box
               align="center"
               data-testid={`option-${column.fullyQualifiedName}`}
@@ -527,7 +532,7 @@ const LineageSearchSelect = () => {
         <Collection items={displayedOptions}>
           {(option) => (
             <Select.Item id={option.id} textValue={option.label}>
-              {option.content}
+              {option.renderContent()}
             </Select.Item>
           )}
         </Collection>
