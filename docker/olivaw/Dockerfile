@@ -33,9 +33,9 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 ARG MAVEN_VERSION=3.9.9
 ARG MAVEN_SHA512=a555254d6b53d267965a3404ecb14e53c3827c09c3b94b5678835887ab404556bfaf78dcfe03ba76fa2508649dca8531c74bca4d5846513522404d48e8c4ac8b
-ARG NODE_VERSION=22.23.5
-ARG NODE_SHA256_X64=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
-ARG NODE_SHA256_ARM64=2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09
+ARG NODE_VERSION=26.15.0
+ARG NODE_SHA256_X64=8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6
+ARG NODE_SHA256_ARM64=9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af
 ARG YARN_VERSION=1.22.22
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -85,7 +85,7 @@ RUN curl -fsSL --retry 3 --retry-all-errors \
     && ln -sf "${MAVEN_HOME}/bin/mvn" /usr/local/bin/mvn \
     && mvn --version
 
-# Node 22.23.5 + yarn 1.22.22 — Node must match `openmetadata-ui/src/main/resources/ui/.nvmrc` (the
+# Node 26.15.0 + yarn 1.22.22 — Node must match `openmetadata-ui/src/main/resources/ui/.nvmrc` (the
 # UI's `engines` floor rejects anything older); pinned here because the tarball is checksum-verified
 # (ADR:2026-10-22-ui-nvmrc-is-the-one-node-pin).
 #

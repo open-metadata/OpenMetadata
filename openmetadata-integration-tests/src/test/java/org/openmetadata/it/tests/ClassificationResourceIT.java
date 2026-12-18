@@ -212,9 +212,34 @@ public class ClassificationResourceIT extends BaseEntityIT<Classification, Creat
     assertEquals("Updated description", updated.getDescription());
   }
 
-  // NOTE: mutuallyExclusive cannot be changed after creation - the API explicitly ignores
-  // any attempt to update this field. See ClassificationRepository.entitySpecificUpdate():
-  //   "updated.setMutuallyExclusive(original.getMutuallyExclusive());"
+  // ADR:2026-12-11-classification-mutual-exclusivity-is-set-at-creation
+  @Test
+  void patchAndPut_keepMutuallyExclusiveAsCreated(TestNamespace ns) throws Exception {
+    CreateClassification request =
+        new CreateClassification()
+            .withName(ns.prefix("classification_mutex_fixed"))
+            .withDescription("Mutual exclusivity is set at creation")
+            .withMutuallyExclusive(true);
+    Classification created = createEntity(request);
+    JsonNode turnOff =
+        new ObjectMapper()
+            .readTree("[{\"op\":\"replace\",\"path\":\"/mutuallyExclusive\",\"value\":false}]");
+
+    Classification patched =
+        send(HttpMethod.PATCH, "/v1/classifications/" + created.getId(), turnOff);
+    Classification put =
+        send(HttpMethod.PUT, "/v1/classifications", request.withMutuallyExclusive(false));
+
+    assertTrue(patched.getMutuallyExclusive(), "A PATCH must not change Mutually Exclusive");
+    assertTrue(put.getMutuallyExclusive(), "A PUT must not change Mutually Exclusive");
+    assertTrue(getEntity(created.getId().toString()).getMutuallyExclusive());
+  }
+
+  private static Classification send(HttpMethod method, String path, Object body) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(method, path, body, Classification.class);
+  }
 
   @Test
   void test_classificationNameUniqueness(TestNamespace ns) {

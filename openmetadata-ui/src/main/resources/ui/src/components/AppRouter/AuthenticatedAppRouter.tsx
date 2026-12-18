@@ -102,13 +102,6 @@ const TestSuiteDetailsPage = withPageSuspenseFallback(
   )
 );
 
-const AddCustomProperty = withPageSuspenseFallback(
-  React.lazy(
-    () =>
-      import('../Settings/CustomProperty/AddCustomProperty/AddCustomProperty')
-  )
-);
-
 const MarketPlacePage = withPageSuspenseFallback(
   React.lazy(() => import('../../pages/MarketPlacePage/MarketPlacePage'))
 );
@@ -294,6 +287,15 @@ const IncidentManagerDetailPage = withPageSuspenseFallback(
     () =>
       import(
         '../../pages/IncidentManager/IncidentManagerDetailPage/IncidentManagerDetailPage'
+      )
+  )
+);
+
+const DataContractVersionPage = withPageSuspenseFallback(
+  React.lazy(
+    () =>
+      import(
+        '../../pages/data-contract/DataContractVersionPage/DataContractVersionPage'
       )
   )
 );
@@ -538,10 +540,6 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       <Route element={<BotDetailsPage />} path={ROUTES.BOTS_PROFILE} />
       <Route element={<TaskDetailsPage />} path={ROUTES.TASK_DETAIL} />
       <Route
-        element={<AddCustomProperty />}
-        path={ROUTES.ADD_CUSTOM_PROPERTY}
-      />
-      <Route
         element={
           <RequestDescriptionPage
             pageTitle={t('message.request-description')}
@@ -633,6 +631,11 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
           path={route}
         />
       ))}
+
+      <Route
+        element={<DataContractVersionPage />}
+        path={ROUTES.DATA_CONTRACT_VERSION}
+      />
 
       <Route
         element={<TestCaseVersionPage />}

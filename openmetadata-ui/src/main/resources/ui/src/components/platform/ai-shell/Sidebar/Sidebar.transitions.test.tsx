@@ -39,7 +39,7 @@ jest.mock('../sharedAppModules', () => ({
 }));
 
 jest.mock('./useCustomizedMainNav', () => ({
-  useCustomizedMainNav: () => ({ nodes: [] }),
+  useCustomizedMainNav: () => ({ nodes: [], hiddenSubNavIds: new Set() }),
 }));
 
 jest.mock('./useContextCenterBadges', () => ({

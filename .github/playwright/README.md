@@ -19,20 +19,30 @@ The plan is a ladder in which every rung only adds specs:
 5. one smoke spec per area, unless the diff is only runnable specs;
 6. **full** when a `sharedInfrastructure` glob matches, a `core` file is not bounded by rung 4 to 1–5 areas whose pages are all owned, a code file under `UNMAPPED_CODE_ROOTS` matches no rung, or the selection exceeds 60% of runnable specs. Canaries are added for unmapped non-code files.
 
-The plan JSON records `areas` (each with the files that selected it), `smoke`, `reason` (naming the rung), and the files behind a full plan (`sharedInfrastructureFiles`, `unboundedCoreFiles`, `unmappedCodeFiles`). A full plan keeps the set it would otherwise have run as `targetedSelectors`.
+Three rules keep rung 6 for code a spec can see:
+
+- **Ignored files.** A file matching `ignored` in `impact-map.json` — `*.test.ts(x)`, `*.browser.test.tsx`, `src/test/**`, `__mocks__/**`, `*Test.java`, `src/test/java/**`, `*.md`, `docs/**`, `openmetadata-docs/**` — skips every rung: it is never unmapped code, never `core`, and never triggers an area or a canary. A changed Playwright spec still runs itself, and `openmetadata-integration-tests/` is never ignored (its own `mappings` entry covers it). A diff of only ignored files plans smoke.
+- **Generated types.** A file under `src/generated/**` whose path starts with a `generatedTypeAreas` key (`entity/services/`, `entity/data/`, `tests/`, `governance/`, …) selects that key's area instead of walking imports as `core`. A generated file no key matches stays `core`. Add a key to route a new schema folder.
+- **Ingestion-only diffs.** When every non-ignored code file is under `ingestion/`, each selects `services-ingestion-agents` and the plan is that area plus smoke, never full; the hand mappings for ingestion paths still add their specs. Python reaches a spec outside that lane only through the nightly ingestion runs.
+
+The plan JSON records `areas` (each with the files that selected it), `smoke`, `reason` (naming the rung), `ignoredFiles`, and the files behind a full plan (`sharedInfrastructureFiles`, `unboundedCoreFiles`, `unmappedCodeFiles`). A full plan keeps the set it would otherwise have run as `targetedSelectors`.
 
 The generated map is not committed. `detect-changes` in `reusable-playwright-e2e.yml` runs `generate_playwright_impact_map.py` into `$RUNNER_TEMP`, passes it with `--generated-impact-map`, and uploads it with `selection.json` (what runs) and `plan.json` (the computed plan) as the `playwright-selection` artifact.
 
-### Merge queue: shadow and enforce
+### What the merge queue runs, and what the daily run covers
 
 `merge_group` plans from the candidate diff (`base_sha..head`). The repository variable `PLAYWRIGHT_SELECTION` sets the reusable's `selection_mode`:
 
-- `shadow` (default, variable unset): the queue still runs the full suite; `plan.json` holds the plan, and `playwright-summary` writes `escapes: [...]` to its job summary — failed spec files outside the plan.
-- `enforce`: the queue runs the plan.
+- `enforce` (set since 2026-12-16): the queue runs the plan. A spec outside a targeted plan first runs in the daily full run.
+- `shadow` (the default when the variable is unset): the queue runs the full suite and records the plan and its escapes (failed spec files outside the plan) in the `playwright-summary` job summary.
 
-Flip it with `gh variable set PLAYWRIGHT_SELECTION --body enforce` once the shadow summaries show no escapes, and back with `--body shadow`. `schedule`, `push`, and `workflow_dispatch` with `full_suite` always run the full suite.
+Go back to the full suite with `gh variable set PLAYWRIGHT_SELECTION --body shadow`; no code change is needed.
+
+Merges to main start no Playwright run. The full suite runs once a day on main (`schedule`, 02:30 UTC) and on `workflow_dispatch` with `full_suite`, both without a plan. A failure there, in the tests or in the setup before them, posts to #pw-health. A spec that fails there but not in the queue is a selection miss from one of that day's merges, a flaky test, or an environment change; for a miss, add the source path to the spec's area.
 
 `python3 .github/scripts/replay_playwright_selection.py -n 60` replays the last 60 merges to main and prints each one's tier, areas and selected count, and the reasons for full; run it weekly to see where the map needs work.
+
+`python3 .github/scripts/report_playwright_selection.py --since <date>` reads what selection recorded across real runs: for every completed `merge_group` run since the date, the plan's tier and size, the failed spec files and the escapes. It reads each failed run's shard results itself, so it does not depend on the in-run summary step. A failed run with no shard results — they expired (after 3 days), or the run failed before any test ran — shows `no results` and counts as unread, not clean, so run the report within 3 days of the runs it judges. Only `shadow` runs can show an escape. Check every escape it lists against the run's base: a spec already broken on main is not a selection miss.
 
 ## Local pre-merge runs
 

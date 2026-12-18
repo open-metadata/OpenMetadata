@@ -16,6 +16,7 @@ import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { User } from '../../../../../generated/entity/teams/user';
 import { useViewedUserFirstName } from '../../../../../hooks/discovery/personal-space/useViewedUserFirstName';
+import { TaskEntityType } from '../../../../../rest/tasksAPI';
 import InboxTaskListToolbar from '../components/InboxTaskListToolbar';
 import TaskQueueBody, {
   TaskQueueEmptyState,
@@ -36,6 +37,8 @@ export interface TasksTabProps {
   // Scopes the tab to the tasks assigned to or created by this user, read from
   // their side (whose move "pending approval" means).
   user?: User;
+  // Lists every task of this type, e.g. a feature's own queue of the tasks it opens.
+  taskType?: TaskEntityType;
   // Set for a list-only layout: no detail pane, and a row opens its task here.
   onOpenTask?: (taskId: string) => void;
   className?: string;
@@ -49,6 +52,7 @@ export interface TasksTabProps {
 const TasksTab: React.FC<TasksTabProps> = ({
   aboutEntity,
   user,
+  taskType,
   onOpenTask,
   className,
   onCountChange,
@@ -58,9 +62,12 @@ const TasksTab: React.FC<TasksTabProps> = ({
     if (aboutEntity) {
       return { type: 'entity', aboutEntity };
     }
+    if (taskType) {
+      return { type: 'taskType', taskType };
+    }
 
     return user ? { type: 'user', user } : VISIBLE_TASKS;
-  }, [aboutEntity, user]);
+  }, [aboutEntity, taskType, user]);
   const queue = useTaskQueue({ scope, onCountChange });
   const userFirstName = useViewedUserFirstName(user);
 

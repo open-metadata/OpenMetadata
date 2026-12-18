@@ -58,7 +58,7 @@ class DbtRedshiftContext:
     def dbt_invocation(self, **options) -> WorkflowInvocation:
         return dbt_invocation(
             service_name=self.redshift.service_name,
-            artifacts=self.artifacts,
+            config_source=self.artifacts.local_config(),
             server=self.redshift.server,
             options={"dbtClassificationName": self.classification, **options},
         )

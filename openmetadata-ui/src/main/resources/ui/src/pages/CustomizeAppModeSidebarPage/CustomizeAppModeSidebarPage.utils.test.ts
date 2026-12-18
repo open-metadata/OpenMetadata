@@ -14,11 +14,14 @@ import {
   IconComponent,
   MainNavItem,
   MORE_NAV_KEY,
+  SubNavConfig,
 } from '../../components/platform/ai-shell/Sidebar/navConfig';
 import { NavigationItem } from '../../generated/system/ui/uiCustomization';
 import {
+  getModulesWithHiddenSubItems,
   getSidebarHiddenKeys,
   getSidebarNavigationItems,
+  getSidebarSubNavRows,
   getSidebarTreeData,
   isValidSidebarTree,
   moveSidebarNode,
@@ -44,6 +47,25 @@ const makeItems = (keys: string[]): MainNavItem[] =>
 const KEYS = ['a', 'b', 'c'];
 const items = makeItems(KEYS);
 const VISIBLE = 2;
+
+const SUB_NAVS: Record<string, SubNavConfig> = {
+  'b-nav': {
+    key: 'b-nav',
+    titleKey: 'label.b',
+    rootPath: '/b',
+    sections: [
+      {
+        items: [
+          { key: 'x', labelKey: 'label.x', path: '/b/x' },
+          { key: 'y', labelKey: 'label.y', path: '/b/y' },
+        ],
+      },
+    ],
+  },
+};
+const itemsWithSubNav = items.map((item) =>
+  item.key === 'b' ? { ...item, subNav: 'b-nav' } : item
+);
 
 describe('getSidebarTreeData', () => {
   it('builds the default tree (visible items + a More node) with no customization', () => {
@@ -121,7 +143,7 @@ describe('getSidebarNavigationItems', () => {
       },
     ];
 
-    const nav = getSidebarNavigationItems(items, tree, ['b']);
+    const nav = getSidebarNavigationItems(items, tree, ['b'], {});
 
     expect(nav).toEqual([
       { id: 'a', pageId: 'a', title: 'label.a', isHidden: false },
@@ -143,6 +165,76 @@ const more = (children: SidebarTreeNode[]): SidebarTreeNode => ({
   title: 'More',
   isLeaf: false,
   children,
+});
+
+describe('sub-nav items', () => {
+  it('lists a module sub-nav items as rows keyed by sub-nav and item key', () => {
+    const rows = getSidebarSubNavRows(itemsWithSubNav, SUB_NAVS);
+
+    expect(rows.get('b')?.map((n) => n.key)).toEqual(['b-nav.x', 'b-nav.y']);
+    expect(rows.get('a')).toEqual([]);
+  });
+
+  it('names the modules that have a hidden sub-item', () => {
+    const rows = getSidebarSubNavRows(itemsWithSubNav, SUB_NAVS);
+
+    expect(getModulesWithHiddenSubItems(rows, ['b-nav.y'])).toEqual(['b']);
+    expect(getModulesWithHiddenSubItems(rows, ['a'])).toEqual([]);
+  });
+
+  it('stores sub-items as children of their module, also when the module sits under More', () => {
+    const tree: SidebarTreeNode[] = [
+      { key: 'a', title: 'A' },
+      {
+        key: MORE_NAV_KEY,
+        title: 'More',
+        isLeaf: false,
+        children: [{ key: 'b', title: 'B' }],
+      },
+    ];
+
+    const nav = getSidebarNavigationItems(
+      itemsWithSubNav,
+      tree,
+      ['b-nav.y'],
+      SUB_NAVS
+    );
+
+    expect(nav[0].children).toBeUndefined();
+    expect(nav[1].children?.[0]).toEqual({
+      id: 'b',
+      pageId: 'b',
+      title: 'label.b',
+      isHidden: false,
+      children: [
+        { id: 'b-nav.x', pageId: 'b-nav.x', title: 'label.x', isHidden: false },
+        { id: 'b-nav.y', pageId: 'b-nav.y', title: 'label.y', isHidden: true },
+      ],
+    });
+  });
+
+  it('reads stored sub-item hides back into the hidden keys', () => {
+    const stored: NavigationItem[] = [
+      {
+        id: 'b',
+        pageId: 'b',
+        title: 'label.b',
+        isHidden: false,
+        children: [
+          {
+            id: 'b-nav.y',
+            pageId: 'b-nav.y',
+            title: 'label.y',
+            isHidden: true,
+          },
+        ],
+      },
+      { id: 'a', pageId: 'a', title: 'label.a', isHidden: false },
+      { id: 'c', pageId: 'c', title: 'label.c', isHidden: false },
+    ];
+
+    expect(getSidebarHiddenKeys(itemsWithSubNav, stored)).toEqual(['b-nav.y']);
+  });
 });
 
 describe('isValidSidebarTree', () => {
@@ -224,6 +316,12 @@ describe('moveSidebarNode', () => {
     const tree = [leaf('a'), more([])];
 
     expect(moveSidebarNode(tree, 'missing', 'a', 'before')).toBe(tree);
+  });
+
+  it('keeps the source when it is dropped beside a sub-nav row', () => {
+    const tree = [leaf('a'), leaf('b'), more([])];
+
+    expect(moveSidebarNode(tree, 'a', 'b-nav.x', 'after')).toBe(tree);
   });
 });
 

@@ -157,6 +157,61 @@ def test_the_queue_summary_records_escapes_from_the_plan():
     assert "playwright-selection/plan.json" in step["run"]
 
 
+def test_merges_to_main_start_no_full_run():
+    caller = workflow("playwright-postgresql-e2e.yml")
+    # yaml.safe_load reads the `on:` key as True.
+    assert "push" not in caller[True]
+    assert caller[True]["schedule"] == [{"cron": "30 2 * * *"}]
+
+
+def test_a_daily_run_that_fails_before_its_tests_still_alerts():
+    jobs = workflow("playwright-postgresql-e2e.yml")["jobs"]
+    started = "needs.playwright.outputs.playwright_ci_result != 'skipped'"
+    assert started in jobs["main-health"]["if"]
+    assert started.replace("!=", "==") in jobs["main-setup-failure"]["if"]
+
+
+def test_the_queue_records_a_failed_spec_outside_the_plan(tmp_path):
+    selection = tmp_path / "playwright-selection"
+    selection.mkdir()
+    (selection / "plan.json").write_text(
+        json.dumps(
+            {
+                "mode": "targeted",
+                "reason": "targeted",
+                "selectors": [{"spec": "playwright/e2e/Pages/Glossary.spec.ts"}],
+                "delegatedSpecs": [],
+            }
+        )
+    )
+    results = tmp_path / "queue-results/shard-1"
+    results.mkdir(parents=True)
+    (results / "results.json").write_text(
+        json.dumps(
+            {
+                "suites": [
+                    {"file": "Pages/Glossary.spec.ts", "tests": [{"status": "expected"}]},
+                    {"file": "Pages/Lineage.spec.ts", "tests": [{"status": "unexpected"}]},
+                ]
+            }
+        )
+    )
+    summary = tmp_path / "summary.md"
+    step = summary_step("Record selection escapes")
+    subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=WORKFLOWS.parents[1],
+        env={
+            **os.environ,
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "SELECTION_MODE": "shadow",
+        },
+        check=True,
+    )
+    assert 'escapes: ["playwright/e2e/Pages/Lineage.spec.ts"]' in summary.read_text()
+
+
 def test_the_pr_plan_job_runs_no_specs_and_holds_no_write_token_or_secrets():
     caller = workflow("playwright-postgresql-e2e.yml")
     job = caller["jobs"]["playwright-plan"]
@@ -170,3 +225,8 @@ def test_the_pr_plan_job_runs_no_specs_and_holds_no_write_token_or_secrets():
     assert "GITHUB_STEP_SUMMARY" in text
     # The test jobs still skip pull requests.
     assert caller["jobs"]["playwright"]["if"] == "${{ github.event_name != 'pull_request' }}"
+
+
+def test_cache_warmer_and_full_run_do_not_share_a_concurrency_group():
+    group = workflow("reusable-playwright-e2e.yml")["concurrency"]["group"]
+    assert "inputs.warm_caches_only && 'warm' || 'ci'" in group

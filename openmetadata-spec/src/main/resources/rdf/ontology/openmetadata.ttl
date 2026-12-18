@@ -2531,7 +2531,7 @@ om:ExtensionProperty a owl:Class ;
 <http://purl.org/dc/terms/created> a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "created" ;
-    rdfs:comment "On a lineage details node (om:LineageDetails), when the lineage edge was first recorded, in Unix epoch milliseconds (xsd:long)." ;
+    rdfs:comment "On a lineage details node (om:LineageDetails), when the lineage edge was first recorded, as xsd:dateTime (the same instant as prov:startedAtTime)." ;
     schema:domainIncludes om:LineageDetails .
 
 <http://purl.org/dc/terms/description> a rdf:Property ;
@@ -2577,7 +2577,7 @@ om:ExtensionProperty a owl:Class ;
 <http://purl.org/dc/terms/modified> a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "modified" ;
-    rdfs:comment "When the entity last changed in OpenMetadata, as xsd:dateTime. On om:LineageDetails it is the lineage edge's last update, in Unix epoch milliseconds (xsd:long)." ;
+    rdfs:comment "When the entity last changed in OpenMetadata, as xsd:dateTime. On om:LineageDetails it is the lineage edge's last update, also as xsd:dateTime (the same instant as prov:endedAtTime)." ;
     schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiFrameworkControl,
         om:AiGovernanceFramework, om:AiGovernancePolicy, om:App, om:AppMarketPlaceDefinition,
         om:AuditReport, om:Bot, om:Chart, om:Classification, om:Container, om:ContextFile,
@@ -3116,6 +3116,20 @@ om:automationResponse a rdf:Property ;
     rdfs:label "automationResponse" ;
     rdfs:comment "Response to the request. Set on om:Workflow." ;
     rdfs:domain om:Workflow ;
+    rdfs:range xsd:string .
+
+om:functionalSyntax a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "functionalSyntax" ;
+    rdfs:comment "The OWL axiom in Functional Syntax." ;
+    rdfs:domain om:OntologyAxiom ;
+    rdfs:range xsd:string .
+
+om:textAnnotations a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "textAnnotations" ;
+    rdfs:comment "Text annotations with their predicates and language tags, serialized as JSON." ;
+    schema:domainIncludes om:OntologyConcept, om:OntologyProperty ;
     rdfs:range xsd:string .
 
 om:axiomType a rdf:Property ;
@@ -4143,7 +4157,7 @@ om:hasDataProduct a rdf:Property ;
     rdfs:label "hasDataProduct" ;
     rdfs:comment "A data product the entity is part of (its dataProducts field). Walk it backwards from an om:DataProduct to list the product's assets." ;
     schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:Chart, om:Container, om:Dashboard, om:DashboardDataModel,
+        om:Chart, om:Container, om:ContextFile, om:Dashboard, om:DashboardDataModel,
         om:DashboardService, om:Database, om:DatabaseSchema, om:DatabaseService,
         om:Directory, om:DriveService, om:File, om:Glossary,
         om:GlossaryTerm, om:LLMModel, om:LLMService, om:MLModel,
@@ -5552,8 +5566,8 @@ om:regulatoryCompliance a rdf:Property ;
 om:relatedEntities a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "relatedEntities" ;
-    rdfs:comment "Its meaning depends on the entity type. On om:ContextMemory: Additional related entities this memory applies to. On om:Page: Related Entities for the Knowledge Page. The value is the JSON of the referenced entities as a string, not a graph edge." ;
-    schema:domainIncludes om:ContextMemory, om:Page ;
+    rdfs:comment "Its meaning depends on the entity type. On om:ContextFile: Data assets this file is about. Lists the file on those assets' pages. On om:ContextMemory: Additional related entities this memory applies to. On om:Page: Related Entities for the Knowledge Page. The value is the JSON of the referenced entities as a string, not a graph edge." ;
+    schema:domainIncludes om:ContextFile, om:ContextMemory, om:Page ;
     rdfs:range xsd:string .
 
 om:relationshipType a rdf:Property ;

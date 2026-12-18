@@ -38,7 +38,6 @@ This module implements a complete OAuth 2.0 Authorization Code Flow with PKCE fo
 - **Cluster Synchronization** - Database polling (10-second interval) ensures all cluster instances have consistent configuration
 - **Configuration Change Listeners** - Dynamic CORS origin updates when configuration changes
 - **Persistent Storage** - Configuration changes persist across server restarts (database-first, YAML fallback)
-- **HTTP Timeout Configuration** - Configurable connection and read timeouts for SSO provider metadata fetching
 
 ### MCP Integration
 - **Claude Desktop Support** - First-class integration with Claude Desktop MCP client
@@ -246,8 +245,6 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
   -d '{
     "baseUrl": "https://metadata.example.com",
     "allowedOrigins": ["https://app.example.com"],
-    "connectTimeout": 30000,
-    "readTimeout": 60000,
     "enabled": true
   }' \
   http://localhost:8585/api/v1/system/mcp/config
@@ -256,9 +253,11 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
 **Configuration Properties:**
 - `baseUrl` - OAuth issuer URL (used for metadata endpoints)
 - `allowedOrigins` - CORS whitelist for OAuth endpoints (use specific origins, not `*`)
-- `connectTimeout` - HTTP connection timeout for SSO provider metadata (milliseconds)
-- `readTimeout` - HTTP read timeout for SSO provider metadata (milliseconds)
 - `enabled` - Enable/disable MCP server
+
+`connectTimeout` and `readTimeout` are deprecated and ignored since 2.2.0, and will be removed in
+a later release. Calls to the SSO identity provider use fixed timeouts of 5000 ms to connect and
+5000 ms to read (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts).
 
 **Key Features:**
 - Changes take effect immediately across all cluster instances (10-second polling interval)
@@ -306,11 +305,6 @@ The transport provider extracts and validates the JWT on every request, setting 
 - Fixed race conditions in configuration reads with synchronized getters
 - Implemented ThreadLocal cleanup in outer finally block to prevent memory leaks
 - Added rollback mechanism for failed configuration updates
-
-**HTTP Client Configuration**
-- Replaced JVM-wide system properties with pac4j-specific HTTP timeouts
-- Configurable connection and read timeouts for SSO provider metadata fetching
-- Prevents timeout changes from affecting other HTTP clients
 
 **Session Security**
 - Added null check after session regeneration to handle invalidate/recreate fallback

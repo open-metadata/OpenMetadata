@@ -466,6 +466,9 @@ export enum AuthProvider {
  *
  * Regex exclude or include pipelines that match the pattern.
  *
+ * Regex to include or exclude export files by their path relative to the location root.
+ * Only files ending in .xml are read.
+ *
  * Regex to only fetch MlModels with names matching the pattern.
  *
  * Regex to only include/exclude domains that match the pattern.
@@ -1057,6 +1060,10 @@ export interface RequestConnection {
  *
  * Tableau Pipeline Connection Config
  *
+ * Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML
+ * exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob
+ * container.
+ *
  * MlFlow Connection Config
  *
  * Sklearn Connection Config
@@ -1100,6 +1107,8 @@ export interface RequestConnection {
  *
  * Custom Search Service connection to build a source that is not supported by OpenMetadata
  * yet.
+ *
+ * Apache Solr Connection.
  *
  * Apache Ranger Connection Config
  *
@@ -1195,6 +1204,8 @@ export interface AirflowConnectionObject {
      * OpenSearch Type
      *
      * Custom search service type
+     *
+     * Solr Type
      */
     type?: AirflowConnectionType;
     /**
@@ -1394,6 +1405,10 @@ export interface AirflowConnectionObject {
      *
      * Tableau Server URL.
      *
+     * Base URL of the Lobster_data web interface, used to link each pipeline to its profile.
+     * The exports only contain the server's local address, so no link is created without this
+     * value.
+     *
      * Host and port of the Amundsen Neo4j Connection. This expect a URI format like:
      * bolt://localhost:7687.
      *
@@ -1408,6 +1423,9 @@ export interface AirflowConnectionObject {
      * Host and port of the ElasticSearch service.
      *
      * Host and port of the OpenSearch service.
+     *
+     * Base URL of the Solr instance, e.g. `http://localhost:8983/solr`. For SolrCloud, point at
+     * any node of the cluster.
      *
      * Apache Ranger Admin URL.
      */
@@ -1468,6 +1486,17 @@ export interface AirflowConnectionObject {
      */
     supportsUsageExtraction?: boolean;
     /**
+     * Additional projects to query for BigQuery DML job history when collecting profiler system
+     * metrics. The billing project, or the profiled table's project when no billing project is
+     * configured, is always included.
+     */
+    systemMetricsJobProjectIds?: string[];
+    /**
+     * Number of UTC calendar dates of BigQuery DML job history to collect for profiler system
+     * metrics, including the date the profiler run starts.
+     */
+    systemMetricsLookbackDays?: number;
+    /**
      * Regex to only include/exclude tables that matches the pattern.
      *
      * Regex to only include or exclude matching tables.
@@ -1493,9 +1522,8 @@ export interface AirflowConnectionObject {
      */
     taxonomyProjectID?: string[];
     /**
-     * Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can
-     * pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia
-     * multi-regions are not yet in GA.
+     * BigQuery location used for usage and profiler system metrics. Enter a multi-region such
+     * as `us` or `eu`, or the name of a single region.
      */
     usageLocation?: string;
     awsConfig?:     AWSCredentials;
@@ -1686,6 +1714,8 @@ export interface AirflowConnectionObject {
      * password to connect  to the Atlas.
      *
      * Password to connect to the Collibra.
+     *
+     * Password to connect to Solr.
      */
     password?: string;
     /**
@@ -1830,6 +1860,9 @@ export interface AirflowConnectionObject {
      *
      * Username to connect to the Collibra. This user should have privileges to read all the
      * metadata in Collibra.
+     *
+     * Username to connect to Solr. This user should have privileges to read all the metadata in
+     * Solr.
      */
     username?: string;
     /**
@@ -1921,6 +1954,10 @@ export interface AirflowConnectionObject {
      * schema_name, start_time, end_time, duration, aborted, and cost columns.
      *
      * Table name to fetch the query history.
+     *
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
      *
      * Table name to fetch the query history. When set, this overrides the default
      * 'mysql.general_log' (or 'mysql.slow_log' when 'useSlowLogs' is enabled). The custom table
@@ -2267,6 +2304,14 @@ export interface AirflowConnectionObject {
      * Ingest Snowflake streams as data assets.
      */
     includeStreams?: boolean;
+    /**
+     * Read QUERY_HISTORY, ACCESS_HISTORY and DESCRIBE TRANSACTION during metadata ingestion to
+     * collect verified source modification timestamps. Requires Snowflake Enterprise Edition or
+     * higher and permission to read history and describe transactions. These reads can add
+     * warehouse time and credit cost. Disabled by default; source creation timestamps are still
+     * ingested. Independent of the useAccessHistory lineage setting.
+     */
+    includeTableUpdateHistory?: boolean;
     /**
      * Ingest transient tables alongside permanent ones.
      */
@@ -2734,6 +2779,9 @@ export interface AirflowConnectionObject {
      * Whether to import Hex project categories as OpenMetadata tags
      *
      * Include Tags for Indexing
+     *
+     * Migrate Purview classifications and labels as tags under the classification set in
+     * classificationName.
      */
     includeTags?: boolean;
     /**
@@ -3020,6 +3068,11 @@ export interface AirflowConnectionObject {
      */
     environmentId?: string;
     /**
+     * Microsoft Fabric REST API base URL. Change it only for a workspace with workspace-level
+     * private link.
+     */
+    apiEndpoint?: string;
+    /**
      * Azure Active Directory authority URI. Defaults to https://login.microsoftonline.com/
      */
     authorityUri?: string;
@@ -3049,6 +3102,15 @@ export interface AirflowConnectionObject {
      * administrator.
      */
     includeExtractRefreshes?: boolean;
+    /**
+     * Where the Lobster QuickReport and ExportProfiles XML files are stored.
+     */
+    exportConnection?: S3ConnectionClass | string;
+    /**
+     * Regex to include or exclude export files by their path relative to the location root.
+     * Only files ending in .xml are read.
+     */
+    exportFileFilterPattern?: FilterPattern;
     /**
      * Regex to only fetch MlModels with names matching the pattern.
      */
@@ -3249,7 +3311,12 @@ export interface AirflowConnectionObject {
      */
     glossaryFilterPattern?: FilterPattern;
     accountName?:           string;
-    assetMappings?:         AssetMapping[];
+    /**
+     * Optional. Regular-expression rules for Purview asset types the connector does not match
+     * on its own, or to override how it matches one. A rule for a Purview type replaces the
+     * built-in matching for that type.
+     */
+    assetMappings?: AssetMapping[];
     /**
      * Optional Data Map endpoint override. Defaults to https://<accountName>.purview.azure.com.
      */
@@ -3265,17 +3332,49 @@ export interface AirflowConnectionObject {
      */
     identityLimit?: number;
     /**
+     * Migrate Purview custom attributes as custom properties on assets, glossaries, glossary
+     * terms, domains and data products.
+     */
+    includeCustomProperties?: boolean;
+    /**
+     * Migrate Purview descriptions onto existing assets and their columns. Glossary terms,
+     * domains and data products always keep their description, which OpenMetadata requires.
+     */
+    includeDescriptions?: boolean;
+    /**
+     * Migrate Purview glossaries and terms. When disabled, term assignments on assets are
+     * skipped as well.
+     */
+    includeGlossaries?: boolean;
+    /**
      * Use classic description when userDescription is absent. Disabled by default because scans
      * can populate description.
      */
     includeLegacyDescriptions?: boolean;
-    maxRetries?:                number;
+    /**
+     * Migrate lineage curated in Purview, including column lineage, between existing assets.
+     */
+    includeLineage?: boolean;
+    /**
+     * Migrate Purview owner and expert contacts, matched to existing OpenMetadata users and
+     * teams.
+     */
+    includeOwners?: boolean;
+    maxRetries?:    number;
     /**
      * Replace existing curated descriptions when true. Existing owners and labels are retained
      * and merged.
      */
-    overwriteMetadata?:      boolean;
-    requestTimeoutSeconds?:  number;
+    overwriteMetadata?:     boolean;
+    requestTimeoutSeconds?: number;
+    /**
+     * Optional. The OpenMetadata services holding the assets Purview describes, for example the
+     * Azure SQL and Snowflake services. Each Purview asset is matched to the listed service its
+     * source belongs to, read from the service's connection (host, account or workspace). Leave
+     * empty to consider every service; assets whose source fits none, or several, are reported
+     * and skipped.
+     */
+    targetServices?:         TargetService[];
     unifiedCatalogEndpoint?: string;
     /**
      * Bucket Names of the data source.
@@ -3295,6 +3394,8 @@ export interface AirflowConnectionObject {
     containerName?: string;
     /**
      * Connection Timeout in Seconds
+     *
+     * Connection timeout in seconds when talking to the Solr instance.
      */
     connectionTimeoutSecs?: number;
     /**
@@ -5184,6 +5285,12 @@ export interface DatabaseConnectionClass {
      */
     password?: string;
     /**
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
+     */
+    queryHistoryTable?: string;
+    /**
      * Regex to only include/exclude schemas that matches the pattern.
      */
     schemaFilterPattern?: FilterPattern;
@@ -5267,6 +5374,55 @@ export interface AirflowConnectionElasticsSearch {
      * Type of sink component ex: metadata
      */
     type: string;
+}
+
+/**
+ * S3 Connection.
+ *
+ * ADLS Connection.
+ */
+export interface S3ConnectionClass {
+    awsConfig?: AWSCredentials;
+    /**
+     * Bucket Names of the data source.
+     */
+    bucketNames?:         string[];
+    connectionArguments?: { [key: string]: any };
+    connectionOptions?:   { [key: string]: string };
+    /**
+     * Console EndPoint URL for S3-compatible services
+     */
+    consoleEndpointURL?: string;
+    /**
+     * Regex to only fetch containers that matches the pattern.
+     */
+    containerFilterPattern?:     FilterPattern;
+    supportsMetadataExtraction?: boolean;
+    supportsProfiler?:           boolean;
+    /**
+     * Service Type
+     */
+    type?: S3ConnectionType;
+    /**
+     * Container Name of the data source.
+     */
+    containerName?: string;
+    /**
+     * Azure Credentials
+     */
+    credentials?: AzureCredentials;
+}
+
+/**
+ * Service Type
+ *
+ * S3 service type
+ *
+ * ADLS service type
+ */
+export enum S3ConnectionType {
+    Adls = "ADLS",
+    S3 = "S3",
 }
 
 /**
@@ -5565,55 +5721,6 @@ export interface OracleConnectionType {
 }
 
 /**
- * S3 Connection.
- *
- * ADLS Connection.
- */
-export interface S3ConnectionClass {
-    awsConfig?: AWSCredentials;
-    /**
-     * Bucket Names of the data source.
-     */
-    bucketNames?:         string[];
-    connectionArguments?: { [key: string]: any };
-    connectionOptions?:   { [key: string]: string };
-    /**
-     * Console EndPoint URL for S3-compatible services
-     */
-    consoleEndpointURL?: string;
-    /**
-     * Regex to only fetch containers that matches the pattern.
-     */
-    containerFilterPattern?:     FilterPattern;
-    supportsMetadataExtraction?: boolean;
-    supportsProfiler?:           boolean;
-    /**
-     * Service Type
-     */
-    type?: S3ConnectionType;
-    /**
-     * Container Name of the data source.
-     */
-    containerName?: string;
-    /**
-     * Azure Credentials
-     */
-    credentials?: AzureCredentials;
-}
-
-/**
- * Service Type
- *
- * S3 service type
- *
- * ADLS service type
- */
-export enum S3ConnectionType {
-    Adls = "ADLS",
-    S3 = "S3",
-}
-
-/**
  * Source to get the .pbit files to extract lineage information
  *
  * Local config source where no extra information needs to be sent.
@@ -5898,6 +6005,22 @@ export interface SSLCertificates {
 }
 
 /**
+ * An OpenMetadata service whose assets Purview describes.
+ */
+export interface TargetService {
+    /**
+     * Only when Purview names this source differently from the service's connection, for
+     * example through a private endpoint or an alias. Copy it from the start of one of its
+     * assets' fully qualified names in Purview, for example myserver.database.windows.net.
+     */
+    purviewServer?: string;
+    /**
+     * Name of the OpenMetadata service.
+     */
+    service: string;
+}
+
+/**
  * Client SSL/TLS settings.
  */
 export enum SSLTLSSettings {
@@ -6010,6 +6133,10 @@ export enum TokenType {
  *
  * Custom search service type
  *
+ * Solr Type
+ *
+ * Solr service type
+ *
  * Apache Ranger service type
  *
  * Google Drive service type
@@ -6086,6 +6213,7 @@ export enum AirflowConnectionType {
     Kinesis = "Kinesis",
     KinesisFirehose = "KinesisFirehose",
     Lightdash = "Lightdash",
+    Lobster = "Lobster",
     Looker = "Looker",
     MariaDB = "MariaDB",
     Matillion = "Matillion",
@@ -6146,6 +6274,7 @@ export enum AirflowConnectionType {
     Sklearn = "Sklearn",
     Snowflake = "Snowflake",
     Snowplow = "Snowplow",
+    Solr = "Solr",
     Spark = "Spark",
     Spline = "Spline",
     Ssas = "SSAS",

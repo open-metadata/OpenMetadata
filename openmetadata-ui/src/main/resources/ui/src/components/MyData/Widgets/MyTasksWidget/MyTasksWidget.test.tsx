@@ -18,9 +18,13 @@ import {
   within,
 } from '@testing-library/react';
 import { ReactNode } from 'react';
+import {
+  AI_APP_MODE,
+  DEFAULT_APP_MODE,
+} from '../../../../constants/appMode.constants';
 import { EntityType } from '../../../../enums/entity.enum';
 import { Task, TaskCategory } from '../../../../generated/entity/tasks/task';
-import { useIsAiMode } from '../../../../hooks/useAppMode';
+import { useAppModeStore } from '../../../../hooks/useAppMode';
 import { useMyTasks } from '../../../../hooks/useMyTasks';
 import { MyTaskBucket } from '../../../../utils/myTaskBuckets';
 import { getEntityTasksPath } from '../../../../utils/TaskNavigationUtils';
@@ -41,10 +45,6 @@ jest.mock('react-router-dom', () => ({
   Link: ({ children, to }: { children?: ReactNode; to: string }) => (
     <a href={to}>{children}</a>
   ),
-}));
-
-jest.mock('../../../../hooks/useAppMode', () => ({
-  useIsAiMode: jest.fn(),
 }));
 
 jest.mock('../../../../hooks/useApplicationStore', () => ({
@@ -112,7 +112,7 @@ const renderWidget = (
   myTasks: Partial<typeof MY_TASKS> = {},
   isAiMode = false
 ) => {
-  (useIsAiMode as jest.Mock).mockReturnValue(isAiMode);
+  useAppModeStore.getState().setMode(isAiMode ? AI_APP_MODE : DEFAULT_APP_MODE);
   (useMyTasks as jest.Mock).mockReturnValue({ ...MY_TASKS, ...myTasks });
   (useBulkResolveTasks as jest.Mock).mockReturnValue({
     isResolving: false,

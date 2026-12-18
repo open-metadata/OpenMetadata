@@ -33,9 +33,9 @@ import classNames from 'classnames';
 import { isEmpty } from 'lodash';
 import {
   lazy,
-  RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -48,7 +48,6 @@ import {
   ICON_DIMENSION,
 } from '../../../constants/constants';
 import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
-import { observerOptions } from '../../../constants/Mydata.constants';
 import { ClientErrors } from '../../../enums/Axios.enum';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { FeedFilter } from '../../../enums/mydata.enum';
@@ -59,13 +58,12 @@ import { useAuth } from '../../../hooks/authHooks';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useDomainStore } from '../../../hooks/useDomainStore';
-import { useElementInView } from '../../../hooks/useElementInView';
 import { useEntityFeedLink } from '../../../hooks/useEntityFeedLink';
 import { useFqn } from '../../../hooks/useFqn';
 import { FeedCounts } from '../../../interface/feed.interface';
 import { getEntityActivityByFqn } from '../../../rest/activityAPI';
 import { listConversations } from '../../../rest/conversationsAPI';
-import { getTaskCounts, Task, TaskStatusGroup } from '../../../rest/tasksAPI';
+import { getTaskCounts, TaskStatusGroup } from '../../../rest/tasksAPI';
 import { getCountBadge } from '../../../utils/EntityDisplayPureUtils';
 import {
   getEntityFeedLink,
@@ -76,6 +74,8 @@ import { getFeedTotalCount } from '../../../utils/FeedUtilsPure';
 import { getTaskEntityType } from '../../../utils/TaskUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
+import ActivityDateFilter from '../../activity-feed/ActivityFeed/ActivityDateFilter';
+import { useActivityDatePresetParam } from '../../activity-feed/ActivityFeed/useActivityDatePresetParam';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
@@ -85,7 +85,7 @@ import ActivityFeedListV1New from '../ActivityFeedList/ActivityFeedListV1New.com
 import TaskListV1 from '../ActivityFeedList/TaskListV1.component';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
-import { useLoadMoreWhenInView } from '../ActivityFeedProvider/useFeedLists';
+import { FeedList } from '../ActivityFeedProvider/useFeedLists';
 import './activity-feed-tab.less';
 import {
   ActivityFeedLayoutType,
@@ -145,12 +145,15 @@ const startFeedCountRequests = ({
   fqn,
   userId,
   domain,
+  startTs,
 }: {
   isUserEntity: boolean;
   entityType: EntityType;
   fqn: string;
   userId?: string;
   domain?: string;
+  // The Activity window's start, so the badges count what the lists show.
+  startTs: number;
 }) => ({
   conversations: listConversations(
     isUserEntity
@@ -158,11 +161,13 @@ const startFeedCountRequests = ({
           entityLink: getEntityUserLink(fqn),
           filterType: ConversationFilterType.OwnerOrFollows,
           userId,
+          startTs,
           limit: 1,
         }
       : {
           entityLink: getEntityFeedLink(entityType, fqn),
           includeFields: true,
+          startTs,
           limit: 1,
         }
   ),
@@ -170,13 +175,14 @@ const startFeedCountRequests = ({
     ? listConversations({
         filterType: ConversationFilterType.Mentions,
         userId,
+        startTs,
         limit: 1,
       })
     : undefined,
   activity: isUserEntity
     ? undefined
     : getEntityActivityByFqn(entityType, fqn, {
-        days: 30,
+        startTs,
         limit: 0,
         domain,
       }),
@@ -295,7 +301,7 @@ const TaskFilterBar = ({
       : `${t('label.closed')} (${countData?.closedTaskCount ?? 0})`;
 
   return (
-    <div className="d-flex gap-4 task-filter-container justify-between items-center tw:flex-wrap">
+    <div className="d-flex gap-4 task-filter-container justify-between items-center tw:flex-wrap tw:px-5 tw:pt-5">
       <Dropdown.Root>
         <Button
           color="secondary"
@@ -331,6 +337,45 @@ const TaskFilterBar = ({
   );
 };
 
+/** The Activity window's preset, for the lists that have one: All and Mentions. */
+const ActivityDateBar = ({
+  isVisible,
+  preset,
+  onChange,
+}: {
+  isVisible: boolean;
+  preset?: string;
+  onChange: (preset: string) => void;
+}) =>
+  isVisible ? (
+    <div className="tw:flex tw:justify-end">
+      <ActivityDateFilter value={preset} onChange={onChange} />
+    </div>
+  ) : null;
+
+// Below a list that has more, once idle; a failed list with no rows shows its error.
+const LoadMoreButton = ({
+  hasRows,
+  list: { error, hasMore, isBusy, loadMore },
+}: {
+  hasRows: boolean;
+  list: Pick<FeedList<unknown>, 'error' | 'hasMore' | 'isBusy' | 'loadMore'>;
+}) => {
+  const { t } = useTranslation();
+  const canLoadMore = (hasRows || !error) && hasMore && !isBusy;
+
+  return canLoadMore ? (
+    <Button
+      className="tw:mx-auto tw:my-3"
+      color="secondary"
+      data-testid="load-more"
+      size="sm"
+      onClick={loadMore}>
+      {t('label.load-more')}
+    </Button>
+  ) : null;
+};
+
 /**
  * The Tasks sub-tab renders the task list; All and Mentions render conversations,
  * and only All also renders activity events. `isTaskListTab` is the single
@@ -341,7 +386,6 @@ const ActivityFeedTabList = ({
   emptyPlaceholderText,
   emptyPlaceholderDescription,
   entityThread,
-  isActivityLoading,
   isAllTab,
   isFirstLoad,
   isFullWidth,
@@ -387,7 +431,7 @@ const ActivityFeedTabList = ({
       feedList={entityThread}
       handlePanelResize={onPanelResize}
       isForFeedTab={false}
-      isLoading={isReplacingList || (isAllTab && Boolean(isActivityLoading))}
+      isLoading={isReplacingList}
       selectedActivity={selectedActivity}
       selectedThread={selectedThread}
       showThread={false}
@@ -456,7 +500,7 @@ const ActivityFeedTabRightPanel = ({
         {hasSelection && !loading
           ? content
           : !loading && (
-              <div className="p-x-md no-data-placeholder-container-right-panel d-flex justify-center items-center h-full">
+              <div className="p-x-md no-data-placeholder-container-right-panel d-flex justify-center items-center h-full tw:mt-9">
                 <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
                   <NoDataPlaceholder
                     data-testid="no-data-placeholder"
@@ -499,11 +543,6 @@ const ClassicActivityFeedTab = ({
   const activeDomain = useDomainStore((state) => state.activeDomain);
   const { fqn: hookFqn } = useFqn();
   const fqn = hookFqn || urlFqn || '';
-  const [elementRef, isInView] = useElementInView({
-    ...observerOptions,
-    root: document.querySelector('#center-container'),
-    rootMargin: '0px 0px 2px 0px',
-  });
   const { subTab: activeTab = subTab } = useRequiredParams<{
     tab: EntityTabs;
     subTab: ActivityFeedTabs;
@@ -526,10 +565,6 @@ const ClassicActivityFeedTab = ({
     setActiveThread,
     selectedTask,
     setActiveTask,
-    activityEvents,
-    isActivityLoading,
-    fetchEntityActivity,
-    fetchUserActivity,
     userId,
     selectedActivity,
     setActiveActivity,
@@ -549,9 +584,6 @@ const ClassicActivityFeedTab = ({
     () => activeTab === ActivityFeedTabs.TASKS,
     [activeTab]
   );
-  useEffect(() => {
-    setIsFullWidth(false);
-  }, [isTaskActiveTab]);
   const isMentionTabSelected = useMemo(
     () => activeTab === ActivityFeedTabs.MENTIONS,
     [activeTab]
@@ -560,6 +592,8 @@ const ClassicActivityFeedTab = ({
   // Only the Tasks sub-tab renders TaskListV1 off `tasks`; Mentions lists the
   // conversations that mention the user. Keeping the render branch and the fetch
   // branch on a single predicate is what stops them drifting apart again.
+  const [dateRange, setDatePreset] = useActivityDatePresetParam();
+  const startTs = dateRange.startTs ?? 0;
   const isAllTab = useMemo(
     () => activeTab === ActivityFeedTabs.ALL,
     [activeTab]
@@ -579,21 +613,26 @@ const ClassicActivityFeedTab = ({
         ),
         { replace: true }
       );
-      setActiveThread();
-      setActiveTask();
-      setActiveActivity(undefined);
-      setIsFullWidth(false);
     },
-    [
-      activeTab,
-      entityType,
-      fqn,
-      navigate,
-      setActiveThread,
-      setActiveTask,
-      setActiveActivity,
-    ]
+    [activeTab, entityType, fqn, navigate]
   );
+
+  // Cleared once the new sub-tab has rendered, not in the click: the router
+  // applies the navigation in a transition, so a selection cleared before it
+  // lands meets the old tab's list, which auto-selects its newest item again.
+  // A layout effect, so it lands before the new list's own (passive) effects
+  // pick its first item and size the panel; a cached list would lose both.
+  const shownTab = useRef(activeTab);
+  useLayoutEffect(() => {
+    if (shownTab.current === activeTab) {
+      return;
+    }
+    shownTab.current = activeTab;
+    setActiveThread();
+    setActiveTask();
+    setActiveActivity(undefined);
+    setIsFullWidth(false);
+  }, [activeTab, setActiveThread, setActiveTask, setActiveActivity]);
 
   const placeholderText = useMemo(() => {
     if (isAllTab) {
@@ -644,6 +683,7 @@ const ClassicActivityFeedTab = ({
         fqn,
         userId,
         domain,
+        startTs,
       });
       const [taskCounts, conversations, mentions, activity] = await Promise.all(
         [
@@ -684,6 +724,7 @@ const ClassicActivityFeedTab = ({
     entityType,
     isUserEntity,
     userId,
+    startTs,
     currentUser?.name,
     currentUser?.fullyQualifiedName,
     handleFeedCount,
@@ -704,42 +745,24 @@ const ClassicActivityFeedTab = ({
       : filter;
   }, [activeTab, isAdminUser, currentUser, fqn, isUserEntity]);
 
-  const { taskList, conversationList, activeList } = useActivityFeedTabLists({
+  const {
+    taskList,
+    tasks,
+    conversations: entityThread,
+    activityEvents,
+    activeList,
+  } = useActivityFeedTabLists({
     isTaskTab: isTaskActiveTab,
+    isAllTab,
     filterType: feedFilter,
     entityType,
     fqn,
     taskStatusGroup: taskFilter,
     profileUserId: userId,
+    startTs,
   });
-  const { items: tasks } = taskList;
-  const { items: entityThread } = conversationList;
   const { isBusy: loading, error: listError } = activeList;
   const { refetch: refetchTasks } = taskList;
-  // Only a "load more" page keeps the current rows on screen, with its loader
-  // below them; a first page shows the loader in the list.
-  const isFirstLoad = !activeList.isFetchingMore;
-  useLoadMoreWhenInView(activeList, isInView);
-
-  useEffect(() => {
-    // Activity events only render on the ALL tab; skip the fetch on Tasks/Mentions.
-    if (!isAllTab) {
-      return;
-    }
-    if (fqn && entityType && !isUserEntity) {
-      fetchEntityActivity(entityType, fqn, { days: 30, limit: 50 });
-    } else if (isUserEntity && userId) {
-      fetchUserActivity(userId, { days: 30, limit: 50 });
-    }
-  }, [
-    fqn,
-    entityType,
-    isUserEntity,
-    userId,
-    isAllTab,
-    fetchEntityActivity,
-    fetchUserActivity,
-  ]);
 
   useEffect(() => {
     const refreshKey = (location.state as { tasksRefreshKey?: number } | null)
@@ -773,44 +796,18 @@ const ClassicActivityFeedTab = ({
 
   const handleFeedClick = useCallback(
     (feed: Conversation) => {
-      if (!feed && (isTaskActiveTab || isMentionTabSelected)) {
-        setIsFullWidth(false);
-      }
-      if (selectedActivity || selectedThread?.id !== feed?.id) {
-        setActiveActivity(undefined);
-        setActiveThread(feed);
-      }
+      setActiveActivity(undefined);
+      setActiveThread(feed);
     },
-    [
-      setActiveActivity,
-      setActiveThread,
-      isTaskActiveTab,
-      isMentionTabSelected,
-      selectedActivity,
-      selectedThread,
-    ]
-  );
-
-  const handleTaskClick = useCallback(
-    (task: Task) => {
-      if (!task && isTaskActiveTab) {
-        setIsFullWidth(false);
-      }
-      if (selectedTask?.id !== task?.id) {
-        setActiveTask(task);
-      }
-    },
-    [setActiveTask, isTaskActiveTab, selectedTask]
+    [setActiveActivity, setActiveThread]
   );
 
   const handleActivityClick = useCallback(
     (activity: ActivityEvent) => {
-      if (selectedActivity?.id !== activity?.id) {
-        setActiveActivity(activity);
-        setActiveThread(undefined);
-      }
+      setActiveActivity(activity);
+      setActiveThread(undefined);
     },
-    [setActiveActivity, setActiveThread, selectedActivity]
+    [setActiveActivity, setActiveThread]
   );
 
   const loader = useMemo(
@@ -964,9 +961,8 @@ const ClassicActivityFeedTab = ({
     setIsFullWidth(isFullWidth);
   }, []);
 
-  // The infinite-scroll observer only belongs in the tree once the list the
-  // active sub-tab renders has rows to page past — activity events count towards
-  // that on the All tab, which is the only tab that renders them.
+  // "Load more" only belongs below a list the active sub-tab renders with rows;
+  // activity events count towards that on the All tab, the only one showing them.
   const hasListRows = useMemo(() => {
     if (isTaskActiveTab) {
       return !isEmpty(tasks);
@@ -976,6 +972,9 @@ const ClassicActivityFeedTab = ({
       ? !isEmpty(activityEvents) || !isEmpty(entityThread)
       : !isEmpty(entityThread);
   }, [isTaskActiveTab, isAllTab, tasks, activityEvents, entityThread]);
+  // Only a "load more" page keeps rows on screen, with its loader below them; a
+  // first page, or a next page read while none are shown, loads in the list.
+  const isFirstLoad = !activeList.isFetchingMore || !hasListRows;
 
   const showListError = isListLoadFailed(listError, loading, hasListRows);
 
@@ -1048,11 +1047,14 @@ const ClassicActivityFeedTab = ({
 
   return (
     <div
-      className={classNames('activity-feed-tab', {
-        'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
-        'two-panel-layout-container':
-          layoutType === ActivityFeedLayoutType.TWO_PANEL,
-      })}>
+      className={classNames(
+        'activity-feed-tab tw:flex tw:w-full tw:overflow-x-hidden',
+        {
+          'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
+          'two-panel-layout-container tw:gap-4':
+            layoutType === ActivityFeedLayoutType.TWO_PANEL,
+        }
+      )}>
       <ActivityFeedTabLeftPanel
         activeTab={activeTab}
         countData={countData.data}
@@ -1069,6 +1071,11 @@ const ClassicActivityFeedTab = ({
             layoutType === ActivityFeedLayoutType.THREE_PANEL,
         })}
         id="center-container">
+        <ActivityDateBar
+          isVisible={!isTaskActiveTab}
+          preset={dateRange.key}
+          onChange={setDatePreset}
+        />
         <TaskFilterBar
           countData={countData.data}
           isMentionTabSelected={isMentionTabSelected}
@@ -1089,7 +1096,6 @@ const ClassicActivityFeedTab = ({
             emptyPlaceholderDescription={placeholderText.description}
             emptyPlaceholderText={placeholderText.title}
             entityThread={entityThread}
-            isActivityLoading={isActivityLoading}
             isAllTab={isAllTab}
             isFirstLoad={isFirstLoad}
             isFullWidth={isFullWidth}
@@ -1103,19 +1109,11 @@ const ClassicActivityFeedTab = ({
             onAfterClose={handleAfterTaskClose}
             onFeedClick={handleFeedClick}
             onPanelResize={handlePanelResize}
-            onTaskClick={handleTaskClick}
+            onTaskClick={setActiveTask}
           />
         )}
         {!isFirstLoad && loader}
-        {hasListRows && !loading && (
-          <div
-            className="w-full"
-            data-testid="observer-element"
-            id="observer-element"
-            ref={elementRef as RefObject<HTMLDivElement>}
-            style={{ height: '2px' }}
-          />
-        )}
+        <LoadMoreButton hasRows={hasListRows} list={activeList} />
       </div>
 
       {!showListError && (

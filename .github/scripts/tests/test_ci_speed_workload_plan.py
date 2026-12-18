@@ -76,8 +76,8 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "checkstyle",
                 "java",
                 "java-unit",
-                "java-it",
-                "java-it-redis",
+                # "java-it",
+                # "java-it-redis",
                 "python",
                 "static",
                 "ui",
@@ -216,6 +216,7 @@ def test_planner_uses_event_checkout_and_exports_every_workload(tmp_path):
     assert "ref" not in checkout["with"]
     assert select["outputs"]["ref"] == "${{ github.sha }}"
     outputs = workflow["on"]["workflow_call"]["outputs"]
+    assert outputs["ref"]["value"] == "${{ jobs.select.outputs.ref }}"
     # An output the script writes but the workflow does not export reads as ''
     # in every caller, so the job it selects would never run.
     _, written = run_plan(tmp_path, "pr", "workflow_dispatch", {}, "")
@@ -224,6 +225,42 @@ def test_planner_uses_event_checkout_and_exports_every_workload(tmp_path):
     for name in names:
         assert outputs[name]["value"] == "${{ jobs.select.outputs." + name + " }}"
         assert select["outputs"][name] == "${{ steps.workloads.outputs." + name + " }}"
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job"),
+    [("ci-pr.yml", "py-tests-status"), ("ci-merge-queue.yml", "airflow-apis")],
+)
+def test_airflow_lock_check_uses_the_workflow_event_revision(workflow, job):
+    config = yaml.safe_load((WORKFLOWS / workflow).read_text())
+    [checkout] = [
+        step
+        for step in config["jobs"][job]["steps"]
+        if step.get("uses", "").startswith("actions/checkout@")
+    ]
+    assert checkout["with"]["ref"] == "${{ needs.plan.outputs.ref }}"
+    assert any(
+        step.get("uses") == "./.github/actions/python-airflow-apis"
+        for step in config["jobs"][job]["steps"]
+    )
+
+
+def test_airflow_action_checks_the_lock_before_test_setup():
+    action = yaml.safe_load(
+        (ROOT / ".github/actions/python-airflow-apis/action.yml").read_text()
+    )
+    python, lock, *suite, report = action["runs"]["steps"]
+    assert python["uses"] == "./.github/actions/setup-python"
+    assert all(step.get("uses") != python["uses"] for step in suite)
+    assert "python .github/scripts/check_airflow_api_lock.py" in lock["run"]
+    assert "if" not in lock
+    [setup] = [
+        step
+        for step in suite
+        if step.get("uses") == "./.github/actions/setup-openmetadata-test-environment"
+    ]
+    assert "if" not in setup
+    assert f"steps.{lock['id']}.outcome == 'success'" in report["if"]
 
 
 @pytest.fixture(scope="module")
@@ -242,6 +279,21 @@ def path_filters():
     [
         ("README.md", set(), set()),
         (
+            "ingestion/setup.py",
+            {"python", "static", "airflow-apis"},
+            {"python", "static", "airflow-apis"},
+        ),
+        (
+            "openmetadata-airflow-apis/uv.lock",
+            {"static", "airflow-apis"},
+            {"static", "airflow-apis"},
+        ),
+        (
+            "ingestion/uv.lock",
+            {"python", "static"},
+            {"python", "static"},
+        ),
+        (
             "openmetadata-ui/pom.xml",
             {"checkstyle", "java"},
             {"checkstyle", "java"},
@@ -250,13 +302,14 @@ def path_filters():
         # check resolves them with -Dmaven.test.skip=true.
         (
             "openmetadata-mcp/pom.xml",
-            {"checkstyle", "java", "docker-smoke"},
+            {"checkstyle", "java", "java-unit", "docker-smoke"},
             {
                 "checkstyle",
                 "java",
+                "java-unit",
                 "docker-smoke",
-                "java-it",
-                "java-it-redis",
+                # "java-it",
+                # "java-it-redis",
                 "python",
                 "static",
             },
@@ -269,8 +322,8 @@ def path_filters():
                 "java",
                 "java-unit",
                 "docker-smoke",
-                "java-it",
-                "java-it-redis",
+                # "java-it",
+                # "java-it-redis",
                 "python",
                 "static",
             },
@@ -311,7 +364,8 @@ def path_filters():
         (
             "openmetadata-integration-tests/src/test/java/org/openmetadata/it/bootstrap/FusekiTestImage.java",
             {"checkstyle", "java"},
-            {"checkstyle", "java", "java-it", "java-it-redis"},
+            # {"checkstyle", "java", "java-it", "java-it-redis"},
+            {"checkstyle", "java"},
         ),
         (
             "openmetadata-spec/src/main/resources/json/schema/governance/workflows/workflowDefinition.json",
@@ -320,8 +374,8 @@ def path_filters():
                 "checkstyle",
                 "java",
                 "java-unit",
-                "java-it",
-                "java-it-redis",
+                # "java-it",
+                # "java-it-redis",
                 "python",
                 "static",
                 "json-yaml",
@@ -332,7 +386,8 @@ def path_filters():
         (
             ".github/scripts/configure_docker_storage.sh",
             {"ci-rules"},
-            {"java-it", "java-it-redis", "python", "static", "ci-rules"},
+            # {"java-it", "java-it-redis", "python", "static", "ci-rules"},
+            {"python", "static", "ci-rules"},
         ),
         (
             "docker/docker-compose-quickstart/docker-compose.yml",
@@ -363,8 +418,8 @@ def path_filters():
                 "java",
                 "java-unit",
                 "docker-smoke",
-                "java-it",
-                "java-it-redis",
+                # "java-it",
+                # "java-it-redis",
                 "python",
                 "static",
                 "json-yaml",

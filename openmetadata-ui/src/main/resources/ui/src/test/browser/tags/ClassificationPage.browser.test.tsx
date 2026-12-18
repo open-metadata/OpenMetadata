@@ -404,6 +404,8 @@ describe('Classification page', suiteTimeout(150_000), () => {
           { timeout: scaled(30_000) }
         )
         .toBeVisible();
+
+      await networkIdle();
     });
   });
 });

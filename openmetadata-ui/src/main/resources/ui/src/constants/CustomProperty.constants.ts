@@ -128,6 +128,16 @@ export const ENTITY_REFERENCE_OPTIONS = [
     value: 'metric',
     label: 'Metric',
   },
+  {
+    key: 'domain',
+    value: 'domain',
+    label: 'Domain',
+  },
+  {
+    key: 'dataProduct',
+    value: 'dataProduct',
+    label: 'Data Product',
+  },
 ];
 
 // supported date formats on backend
@@ -156,7 +166,7 @@ export const SUPPORTED_DATE_TIME_FORMATS = [
 // supported time formats on backend
 export const SUPPORTED_TIME_FORMATS = ['HH:mm:ss'];
 
-export const SUPPORTED_DATE_TIME_FORMATS_ANTD_FORMAT_MAPPING = {
+export const SUPPORTED_DATE_TIME_FORMATS_MOMENT_FORMAT_MAPPING = {
   'yyyy-MM-dd': 'YYYY-MM-DD',
   'dd MMM yyyy': 'DD MMM YYYY',
   'MM/dd/yyyy': 'MM/DD/YYYY',

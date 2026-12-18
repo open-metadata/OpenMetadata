@@ -485,113 +485,14 @@ public interface RdfInfraDAOs {
   }
 
   interface RdfInferenceRuleDAO {
-    @ConnectionAwareSqlUpdate(
-        value =
-            "INSERT INTO rdf_inference_rule "
-                + "(name, json, systemRule, dirty, deleted, updatedAt) "
-                + "VALUES (:name, :json, :systemRule, TRUE, FALSE, :updatedAt) "
-                + "ON DUPLICATE KEY UPDATE name = VALUES(name)",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlUpdate(
-        value =
-            "INSERT INTO rdf_inference_rule "
-                + "(name, json, systemRule, dirty, deleted, updatedAt) "
-                + "VALUES (:name, :json::jsonb, :systemRule, TRUE, FALSE, :updatedAt) "
-                + "ON CONFLICT (name) DO NOTHING",
-        connectionType = POSTGRES)
-    void insertIfAbsent(
-        @Bind("name") String name,
-        @Bind("json") String json,
-        @Bind("systemRule") boolean systemRule,
-        @Bind("updatedAt") long updatedAt);
-
-    @ConnectionAwareSqlUpdate(
-        value =
-            "INSERT INTO rdf_inference_rule "
-                + "(name, json, systemRule, dirty, deleted, updatedAt) "
-                + "VALUES (:name, :json, FALSE, TRUE, FALSE, :updatedAt) "
-                + "ON DUPLICATE KEY UPDATE json = VALUES(json), dirty = TRUE, deleted = FALSE, "
-                + "updatedAt = VALUES(updatedAt), lastError = NULL, dirtyVersion = dirtyVersion + 1",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlUpdate(
-        value =
-            "INSERT INTO rdf_inference_rule "
-                + "(name, json, systemRule, dirty, deleted, updatedAt) "
-                + "VALUES (:name, :json::jsonb, FALSE, TRUE, FALSE, :updatedAt) "
-                + "ON CONFLICT (name) DO UPDATE SET json = EXCLUDED.json, dirty = TRUE, "
-                + "deleted = FALSE, updatedAt = EXCLUDED.updatedAt, lastError = NULL, "
-                + "dirtyVersion = rdf_inference_rule.dirtyVersion + 1",
-        connectionType = POSTGRES)
-    void upsert(
-        @Bind("name") String name, @Bind("json") String json, @Bind("updatedAt") long updatedAt);
-
-    @SqlUpdate(
-        "UPDATE rdf_inference_rule SET deleted = TRUE, dirty = FALSE, updatedAt = :updatedAt "
-            + "WHERE name = :name")
-    void softDelete(@Bind("name") String name, @Bind("updatedAt") long updatedAt);
-
-    /**
-     * Clears the dirty flag only when nothing invalidated the rule after a run read it at {@code
-     * dirtyVersion}, so a change that lands during the run is still pending afterwards.
-     */
-    @SqlUpdate(
-        "UPDATE rdf_inference_rule SET "
-            + "dirty = CASE WHEN dirtyVersion = :dirtyVersion THEN FALSE ELSE TRUE END, "
-            + "lastMaterializedAt = :completedAt, lastTripleCount = :tripleCount, lastError = NULL "
-            + "WHERE name = :name")
-    void markMaterialized(
-        @Bind("name") String name,
-        @Bind("completedAt") long completedAt,
-        @Bind("tripleCount") long tripleCount,
-        @Bind("dirtyVersion") long dirtyVersion);
-
-    @SqlUpdate(
-        "UPDATE rdf_inference_rule SET "
-            + "dirty = CASE WHEN dirtyVersion = :dirtyVersion THEN FALSE ELSE TRUE END, "
-            + "lastMaterializedAt = :completedAt, lastTripleCount = 0 WHERE name = :name")
-    void markCleared(
-        @Bind("name") String name,
-        @Bind("completedAt") long completedAt,
-        @Bind("dirtyVersion") long dirtyVersion);
-
-    @SqlUpdate(
-        "UPDATE rdf_inference_rule SET dirty = TRUE, lastError = :lastError WHERE name = :name")
-    void markFailed(@Bind("name") String name, @Bind("lastError") String lastError);
-
     @SqlUpdate(
         "UPDATE rdf_inference_rule SET dirty = TRUE, dirtyVersion = dirtyVersion + 1 "
             + "WHERE deleted = FALSE")
     void markAllDirty();
 
-    @ConnectionAwareSqlUpdate(
-        value =
-            "UPDATE rdf_inference_rule SET json = :json, lastError = :lastError, "
-                + "updatedAt = :updatedAt, dirty = TRUE, dirtyVersion = dirtyVersion + 1 "
-                + "WHERE name = :name",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlUpdate(
-        value =
-            "UPDATE rdf_inference_rule SET json = :json::jsonb, lastError = :lastError, "
-                + "updatedAt = :updatedAt, dirty = TRUE, dirtyVersion = dirtyVersion + 1 "
-                + "WHERE name = :name",
-        connectionType = POSTGRES)
-    void disable(
-        @Bind("name") String name,
-        @Bind("json") String json,
-        @Bind("lastError") String lastError,
-        @Bind("updatedAt") long updatedAt);
-
     @SqlQuery("SELECT * FROM rdf_inference_rule WHERE deleted = FALSE ORDER BY name")
     @RegisterRowMapper(RdfInferenceRuleRowMapper.class)
     List<RdfInferenceRuleRow> listActive();
-
-    /** Names of every rule ever stored, soft-deleted ones included. */
-    @SqlQuery("SELECT name FROM rdf_inference_rule ORDER BY name")
-    List<String> listNames();
-
-    @SqlQuery("SELECT * FROM rdf_inference_rule WHERE name = :name AND deleted = FALSE")
-    @RegisterRowMapper(RdfInferenceRuleRowMapper.class)
-    RdfInferenceRuleRow findActive(@Bind("name") String name);
 
     class RdfInferenceRuleRowMapper implements RowMapper<RdfInferenceRuleRow> {
       @Override

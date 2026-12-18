@@ -18,19 +18,76 @@ import {
   XCircle,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SemanticsRule } from '../../../generated/entity/data/dataContract';
 import { DataContractResult } from '../../../generated/entity/datacontract/dataContractResult';
 import { getContractStatusType } from '../../../utils/DataContract/DataContractUtils';
+import {
+  ContractDiffStatus,
+  diffContractList,
+  keyContractItems,
+} from '../../../utils/DataContract/DataContractVersionUtils';
+import { getTextDiff } from '../../../utils/EntityDiffUtils';
 import RichTextEditorPreviewerNew from '../../common/RichTextEditor/RichTextEditorPreviewNew';
 import StatusBadgeV2 from '../../common/StatusBadge/StatusBadgeV2.component';
+import ContractDiffText from '../../data-contract/ContractDiffText/ContractDiffText';
+
+const getRuleName = (rule: SemanticsRule) => rule.name;
 
 const ContractSemantics: React.FC<{
   semantics: SemanticsRule[];
   latestContractResults?: DataContractResult;
   contractStatus?: string;
-}> = ({ semantics, latestContractResults, contractStatus }) => {
+  /**
+   * The rules of the version this one is compared with (`[]` when it had none). Set only on the
+   * version page; it marks what changed between the two.
+   */
+  previousSemantics?: SemanticsRule[];
+}> = ({
+  semantics,
+  latestContractResults,
+  contractStatus,
+  previousSemantics,
+}) => {
   const { t } = useTranslation();
+
+  const isDiffView = previousSemantics !== undefined;
+
+  const ruleEntries = useMemo(
+    () =>
+      diffContractList(
+        keyContractItems(
+          isDiffView ? previousSemantics : semantics,
+          getRuleName
+        ),
+        keyContractItems(semantics, getRuleName),
+        (entry) => entry.key
+      ),
+    [isDiffView, previousSemantics, semantics]
+  );
+
+  const getDescriptionMarkdown = (
+    rule: SemanticsRule,
+    status: ContractDiffStatus,
+    previous?: SemanticsRule
+  ) => {
+    const description = rule.description ?? '';
+
+    if (!isDiffView) {
+      return description;
+    }
+
+    if (status === 'added') {
+      return getTextDiff('', description);
+    }
+
+    if (status === 'removed') {
+      return getTextDiff(description, '');
+    }
+
+    return getTextDiff(previous?.description ?? '', description);
+  };
 
   const getSemanticIconPerLastExecution = (semantic: SemanticsRule) => {
     // A disabled rule is skipped by validation, so the last run did not pass it
@@ -48,7 +105,7 @@ const ContractSemantics: React.FC<{
   return (
     <div className="contract-semantic-component-container tw:flex tw:items-start tw:justify-between tw:gap-30">
       <div className="rule-item-container tw:flex tw:flex-col tw:gap-2">
-        {semantics.map((item) => {
+        {ruleEntries.map(({ item: { key, value: item }, previous, status }) => {
           const inheritedIcon = item.inherited ? (
             <Tooltip
               arrow
@@ -68,7 +125,8 @@ const ContractSemantics: React.FC<{
           return (
             <div
               className="rule-item tw:flex tw:items-start tw:gap-3"
-              key={item.rule}>
+              data-diff-status={isDiffView ? status : undefined}
+              key={`${status}-${key}`}>
               {/* One size for every status; 20px matches the rule name's line height. */}
               <RuleIcon
                 className={classNames(
@@ -87,7 +145,7 @@ const ContractSemantics: React.FC<{
                     className="rule-name"
                     size="text-sm"
                     weight="medium">
-                    {item.name}
+                    <ContractDiffText status={status} value={item.name} />
                   </Typography>
                   {inheritedIcon}
                 </div>
@@ -97,7 +155,11 @@ const ContractSemantics: React.FC<{
                   size="text-sm">
                   <RichTextEditorPreviewerNew
                     enableSeeMoreVariant
-                    markdown={item.description}
+                    markdown={getDescriptionMarkdown(
+                      item,
+                      status,
+                      previous?.value
+                    )}
                     maxLineLength="3"
                   />
                 </Typography>

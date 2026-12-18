@@ -13,13 +13,6 @@
 @import '../../../styles/variables.less';
 
 .activity-feed-tab {
-  display: flex;
-  width: 100%;
-  overflow-x: hidden;
-  &.two-panel-layout-container {
-    gap: @size-md;
-  }
-
   .center-container {
     flex: 1;
     min-width: 0;
@@ -46,10 +39,6 @@
     border-radius: var(--om-radius-xl);
     border: 1px solid @grey-15;
 
-    .full-width {
-      flex: 0;
-    }
-
     .activity-feed-card-container {
       margin: 0;
     }
@@ -60,30 +49,6 @@
       margin: var(--om-space-20) 0 0 0;
       border: 0.5px solid @grey-15;
       background: @grey-9;
-    }
-
-    .comments-input-field {
-      background-color: @grey-16;
-      border-radius: var(--om-radius-20);
-      border: 1px solid @grey-15;
-      height: 36px;
-      font-size: var(--om-font-size-xs);
-      line-height: 14.52px;
-
-      // @grey-16 is a fixed hex (a white pill in dark); lift it to the
-      // surface so it reads as an input inside the bg-secondary comments well.
-      .dark-mode & {
-        background-color: var(--om-color-bg-surface);
-        color: var(--om-color-text-primary);
-      }
-
-      &::placeholder {
-        color: @grey-400;
-        font-size: var(--om-font-size-xs);
-        font-style: normal;
-        font-weight: var(--om-font-weight-regular);
-        line-height: normal;
-      }
     }
   }
 
@@ -129,25 +94,6 @@
     }
   }
 
-  .activity-feed-reply-card {
-    border-radius: var(--om-radius-lg);
-
-    display: flex;
-    flex-direction: column;
-    width: inherit;
-
-    .activity-feed-card-new-body {
-      width: inherit;
-      padding: 0;
-      //  margin: 10px  0px 20px 0px;
-      padding-top: var(--om-space-20);
-      border-bottom: 1.5px solid var(--om-legacy-color-d4d4d8);
-      background: var(--om-legacy-color-239-244-250-0-25);
-
-      padding-bottom: var(--om-space-16);
-    }
-  }
-
   .activity-feed-card-new-right-panel {
     background-color: var(--om-color-bg-surface);
     border: none;
@@ -179,10 +125,6 @@
     overflow: hidden;
     position: relative;
   }
-}
-
-.activity-feed-task {
-  background-color: @grey-1;
 }
 
 .activity-feed-user-name {
@@ -345,10 +287,6 @@
   box-shadow: none;
 }
 
-.task-filter-container {
-  padding: var(--om-space-20) var(--om-space-20) 0 var(--om-space-20);
-}
-
 .owners-label {
   font-style: normal;
   font-weight: var(--om-font-weight-semibold);
@@ -373,8 +311,4 @@
   line-height: normal;
   font-size: var(--om-font-size-sm) !important;
   margin-left: @margin-xss;
-}
-
-.no-data-placeholder-container-right-panel {
-  margin-top: @size-xl;
 }

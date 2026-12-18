@@ -77,6 +77,7 @@ The operator is configured via environment variables:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `OPERATOR_NAMESPACE` | `default` | Namespace where operator runs |
+| `WATCH_NAMESPACES` | all namespaces | Comma-separated namespaces to watch for OMJobs/CronOMJobs; unset, empty or `ALL` (uppercase, as the Helm chart expects) watches every namespace. The operator needs OMJob/CronOMJob and pod RBAC in each listed namespace. |
 | `LOG_LEVEL` | `INFO` | Logging level (DEBUG, INFO, WARN, ERROR) |
 | `RECONCILIATION_THREADS` | `5` | Number of concurrent reconciliation threads |
 | `HEALTH_CHECK_PORT` | `8080` | Health check endpoint port |

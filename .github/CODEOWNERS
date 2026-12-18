@@ -16,6 +16,9 @@
 
 # Review from Backend owners for changes around Backend code
 /openmetadata-service/ @open-metadata/backend
+/openmetadata-service/src/main/java/org/openmetadata/service/clients/llm/ @open-metadata/backend @open-metadata/ai
+/openmetadata-service/src/*/java/org/openmetadata/service/llm/ @open-metadata/backend @open-metadata/ai
+/openmetadata-service/src/*/java/org/openmetadata/service/search/vector/ @open-metadata/backend @open-metadata/ai
 
 # Review from Ingestion owners for changes around Ingestion code
 /ingestion @open-metadata/ingestion

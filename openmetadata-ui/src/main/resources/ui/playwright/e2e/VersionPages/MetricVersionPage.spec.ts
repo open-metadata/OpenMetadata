@@ -15,6 +15,7 @@ import {
   DOMAIN_TAGS,
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
 } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { MetricClass } from '../../support/entity/MetricClass';
 import { expect, test } from '../../support/fixtures/base';
 import { performAdminLogin } from '../../utils/admin';
@@ -132,48 +133,56 @@ test.describe(
       await waitForAllLoadersToDisappear(page);
     });
 
-    test('should show the custom unit on the version that carries it', async ({
-      page,
-    }) => {
-      await test.step('Open the initial version', async () => {
-        await openMetricVersion(page, initialVersion);
-      });
+    test(
+      'should show the custom unit on the version that carries it',
+      migratedTo.browser(
+        'src/test/browser/metrics/MetricVersionPage.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('Open the initial version', async () => {
+          await openMetricVersion(page, initialVersion);
+        });
 
-      await test.step('Version header renders instead of the error boundary', async () => {
-        // The bug surfaced as the error boundary replacing the page, so check
-        // this first — it fails with a clearer message than a locator timeout.
-        await expect(page.getByText(ERROR_BOUNDARY_TITLE)).toBeHidden();
+        await test.step('Version header renders instead of the error boundary', async () => {
+          // The bug surfaced as the error boundary replacing the page, so check
+          // this first — it fails with a clearer message than a locator timeout.
+          await expect(page.getByText(ERROR_BOUNDARY_TITLE)).toBeHidden();
 
-        await expect(
-          page.getByTestId('unit-of-measurement-version-info')
-        ).toContainText(CUSTOM_UNIT);
-        await expect(
-          page.getByTestId('metric-type-version-info')
-        ).toContainText(metric.entity.metricType);
-        await expect(
-          page.getByTestId('granularity-version-info')
-        ).toContainText(metric.entity.granularity);
-      });
-    });
+          await expect(
+            page.getByTestId('unit-of-measurement-version-info')
+          ).toContainText(CUSTOM_UNIT);
+          await expect(
+            page.getByTestId('metric-type-version-info')
+          ).toContainText(metric.entity.metricType);
+          await expect(
+            page.getByTestId('granularity-version-info')
+          ).toContainText(metric.entity.granularity);
+        });
+      }
+    );
 
-    test('should show both sides of the diff on the version that changes the unit', async ({
-      page,
-    }) => {
-      await test.step('Open the version that changed the unit', async () => {
-        await openMetricVersion(page, unitChangedVersion);
-      });
+    test(
+      'should show both sides of the diff on the version that changes the unit',
+      migratedTo.browser(
+        'src/test/browser/metrics/MetricVersionPage.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('Open the version that changed the unit', async () => {
+          await openMetricVersion(page, unitChangedVersion);
+        });
 
-      await test.step('Unit of measurement shows the old and new value', async () => {
-        await expect(page.getByText(ERROR_BOUNDARY_TITLE)).toBeHidden();
+        await test.step('Unit of measurement shows the old and new value', async () => {
+          await expect(page.getByText(ERROR_BOUNDARY_TITLE)).toBeHidden();
 
-        // On the diffing version the header renders the old/new unit markup
-        // rather than the custom unit, so assert on both sides of the diff.
-        const unitInfo = page.getByTestId('unit-of-measurement-version-info');
+          // On the diffing version the header renders the old/new unit markup
+          // rather than the custom unit, so assert on both sides of the diff.
+          const unitInfo = page.getByTestId('unit-of-measurement-version-info');
 
-        await expect(unitInfo).toContainText('OTHER');
-        await expect(unitInfo).toContainText(CHANGED_UNIT);
-      });
-    });
+          await expect(unitInfo).toContainText('OTHER');
+          await expect(unitInfo).toContainText(CHANGED_UNIT);
+        });
+      }
+    );
   }
 );
 
@@ -241,31 +250,35 @@ test.describe(
       await waitForAllLoadersToDisappear(page);
     });
 
-    test('should show the custom unit (not the unit diff) on the version that switches to Other', async ({
-      page,
-    }) => {
-      await test.step('Open the version that switched the unit to Other', async () => {
-        await openMetricVersion(page, toOtherVersion, toOtherMetric);
-      });
+    test(
+      'should show the custom unit (not the unit diff) on the version that switches to Other',
+      migratedTo.browser(
+        'src/test/browser/metrics/MetricVersionPage.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('Open the version that switched the unit to Other', async () => {
+          await openMetricVersion(page, toOtherVersion, toOtherMetric);
+        });
 
-      await test.step('Header shows the custom unit, not the PERCENTAGE -> OTHER unit diff', async () => {
-        await expect(page.getByText(ERROR_BOUNDARY_TITLE)).toBeHidden();
+        await test.step('Header shows the custom unit, not the PERCENTAGE -> OTHER unit diff', async () => {
+          await expect(page.getByText(ERROR_BOUNDARY_TITLE)).toBeHidden();
 
-        const unitInfo = page.getByTestId('unit-of-measurement-version-info');
+          const unitInfo = page.getByTestId('unit-of-measurement-version-info');
 
-        await expect(unitInfo).toContainText(TO_OTHER_CUSTOM_UNIT);
-        // The unit transition markup must NOT be shown in place of the custom
-        // unit on this version: neither side of the PERCENTAGE -> OTHER diff
-        // should appear in the unit slot.
-        await expect(unitInfo).not.toContainText(PREVIOUS_UNIT);
-      });
+          await expect(unitInfo).toContainText(TO_OTHER_CUSTOM_UNIT);
+          // The unit transition markup must NOT be shown in place of the custom
+          // unit on this version: neither side of the PERCENTAGE -> OTHER diff
+          // should appear in the unit slot.
+          await expect(unitInfo).not.toContainText(PREVIOUS_UNIT);
+        });
 
-      await test.step('Definition card also shows the custom unit', async () => {
-        const definitionUnit = page.getByTestId('metric-definition-unit');
+        await test.step('Definition card also shows the custom unit', async () => {
+          const definitionUnit = page.getByTestId('metric-definition-unit');
 
-        await expect(definitionUnit).toContainText(TO_OTHER_CUSTOM_UNIT);
-        await expect(definitionUnit).not.toContainText(PREVIOUS_UNIT);
-      });
-    });
+          await expect(definitionUnit).toContainText(TO_OTHER_CUSTOM_UNIT);
+          await expect(definitionUnit).not.toContainText(PREVIOUS_UNIT);
+        });
+      }
+    );
   }
 );

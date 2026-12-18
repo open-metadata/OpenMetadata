@@ -363,38 +363,42 @@ const AccessControlDebuggerPanel: FC = () => {
       gap={4}>
       {/* Card 1: Select a user */}
       <Card variant="muted">
-        <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-          <Typography weight="semibold">
-            {t('label.select-user-to-debug-permissions')}
-          </Typography>
-
-          <Box className="tw:max-w-100 tw:min-w-64 tw:mt-2">
-            <Select.ComboBox
-              allowsEmptyCollection
-              showSearchIcon
-              className="tw:min-w-80"
-              items={userOptions}
-              placeholder={t('label.search-entity', {
-                entity: t('label.user'),
-              })}
-              onInputChange={(v) => searchUsers(v)}
-              onSelectionChange={(key) => key && handleUserSelect(String(key))}>
-              {(item) => (
-                <Select.Item id={item.id} key={item.id}>
-                  {item.label}
-                </Select.Item>
-              )}
-            </Select.ComboBox>
-          </Box>
-
-          {selectedUsername && (
-            <Typography className="tw:text-secondary" size="text-sm">
-              {`${t('label.selected-entity', {
-                entity: t('label.user-lowercase'),
-              })}: `}
-              <strong>{selectedUsername}</strong>
+        <Card.Content>
+          <Box direction="col" gap={4}>
+            <Typography weight="semibold">
+              {t('label.select-user-to-debug-permissions')}
             </Typography>
-          )}
+
+            <Box className="tw:max-w-100 tw:min-w-64 tw:mt-2">
+              <Select.ComboBox
+                allowsEmptyCollection
+                showSearchIcon
+                className="tw:min-w-80"
+                items={userOptions}
+                placeholder={t('label.search-entity', {
+                  entity: t('label.user'),
+                })}
+                onInputChange={(v) => searchUsers(v)}
+                onSelectionChange={(key) =>
+                  key && handleUserSelect(String(key))
+                }>
+                {(item) => (
+                  <Select.Item id={item.id} key={item.id}>
+                    {item.label}
+                  </Select.Item>
+                )}
+              </Select.ComboBox>
+            </Box>
+
+            {selectedUsername && (
+              <Typography className="tw:text-secondary" size="text-sm">
+                {`${t('label.selected-entity', {
+                  entity: t('label.user-lowercase'),
+                })}: `}
+                <strong>{selectedUsername}</strong>
+              </Typography>
+            )}
+          </Box>
         </Card.Content>
       </Card>
 

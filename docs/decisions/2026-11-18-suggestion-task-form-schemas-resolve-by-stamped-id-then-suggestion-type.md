@@ -1,9 +1,9 @@
 # A Suggestion task's form schema is chosen by its stamped schema id, then by its `suggestionType`
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-18 (initial)
+- **Revisions:** v1 2026-11-18 (initial) · v2 2026-12-11 (Guard: the Playwright suggestion specs are replaced by a browser test)
 - **Deciders:** OpenMetadata UI maintainers
-- **Guard:** `TaskFormSchemaUtils.test.ts` (`getResolvedTaskFormSchema`, `getSuggestionSchemaName`), `playwright/e2e/Features/Tasks/TaskSuggestionForm.spec.ts`, `playwright/e2e/Features/Tasks/TagSuggestionTask.spec.ts`
+- **Guard:** `TaskFormSchemaUtils.test.ts` (`getResolvedTaskFormSchema`, `getSuggestionSchemaName`), `src/test/browser/tasks/TaskPanel.browser.test.tsx`
 - **Related:** open-metadata/openmetadata-collate#8554, #38033, #38061, #38073
 
 This record documents, after the fact, the resolution order introduced by #38061. #38073 added it
@@ -44,3 +44,9 @@ the resolve payload against the schema and rejects an array.
 - A schema that a task's stamped id no longer points to (deleted or replaced) falls through to steps
   2 and 3; it does not break the task view.
 - Revisit if the list API gains a filter that can tell suggestion schemas apart.
+
+## Amendment: Guard moves to a browser test (2026-12-11)
+
+`TaskSuggestionForm.spec.ts` and `TagSuggestionTask.spec.ts` were migrated in Governance wave 2d
+(#39950) and deleted under #39985. `TaskPanel.browser.test.tsx` now covers what they checked. The
+resolution order is unchanged.
