@@ -397,11 +397,11 @@ const LineageSearchSelect = () => {
         pendingRevealRef.current = value;
         setIsRevealing(true);
         revealNode(value ?? '').then((drawn) => {
-          if (pendingRevealRef.current === value || !drawn) {
+          if (pendingRevealRef.current === value) {
             setIsRevealing(false);
-          }
-          if (!drawn && pendingRevealRef.current === value) {
-            pendingRevealRef.current = undefined;
+            if (!drawn) {
+              pendingRevealRef.current = undefined;
+            }
           }
         });
       } else {

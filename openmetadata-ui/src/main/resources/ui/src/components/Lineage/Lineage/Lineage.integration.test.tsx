@@ -76,6 +76,14 @@ jest.mock('../../Entity/EntityInfoDrawer/EdgeInfoDrawer.component', () => ({
 }));
 
 jest.mock(
+  '../../Explore/EntitySummaryPanel/EntitySummaryPanel.component',
+  () => ({
+    __esModule: true,
+    default: () => <div data-testid="entity-summary-panel" />,
+  })
+);
+
+jest.mock(
   '../../Entity/EntityLineage/AppPipelineModel/AddPipeLineModal',
   () => ({
     __esModule: true,
@@ -423,6 +431,104 @@ describe('Lineage integration', () => {
     expect(state.activeNode?.id).toBe('table1');
     expect(state.selectedNode).toEqual(nodeClickFixture.data.node);
     expect(state.tracedNodes.has('table1')).toBe(true);
+  });
+
+  it('traces upstream and downstream reachable nodes and excludes disconnected nodes', async () => {
+    const makeEntity = (id: string, name: string) => ({
+      entity: {
+        id,
+        type: 'table',
+        entityType: 'table',
+        name,
+        fullyQualifiedName: `svc.db.s.${name}`,
+        columns: [],
+      },
+      paging: {},
+    });
+    (getLineageDataByFQN as jest.Mock).mockResolvedValueOnce({
+      nodes: {
+        a: makeEntity('node-a', 'a'),
+        b: makeEntity('node-b', 'b'),
+        c: makeEntity('node-c', 'c'),
+        d: makeEntity('node-d', 'd'),
+      },
+      upstreamEdges: {
+        ab: {
+          fromEntity: {
+            id: 'node-a',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.a',
+          },
+          toEntity: {
+            id: 'node-b',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.b',
+          },
+        },
+      },
+      downstreamEdges: {
+        bc: {
+          fromEntity: {
+            id: 'node-b',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.b',
+          },
+          toEntity: {
+            id: 'node-c',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.c',
+          },
+        },
+      },
+    });
+
+    const MiddleNodeClickConsumer = () => {
+      const { onNodeClick } = useLineageHandlers();
+
+      return (
+        <button
+          data-testid="click-middle-node"
+          onClick={() => {
+            const nodeB = useLineageStore
+              .getState()
+              .nodes.find((n) => n.id === 'node-b');
+            if (nodeB) {
+              onNodeClick(nodeB);
+            }
+          }}>
+          Click B
+        </button>
+      );
+    };
+
+    render(
+      <MemoryRouter>
+        <Lineage
+          entity={{
+            ...entityFixture,
+            id: 'node-b',
+            name: 'b',
+            fullyQualifiedName: 'svc.db.s.b',
+          }}
+          entityFqn="svc.db.s.b"
+          entityType={EntityType.TABLE}
+          isPlatformLineage={false}>
+          <ReactFlowInitConsumer />
+          <MiddleNodeClickConsumer />
+        </Lineage>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(useLineageStore.getState().nodes).toHaveLength(4);
+      expect(useLineageStore.getState().edges).toHaveLength(2);
+    });
+
+    fireEvent.click(screen.getByTestId('click-middle-node'));
+
+    expect(useLineageStore.getState().tracedNodes).toEqual(
+      new Set(['node-a', 'node-b', 'node-c'])
+    );
   });
 
   it('keeps the handlers context value stable when the nodes change', () => {

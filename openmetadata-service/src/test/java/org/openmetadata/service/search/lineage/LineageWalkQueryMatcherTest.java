@@ -198,6 +198,39 @@ class LineageWalkQueryMatcherTest {
   }
 
   @Test
+  void preservesOptionalShouldSemanticsWhenAllMustClausesAreStripped() {
+    SearchLineageResult lineage =
+        lineageWith(
+            new LinkedHashMap<>() {
+              {
+                put("Prod.DW.Orders", "Orders");
+                put("Prod.DW.Customers", "Customers");
+              }
+            });
+    JsonNode inner =
+        JsonUtils.readTree(
+            """
+            {
+              "bool": {
+                "must": [
+                  {"wildcard": {"fullyQualifiedName": {"value": "*orders*", "case_insensitive": true}}}
+                ],
+                "should": [
+                  {"term": {"tier.tagFQN": "Tier.Tier1"}}
+                ]
+              }
+            }
+            """);
+
+    LineageWalkQueryMatcher.ScopedQuery scoped =
+        LineageWalkQueryMatcher.narrowAggregationToWalk(inner, lineage);
+
+    assertEquals(List.of(FullyQualifiedName.buildHash("Prod.DW.Orders")), scoped.fqnHashes());
+    assertNotNull(scoped.remainingQuery());
+    assertEquals(0, scoped.remainingQuery().path("bool").path("minimum_should_match").asInt(-1));
+  }
+
+  @Test
   void wildcardMatcherHandlesEscapedMetacharactersAndSingleCharWildcards() {
     assertTrue(LineageWalkQueryMatcher.matchesWildcard("View*Dim?Table", "*view\\*dim\\?*", true));
     assertFalse(LineageWalkQueryMatcher.matchesWildcard("ViewXDimYTable", "*view\\*dim\\?*", true));

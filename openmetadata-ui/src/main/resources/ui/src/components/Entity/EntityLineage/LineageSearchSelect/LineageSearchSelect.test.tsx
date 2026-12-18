@@ -13,7 +13,10 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DEBOUNCE_TIMEOUT } from '../../../../constants/Lineage.constants';
-import { EntityType } from '../../../../enums/entity.enum';
+import {
+  EntityLineageNodeType,
+  EntityType,
+} from '../../../../enums/entity.enum';
 import { LineageLayer } from '../../../../generated/settings/settings';
 import { LineagePlatformView } from '../../../../hooks/lineage/types';
 import { useLineageStore } from '../../../../hooks/useLineageStore';
@@ -455,8 +458,88 @@ describe('LineageSearchSelect', () => {
     });
 
     expect(mockNodeClick).toHaveBeenCalledWith(revealedNode);
+    expect(mockReactFlowInstance.setCenter).not.toHaveBeenCalled();
     expect(
       screen.queryByTestId('lineage-reveal-loading')
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps reveal loading indicator visible when a superseded reveal resolves false', async () => {
+    const resolvers: Array<(drawn: boolean) => void> = [];
+    mockRevealNode.mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolvers.push(resolve);
+        })
+    );
+    (searchLineageNodes as jest.Mock).mockResolvedValue([
+      {
+        fullyQualifiedName: 'Looker.model.first_view',
+        name: 'first_view',
+        displayName: 'first_view',
+      },
+      {
+        fullyQualifiedName: 'Looker.model.second_view',
+        name: 'second_view',
+        displayName: 'second_view',
+      },
+    ]);
+    setStoreState({ entityFqn: 'root' });
+    render(<LineageSearchSelect />);
+    await openDropdown();
+    await user.type(screen.getByRole('combobox'), 'view');
+    await act(async () => jest.advanceTimersByTime(DEBOUNCE_TIMEOUT));
+    await user.click(
+      await screen.findByTestId('option-Looker.model.first_view')
+    );
+
+    expect(screen.getByTestId('lineage-reveal-loading')).toBeInTheDocument();
+
+    const input = screen.getByRole('combobox');
+    await user.clear(input);
+    await user.type(input, 'view');
+    await act(async () => jest.advanceTimersByTime(DEBOUNCE_TIMEOUT));
+    await user.click(
+      await screen.findByTestId('option-Looker.model.second_view')
+    );
+
+    await act(async () => {
+      resolvers[0](false);
+    });
+
+    expect(screen.getByTestId('lineage-reveal-loading')).toBeInTheDocument();
+
+    await act(async () => {
+      resolvers[1](false);
+    });
+
+    expect(
+      screen.queryByTestId('lineage-reveal-loading')
+    ).not.toBeInTheDocument();
+  });
+
+  it('excludes synthetic load-more nodes from search options', async () => {
+    setStoreState({
+      nodes: [
+        ...mockedNodes,
+        {
+          id: 'load-more-1',
+          type: EntityLineageNodeType.LOAD_MORE,
+          data: {
+            node: {
+              fullyQualifiedName: 'load-more-synthetic',
+              name: 'Load more',
+            },
+          },
+          position: { x: 0, y: 0 },
+        },
+      ],
+    });
+    render(<LineageSearchSelect />);
+    await openDropdown();
+
+    expect(
+      screen.queryByTestId('option-load-more-synthetic')
     ).not.toBeInTheDocument();
   });
 
