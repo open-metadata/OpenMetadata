@@ -49,7 +49,7 @@ const DescriptionDisplay: React.FC<DescriptionDisplayProps> = ({
   metadataBlock,
   editorModal,
 }) => (
-  <div className="description-display">
+  <div>
     <RichTextEditorPreviewerV1
       markdown={description}
       maxLength={SUMMARY_DESCRIPTION_MAX_PREVIEW_CHARACTERS}
@@ -106,7 +106,7 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
   );
 
   const metadataBlock = shouldShowMetadata ? (
-    <div className="description-metadata tw:mt-2.5">
+    <div className="tw:mt-2.5">
       <DescriptionSourceBadge
         changeSummaryEntry={changeSummaryEntry}
         showBadge={false}
@@ -116,11 +116,7 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
 
   const descriptionHeader = (
     <Box align="center" className="description-header tw:mb-3" gap={2}>
-      <Box
-        align="center"
-        className="description-title-row tw:min-w-0"
-        gap={2}
-        wrap="wrap">
+      <Box align="center" className="tw:min-w-0" gap={2} wrap="wrap">
         <Typography size="text-xs" weight="semibold">
           {t('label.description')}
         </Typography>

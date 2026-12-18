@@ -191,6 +191,7 @@ import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.LineageFilterClassifier;
+import org.openmetadata.service.search.lineage.LineageWalkQueryMatcher;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -6326,21 +6327,11 @@ public class SearchRepository {
             .withColumnFilter(null)
             .withLayerFrom(0)
             .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
-            .withIncludeSourceFields(new HashSet<>(AGGREGATION_WALK_FIELDS));
+            .withIncludeSourceFields(new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS));
     return page.getDirection() == null
         ? searchLineage(whole, subjectContext)
         : searchLineageWithDirection(whole, subjectContext);
   }
-
-  /**
-   * What a lineage aggregation walk reads: the graph walk's fields, plus the domains the domain
-   * filter checks.
-   */
-  private static final Set<String> AGGREGATION_WALK_FIELDS =
-      Stream.concat(
-              AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS.stream(),
-              Stream.of("domains.fullyQualifiedName"))
-          .collect(Collectors.toUnmodifiableSet());
 
   /**
    * The lineage a lineage aggregation covers: every entity the lineage graph reaches within the
@@ -6350,16 +6341,31 @@ public class SearchRepository {
   public SearchLineageResult lineageToAggregate(
       LineageAggregationRequest request, boolean isConnectedVia, SubjectContext subjectContext)
       throws IOException {
+    return lineageToAggregate(request, null, isConnectedVia, subjectContext);
+  }
+
+  /**
+   * {@link #lineageToAggregate(LineageAggregationRequest, boolean, SubjectContext)} with the
+   * authorized root reference so the walk shares its cache slot with filtered lineage reads.
+   */
+  public SearchLineageResult lineageToAggregate(
+      LineageAggregationRequest request,
+      EntityReference root,
+      boolean isConnectedVia,
+      SubjectContext subjectContext)
+      throws IOException {
     return searchLineage(
         new SearchLineageRequest()
             .withFqn(request.getFqn())
+            .withEntityType(root != null ? root.getType() : request.getType())
+            .withRootId(root != null ? root.getId() : null)
             .withUpstreamDepth(request.getUpstreamDepth())
             .withDownstreamDepth(request.getDownstreamDepth())
             .withIncludeDeleted(request.getIncludeDeleted())
             .withIsConnectedVia(isConnectedVia)
             .withLayerFrom(0)
             .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
-            .withIncludeSourceFields(new HashSet<>(AGGREGATION_WALK_FIELDS))
+            .withIncludeSourceFields(new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS))
             .withStartTime(request.getStartTime())
             .withEndTime(request.getEndTime()),
         subjectContext);
@@ -6368,24 +6374,25 @@ public class SearchRepository {
   /** The aggregation, narrowed to the entities of the lineage. */
   public static AggregationRequest scopeAggregationToLineage(
       AggregationRequest aggregation, SearchLineageResult lineage) {
-    List<String> fqnHashes =
-        lineage.getNodes().keySet().stream().map(FullyQualifiedName::buildHash).toList();
     AggregationRequest scoped = JsonUtils.deepCopy(aggregation, AggregationRequest.class);
-    return scoped.withQuery(withinFqnHashes(scoped.getQuery(), fqnHashes));
+    return scoped.withQuery(withinLineage(scoped.getQuery(), lineage));
   }
 
-  private static String withinFqnHashes(String query, List<String> fqnHashes) {
+  private static String withinLineage(String query, SearchLineageResult lineage) {
+    JsonNode inner = null;
+    if (!nullOrEmpty(query)) {
+      JsonNode parsed = parseQueryObject(query);
+      inner = parsed.has("query") ? parsed.get("query") : parsed;
+    }
+    LineageWalkQueryMatcher.ScopedQuery scoped =
+        LineageWalkQueryMatcher.narrowAggregationToWalk(inner, lineage);
     ObjectNode root = JsonUtils.getObjectNode();
     ArrayNode must = root.putObject("query").putObject("bool").putArray("must");
     ArrayNode hashes =
         must.addObject().putObject("terms").putArray(FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD);
-    fqnHashes.forEach(hashes::add);
-    if (!nullOrEmpty(query)) {
-      JsonNode parsed = parseQueryObject(query);
-      JsonNode inner = parsed.has("query") ? parsed.get("query") : parsed;
-      if (!inner.isEmpty()) {
-        must.add(inner);
-      }
+    scoped.fqnHashes().forEach(hashes::add);
+    if (scoped.remainingQuery() != null && !scoped.remainingQuery().isEmpty()) {
+      must.add(scoped.remainingQuery());
     }
     return root.toString();
   }
