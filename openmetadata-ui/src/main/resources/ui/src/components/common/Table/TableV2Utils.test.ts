@@ -69,11 +69,20 @@ describe('sticky column background', () => {
 });
 
 describe('getSelectedKeysSet', () => {
-  it('returns an empty set before any keys arrive, so the table never flips from uncontrolled to controlled', () => {
-    expect(getSelectedKeysSet(undefined)).toEqual(new Set());
+  it('stays controlled with an empty set while the passed selectedRowKeys is still undefined', () => {
+    expect(getSelectedKeysSet({ selectedRowKeys: undefined })).toEqual(
+      new Set()
+    );
   });
 
   it('stringifies the selected row keys', () => {
-    expect(getSelectedKeysSet(['a', 1])).toEqual(new Set(['a', '1']));
+    expect(getSelectedKeysSet({ selectedRowKeys: ['a', 1] })).toEqual(
+      new Set(['a', '1'])
+    );
+  });
+
+  it('leaves selection uncontrolled when the caller passes no selectedRowKeys key or no rowSelection', () => {
+    expect(getSelectedKeysSet({})).toBeUndefined();
+    expect(getSelectedKeysSet(undefined)).toBeUndefined();
   });
 });

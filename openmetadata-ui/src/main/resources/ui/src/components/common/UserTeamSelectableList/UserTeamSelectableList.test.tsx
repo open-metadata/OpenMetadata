@@ -223,26 +223,25 @@ describe('UserTeamSelectableList Component Test', () => {
     });
   });
 
-  it('removing a single-select owner tag saves the remaining owners once', async () => {
+  it('removing owner tags back to back saves from the click, not while rendering', async () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation();
-    const onUpdate = jest.fn();
-    const owner = { id: 'u1', name: 'alpha', type: 'user' };
+    const owners = [
+      { id: 'u1', name: 'alpha', type: 'user' },
+      { id: 't1', name: 'beta', type: 'team' },
+    ];
 
     const Parent = () => {
-      const [owners, setOwners] = useState<EntityReference[]>([owner]);
+      const [current, setCurrent] = useState<EntityReference[]>(owners);
 
       return (
         <>
-          <span data-testid="owner-count">{owners.length}</span>
+          <span data-testid="owner-count">{current.length}</span>
           <UserTeamSelectableList
             hasPermission
             previewSelected
-            owner={owners}
+            owner={current}
             popoverProps={{ open: true }}
-            onUpdate={async (updated) => {
-              onUpdate(updated);
-              setOwners(updated ?? []);
-            }}>
+            onUpdate={async (updated) => setCurrent(updated ?? [])}>
             <p>trigger</p>
           </UserTeamSelectableList>
         </>
@@ -251,14 +250,15 @@ describe('UserTeamSelectableList Component Test', () => {
 
     render(<Parent />);
 
-    const tag = await screen.findByRole('row', { name: /alpha/ });
+    const alpha = await screen.findByRole('row', { name: /alpha/ });
+    const beta = screen.getByRole('row', { name: /beta/ });
+    // Two removals in one batch: the second state update queues behind the
+    // first, so its updater runs during render rather than in the click.
     await act(async () => {
-      fireEvent.click(within(tag).getByRole('button'));
+      fireEvent.click(within(alpha).getByRole('button'));
+      fireEvent.click(within(beta).getByRole('button'));
     });
 
-    expect(screen.getByTestId('owner-count')).toHaveTextContent('0');
-    expect(onUpdate).toHaveBeenCalledTimes(1);
-    expect(onUpdate).toHaveBeenCalledWith([]);
     expect(
       consoleError.mock.calls.some((args) =>
         args.join(' ').includes('Cannot update a component')

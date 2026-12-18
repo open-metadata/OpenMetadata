@@ -1871,9 +1871,7 @@ const TableV2 = <T extends object>(
                   typeof UntitledTable
                 >['dragAndDropHooks']
               }
-              selectedKeys={getSelectedKeysSet(
-                rest.rowSelection?.selectedRowKeys
-              )}
+              selectedKeys={getSelectedKeysSet(rest.rowSelection)}
               selectionBehavior={rest.rowSelection ? 'toggle' : undefined}
               selectionMode={selectionMode}
               size={toCoreTableSize(rest.size)}
