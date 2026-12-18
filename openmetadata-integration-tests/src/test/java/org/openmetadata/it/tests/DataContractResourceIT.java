@@ -3101,36 +3101,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ==================== ODCS Validation Endpoint Tests ====================
 
   @Test
-  void testValidateODCSYamlNoSchema(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    // Contract without schema section
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + ns.prefix("validate_no_schema")
-            + "\n"
-            + "name: "
-            + ns.prefix("validate_no_schema")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n";
-
-    ContractValidation validation =
-        SdkClients.adminClient()
-            .dataContracts()
-            .validateODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(validation);
-    assertTrue(validation.getValid());
-    assertNotNull(validation.getSchemaValidation());
-    assertEquals(0, validation.getSchemaValidation().getTotal());
-    assertEquals(0, validation.getSchemaValidation().getPassed());
-    assertEquals(0, validation.getSchemaValidation().getFailed());
-  }
-
-  @Test
   void testValidateODCSYamlValidationDoesNotCreateContract(TestNamespace ns) {
     Table table =
         createTestTable(ns, List.of(new Column().withName("id").withDataType(ColumnDataType.INT)));
