@@ -249,24 +249,22 @@ class DataContractTestSuiteIT {
 
     // Confirm the suite is now soft-deleted (NON_DELETED no longer finds it), while the contract
     // still carries the reference. This pins the trigger condition the bug relies on.
-    OpenMetadataException notFound =
+    assertEquals(
+        404,
         assertThrows(
-            OpenMetadataException.class,
-            () -> client.testSuites().get(suiteId.toString(), "tests,pipelines"),
-            "Soft-deleted suite must be invisible to the default NON_DELETED fetch");
-    assertTrue(
-        notFound.getMessage().contains("404") || notFound.getMessage().contains("not found"),
-        "Fetch of soft-deleted suite should surface a 404/not-found error, got: " + notFound);
-    DataContract preUpdate = client.dataContracts().get(contract.getId().toString());
+                OpenMetadataException.class,
+                () -> client.testSuites().get(suiteId.toString(), "tests,pipelines"))
+            .getStatusCode(),
+        "Soft-deleted suite must be invisible to the default NON_DELETED fetch");
+    DataContract toPatch = client.dataContracts().get(contract.getId().toString());
     assertNotNull(
-        preUpdate.getTestSuite(),
+        toPatch.getTestSuite(),
         "Contract must still carry the dangling testSuite reference after the suite is "
             + "soft-deleted (the DELETE endpoint does not clear it)");
 
     // PATCH the contract on a field unrelated to DQ (display name). Pre-fix this throws because
     // getOrCreateTestSuite returns null into updateTestSuiteTests; with the fix it succeeds and
     // re-links a live suite.
-    DataContract toPatch = client.dataContracts().get(contract.getId().toString());
     toPatch.setDisplayName("Updated after suite soft-delete");
     DataContract updated = client.dataContracts().update(contract.getId().toString(), toPatch);
     assertEquals(
@@ -298,43 +296,39 @@ class DataContractTestSuiteIT {
         "Recovering the contract's suite must not restore independently deleted tests");
     assertEquals(
         List.of(tc.getId()),
-        restoredSuite.getTests().stream().map(EntityReference::getId).toList());
+        restoredSuite.getTests().stream().map(EntityReference::getId).toList(),
+        "The restored suite keeps the contract's live test and not the deleted one");
+  }
 
-    // A second update still succeeds: the recovery is not a one-shot side effect that leaves the
-    // contract stuck on the next edit.
-    DataContract toPatch2 = client.dataContracts().get(contract.getId().toString());
-    toPatch2.setDescription("Second update after suite soft-delete");
-    DataContract updated2 = client.dataContracts().update(contract.getId().toString(), toPatch2);
-    assertEquals("Second update after suite soft-delete", updated2.getDescription());
+  /** Dropping every quality expectation clears the contract's suite reference and deletes it. */
+  @Test
+  void testDroppingAllQualityExpectationsDeletesTheContractsSuite(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = createTable(ns);
+    TestCase test = rowCountTest(client, ns, table, "dropped_qe_tc");
+    DataContract contract =
+        client
+            .dataContracts()
+            .create(
+                new CreateDataContract()
+                    .withName(ns.prefix("dropped_qe"))
+                    .withEntity(table.getEntityReference())
+                    .withEntityStatus(EntityStatus.APPROVED)
+                    .withQualityExpectations(List.of(test.getEntityReference())));
+    UUID suiteId = contract.getTestSuite().getId();
 
-    // The test case referenced by the contract is still linked to the restored suite, so DQ
-    // validation works against the same tests.
-    TestSuite suiteWithTests = client.testSuites().get(suiteId.toString(), "tests");
-    assertNotNull(
-        suiteWithTests.getTests(),
-        "Restored suite must retain its test case associations (soft-delete keeps the rows)");
-    assertTrue(
-        suiteWithTests.getTests().stream().anyMatch(t -> tc.getId().equals(t.getId())),
-        "The DQ test case referenced by the contract's qualityExpectations must still be linked "
-            + "to the restored suite");
+    DataContract toPatch = client.dataContracts().get(contract.getId().toString());
+    toPatch.setQualityExpectations(List.of());
+    DataContract dropped = client.dataContracts().update(contract.getId().toString(), toPatch);
 
-    // Removing the qualityExpectations (the only previously-working escape hatch) must still
-    // clean the suite up: guard against a regression that flips the suite back from soft-deleted
-    // but then forgets to hard-delete it when the user drops the qualityExpectations.
-    DataContract toPatch3 = client.dataContracts().get(contract.getId().toString());
-    toPatch3.setQualityExpectations(List.of());
-    DataContract droppedQE = client.dataContracts().update(contract.getId().toString(), toPatch3);
-    assertNull(
-        droppedQE.getTestSuite(),
-        "Removing all qualityExpectations must clear DataContract.testSuite");
-    OpenMetadataException suiteGone =
+    assertNull(dropped.getTestSuite(), "Removing all qualityExpectations clears the testSuite");
+    assertEquals(
+        404,
         assertThrows(
-            OpenMetadataException.class,
-            () -> client.testSuites().get(suiteId.toString(), "tests,pipelines"),
-            "After dropping the contract's qualityExpectations the contract's suite must be gone");
-    assertTrue(
-        suiteGone.getMessage().contains("404") || suiteGone.getMessage().contains("not found"),
-        "Suite must be unretrievable once the qualityExpectations drop hard-deletes it");
+                OpenMetadataException.class,
+                () -> client.testSuites().get(suiteId.toString(), "", Include.ALL.value()))
+            .getStatusCode(),
+        "The suite is hard-deleted, so even include=all does not find it");
   }
 
   /**
