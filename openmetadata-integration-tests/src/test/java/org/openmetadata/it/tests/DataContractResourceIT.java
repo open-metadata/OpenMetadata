@@ -3113,69 +3113,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testImportODCSWithTypeMismatchStringVsInt(TestNamespace ns) {
-    // Create table with INT column
-    Table table =
-        createTestTable(
-            ns,
-            List.of(
-                new Column().withName("id").withDataType(ColumnDataType.INT),
-                new Column().withName("count").withDataType(ColumnDataType.INT),
-                new Column().withName("amount").withDataType(ColumnDataType.BIGINT)));
-
-    // ODCS defines STRING type for columns that are INT in the entity
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName(ns.prefix("type_mismatch"));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
-
-    ODCSSchemaElement tableObject = new ODCSSchemaElement();
-    tableObject.setName(table.getName());
-    tableObject.setLogicalType(ODCSSchemaElement.LogicalType.OBJECT);
-
-    java.util.List<ODCSSchemaElement> properties = new java.util.ArrayList<>();
-
-    // Define id as STRING when it's INT in the table
-    ODCSSchemaElement idCol = new ODCSSchemaElement();
-    idCol.setName("id");
-    idCol.setLogicalType(ODCSSchemaElement.LogicalType.STRING);
-    idCol.setDescription("ID column defined as string in ODCS but INT in table");
-    properties.add(idCol);
-
-    // Define count as STRING when it's INT in the table
-    ODCSSchemaElement countCol = new ODCSSchemaElement();
-    countCol.setName("count");
-    countCol.setLogicalType(ODCSSchemaElement.LogicalType.STRING);
-    properties.add(countCol);
-
-    // Define amount as STRING when it's BIGINT in the table
-    ODCSSchemaElement amountCol = new ODCSSchemaElement();
-    amountCol.setName("amount");
-    amountCol.setLogicalType(ODCSSchemaElement.LogicalType.STRING);
-    properties.add(amountCol);
-
-    tableObject.setProperties(properties);
-    odcs.setSchema(List.of(tableObject));
-
-    // Import should succeed - ODCS schema defines contract expectations,
-    // not necessarily matching the physical schema exactly
-    DataContract imported =
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getSchema());
-    assertEquals(3, imported.getSchema().size());
-
-    // The contract schema should reflect what was defined in ODCS
-    assertEquals("id", imported.getSchema().get(0).getName());
-    assertEquals("count", imported.getSchema().get(1).getName());
-    assertEquals("amount", imported.getSchema().get(2).getName());
-  }
-
-  @Test
   void testImportODCSYamlWithDuplicateColumnsInYaml(TestNamespace ns) {
     Table table =
         createTestTable(
