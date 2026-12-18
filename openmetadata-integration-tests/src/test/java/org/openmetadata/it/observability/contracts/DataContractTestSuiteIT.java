@@ -457,7 +457,9 @@ class DataContractTestSuiteIT {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTable(ns);
     TestCase test = rowCountTest(client, ns, table, "forbidden_create_tc");
-    int suitesBefore = suitesOf(client, test);
+    UUID basicSuite =
+        client.tables().get(table.getId().toString(), "testSuite").getTestSuite().getId();
+    assertEquals(List.of(basicSuite), suiteIdsOf(client, test), "suites before the PUT");
     CreateDataContract request =
         new CreateDataContract()
             .withName(ns.prefix("forbidden_create"))
@@ -468,7 +470,7 @@ class DataContractTestSuiteIT {
         ForbiddenException.class,
         () -> SdkClients.user2Client().dataContracts().createOrUpdate(request));
 
-    assertEquals(suitesBefore, suitesOf(client, test));
+    assertEquals(List.of(basicSuite), suiteIdsOf(client, test), "suites after the PUT");
   }
 
   private Table createTable(TestNamespace ns) {
@@ -492,9 +494,9 @@ class DataContractTestSuiteIT {
         .create();
   }
 
-  private static int suitesOf(OpenMetadataClient client, TestCase test) {
-    List<TestSuite> suites =
-        client.testCases().get(test.getId().toString(), "testSuites").getTestSuites();
-    return suites == null ? 0 : suites.size();
+  private static List<UUID> suiteIdsOf(OpenMetadataClient client, TestCase test) {
+    return client.testCases().get(test.getId().toString(), "testSuites").getTestSuites().stream()
+        .map(TestSuite::getId)
+        .toList();
   }
 }
