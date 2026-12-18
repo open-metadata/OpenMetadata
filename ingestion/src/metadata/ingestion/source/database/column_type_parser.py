@@ -24,10 +24,15 @@ from metadata.ingestion.source import sqa_types
 
 
 def create_sqlalchemy_type(name: str):
+    # Reflection passes typmod arguments to dialect type constructors, e.g.
+    # GEOMETRY("Point", "4326") for geometry(Point,4326) during
+    # MetaData.reflect(). These placeholder types carry no state, so accept
+    # and ignore whatever the dialect hands over.
     sqlalchemy_type = type(
         name,
         (TypeEngine,),
         {
+            "__init__": lambda self, *args, **kwargs: None,
             "__repr__": lambda self: f"{name}()",
         },
     )
