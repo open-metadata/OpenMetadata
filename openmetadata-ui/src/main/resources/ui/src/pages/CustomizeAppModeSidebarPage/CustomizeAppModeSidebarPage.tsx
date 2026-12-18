@@ -302,9 +302,10 @@ const CustomizeAppModeSidebarPage = () => {
     setTreeData((prev) => moveSidebarNodeToRoot(prev, String(sourceKey)));
   }, []);
 
-  // Sub-nav rows only toggle visibility and keep their module's order, so they
-  // get no drag handle. React Aria still lets a mouse drag any row of a
-  // drag-enabled Tree; `moveSidebarNode` ignores a sub-nav row's drop.
+  // Sub-nav rows only toggle visibility and keep their module's order. React
+  // Aria requires a drag slot on every row of a drag-enabled Tree, so they get
+  // a disabled, hidden one. A mouse can still drag any row; `moveSidebarNode`
+  // ignores a sub-nav row's drop.
   const renderTreeItem = (node: SidebarTreeNode, isSubNavRow = false) => {
     const Icon = node.navIcon;
     const subRows = isSubNavRow ? [] : subNavRows.get(node.key) ?? [];
@@ -318,12 +319,12 @@ const CustomizeAppModeSidebarPage = () => {
             className="tw:w-full tw:justify-between"
             direction="row">
             <Box align="center" direction="row" gap={2}>
-              {isSubNavRow ? null : (
-                <Tree.DragButton
-                  aria-label={t('label.move')}
-                  data-testid="ask-sidebar-drag-handle"
-                />
-              )}
+              <Tree.DragButton
+                aria-label={t('label.move')}
+                className={isSubNavRow ? 'tw:invisible' : undefined}
+                data-testid="ask-sidebar-drag-handle"
+                isDisabled={isSubNavRow}
+              />
               {Icon && (
                 <Icon className="tw:text-fg-tertiary" height={20} width={20} />
               )}

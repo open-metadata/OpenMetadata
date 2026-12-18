@@ -10980,13 +10980,21 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       final T original, final T updated, final ChangeActor actor, final Edit.Kind kind) {
     final List<EntityReference> written =
         checksDomainsWrittenBy(actor) ? domainsWrittenBy(original, updated, actor, kind) : null;
+    final List<EntityReference> own = EntityUpdater.getEntityReferences(original.getDomains());
     final List<List<EntityReference>> targets =
-        written == null
-            ? List.of()
-            : moveTargets(EntityUpdater.getEntityReferences(original.getDomains()), written);
+        written == null ? List.of() : moveTargets(own, domainsLeftBy(original, own, written));
     if (!targets.isEmpty()) {
       authorizeDomains(original, targets, actor);
     }
+  }
+
+  /**
+   * The domains a write leaves the entity in. Clearing its own domains leaves it in the ones it then
+   * inherits, so the clear is authorized as a move into them.
+   */
+  private List<EntityReference> domainsLeftBy(
+      final T original, final List<EntityReference> own, final List<EntityReference> written) {
+    return written.isEmpty() && !own.isEmpty() ? inheritedDomains(original) : written;
   }
 
   /**
