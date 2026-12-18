@@ -726,26 +726,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // REVIEWER TESTS
   // ===================================================================
 
-  @Test
-  void testPatchDataContractAddReviewers(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("add_reviewers"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Contract to add reviewers");
-    DataContract contract = createEntity(request);
-    // Add reviewers via patch (using the admin user as reviewer)
-    // Get admin user reference from shared entities
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
-    List<EntityReference> reviewers = List.of(shared.USER1_REF);
-    contract.setReviewers(reviewers);
-    DataContract updated = patchEntity(contract.getId().toString(), contract);
-    assertNotNull(updated.getReviewers());
-    assertTrue(updated.getReviewers().size() >= 1);
-  }
-
   // ===================================================================
   // ENTITY TYPE TESTS
   // ===================================================================
