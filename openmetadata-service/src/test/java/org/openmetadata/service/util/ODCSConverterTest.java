@@ -2941,11 +2941,7 @@ class ODCSConverterTest {
     odcs.setServers(List.of(server));
 
     ODCSImportIssues issues = ODCSImportIssues.discarding();
-    DataContract contract;
-    try (MockedStatic<Entity> mockedEntity = Mockito.mockStatic(Entity.class)) {
-      stubMissingEntity(mockedEntity, Entity.USER, owner.getUsername());
-      contract = ODCSConverter.fromODCS(odcs, tableRef("orders"), "orders", issues);
-    }
+    DataContract contract = ODCSConverter.fromODCS(odcs, tableRef("orders"), "orders", issues);
 
     assertEquals("id", contract.getSchema().getFirst().getName());
     assertEquals(1, contract.getSla().getMaxLatency().getValue());
