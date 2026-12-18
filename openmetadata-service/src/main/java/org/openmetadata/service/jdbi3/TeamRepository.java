@@ -857,16 +857,27 @@ public class TeamRepository extends EntityRepository<Team> {
   }
 
   @Override
-  protected DeleteLifecycle beginDeleteLifecycle(Team entity, String deletedBy) {
-    DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(entity, deletedBy);
+  protected DeleteLifecycle beginDeleteLifecycle(Team entity, String deletedBy, boolean hardDelete) {
+    DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(entity, deletedBy, hardDelete);
     // Evict the cached `owners` snapshot on every asset this team owns. Runs before the OWNS edges
     // are removed by cleanup()/deleteAll (hard) or the team is marked soft-deleted, while the rows
     // still exist. Without it a deleted team keeps showing as an owner — and keeps granting
     // owner-level access on single-entity NON_DELETED reads — until the entity TTL. Each child team
-    // deleted through the cascade fans out itself. See EntityRepository#getOwners.
-    EntityRepository.invalidateCacheForReferencersOf(
-        entity.getId(), Entity.TEAM, Relationship.OWNS);
-    return parentLifecycle;
+    // deleted through the cascade fans out itself. See EntityRepository#getOwners. The list is
+    // captured here and re-evicted in close() — after the delete commits — to close the window a
+    // racing reader has to repopulate the cache from the still-visible row after the 500 ms
+    // EntityCacheRepair fires, which matters on a recursive team delete that outlasts the repair.
+    List<CollectionDAO.EntityRelationshipRecord> ownedAssets =
+        EntityRepository.invalidateCacheForReferencersOf(
+            entity.getId(), Entity.TEAM, Relationship.OWNS);
+    return () -> {
+      try (parentLifecycle) {
+        // Team has no delete-lifecycle close work of its own; the parent closes first then the
+        // captured owned-asset caches are re-evicted after the delete commits.
+      } finally {
+        EntityRepository.invalidateCachesForReferencedEntities(ownedAssets);
+      }
+    };
   }
 
   @Override

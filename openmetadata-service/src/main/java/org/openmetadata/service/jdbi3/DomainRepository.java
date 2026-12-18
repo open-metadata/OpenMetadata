@@ -724,8 +724,12 @@ public class DomainRepository extends EntityRepository<Domain> {
     // HAS rows still exist — so the referencers can still be enumerated. Without it the NON_DELETED
     // cache-hit path keeps serving the deleted domain reference for the entity TTL (see
     // EntityRepository#getDomains). Sub-domains deleted through the cascade fan out themselves.
-    EntityRepository.invalidateCacheForReferencersOf(
-        domain.getId(), Entity.DOMAIN, Relationship.HAS);
+    // The list is captured here and re-evicted in close() — after the delete commits — to close
+    // the window a racing reader has to repopulate the cache from the still-visible row after the
+    // 500 ms EntityCacheRepair fires.
+    List<CollectionDAO.EntityRelationshipRecord> domainAssets =
+        EntityRepository.invalidateCacheForReferencersOf(
+            domain.getId(), Entity.DOMAIN, Relationship.HAS);
     // Closes after the domain's edges are deleted (or the delete failed and will roll back), so
     // the assets captured in entitySpecificCleanup are reconciled against what they now inherit,
     // and the captured entry never outlives this delete.
@@ -736,6 +740,8 @@ public class DomainRepository extends EntityRepository<Domain> {
         if (assets != null) {
           dataProductRepository().reconcileAssetsOfDeletedDomain(assets);
         }
+      } finally {
+        EntityRepository.invalidateCachesForReferencedEntities(domainAssets);
       }
     };
   }
