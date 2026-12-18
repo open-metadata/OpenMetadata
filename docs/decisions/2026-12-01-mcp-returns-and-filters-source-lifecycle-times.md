@@ -1,10 +1,10 @@
 # MCP returns an asset's source lifecycle times, and search can filter on them
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-01 (initial)
+- **Revisions:** v1 2026-12-01 (initial) · v2 2026-12-18 (2.0 and 2.1 leave out `lifeCycle.updated`)
 - **Deciders:** Vishnu Jain
-- **Guard:** `SearchMetadataCleanTest#aTableHitSaysWhenItsDataLastChangedAtTheSource`,
-  `GetEntityToolTest#sourceLifeCycleIsReturned`,
+- **Guard:** `SearchMetadataCleanTest#aTableHitLeavesOutItsSourceUpdateTime`,
+  `GetEntityToolTest#sourceLifeCycleIsReturnedWithoutItsUpdateTime`,
   `LifeCycleIndexMappingTest`,
   `LifeCycleSearchIT#staleAndUnreportedTablesAreFoundByTheDocumentedFilters`
 - **Related:** #39413, ADR:2026-10-29-search-metadata-hits-show-their-place-in-a-hierarchy
@@ -56,3 +56,17 @@ range fails that shard while the search still answers 200 with the remaining sha
   gets them without any change.
 - A view may have no `lifeCycle.updated` of its own. The agent reads it from the view's upstream
   tables through lineage; a tool that does that walk itself would be a separate change.
+
+## Amendment: 2026-12-18, 2.0 and 2.1 leave out `lifeCycle.updated`
+
+An incremental metadata run reads only the tables whose definition changed, so a table whose data
+changed but whose definition did not keeps an old `lifeCycle.updated`. The 2.0 and 2.1 entity
+headers stopped showing it (#40701, #40700), and MCP now matches them.
+
+- `McpResponseTrim.slimLifeCycle` drops `updated`, so every tool that trims lifecycle through it
+  (`search_metadata`, `get_entity_details`, and other callers of `SearchMetadataTool.cleanSearchResult`)
+  leaves it out. `created` and `accessed` are unchanged.
+- The tool descriptions no longer offer a range on `lifeCycle.updated`, and tell the agent to say the
+  time is not available rather than answer with `updatedAt`. The index still maps it, so
+  `LifeCycleSearchIT` is unchanged.
+- `main` still returns it. Return it here too once incremental runs refresh it (#41017).

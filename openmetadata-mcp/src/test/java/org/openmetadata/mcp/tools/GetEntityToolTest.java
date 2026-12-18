@@ -897,16 +897,18 @@ class GetEntityToolTest {
   }
 
   @Test
-  void sourceLifeCycleIsReturned() {
+  void sourceLifeCycleIsReturnedWithoutItsUpdateTime() {
     Map<String, Object> entity = new HashMap<>();
-    entity.put("lifeCycle", Map.of("updated", Map.of("timestamp", 1763489941262L)));
+    entity.put(
+        "lifeCycle",
+        Map.of("created", Map.of("timestamp", 1763489941262L), "updated", Map.of("timestamp", 1L)));
 
     Map<String, Object> cleaned = GetEntityTool.cleanEntityResponse(Entity.TABLE, entity);
 
     assertThat(cleaned.get("lifeCycle"))
         .isEqualTo(
             Map.of(
-                "updated", Map.of("timestamp", 1763489941262L, "utc", "2025-11-18T18:19:01.262Z")));
+                "created", Map.of("timestamp", 1763489941262L, "utc", "2025-11-18T18:19:01.262Z")));
   }
 
   @Test
