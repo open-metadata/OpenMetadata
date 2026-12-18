@@ -1,13 +1,17 @@
 # Workflow engine commands commit in the OpenMetadata transaction
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-18 (a transaction the engine opens, and a
+  thread it starts, takes its connection from the engine's pool; task numbers come from a
+  sequence in the creating transaction)
 - **Deciders:** Adrià Manero
 - **Guard:** `WorkflowCommandTransactionIT`; `WorkflowLifecycleTransactionIT`;
   `WorkflowStartupDeployIT`; `WorkflowTransactionTest`; `OmTransactionBridgeTest`;
   `WorkflowLocksTest`; `StepSavepointsTest`; `RetryableBoundaryTest`; `DeadlockRetryTest`;
-  `RunWaitTest`;
+  `RunWaitTest`; `WorkflowConnectionsTest`; `WorkflowHandlerSchemaUpdateTest`;
+  `BatchParallelismTest`;
   `SinkTaskDelegateTest`; `WebhookSinkProviderTest`;
+  `WorkflowDefinitionResourceIT.test_engineJobsHoldingTheirTransactionsLeaveTheRequestPoolFree`;
   `WorkflowDefinitionResourceIT.test_aStepWaitingForAnAppRunWaitsOnATimerUntilTheRunEnds`;
   `WorkflowDefinitionResourceIT.test_batchSinkWritesTheEntitiesItFailedAgainAfterATimer`;
   `EntityHardDeletionAtomicityIT.workflowCancellationCommitsOrRollsBackWithTheEnclosingTransaction`
@@ -49,6 +53,21 @@ transaction-pooling proxies.
   to a transaction it opens: a command that joins one already open, such as an entity's hard delete
   ending that entity's workflows, runs at that transaction's level and lock wait, and JDBI refuses
   a nested one at another isolation level.
+- **Connections: what the engine starts runs on the engine's pool.** A transaction the bridge
+  opens (a job, a timer, an acquisition) takes its connection from `flowable-runtime-pool`, and so
+  do the threads the engine starts (a batch node's helpers, a sink's sub-batch prefetch).
+  `WorkflowConnections` routes per thread: the JDBI data source hands out an engine-pool
+  connection while the thread is marked, and a request-pool connection otherwise. A command that
+  joins a transaction already open uses that transaction's connection, so a request that resolves
+  a task still holds the one request connection it holds anyway. Each transaction holds one
+  connection, never one from each pool. Engine work cannot drain the pool API requests use, and a
+  burst of API requests cannot starve a job. The engine pool is sized to HikariCP's deadlock
+  floor: the executor's workers, the batch helpers (`BatchParallelism.MAX_THREADS`, 8 per server),
+  four standing engine threads and one, each needing at most two connections at once. That is 33
+  with the default 20 workers. Each server holds them beyond its request pool, so the database's
+  `max_connections` is sized for both, per server. Batch helpers used to share the request
+  pool, a quarter of it; on MySQL they now run at the engine pool's READ COMMITTED, as the
+  engine's own transactions do.
 - **Lock order: the subject entity's row first, then the task rows, each group in id order, then
   anything else.** `WorkflowLocks` takes them as the first statements of the transaction, subjects
   and tasks in one call so no caller can take them out of order, and every lock waits, bounded by
@@ -104,13 +123,14 @@ transaction-pooling proxies.
   past its timeout, in exchange for one short job per check. A sink writes the entities a pass failed again
   in the next pass, as often as its provider's retry policy allows, waiting longer each time.
   Between passes the node holds no thread, connection, transaction or row, so engine jobs stay short
-  and share the OpenMetadata pool with requests. Sleeping inside a job would hold all of them for
+  and the engine pool's connections turn over. Sleeping inside a job would hold all of them for
   the whole wait: on Postgres an open transaction also stops vacuum everywhere. A node's wait state
   lives on its subprocess, so it ends with the node however the node ends, and a workflow that
   comes back to the node starts it afresh. Network-calling nodes
   are async subprocesses, so
   their transaction starts at the node. Batch nodes over
-  many entities keep one transaction per entity on their pool threads; the parent locks no batch
+  many entities keep one transaction per entity on their pool threads, each on an engine-pool
+  connection (above); the parent locks no batch
   subject, and a batch run on the calling thread takes no batch permit, because waiting on a
   permit while holding rows would be a cycle the database cannot see.
 - **A write that changes a workflow in the engine changes it in the same transaction.** Creating a
@@ -123,13 +143,16 @@ transaction-pooling proxies.
   with the engine. The server's deploy on start runs each changed definition in its own
   transaction. Draining the old versions' timer jobs is the one step left after the commit: each
   job delete commits on its own, and a missed one only fires a timer of a superseded version.
-- **A global counter commits on its own connection**, as a database sequence does: the task number
-  (`TaskIdGenerator`) is taken from the one-row `new_task_sequence` table and committed at once.
-  Held to the end of a workflow transaction, that row would serialize every task creation behind
-  the slowest command. A rolled-back attempt leaves a gap in the numbers. A task created inside a
-  workflow transaction therefore holds a second pooled connection for that one statement; a pool
-  that has none to give times the creation out rather than deadlocking it. A database sequence
-  would remove the second connection, and is the change to make if it shows up in pool waits.
+- **Task numbers come from a database sequence, in the creating transaction** (`TaskIdGenerator`):
+  `task_number_seq` on Postgres; on MySQL, which has no sequence, an `AUTO_INCREMENT` table,
+  `task_number`: each number is the key of a row the creating transaction inserts and deletes
+  again (one seed row stays, so the counter survives a restart). Neither
+  holds anything another creation waits on until the commit, so a task created inside a long
+  workflow transaction does not serialize the others, and neither needs a second connection. A
+  rolled-back attempt leaves a gap in the numbers. Both start past the last number the old
+  one-row `new_task_sequence` table handed out; that table stays, because the 2.0.0 data migration
+  reads it. v1 committed that row on a second connection, which a transaction holding one
+  connection already could wait on forever once the pool ran dry.
 
 ## Consequences
 - A decision and everything it causes are saved together or not at all; a crash leaves nothing
@@ -158,5 +181,8 @@ transaction-pooling proxies.
   their tests.
 - The bridge relies on Flowable's public configuration hooks and MyBatis' managed transaction: a
   Flowable upgrade must pass the bridge's tests.
-- Revisit if Flowable moves to its own pool again or the engine runs out of process: the rule
-  needs both to share one database connection.
+- Engine jobs hold engine-pool connections, never request-pool ones: v1 opened every job's
+  transaction on the request pool, so jobs held open on a slow call could take every connection API
+  requests needed.
+- Revisit if the engine runs out of process: the rule needs a command and the OpenMetadata writes
+  it causes to share one database connection.
