@@ -13,9 +13,14 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import {
+  AI_APP_MODE,
+  DEFAULT_APP_MODE,
+} from '../../../../constants/appMode.constants';
 import { EntityType } from '../../../../enums/entity.enum';
 import { ReviewVoteDecision } from '../../../../generated/entity/tasks/task';
 import { AccessType } from '../../../../generated/type/dataAccessRequestPayload';
+import { useAppModeStore } from '../../../../hooks/useAppMode';
 import APIClient from '../../../../rest/axiosClient';
 import {
   Task,
@@ -574,6 +579,34 @@ describe('TaskTabNew Component', () => {
     expect(screen.getByTestId('task-title')).not.toHaveTextContent(
       '#TASK-00002'
     );
+  });
+
+  // AI mode serves no `/users` page: a task about a user opens the settings
+  // modal, resolved when the title is clicked.
+  it('should open a task about a user in the settings modal in AI mode', async () => {
+    const mockNavigate = jest.fn();
+    const { useNavigate } = require('react-router-dom');
+    const {
+      getTaskDetailPathFromTask,
+    } = require('../../../../utils/TaskNavigationUtils');
+    useNavigate.mockReturnValue(mockNavigate);
+    getTaskDetailPathFromTask.mockReturnValueOnce(
+      '/users/alice/activity_feed/tasks'
+    );
+    useAppModeStore.getState().setMode(AI_APP_MODE);
+
+    try {
+      await act(async () => {
+        render(<TaskTabNew {...mockProps} />, {
+          wrapper: MemoryRouter,
+        });
+      });
+      fireEvent.click(screen.getByTestId('task-title'));
+
+      expect(mockNavigate).toHaveBeenCalledWith('#members/user/alice/tasks');
+    } finally {
+      useAppModeStore.getState().setMode(DEFAULT_APP_MODE);
+    }
   });
 
   it('should display created by information', async () => {
