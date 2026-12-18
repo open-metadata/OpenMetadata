@@ -52,6 +52,59 @@ class RdfSourceNormalizerBlankNodeTieBreakTest {
       _:b rdfs:label "Source B" .
       """;
 
+  /**
+   * A twin-blank tie-break where the dropped twin itself carries a multi-valued single-valued
+   * predicate ({@code dct:source}) — the visit-order hazard from the review. Without settling which
+   * structures will be discarded before counting internal extra values, the skip total would depend
+   * on which subject the normalization loop visits first.
+   */
+  private static final String NESTED_TURTLE =
+      """
+      @prefix owl: <http://www.w3.org/2002/07/owl#> .
+      @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+      @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+      @prefix dct: <http://purl.org/dc/terms/> .
+      @prefix ex: <https://example.org/> .
+
+      ex:NestedClass a owl:Class ;
+          rdfs:label "Nested Class" ;
+          dct:source _:a, _:b .
+
+      # The dropped twin carries its own multi-valued dct:source.
+      _:a dct:source "x", "y" .
+
+      _:b dct:source "a" .
+      """;
+
+  /**
+   * A pathological chain of blank nodes, each pointing to the next through two predicates. Before the
+   * signature was bounded by a digest and a cache, roughly 30 levels could produce billions of
+   * characters because each level embedded the next signature twice.
+   */
+  private static String deepChainTurtle(final int depth) {
+    final StringBuilder sb = new StringBuilder();
+    sb.append("@prefix owl: <http://www.w3.org/2002/07/owl#> .\n")
+        .append("@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n")
+        .append("@prefix dct: <http://purl.org/dc/terms/> .\n")
+        .append("@prefix ex: <https://example.org/> .\n\n")
+        .append("ex:DeepClass a owl:Class ;\n")
+        .append("    rdfs:label \"Deep Class\" ;\n")
+        .append("    dct:source _:chain0, _:z .\n\n")
+        .append("_:z rdfs:label \"leaf\" .\n\n");
+    for (int i = 0; i < depth; i++) {
+      final String next = (i + 1 < depth) ? "_:chain" + (i + 1) : "\"leaf\"";
+      sb.append("_:chain")
+          .append(i)
+          .append(" ex:p1 ")
+          .append(next)
+          .append(" ;\n")
+          .append("    ex:p2 ")
+          .append(next)
+          .append(" .\n");
+    }
+    return sb.toString();
+  }
+
   private final NativeOntologyRdfImporter importer = new NativeOntologyRdfImporter();
 
   /**
@@ -134,12 +187,68 @@ class RdfSourceNormalizerBlankNodeTieBreakTest {
         unsupported.getSubjects().contains(SOURCE_IRI), unsupported.getSubjects().toString());
   }
 
+  /**
+   * The nested twin-blank case: the dropped twin itself carries a multi-valued {@code dct:source}.
+   * The skip total must not depend on which subject the normalization loop visits first, across
+   * both reparses and statement shuffles. Before the fix, visiting the dropped blank's own subject
+   * entry first counted its internal extra value, while visiting the outer subject first drained it
+   * silently — the same source produced different totals.
+   */
+  @Test
+  void nestedBlankTieBreakIsStableAcrossReparsesAndShuffles() {
+    final Set<Integer> totals = new LinkedHashSet<>();
+    for (int run = 0; run < 12; run++) {
+      totals.add(readNested().skipped().getTotal());
+    }
+    final List<Statement> statements =
+        importer.parse(NESTED_TURTLE, RdfSerializationFormat.TURTLE).listStatements().toList();
+    for (int seed = 0; seed < 5; seed++) {
+      final List<Statement> shuffled = new ArrayList<>(statements);
+      Collections.shuffle(shuffled, new Random(seed));
+      final Model reordered = ModelFactory.createDefaultModel().add(shuffled);
+      try {
+        totals.add(NativeOntologyRdfImporter.read(reordered).skipped().getTotal());
+      } finally {
+        reordered.close();
+      }
+    }
+    assertEquals(1, totals.size(), "nested twin-blank total must be stable: " + totals);
+  }
+
+  /**
+   * A deep shared-child chain must not exhaust memory. Before the signature was folded to a fixed
+   * digest and memoized, depth 40 produced an exponential string (~2^40 characters) and hung the
+   * preview endpoint. The fix bounds both work and signature size to linear.
+   */
+  @Test
+  void deepBlankChainDoesNotExhaustMemory() {
+    final String chain = deepChainTurtle(40);
+    final NativeOntologyImportSkipped skipped =
+        importer
+            .read(
+                new PreviewNativeOntologyImport()
+                    .withFormat(NativeOntologyImportFormat.TURTLE)
+                    .withData(chain))
+            .document()
+            .skipped();
+    assertTrue(skipped.getTotal() >= 1, "the chain's extra value is skipped: " + skipped);
+  }
+
   private NativeOntologyDocument read() {
     return importer
         .read(
             new PreviewNativeOntologyImport()
                 .withFormat(NativeOntologyImportFormat.TURTLE)
                 .withData(TURTLE))
+        .document();
+  }
+
+  private NativeOntologyDocument readNested() {
+    return importer
+        .read(
+            new PreviewNativeOntologyImport()
+                .withFormat(NativeOntologyImportFormat.TURTLE)
+                .withData(NESTED_TURTLE))
         .document();
   }
 

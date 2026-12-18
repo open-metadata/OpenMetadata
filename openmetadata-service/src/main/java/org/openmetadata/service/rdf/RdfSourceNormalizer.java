@@ -1,11 +1,17 @@
 package org.openmetadata.service.rdf;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BiPredicate;
@@ -63,9 +69,17 @@ final class RdfSourceNormalizer {
    */
   private static final int MAX_BLANK_SIGNATURE_DEPTH = 64;
 
+  /**
+   * Each blank node's signature is folded into a fixed-size digest, so the signature never embeds a
+   * child's full string. Without this, a chain of blank nodes (each pointing to the next through two
+   * predicates) would double the signature size at every level and exhaust memory on a small upload.
+   */
+  private static final String BLANK_SIGNATURE_MARKER = "*";
+
   private final BiPredicate<Resource, Property> retained;
   private final Model model;
   private final RdfSkipLedger ledger;
+  private final Map<Resource, String> signatureCache = new HashMap<>();
 
   private RdfSourceNormalizer(
       final Model model,
@@ -212,17 +226,38 @@ final class RdfSourceNormalizer {
     }
   }
 
-  /** The smallest value by lexical form, datatype, then kind, so the choice never depends on parse order. */
+  /**
+   * The smallest value by lexical form, datatype, then kind, so the choice never depends on parse order.
+   */
   private void keepFirstValue(final Property predicate) {
+    final List<Resource> outer = new ArrayList<>();
+    final List<Resource> inner = new ArrayList<>();
     for (final Resource subject : model.listSubjectsWithProperty(predicate).toList()) {
-      if (usesFunctionalAnnotations(subject)) {
-        continue;
+      if (model.contains(null, predicate, subject)) {
+        inner.add(subject);
+      } else {
+        outer.add(subject);
       }
+    }
+    // Subjects that are not themselves values of this predicate are processed first, so a dropped
+    // blank value's structure drains before its own subject entry would count the predicate's
+    // internal extra values — otherwise the skip total would depend on which subject is visited
+    // first.
+    for (final Resource subject : outer) {
+      keepFirstValueFor(predicate, subject);
+    }
+    for (final Resource subject : inner) {
+      keepFirstValueFor(predicate, subject);
+    }
+  }
+
+  private void keepFirstValueFor(final Property predicate, final Resource subject) {
+    if (!usesFunctionalAnnotations(subject) && !model.contains(subject, RDF.type, OWL2.Axiom)) {
       final List<Statement> values =
           new ArrayList<>(model.listStatements(subject, predicate, (RDFNode) null).toList());
-      if (values.size() > 1 && !model.contains(subject, RDF.type, OWL2.Axiom)) {
+      if (values.size() > 1) {
         values.sort(Comparator.comparing(this::sortKey));
-        values.subList(1, values.size()).forEach(extra -> drop(extra));
+        values.subList(1, values.size()).forEach(this::drop);
       }
     }
   }
@@ -239,55 +274,82 @@ final class RdfSourceNormalizer {
   }
 
   /**
-   * The smallest value by lexical form, datatype, then kind. A blank-node object is keyed by its
-   * content rather than by Jena's per-parse anon label (which changes on every parse of the same
-   * bytes), so the kept value — and therefore the skipped report — is a pure function of the input.
+   * The smallest value by lexical form, datatype, then kind. A blank-node object is keyed by a
+   * content-based digest ({@link #blankSignature}) instead of Jena's per-parse anon label (which
+   * changes on every parse of the same bytes), so the kept value — and therefore the skipped report —
+   * is a pure function of the input.
    */
   private String sortKey(final Statement statement) {
     final RDFNode object = statement.getObject();
+    final String key;
     if (object.isLiteral()) {
       final Literal literal = object.asLiteral();
-      return "1|" + literal.getLexicalForm() + "|" + literal.getDatatypeURI();
+      key = "1|" + literal.getLexicalForm() + "|" + literal.getDatatypeURI();
+    } else if (object.isURIResource()) {
+      key = "0|" + object.asResource().getURI();
+    } else {
+      key = "2|" + blankSignature(object.asResource(), new HashSet<>(), 0);
     }
-    if (object.isURIResource()) {
-      return "0|" + object.asResource().getURI();
-    }
-    return "2|" + blankSignature(object.asResource(), new HashSet<>(), 0);
+    return key;
   }
 
   /**
-   * A deterministic rendering of a blank node's statements, so two blank values of one
+   * A deterministic, fixed-size digest of a blank node's statements, so two blank values of one
    * single-valued predicate are ordered by content instead of by Jena's freshly generated anon
-   * label. Outgoing statements are sorted by predicate then value; a nested blank node is rendered
-   * the same way. {@code path} guards cycles (a revisited node has the same shape whatever it is
-   * labelled) and {@code depth} bounds the stack against a pathological chain.
+   * label. Outgoing statements are sorted by predicate then value; a nested blank node is folded the
+   * same way. {@code path} guards cycles (a revisited node has the same shape whatever it is labelled)
+   * and {@code depth} bounds the stack against a pathological chain. Each node's digest is cached, so
+   * a chain of shared children expands once rather than exponentially, and the digest is folded to a
+   * fixed size at every level so the signature never grows with the chain depth.
    */
   private String blankSignature(final Resource node, final Set<Resource> path, final int depth) {
-    if (depth >= MAX_BLANK_SIGNATURE_DEPTH || !path.add(node)) {
-      return "*";
+    final boolean added = depth < MAX_BLANK_SIGNATURE_DEPTH && path.add(node);
+    final String signature;
+    if (!added) {
+      signature = BLANK_SIGNATURE_MARKER;
+    } else {
+      final String cached = signatureCache.get(node);
+      if (cached != null) {
+        signature = cached;
+      } else {
+        final List<String> entries = new ArrayList<>();
+        for (final Statement inner : model.listStatements(node, null, (RDFNode) null).toList()) {
+          entries.add(
+              inner.getPredicate().getURI() + "=" + signatureValue(inner.getObject(), path, depth));
+        }
+        Collections.sort(entries);
+        final String computed = digest(String.join(";", entries));
+        signatureCache.put(node, computed);
+        signature = computed;
+      }
     }
-    final List<String> entries = new ArrayList<>();
-    for (final Statement inner : model.listStatements(node, null, (RDFNode) null).toList()) {
-      entries.add(
-          inner.getPredicate().getURI() + "=" + signatureValue(inner.getObject(), path, depth));
+    if (added) {
+      path.remove(node);
     }
-    path.remove(node);
-    Collections.sort(entries);
-    return "{" + String.join(";", entries) + "}";
+    return signature;
   }
 
   private String signatureValue(final RDFNode value, final Set<Resource> path, final int depth) {
+    final String rendered;
     if (value.isLiteral()) {
       final Literal literal = value.asLiteral();
-      return literal.getLexicalForm()
-          + "@"
-          + literal.getDatatypeURI()
-          + ":"
-          + literal.getLanguage();
+      rendered =
+          literal.getLexicalForm() + "@" + literal.getDatatypeURI() + ":" + literal.getLanguage();
+    } else if (value.isURIResource()) {
+      rendered = value.asResource().getURI();
+    } else {
+      rendered = blankSignature(value.asResource(), path, depth + 1);
     }
-    if (value.isURIResource()) {
-      return value.asResource().getURI();
+    return rendered;
+  }
+
+  /** SHA-256 hex digest, so a blank signature is a fixed-size string regardless of subtree size. */
+  private static String digest(final String input) {
+    try {
+      final MessageDigest md = MessageDigest.getInstance("SHA-256");
+      return HexFormat.of().formatHex(md.digest(input.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException exception) {
+      throw new IllegalStateException("JVM does not provide SHA-256", exception);
     }
-    return blankSignature(value.asResource(), path, depth + 1);
   }
 }
