@@ -235,7 +235,9 @@ class TestTagProcessor:
         ]
         workflow_config.source.sourceConfig.config.confidence = 80
         nlp_engine = Mock(spec=NlpEngine)
-        nlp_engine.process_text.return_value = SimpleNamespace(tokens=[], tokens_indices=[], lemmas=[], entities=[])
+        nlp_engine.process_batch.side_effect = lambda texts, language, **kwargs: (
+            (text, SimpleNamespace(tokens=[], tokens_indices=[], lemmas=[], entities=[])) for text in texts
+        )
         processor = TagProcessor(
             config=workflow_config,
             metadata=sdk,
