@@ -30,8 +30,6 @@ import {
   Connection,
   Edge,
   getConnectedEdges,
-  getIncomers,
-  getOutgoers,
   Node,
   NodeProps,
   ReactFlowInstance,
@@ -259,6 +257,38 @@ const computeLineageNodesAndEdges = (
     initialNodes,
     columnsLineageSet: edgesAndMaps.columnsHavingLineage,
   };
+};
+
+const appendAdjacency = (
+  map: Map<string, string[]>,
+  key: string,
+  neighbor: string
+): void => {
+  const list = map.get(key);
+  if (list) {
+    list.push(neighbor);
+  } else {
+    map.set(key, [neighbor]);
+  }
+};
+
+const collectReachableNodeIds = (
+  startId: string,
+  adjacency: Map<string, string[]>,
+  visited: Set<string>
+): void => {
+  const queue = [startId];
+  let index = 0;
+
+  while (index < queue.length) {
+    const neighbors = adjacency.get(queue[index++]);
+    for (const neighborId of neighbors ?? []) {
+      if (!visited.has(neighborId)) {
+        visited.add(neighborId);
+        queue.push(neighborId);
+      }
+    }
+  }
 };
 
 // Centers the viewport on the requested node (by fqn) or falls back to the
@@ -1184,35 +1214,28 @@ export const Lineage = ({
         return;
       }
       const { normalEdge } = getClassifiedEdge(edges);
+      const nodeIdSet = new Set(nodes.map((node) => node.id));
+      const incomingByTarget = new Map<string, string[]>();
+      const outgoingBySource = new Map<string, string[]>();
+
+      for (const edge of normalEdge) {
+        if (nodeIdSet.has(edge.source) && nodeIdSet.has(edge.target)) {
+          appendAdjacency(incomingByTarget, edge.target, edge.source);
+          appendAdjacency(outgoingBySource, edge.source, edge.target);
+        }
+      }
+
       const connectedNodeIds = new Set<string>([selectedNode.id]);
-      const nodesToProcess = [selectedNode];
-      let processIndex = 0;
-
-      while (processIndex < nodesToProcess.length) {
-        const node = nodesToProcess[processIndex++];
-        const incomers = getIncomers(node, nodes, normalEdge);
-        for (const incomer of incomers) {
-          if (!connectedNodeIds.has(incomer.id)) {
-            connectedNodeIds.add(incomer.id);
-            nodesToProcess.push(incomer);
-          }
-        }
-      }
-
-      nodesToProcess.length = 0;
-      nodesToProcess.push(selectedNode);
-      processIndex = 0;
-
-      while (processIndex < nodesToProcess.length) {
-        const node = nodesToProcess[processIndex++];
-        const outgoers = getOutgoers(node, nodes, normalEdge);
-        for (const outgoer of outgoers) {
-          if (!connectedNodeIds.has(outgoer.id)) {
-            connectedNodeIds.add(outgoer.id);
-            nodesToProcess.push(outgoer);
-          }
-        }
-      }
+      collectReachableNodeIds(
+        selectedNode.id,
+        incomingByTarget,
+        connectedNodeIds
+      );
+      collectReachableNodeIds(
+        selectedNode.id,
+        outgoingBySource,
+        connectedNodeIds
+      );
 
       setTracedNodes(connectedNodeIds);
       setTracedColumns(new Set());
@@ -1221,9 +1244,9 @@ export const Lineage = ({
       activeNode?.id,
       tracedNodes.size,
       edges,
+      nodes,
       setTracedNodes,
       setTracedColumns,
-      nodes,
     ]
   );
 

@@ -270,7 +270,8 @@ describe('LineageSearchSelect', () => {
         endTime: 200,
       },
       'far',
-      undefined
+      undefined,
+      expect.any(AbortSignal)
     );
 
     await user.click(await screen.findByTestId('option-far'));
@@ -327,6 +328,136 @@ describe('LineageSearchSelect', () => {
 
     expect(await screen.findByTestId('option-test9')).toBeInTheDocument();
     expect(screen.getAllByTestId('option-test1')).toHaveLength(1);
+  });
+
+  it('shows Searching instead of No data while a remote search is in flight', async () => {
+    let resolveSearch: (value: unknown[]) => void = () => {};
+    (searchLineageNodes as jest.Mock).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSearch = resolve;
+        })
+    );
+    setStoreState({ entityFqn: 'root' });
+    render(<LineageSearchSelect />);
+    await openDropdown();
+    await user.type(screen.getByRole('combobox'), 'missing_node');
+
+    expect(screen.getByTestId('lineage-search-loading')).toBeInTheDocument();
+    expect(screen.queryByText('label.no-data-found')).not.toBeInTheDocument();
+
+    await act(async () => jest.advanceTimersByTime(DEBOUNCE_TIMEOUT));
+
+    expect(screen.getByTestId('lineage-search-loading')).toBeInTheDocument();
+    expect(screen.queryByText('label.no-data-found')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveSearch([]);
+    });
+
+    expect(
+      screen.queryByTestId('lineage-search-loading')
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('label.no-data-found')).toBeInTheDocument();
+  });
+
+  it('aborts an in-flight remote search when the user keeps typing', async () => {
+    const signals: AbortSignal[] = [];
+    (searchLineageNodes as jest.Mock).mockImplementation(
+      (_scope, _value, _filter, signal: AbortSignal) => {
+        signals.push(signal);
+
+        return new Promise(() => {});
+      }
+    );
+    setStoreState({ entityFqn: 'root' });
+    render(<LineageSearchSelect />);
+    await openDropdown();
+    await user.type(screen.getByRole('combobox'), 'view');
+    await act(async () => jest.advanceTimersByTime(DEBOUNCE_TIMEOUT));
+
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+
+    await user.type(screen.getByRole('combobox'), '_dim');
+
+    expect(signals[0].aborted).toBe(true);
+  });
+
+  it('distinguishes multiple assets that share a display name using their FQN path', async () => {
+    (searchLineageNodes as jest.Mock).mockResolvedValue([
+      {
+        fullyQualifiedName: 'Looker.model.finance_view_dim_countries',
+        name: 'finance_view_dim_countries',
+        displayName: 'view_dim_countries',
+      },
+      {
+        fullyQualifiedName: 'Looker.model.sales_view_dim_countries',
+        name: 'sales_view_dim_countries',
+        displayName: 'view_dim_countries',
+      },
+    ]);
+    setStoreState({ entityFqn: 'root' });
+    render(<LineageSearchSelect />);
+    await openDropdown();
+    await user.type(screen.getByRole('combobox'), 'view_dim');
+    await act(async () => jest.advanceTimersByTime(DEBOUNCE_TIMEOUT));
+
+    expect(
+      await screen.findByText('Looker › model › finance_view_dim_countries')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Looker › model › sales_view_dim_countries')
+    ).toBeInTheDocument();
+  });
+
+  it('keeps pending reveal active when picking a match whose label differs from the typed prefix', async () => {
+    let resolveReveal: (drawn: boolean) => void = () => {};
+    mockRevealNode.mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveReveal = resolve;
+        })
+    );
+    (searchLineageNodes as jest.Mock).mockResolvedValue([
+      {
+        fullyQualifiedName: 'Looker.model.finance_view',
+        name: 'finance_view',
+        displayName: 'view_dim_countries_entities',
+      },
+    ]);
+    setStoreState({ entityFqn: 'root' });
+    render(<LineageSearchSelect />);
+    await openDropdown();
+    await user.type(screen.getByRole('combobox'), 'view_dim');
+    await act(async () => jest.advanceTimersByTime(DEBOUNCE_TIMEOUT));
+    await user.click(
+      await screen.findByTestId('option-Looker.model.finance_view')
+    );
+
+    expect(mockRevealNode).toHaveBeenCalledWith('Looker.model.finance_view');
+    expect(screen.getByTestId('lineage-reveal-loading')).toBeInTheDocument();
+    expect(searchLineageNodes).toHaveBeenCalledTimes(1);
+
+    const revealedNode = {
+      id: 'revealed-id',
+      data: {
+        node: {
+          fullyQualifiedName: 'Looker.model.finance_view',
+          name: 'finance_view',
+        },
+      },
+      position: { x: 500, y: 500 },
+    };
+    setStoreState({ nodes: [...mockedNodes, revealedNode] });
+    await act(async () => {
+      resolveReveal(true);
+    });
+
+    expect(mockNodeClick).toHaveBeenCalledWith(revealedNode);
+    expect(
+      screen.queryByTestId('lineage-reveal-loading')
+    ).not.toBeInTheDocument();
   });
 
   it('should not render when platform lineage is enabled', () => {
