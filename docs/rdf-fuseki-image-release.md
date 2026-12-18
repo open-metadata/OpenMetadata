@@ -281,6 +281,7 @@ command, or set `fsGroup: 1000` with `fsGroupChangePolicy: OnRootMismatch` on Ku
 - **Jena 6.2.0 and 6.3.0 mishandle a second WHERE-bearing operation in one timed update** when
   `arq:updateTimeout` is set. OpenMetadata's generated mutations use `VALUES`/`UNION` to stay at one,
   and the admin SPARQL API rejects anything else. Direct Fuseki clients must follow the same rule.
-- **`/api/v1/system/status` has no RDF check**: database, search, pipeline client, JWKS and
-  migrations are covered, RDF is not. A broken triple store shows up only as a failed `RdfIndexApp`
-  run.
+- **`/api/v1/system/status` carries a Knowledge Graph Policy Filter check when RDF is enabled**:
+  the Health page probes the serving store and reports whether it advertises the policy filter, with
+  installation guidance when the filter is missing and "could not confirm" when the probe cannot
+  complete. Other triple-store failures still show up as a failed `RdfIndexApp` run.
