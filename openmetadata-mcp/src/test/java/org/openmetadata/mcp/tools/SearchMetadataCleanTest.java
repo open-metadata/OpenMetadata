@@ -1,6 +1,7 @@
 package org.openmetadata.mcp.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -59,6 +60,10 @@ class SearchMetadataCleanTest {
                 "bob")),
         cleaned.get("lifeCycle"),
         "incremental metadata runs leave updated out of date, and an agent misreads raw epoch millis");
+
+    Map<String, Object> onlyUpdated =
+        hit(Map.of("entityType", "table", "lifeCycle", Map.of("updated", Map.of("timestamp", 1L))));
+    assertFalse(onlyUpdated.containsKey("lifeCycle"), "an empty lifeCycle reads as data");
   }
 
   @Test
