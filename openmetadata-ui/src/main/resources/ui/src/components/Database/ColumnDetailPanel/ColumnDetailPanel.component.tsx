@@ -946,7 +946,10 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                       weight="semibold">
                       {renderHighlightedText(
                         getColumnDisplayName(
-                          activeColumn as { name?: string; displayName?: string }
+                          activeColumn as {
+                            name?: string;
+                            displayName?: string;
+                          }
                         )
                       )}
                     </Typography>
