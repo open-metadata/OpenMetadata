@@ -1,12 +1,12 @@
 # Search lineage returns only the assets the caller can view
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-30 (initial); v2 2026-10-30 (cached graphs, entity-count pages, async exports); v3 2026-11-03 (the cache hands out copies)
+- **Revisions:** v1 2026-10-30 (initial); v2 2026-10-30 (cached graphs, entity-count pages, async exports); v3 2026-11-03 (the cache hands out copies); v4 2026-12-17 (migrated to RedisLineageGraphCache)
 - **Deciders:** Mohit Yadav
 - **Guard:** `SubResourceAuthorizationIT` (`lineageSearch_leavesOutNeighboursTheCallerCannotView`,
   `lineageAsyncExport_keepsTheImpersonationItWasRequestedUnder`,
   `lineageByEntityCount_keepsANodeWhoseLinkToTheRootIsOnAnotherPage`, `platformLineage_isAdminOnly`);
-  `SearchLineagePermissionFilterTest`; `GuavaLineageGraphCacheTest.testAGraphReadFromTheCacheIsTheReadersOwn`
+  `SearchLineagePermissionFilterTest`; `RedisLineageGraphCacheTest.cacheMissAndHitRoundTripWithReaderIsolation`
 - **Related:** open-metadata/openmetadata-collate#7795
 
 ## Context
@@ -51,3 +51,9 @@ sees.
   invalidation. Every filter that prunes a graph in place, the domain filter included, therefore
   prunes the caller's copy. The permission filter no longer copies the graph itself; v2's "the
   caller's view is a copy" now holds at the cache.
+
+## Amendment (v4, 2026-12-17)
+
+- `RedisLineageGraphCache` replaces `GuavaLineageGraphCache`
+  (ADR:2026-12-17-search-lineage-graph-cache-uses-redis) and preserves the v3 guarantee by
+  deserializing a fresh `SearchLineageResult` from Redis on every hit.

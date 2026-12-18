@@ -162,6 +162,12 @@ self-review. They answer "is the change worth it?", which the per-finding list d
 
   An empty Elasticsearch `bool` is `match_all`, so "no domains" must emit `match_none`. A Deny rule
   whose attribute is missing must not quietly stop applying.
+- **Turning enforcement on is never refused because the backend cannot apply it yet.** Refusing the
+  toggle leaves the surface unenforced for every caller, and a slow or unreachable backend must not
+  decide that either. Save the toggle, return a warning to the administrator (and log it), and let
+  the reads it governs fail closed until the backend can filter them. Errors those reads return to
+  ordinary callers say the feature is unavailable; the deployment detail (image, header, endpoint)
+  goes to the log, the system status (Health page) and the administrator's answer.
 - **A check with no entity cannot decide a rule that reads one.** An `authorize` on a type alone
   sees no owners, domains or tags, so `isOwner()` is false there and `!isOwner()` denies. A search
   or listing that checks each result on its own entity must not refuse up front on such a check: a

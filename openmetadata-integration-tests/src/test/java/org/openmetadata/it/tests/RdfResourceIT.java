@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.openmetadata.it.tests.RdfQualityEvidenceFixtures.table;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -73,6 +74,7 @@ public class RdfResourceIT {
   private static final String TABLE_RDF_TYPE = "dcat:Dataset";
   private static final String BASE_URI = "https://open-metadata.org/";
   private static final String OM_NS = BASE_URI + "ontology/";
+  private static final String POLICY_FILTER_STATUS = "Knowledge Graph Policy Filter";
   private static final String SPARQL_JSON = "application/sparql-results+json";
   private static final String TRIPLE_TERM_CONSTRUCT =
       """
@@ -397,6 +399,23 @@ public class RdfResourceIT {
                   tableHasConstraintOfType(ordersTable.getFullyQualifiedName(), "FOREIGN_KEY"),
                   "Table should declare a FOREIGN_KEY om:TableConstraint resource");
             });
+  }
+
+  @Test
+  void systemStatusReportsThePolicyFilterOfThePinnedFusekiImage() throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(SdkClients.getServerUrl() + "/v1/system/status"))
+            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+            .GET()
+            .build();
+
+    HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+
+    assertEquals(200, response.statusCode(), response.body());
+    // The pinned openmetadata/fuseki image advertises the policy filter.
+    JsonNode entry =
+        JsonUtils.getObjectMapper().readTree(response.body()).path(POLICY_FILTER_STATUS);
+    assertTrue(entry.path("passed").asBoolean(false), response.body());
   }
 
   @Test
