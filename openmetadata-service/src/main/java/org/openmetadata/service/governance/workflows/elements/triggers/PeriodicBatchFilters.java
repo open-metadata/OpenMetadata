@@ -83,8 +83,9 @@ public final class PeriodicBatchFilters {
       byEntityType = textValues(JsonUtils.valueToTree(map));
     } else if (filters instanceof String text) {
       JsonNode parsed = parseOrNull(text);
-      boolean isEntityMap =
-          parsed != null && parsed.isObject() && !parsed.has(QUERY_KEY) && !parsed.isEmpty();
+      // Told apart by value shape, not by a "query" key: "query" is also an entity type, and a
+      // search query's top-level "query" is an object while an entity map holds only text.
+      boolean isEntityMap = parsed != null && parsed.isObject() && !parsed.isEmpty();
       byEntityType = isEntityMap && allText(parsed) ? textValues(parsed) : null;
     }
     return byEntityType;
@@ -101,11 +102,12 @@ public final class PeriodicBatchFilters {
     return filters instanceof String text && entityFilters(text) == null && isQueryOrBlank(text);
   }
 
-  /** Blank, or a JSON object with a top-level {@code query}. */
+  /** Blank, or a JSON object whose top-level {@code query} is an object. */
   static boolean isQueryOrBlank(String filter) {
     String sanitized = WorkflowTriggerFilters.sanitizeFilterValue(filter);
     JsonNode parsed = sanitized == null ? null : parseOrNull(sanitized);
-    return sanitized == null || (parsed != null && parsed.isObject() && parsed.has(QUERY_KEY));
+    return sanitized == null
+        || (parsed != null && parsed.isObject() && parsed.path(QUERY_KEY).isObject());
   }
 
   private static boolean allText(JsonNode object) {

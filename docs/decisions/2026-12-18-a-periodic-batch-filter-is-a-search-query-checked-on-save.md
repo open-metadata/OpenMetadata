@@ -16,9 +16,10 @@ run with such a filter takes every entity of the type. Nothing checked the filte
 
 ## Decision
 `PeriodicBatchFilters` reads every stored form. Blank, `""` and `{}` mean no filter. A string that
-parses to an object of strings with no `query` is the entity-type object; any other string is one
-search query, sent as it is. On create, and on an update that changes the trigger or the graph,
-each filter value must be blank or a JSON object with a top-level `query`; otherwise the request
+parses to a non-empty object whose values are all strings is the entity-type object (told apart by
+value shape, since `query` is also an entity type); any other string is one search query, sent as
+it is. On create, and on an update that changes the trigger or the graph,
+each filter value must be blank or a JSON object whose top-level `query` is an object; otherwise the request
 gets 400 naming the value (`filters`, or `filters.<entityType>`). A stored definition is not
 checked otherwise, so a migration or an unrelated edit still saves it, and its run reports the
 search error.

@@ -13,6 +13,8 @@
  */
 package org.openmetadata.service.governance.workflows.inheritance;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.HashMap;
 import java.util.List;
@@ -44,7 +46,7 @@ final class ChildrenCreatedAfter {
   /** The ids in {@code page} created after {@code changedAt}; none when the time is unknown. */
   static Set<UUID> of(String entityType, List<EntityIdFqnPair> page, Long changedAt) {
     Set<UUID> createdAfter = Set.of();
-    if (changedAt != null && !page.isEmpty()) {
+    if (changedAt != null && !nullOrEmpty(page)) {
       List<VersionStamp> updatedSince =
           Entity.getEntityRepository(entityType)
               .getDao()
@@ -81,7 +83,7 @@ final class ChildrenCreatedAfter {
             .map(stamp -> stamp.id().toString())
             .toList();
     Map<UUID, Long> times = new HashMap<>();
-    if (!laterVersionIds.isEmpty()) {
+    if (!nullOrEmpty(laterVersionIds)) {
       Entity.getCollectionDAO()
           .entityExtensionDAO()
           .getExtensionBatch(

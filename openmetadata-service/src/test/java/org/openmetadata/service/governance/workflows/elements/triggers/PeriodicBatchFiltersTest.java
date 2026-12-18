@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.utils.JsonUtils;
 
 class PeriodicBatchFiltersTest {
   private static final String QUERY =
@@ -80,5 +81,15 @@ class PeriodicBatchFiltersTest {
     List<String> filters = List.of("tag");
     assertEquals(List.of("filters"), PeriodicBatchFilters.invalidFilters(filters));
     assertNull(PeriodicBatchFilters.filterFor(filters, "tag"));
+  }
+
+  @Test
+  void aStringifiedMapForTheQueryEntityTypeIsReadAsTheMap() {
+    String matchAll = "{\"query\":{\"match_all\":{}}}";
+    String stored = JsonUtils.pojoToJson(Map.of("query", matchAll));
+    assertEquals(matchAll, PeriodicBatchFilters.filterFor(stored, "query"));
+    assertTrue(PeriodicBatchFilters.invalidFilters(stored).isEmpty());
+    assertEquals(
+        List.of("filters.query"), PeriodicBatchFilters.invalidFilters("{\"query\":\"text\"}"));
   }
 }
