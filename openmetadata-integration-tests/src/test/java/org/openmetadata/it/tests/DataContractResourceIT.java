@@ -3623,6 +3623,14 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         mapper.readTree(SdkClients.adminClient().dataContracts().exportToODCSYaml(edited.getId()));
     JsonNode email = exported.at("/schema/0/properties/0");
     assertEquals("email_not_null", email.at("/quality/0/name").asText(), email::toString);
+    assertEquals(
+        "[cdc.cds.CONTACT].[$.data.EMAIL]",
+        email.at("/transformSourceObjects/0").asText(),
+        email::toString);
+    assertEquals(
+        "http://localhost:8585/glossary/Finance-Glossary.Email",
+        email.at("/authoritativeDefinitions/0/url").asText(),
+        email::toString);
     assertEquals(mapper.readTree(yaml).get("customProperties"), exported.get("customProperties"));
   }
 
@@ -3641,39 +3649,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     DataContract refetched = getEntity(updated.getId().toString());
     assertEquals("Description edited outside of ODCS", refetched.getDescription());
     return refetched;
-  }
-
-  @Test
-  void testODCSElementExtensionsSurviveNonODCSUpdate(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    DataContract imported = importODCSWithPassthrough(ns, table);
-
-    assertFalse(
-        nullOrEmpty(imported.getOdcsElementExtensions()),
-        "ODCS import did not persist odcsElementExtensions");
-
-    DataContract refetched = editDescriptionAsNonODCSClient(table, imported);
-    assertFalse(
-        nullOrEmpty(refetched.getOdcsElementExtensions()),
-        "odcsElementExtensions were stripped by a non-ODCS update");
-
-    ODCSDataContract exported =
-        SdkClients.adminClient().dataContracts().exportToODCS(refetched.getId());
-    ODCSSchemaElement exportedColumn = findExportedProperty(exported, "email");
-    assertNotNull(exportedColumn);
-    assertTrue(
-        exportedColumn.getTransformSourceObjects().contains("[cdc.cds.CONTACT].[$.data.EMAIL]"),
-        "ODCS export lost transformSourceObjects after a non-ODCS update");
-    assertFalse(
-        nullOrEmpty(exportedColumn.getAuthoritativeDefinitions()),
-        "ODCS export lost authoritativeDefinitions after a non-ODCS update");
-    assertTrue(
-        exportedColumn.getAuthoritativeDefinitions().stream()
-            .allMatch(
-                definition ->
-                    URI.create("http://localhost:8585/glossary/Finance-Glossary.Email")
-                        .equals(definition.getUrl())),
-        "ODCS export returned an authoritativeDefinition that was never imported");
   }
 
   @Test
