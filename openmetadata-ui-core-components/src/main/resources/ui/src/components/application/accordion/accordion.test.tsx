@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import {
   Accordion,
@@ -85,5 +85,29 @@ describe('AccordionHeader actions', () => {
 
     expect(added).toBe(1);
     expect(toggled).toBe(0);
+  });
+  it('keeps the trigger mounted and focused when actions appear or disappear', () => {
+    const renderHeader = (withActions: boolean) => (
+      <Accordion>
+        <AccordionItem id="ports">
+          <AccordionHeader actions={withActions && <button>Add port</button>}>
+            Ports
+          </AccordionHeader>
+        </AccordionItem>
+      </Accordion>
+    );
+    const { rerender } = render(renderHeader(true));
+    const trigger = screen.getByRole('button', { name: 'Ports' });
+    act(() => trigger.focus());
+
+    rerender(renderHeader(false));
+
+    expect(screen.getByRole('button', { name: 'Ports' })).toBe(trigger);
+    expect(trigger).toHaveFocus();
+
+    rerender(renderHeader(true));
+
+    expect(screen.getByRole('button', { name: 'Ports' })).toBe(trigger);
+    expect(trigger).toHaveFocus();
   });
 });

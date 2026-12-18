@@ -195,21 +195,24 @@ export const AccordionHeader = ({
     </AriaHeading>
   );
 
-  return actions ? (
+  // The wrapper renders even without actions, so actions that come and go (e.g. hidden while
+  // collapsed) never remount the trigger and drop keyboard focus.
+  return (
     <div
       className={cx(
-        'tw:grid tw:gap-x-3',
-        showChevron
-          ? 'tw:grid-cols-[minmax(0,1fr)_auto_auto]'
-          : 'tw:grid-cols-[minmax(0,1fr)_auto]'
+        actions && 'tw:grid tw:gap-x-3',
+        actions &&
+          (showChevron
+            ? 'tw:grid-cols-[minmax(0,1fr)_auto_auto]'
+            : 'tw:grid-cols-[minmax(0,1fr)_auto]')
       )}>
       {header}
-      <div className="tw:relative tw:z-10 tw:col-start-2 tw:row-start-1 tw:flex tw:items-center">
-        {actions}
-      </div>
+      {actions && (
+        <div className="tw:relative tw:z-10 tw:col-start-2 tw:row-start-1 tw:flex tw:items-center">
+          {actions}
+        </div>
+      )}
     </div>
-  ) : (
-    header
   );
 };
 
