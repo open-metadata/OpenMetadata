@@ -716,20 +716,20 @@ export const DataAssetsHeader = ({
     }
 
     return (
-      <Tooltip placement="bottom" title={t('label.source-url')}>
-        <Button
-          color="secondary"
-          data-testid="source-url-button"
-          href={sourceUrl}
-          iconLeading={LinkExternal01}
-          rel="noopener noreferrer"
-          size="sm"
-          target="_blank">
-          {t('label.view-in-service-type', {
-            serviceType: get(dataAsset, 'serviceType', ''),
-          })}
-        </Button>
-      </Tooltip>
+      <Button
+        color="secondary"
+        data-testid="source-url-button"
+        href={sourceUrl}
+        iconLeading={LinkExternal01}
+        rel="noopener noreferrer"
+        size="sm"
+        target="_blank"
+        tooltip={t('label.source-url')}
+        tooltipPlacement="bottom">
+        {t('label.view-in-service-type', {
+          serviceType: get(dataAsset, 'serviceType', ''),
+        })}
+      </Button>
     );
   }, [dataAsset, t]);
 
