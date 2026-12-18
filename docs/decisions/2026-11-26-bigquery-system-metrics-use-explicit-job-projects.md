@@ -1,7 +1,7 @@
 # BigQuery system metrics use explicit job projects and one UTC window
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-26 (initial)
+- **Revisions:** v1 2026-11-26 (initial) · v2 2026-12-18 (profiler settings and project count)
 - **Deciders:** OpenMetadata contributors
 - **Guard:** BigQuery profiler SQL and system profile unit tests, plus the two-project BigQuery CLI profile test
 - **Related:** [#37983](https://github.com/open-metadata/OpenMetadata/issues/37983), ADR:2026-11-03-bigquery-daily-shards-use-stable-logical-tables, ADR:2026-10-15-snowflake-system-metrics-scan-query-history-per-table-batch
@@ -21,3 +21,9 @@ Capture one UTC calendar window at the start of the run. Allow 1–30 dates, wit
 Each authorized additional project adds a view scan. The caps bound client memory and write size. Evaluate billed bytes and duration before enabling the wider scope. If per-table scans exceed the staging budget, use the existing profiler table batch window to share scans while keeping exact table filters and complete buckets.
 
 A replay with the same scope can replace a bucket with newly visible jobs. Writers on the same table must use the same scope. A rollback to a narrower scope must avoid writing buckets that overlap the larger scope. The counts describe completed DML statements and can include statements from rolled-back transactions.
+
+## Amendment — 2026-12-18
+
+The profiler pipeline owns the project list and lookback. The form lets users edit and save them before selecting `system`, since Scope & Behaviour appears before the metric selector. Only `system` uses these settings. BigQuery, Databricks, Exasol, Redshift and Snowflake default to two UTC calendar days.
+
+The BigQuery project list has no application-level count limit. A pipeline can cover more than ten execution projects without splitting writes to the same table across pipelines. Each additional distinct project increases query size and scan cost. BigQuery query limits and the collector's row and output limits still apply.

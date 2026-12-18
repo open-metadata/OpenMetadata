@@ -15,7 +15,10 @@ Snowflake models
 import urllib
 from collections.abc import Generator
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from metadata.profiler.metrics.system.system import SystemMetricsWindow
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 from requests.utils import quote  # pyright: ignore[reportPrivateImportUsage]
@@ -169,6 +172,7 @@ class SnowflakeQueryLogEntry(BaseModel):
         session: Session,
         table_names: list[str],
         service_connection_config: SnowflakeConnection,
+        window: "SystemMetricsWindow",
     ) -> Generator["SnowflakeQueryLogEntry", None, None]:
         """Yield the DML of any of `table_names` one row at a time. A busy account logs
         millions of DML per day with arbitrarily long QUERY_TEXT, so the rows are never
@@ -178,6 +182,7 @@ class SnowflakeQueryLogEntry(BaseModel):
                 build_batched_query_log_query(
                     account_usage_schema=quote_account_usage_schema(service_connection_config.accountUsageSchema),
                     table_names=table_names,
+                    window=window,
                 )
             )
         )
@@ -251,6 +256,7 @@ class SnowflakeDynamicTableRefreshEntry(BaseModel):
         session: Session,
         table_names: list[str],
         service_connection_config: SnowflakeConnection,
+        window: "SystemMetricsWindow",
     ) -> Generator["SnowflakeDynamicTableRefreshEntry", None, None]:
         """Yield the refreshes of any of the dynamic tables named in `table_names`."""
         rows = session.execute(
@@ -258,6 +264,7 @@ class SnowflakeDynamicTableRefreshEntry(BaseModel):
                 build_batched_dynamic_table_refresh_history_query(
                     account_usage_schema=quote_account_usage_schema(service_connection_config.accountUsageSchema),
                     table_names=table_names,
+                    window=window,
                 )
             )
         )

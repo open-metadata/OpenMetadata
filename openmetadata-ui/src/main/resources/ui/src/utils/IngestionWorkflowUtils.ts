@@ -46,6 +46,28 @@ import testSuitePipeline from '../jsons/ingestionSchemas/testSuitePipeline.json'
 import ProfilerConfigurationClassBase from '../pages/ProfilerConfigurationPage/ProfilerConfigurationClassBase';
 import { t } from './i18next/LocalUtil';
 
+const SYSTEM_METRICS_SERVICES = new Set([
+  'BigQuery',
+  'Databricks',
+  'Exasol',
+  'Redshift',
+  'Snowflake',
+]);
+
+export const getHiddenSystemMetricsFields = (
+  pipeline: WorkflowType,
+  service: string | undefined
+): ('systemMetricsJobProjectIds' | 'systemMetricsLookbackDays')[] => {
+  if (pipeline !== WorkflowType.Profiler) {
+    return [];
+  }
+  if (!service || !SYSTEM_METRICS_SERVICES.has(service)) {
+    return ['systemMetricsJobProjectIds', 'systemMetricsLookbackDays'];
+  }
+
+  return service === 'BigQuery' ? [] : ['systemMetricsJobProjectIds'];
+};
+
 // Keyed lookup instead of a switch — each entry mirrors one former case label,
 // with METADATA_SERVICES/DATABASE_SERVICES sharing a value like the original
 // fallthrough. Missing keys (the former `default`) fall back to `{}`.

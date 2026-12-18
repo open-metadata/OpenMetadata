@@ -28,6 +28,7 @@ from sqlalchemy_bigquery.base import BigQueryDialect
 
 from metadata.generated.schema.entity.data.table import TableType
 from metadata.generated.schema.entity.services.connections.database.bigQueryConnection import BigQueryConnection
+from metadata.generated.schema.metadataIngestion.databaseServiceProfilerPipeline import DatabaseServiceProfilerPipeline
 from metadata.profiler.interface.sqlalchemy.bigquery.profiler_interface import (
     BigQueryProfilerInterface,
 )
@@ -37,6 +38,7 @@ from metadata.profiler.interface.sqlalchemy.profiler_interface import (
 from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.metrics.static.unique_count import UniqueCount
 from metadata.profiler.metrics.system.bigquery.system import BigQuerySystemMetricsComputer
+from metadata.profiler.source.database.bigquery.profiler_source import BigQueryProfilerSource
 
 TABLE_NAME = "users"
 # Mirrors BigQueryProfilerInterface._get_struct_columns, which names a STRUCT subfield
@@ -247,11 +249,17 @@ def _system_metrics_interface(location, config, table_type=TableType.Regular):
         {
             "credentials": {"gcpConfig": {"type": "gcp_adc"}},
             "usageLocation": location,
-            **config,
+            "billingProjectId": config.get("billingProjectId"),
         }
     )
+    pipeline = DatabaseServiceProfilerPipeline.model_validate(
+        {k: v for k, v in config.items() if k != "billingProjectId"}
+    )
+    source = BigQueryProfilerSource.__new__(BigQueryProfilerSource)
+    source.run_started_at = RUN_STARTED
     return SimpleNamespace(
         service_connection_config=connection,
+        source_config=pipeline,
         system_metrics_class=BigQuerySystemMetricsComputer,
         table_entity=SimpleNamespace(
             tableType=table_type,
@@ -261,7 +269,7 @@ def _system_metrics_interface(location, config, table_type=TableType.Regular):
         ),
         session=Mock(spec=Session),
         status=Mock(),
-        run_started_at=RUN_STARTED,
+        system_metrics_window=source._system_metrics_window(pipeline),
     )
 
 
@@ -269,6 +277,12 @@ def _system_metrics_interface(location, config, table_type=TableType.Regular):
     ("location", "config", "projects", "lookback_days"),
     [
         ("US", {}, ["table-project"], 2),
+        (
+            "US",
+            {"systemMetricsJobProjectIds": [f"project-{n}" for n in range(11)]},
+            ["table-project", *[f"project-{n}" for n in range(11)]],
+            2,
+        ),
         ("EU", {"billingProjectId": "billing-project", "systemMetricsJobProjectIds": []}, ["billing-project"], 2),
         (
             "europe-west4",

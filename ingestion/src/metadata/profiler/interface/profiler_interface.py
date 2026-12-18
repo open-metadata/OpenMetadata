@@ -35,7 +35,7 @@ from metadata.ingestion.api.status import Status
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.profiler.metrics.core import MetricTypes
 from metadata.profiler.metrics.registry import Metrics
-from metadata.profiler.metrics.system.system import System
+from metadata.profiler.metrics.system.system import System, SystemMetricsWindow
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.sampler.sampler_interface import SamplerInterface
 from metadata.utils.collaborative_super import Root
@@ -62,6 +62,8 @@ class ProfilerProcessorStatus(Status):
 
 class ProfilerInterface(Root, ABC):
     """Protocol interface for the profiler processor"""
+
+    system_metrics_window: SystemMetricsWindow
 
     def __init__(  # pylint: disable=too-many-arguments
         self,
