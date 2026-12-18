@@ -59,7 +59,7 @@ const KPIFormFields = ({ form, chartItems, isEditing }: KPIFormFieldsProps) => {
   const metricType = form.watch('metricType');
   const startLabel = t('label.start-entity', { entity: t('label.date') });
 
-  // Past days stay pickable (ADR:2026-12-18-kpi-dates-may-be-in-the-past); these handlers keep the dates in order.
+  // Past days stay pickable (ADR:2026-12-18-kpi-dates-may-be-in-the-past).
   // A start date counts from the start of its day; an end date before it moves the start back.
   const handleStartDate = (value: DateTime | null) => {
     const startDate = value?.startOf('day') ?? null;

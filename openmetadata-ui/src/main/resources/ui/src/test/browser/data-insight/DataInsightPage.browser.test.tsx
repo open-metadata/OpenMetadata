@@ -332,7 +332,7 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
     await expect.element(kpiRow(OWNER_KPI.name)).toHaveTextContent(/50%/);
   });
 
-  test("moves an existing KPI's start date back to an earlier day", async () => {
+  test("moves an existing KPI's start and end dates to past days", async () => {
     const { kpi } = serveDataInsight();
     await openDataInsight('kpi');
     await userEvent.click(
@@ -346,16 +346,27 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
       .toHaveValue(OWNER_KPI.targetValue);
 
     const start = new Date(Date.now() - 40 * DAY_MS);
+    const end = new Date(Date.now() - 5 * DAY_MS);
     await pickDate(page.getByTestId('start-date').getByRole('button'), start);
+    await pickDate(page.getByTestId('end-date').getByRole('button'), end);
     await userEvent.click(page.getByTestId('submit-btn'));
 
     await expect.poll(() => kpi.patches.length).toBe(1);
 
-    expect(kpi.patches[0]).toContainEqual({
-      op: 'replace',
-      path: '/startDate',
-      value: new Date(start).setHours(0, 0, 0, 0),
-    });
+    expect(kpi.patches[0]).toEqual(
+      expect.arrayContaining([
+        {
+          op: 'replace',
+          path: '/startDate',
+          value: new Date(start).setHours(0, 0, 0, 0),
+        },
+        {
+          op: 'replace',
+          path: '/endDate',
+          value: new Date(end).setHours(23, 59, 59, 999),
+        },
+      ])
+    );
   });
 
   test('deletes a KPI after confirming', async () => {

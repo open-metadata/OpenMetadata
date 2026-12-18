@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-18 (initial)
 - **Deciders:** Data Insights, UI team
-- **Guard:** `src/test/browser/data-insight/DataInsightPage.browser.test.tsx` (adds a KPI with a past start; moves an existing KPI's start back)
+- **Guard:** `src/test/browser/data-insight/DataInsightPage.browser.test.tsx` (adds a KPI with a past start; moves an existing KPI's start and end dates to past days)
 - **Related:** #40951 (reverses the UI rule from #8752)
 
 ## Context
