@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -765,6 +766,88 @@ class SearchIndexRetryWorkerTest {
     verify(queue).enqueueRetry(eq(record), eq(STATUS_FAILED), any());
     verify(queue, never()).updateFailureAndRetryCount(any(), any(), any(), any(), any());
     verify(queue, never()).enqueue(any(), any(), any(), any());
+  }
+
+  @Test
+  void aStopPreservesTheAttemptOfACompletedReplayWithQueuedRefresh() throws Exception {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class, CALLS_REAL_METHODS);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
+    final SearchRepository repository = mock(SearchRepository.class);
+    final AtomicReference<InheritedReferenceReconciler.ReplayClaim> claim = new AtomicReference<>();
+    when(repository.propagateEntityAfterRetry(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              claim.set(invocation.getArgument(2));
+              return true;
+            });
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, repository);
+    final SearchIndexRetryRecord record = replayRecord(2);
+    final AtomicReference<SearchIndexRetryRecord> recreated = new AtomicReference<>();
+    doAnswer(
+            invocation -> {
+              recreated.set(
+                  new SearchIndexRetryRecord(
+                      record.getEntityId(),
+                      record.getEntityFqn(),
+                      null,
+                      invocation.getArgument(3),
+                      record.getEntityType(),
+                      invocation.getArgument(4),
+                      null));
+              return null;
+            })
+        .when(queue)
+        .lockOrCreate(anyString(), anyString(), anyString(), anyString(), anyInt());
+    when(queue.readLockedRecord(record.getEntityId(), record.getEntityFqn()))
+        .thenAnswer(invocation -> recreated.get());
+    final VectorIndexService vector = mock(VectorIndexService.class);
+    final CountDownLatch started = new CountDownLatch(1);
+    when(vector.executeGenericRequest(anyString(), anyString(), anyString()))
+        .thenAnswer(
+            invocation -> {
+              started.countDown();
+              try {
+                new CountDownLatch(1).await();
+              } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+              }
+              return "{}";
+            });
+    final ChildChunkAccessRefresh refresh = ChildChunkAccessRefresh.forServer(() -> vector);
+    final List<ChildChunkAccessRefresh.Children> children =
+        List.of(
+            new ChildChunkAccessRefresh.Children(
+                List.of("table_search_index"),
+                List.of(Entity.TABLE),
+                "database.id",
+                record.getEntityId()));
+    try {
+      refresh.schedule(ChildChunkAccessRefresh.Refresh.ofChildren(children, () -> {}));
+      assertTrue(started.await(10, TimeUnit.SECONDS));
+      retryWorker.propagateAfterRetry(entity(false), record);
+      claim.get().finished();
+      refresh.schedule(ChildChunkAccessRefresh.Refresh.ofChildren(children, claim.get()::requeue));
+      refresh.schedule(ChildChunkAccessRefresh.Refresh.ofChildren(children, claim.get()::requeue));
+    } finally {
+      refresh.close();
+    }
+    verify(queue)
+        .lockOrCreate(
+            record.getEntityId(),
+            record.getEntityFqn(),
+            record.getEntityType(),
+            STATUS_PENDING_RETRY_2,
+            2);
+    verify(queue)
+        .saveRetriedReason(
+            record.getEntityId(),
+            record.getEntityFqn(),
+            record.getFailureReason(),
+            STATUS_PENDING_RETRY_2,
+            2);
   }
 
   /**

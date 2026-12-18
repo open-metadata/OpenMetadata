@@ -245,7 +245,11 @@ public final class ChildChunkAccessRefresh {
                 + "stopped; it goes to the search retry queue",
             refresh.subject(),
             MAX_QUEUED_PARENTS);
-        requeue(refresh, QUEUE_FULL);
+        requeue(
+            refresh,
+            executor instanceof ExecutorService service && service.isShutdown()
+                ? STOPPED
+                : QUEUE_FULL);
       }
     }
   }

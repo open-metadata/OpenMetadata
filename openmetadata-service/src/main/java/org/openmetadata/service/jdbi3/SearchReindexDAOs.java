@@ -1215,13 +1215,13 @@ public interface SearchReindexDAOs {
     @ConnectionAwareSqlUpdate(
         value =
             "INSERT INTO search_index_retry_queue (entityId, entityFqn, status, entityType, retryCount, claimedAt) "
-                + "VALUES (:entityId, :entityFqn, :status, :entityType, :retryCount, CASE WHEN :retryCount > 0 THEN NOW() ELSE NULL END) "
+                + "VALUES (:entityId, :entityFqn, :status, :entityType, :retryCount, CASE WHEN :status <> 'PENDING' THEN NOW() ELSE NULL END) "
                 + "ON DUPLICATE KEY UPDATE entityId = entityId",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
         value =
             "INSERT INTO search_index_retry_queue (entityId, entityFqn, status, entityType, retryCount, claimedAt) "
-                + "VALUES (:entityId, :entityFqn, :status, :entityType, :retryCount, CASE WHEN :retryCount > 0 THEN NOW() ELSE NULL END) "
+                + "VALUES (:entityId, :entityFqn, :status, :entityType, :retryCount, CASE WHEN :status <> 'PENDING' THEN NOW() ELSE NULL END) "
                 + "ON CONFLICT (entityId, entityFqn) DO UPDATE SET entityId = EXCLUDED.entityId",
         connectionType = POSTGRES)
     void lockOrCreate(
@@ -1286,15 +1286,32 @@ public interface SearchReindexDAOs {
         SearchIndexRetryRecord failed,
         String status,
         Function<SearchIndexRetryRecord, String> reasonForRow) {
-      String entityId = failed.getEntityId();
-      String entityFqn = failed.getEntityFqn();
-      int nextCount = failed.getRetryCount() + 1;
+      return saveLateRetry(failed, status, reasonForRow, failed.getRetryCount() + 1);
+    }
+
+    /** A refresh dropped after replay completion keeps the attempt budget of that replay. */
+    @Transaction
+    default void enqueueDeferred(
+        final SearchIndexRetryRecord record,
+        final String status,
+        final Function<SearchIndexRetryRecord, String> reasonForRow) {
+      saveLateRetry(record, status, reasonForRow, record.getRetryCount());
+    }
+
+    private String saveLateRetry(
+        final SearchIndexRetryRecord failed,
+        final String status,
+        final Function<SearchIndexRetryRecord, String> reasonForRow,
+        final int nextCount) {
+      final String entityId = failed.getEntityId();
+      final String entityFqn = failed.getEntityFqn();
       lockOrCreate(entityId, entityFqn, failed.getEntityType(), status, nextCount);
       SearchIndexRetryRecord current = readLockedRecord(entityId, entityFqn);
       // A late failure may still find the old row deferred after shutdown. Advance its backoff
       // without consuming another attempt when a newer retry has already advanced it.
       boolean advance =
-          current.getStatus().startsWith("PENDING_RETRY_")
+          nextCount > failed.getRetryCount()
+              && current.getStatus().startsWith("PENDING_RETRY_")
               && current.getRetryCount() == failed.getRetryCount()
               && Objects.equals(current.getFailureReason(), failed.getFailureReason());
       String savedStatus =

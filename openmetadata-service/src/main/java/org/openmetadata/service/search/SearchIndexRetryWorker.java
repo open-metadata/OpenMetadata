@@ -618,6 +618,7 @@ public class SearchIndexRetryWorker implements Managed {
     private final SearchIndexRetryRecord record;
     private boolean ended;
     private boolean chunkFailed;
+    private boolean chunkDroppedAtStop;
     private boolean failureCounted;
     private boolean deferred;
 
@@ -632,6 +633,9 @@ public class SearchIndexRetryWorker implements Managed {
         heldClaims.remove(record);
         if (chunkFailed) {
           recordCountedFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON);
+        } else if (chunkDroppedAtStop) {
+          deferred = true;
+          recordReconcileMissed(record, InheritedReferenceReconciler.STOPPED);
         } else {
           completeClaim(record);
         }
@@ -653,20 +657,28 @@ public class SearchIndexRetryWorker implements Managed {
       }
     }
 
-    // A chunk refresh that the stop which deferred this replay dropped is scheduled again by the
-    // deferred replay; it did not fail, so it consumes no attempt.
     @Override
     public synchronized void requeue() {
-      if (!chunkFailed
-          && !failureCounted
-          && !(deferred && ChildChunkAccessRefresh.requeuingDroppedAtStop())) {
-        chunkFailed = true;
-        if (ended) {
-          final String status = retryableNextStatus(record.getRetryCount());
-          if (SearchIndexRetryQueue.enqueueRetry(
-                  collectionDAO, record, status, ChildChunkAccessRefresh.REQUEUE_REASON)
-              && STATUS_FAILED.equals(status)) {
-            reportExhausted(record, ChildChunkAccessRefresh.REQUEUE_REASON);
+      if (!chunkFailed && !failureCounted) {
+        if (ChildChunkAccessRefresh.requeuingDroppedAtStop()) {
+          chunkDroppedAtStop = true;
+          if (ended && !deferred) {
+            deferred = true;
+            final String status =
+                record.getRetryCount() >= MAX_PROCESSING_ATTEMPTS - 1
+                    ? STATUS_PENDING_RETRY_2
+                    : STATUS_PENDING_RETRY_1;
+            SearchIndexRetryQueue.enqueueDeferred(collectionDAO, record, status);
+          }
+        } else {
+          chunkFailed = true;
+          if (ended) {
+            final String status = retryableNextStatus(record.getRetryCount());
+            if (SearchIndexRetryQueue.enqueueRetry(
+                    collectionDAO, record, status, ChildChunkAccessRefresh.REQUEUE_REASON)
+                && STATUS_FAILED.equals(status)) {
+              reportExhausted(record, ChildChunkAccessRefresh.REQUEUE_REASON);
+            }
           }
         }
       }

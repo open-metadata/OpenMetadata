@@ -57,6 +57,30 @@ class InheritedReferenceReconcilerShutdownAndReplayTest
     assertEquals(2.0, missed(InheritedReferenceReconciler.STOPPED));
   }
 
+  @Test
+  void aStopDefersWorkWhoseClientClearsTheInterrupt() throws Exception {
+    final CountDownLatch started = new CountDownLatch(1);
+    final InheritedReferenceReconciler reconciler =
+        InheritedReferenceReconciler.forServer(
+            reconcile -> {
+              started.countDown();
+              try {
+                new CountDownLatch(1).await();
+              } catch (InterruptedException interrupted) {
+                throw new IOException("the request was interrupted", interrupted);
+              }
+            });
+    try {
+      reconciler.schedule(change("svc.db"));
+      assertTrue(started.await(10, TimeUnit.SECONDS));
+    } finally {
+      reconciler.close();
+    }
+    assertEquals(1, requeued.get());
+    assertEquals(1.0, missed(InheritedReferenceReconciler.STOPPED));
+    assertEquals(0.0, missed(InheritedReferenceReconciler.FAILED));
+  }
+
   /**
    * A change in progress that does not reach its next page within the stop wait, such as a page
    * of many tables under load, still goes to the retry queue, from the stop, and only once.

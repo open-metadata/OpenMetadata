@@ -153,6 +153,29 @@ public final class SearchIndexRetryQueue {
     return exhausted;
   }
 
+  static void enqueueDeferred(
+      final CollectionDAO collectionDAO, final SearchIndexRetryRecord record, final String status) {
+    try {
+      DeadlockRetry.run(
+          () ->
+              collectionDAO
+                  .searchIndexRetryQueueDAO()
+                  .enqueueDeferred(record, status, current -> deferredReason(record, current)));
+      Metrics.counter("search.retry.enqueued").increment();
+    } catch (RuntimeException e) {
+      reportEnqueueFailure(record.getEntityId(), record.getEntityFqn(), e);
+    }
+  }
+
+  private static String deferredReason(
+      final SearchIndexRetryRecord record, final SearchIndexRetryRecord current) {
+    final String reason = record.getFailureReason();
+    final String stored = current.getFailureReason();
+    return stored == null || stored.equals(reason)
+        ? reason
+        : mergePropagationContext(stored, reason);
+  }
+
   private static void reportEnqueueFailure(String entityId, String entityFqn, RuntimeException e) {
     Metrics.counter("search.retry.enqueue_failed").increment();
     LOG.warn(

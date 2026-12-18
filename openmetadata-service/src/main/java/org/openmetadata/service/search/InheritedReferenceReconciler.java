@@ -473,7 +473,9 @@ final class InheritedReferenceReconciler {
     } finally {
       running.compareAndSet(run, null);
       if (!ended && run.takeOver()) {
-        requeue(run.unfinished(), Thread.currentThread().isInterrupted() ? STOPPED : FAILED);
+        requeue(
+            run.unfinished(),
+            Thread.currentThread().isInterrupted() || isStopped() ? STOPPED : FAILED);
       }
     }
   }

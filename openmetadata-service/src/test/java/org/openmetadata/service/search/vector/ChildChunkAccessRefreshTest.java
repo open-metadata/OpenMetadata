@@ -581,6 +581,8 @@ class ChildChunkAccessRefreshTest {
     children.schedule(ofSchemaChildren());
 
     assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
+    assertEquals(1, missed("stopped"));
+    assertEquals(0, missed("queue_full"));
   }
 
   /** Runs a task as a pool thread does: what it throws ends the task, not the caller. */
