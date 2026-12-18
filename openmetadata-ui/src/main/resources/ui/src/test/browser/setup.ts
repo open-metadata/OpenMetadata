@@ -25,11 +25,52 @@ import { resetSettingsHashForTests } from '../../hooks/useSettingsHash';
 import { queryClient } from '../../queryClient';
 import '../../styles/globalStyles';
 import i18next from '../../utils/i18next/LocalUtil';
+import { swTokenStorage } from '../../utils/SwTokenStorage';
 import { recordImpact } from './impact';
 import { worker } from './msw';
 import { networkIdle } from './network';
 
 initCoreI18n(i18next);
+
+// MSW's service worker takes /app-worker.js's place, so token storage messages
+// are never answered: each page waited out the message timeout and logged
+// "Token storage service worker is unreachable". Patched on the instance (not
+// vi.spyOn) so a test's vi.restoreAllMocks() cannot undo it.
+const tokenStore = new Map<string, string>();
+Object.assign(swTokenStorage, {
+  getItem: async (key: string) => tokenStore.get(key) ?? null,
+  setItem: async (key: string, value: string) => {
+    tokenStore.set(key, value);
+  },
+  removeItem: async (key: string) => {
+    const value = tokenStore.get(key) ?? null;
+    tokenStore.delete(key);
+
+    return value;
+  },
+  getAllKeys: async () => [...tokenStore.keys()],
+});
+
+// Chromium raises "ResizeObserver loop completed with undelivered
+// notifications" when an observer callback changes layout within the same
+// frame; it is harmless (the rest are delivered next frame) and only adds
+// noise to the run. The event carries no `error`, so Vitest's window listener
+// does not fail the test but console.errors it; drop that one message here.
+// setup.ts is re-imported per test file, so the flag wraps console.error once.
+const resizeObserverFilter = '__omResizeObserverFilter';
+if (!(resizeObserverFilter in globalThis)) {
+  Object.assign(globalThis, { [resizeObserverFilter]: true });
+  // eslint-disable-next-line no-console
+  const consoleError = console.error;
+  // eslint-disable-next-line no-console
+  console.error = (...args: unknown[]) => {
+    const [first] = args;
+    const message = first instanceof Error ? first.message : String(first);
+    if (!message.startsWith('ResizeObserver loop')) {
+      consoleError(...args);
+    }
+  };
+}
 
 declare const __BROWSER_IMPACT__: boolean;
 if (__BROWSER_IMPACT__) {
@@ -110,6 +151,7 @@ afterEach(async () => {
     // Toasts queue as module state whether or not a ToastProvider is mounted;
     // left over, they show in the next test that mounts one, over its rows.
     toastQueue.clear();
+    tokenStore.clear();
 
     expect(unhandled, 'API calls without an MSW handler').toEqual([]);
   }
