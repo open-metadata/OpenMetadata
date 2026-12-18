@@ -4492,13 +4492,20 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   public static void invalidateCacheForReferencersOf(
       UUID fromId, String fromEntity, Relationship relationship) {
-    if (fromId == null || fromEntity == null || relationship == null) {
-      return;
+    if (fromId != null && fromEntity != null && relationship != null) {
+      CollectionDAO collectionDAO = Entity.getCollectionDAO();
+      if (collectionDAO != null) {
+        // Capture referencers while the relationship rows still exist, then route each one through
+        // {@link #invalidateCacheForEntity}. {@link #invalidateCacheForReferencedEntity} also
+        // schedules a delayed {@link EntityCacheRepair} pass that re-evicts any reader that
+        // re-populated the cache from the still-visible DB row during the delete window.
+        fanOutReferencerCaches(collectionDAO, fromId, fromEntity, relationship);
+      }
     }
-    CollectionDAO collectionDAO = Entity.getCollectionDAO();
-    if (collectionDAO == null) {
-      return;
-    }
+  }
+
+  private static void fanOutReferencerCaches(
+      CollectionDAO collectionDAO, UUID fromId, String fromEntity, Relationship relationship) {
     try {
       List<CoreRelationshipDAOs.EntityRelationshipRecord> referencers =
           collectionDAO.relationshipDAO().findTo(fromId, fromEntity, relationship.ordinal());
