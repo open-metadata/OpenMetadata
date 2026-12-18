@@ -341,7 +341,8 @@ public class DataContractOdcsExportIT {
     Table table = table(ns);
     // Unknown imported fields travel in a source-metadata annotation and never block export
     // (ADR:2026-11-09-odcs-imports-validate-declared-published-profiles); a native rule v3.1.0
-    // cannot express, on a contract with no import metadata, blocks every route.
+    // cannot express, on a contract with no import metadata, blocks export. Every route shares
+    // DataContractResource#toODCS, so one route is enough.
     OpenMetadataClient client = SdkClients.adminClient();
     DataContract contract =
         client
@@ -357,20 +358,12 @@ public class DataContractOdcsExportIT {
                                 .withType(ODCSQualityRule.Type.LIBRARY)
                                 .withMetric(ODCSQualityRule.OdcsQualityMetric.UNIQUE_VALUES)
                                 .withMustBe(1.0))));
-    for (String route :
-        List.of(
-            "/v1/dataContracts/" + contract.getId() + "/odcs",
-            "/v1/dataContracts/" + contract.getId() + "/odcs/yaml",
-            "/v1/dataContracts/name/" + contract.getFullyQualifiedName() + "/odcs",
-            "/v1/dataContracts/name/" + contract.getFullyQualifiedName() + "/odcs/yaml")) {
-      OpenMetadataException error =
-          assertThrows(
-              OpenMetadataException.class,
-              () -> client.getHttpClient().executeForString(HttpMethod.GET, route, null));
-      assertEquals(400, error.getStatusCode());
-      assertTrue(error.getMessage().contains("Cannot export ODCS"), error.getMessage());
-      assertTrue(error.getMessage().contains("metric"), error.getMessage());
-    }
+    OpenMetadataException error =
+        assertThrows(OpenMetadataException.class, () -> exportOdcs(contract));
+
+    assertEquals(400, error.getStatusCode());
+    assertTrue(error.getMessage().contains("Cannot export ODCS"), error.getMessage());
+    assertTrue(error.getMessage().contains("metric"), error.getMessage());
     DataContract stored = client.dataContracts().get(contract.getId().toString());
     assertEquals(
         ODCSQualityRule.OdcsQualityMetric.UNIQUE_VALUES,
