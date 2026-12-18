@@ -545,7 +545,10 @@ const LineageSearchSelect = () => {
             ? t('label.assets-and-columns')
             : t('label.asset-plural'),
         })}
-        popoverClassName="tw:min-w-96"
+        // Grow to fit long asset paths, up to half the screen, from the
+        // input's leading edge rather than centred under it.
+        popoverClassName="tw:w-max tw:min-w-(--trigger-width) tw:max-w-[50vw]"
+        popoverPlacement="bottom start"
         shortcut={false}
         size="md"
         value={selectedOption?.id ?? null}
