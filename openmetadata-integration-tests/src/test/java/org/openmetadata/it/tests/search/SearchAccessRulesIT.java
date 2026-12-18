@@ -30,6 +30,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
@@ -50,6 +51,7 @@ import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.api.tests.CreateTestCaseResult;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.entity.classification.Classification;
@@ -70,6 +72,8 @@ import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
@@ -81,6 +85,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.config.OpenMetadataConfig;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.search.IndexMapping;
@@ -90,6 +95,7 @@ import org.openmetadata.service.search.IndexMappingVersionTracker;
 import org.openmetadata.service.search.QueryCostIndexRebuild;
 import org.openmetadata.service.search.SearchIndexFactory;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.TimeSeriesIndexRebuild;
 import org.openmetadata.service.search.indexes.SearchIndex;
 
 /**
@@ -107,6 +113,7 @@ public class SearchAccessRulesIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String RUN_INDEX = "pipelineStatus";
   private static final String COST_INDEX = "queryCostRecord";
+  private static final String RESULT_LIST = "/v1/dataQuality/testCases/testCaseResults/search/list";
   private static final String COLUMN_INDEX = "tableColumn";
   private static final String TABLE_INDEX = "table_search_index";
   private static final String USER_INDEX = "user_search_index";
@@ -152,6 +159,217 @@ public class SearchAccessRulesIT {
     } finally {
       drain(cleanup);
     }
+  }
+
+  @Test
+  void resultSearchPagesAndTotalsUseTheCallersDomain(final TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      final String prefix = ns.shortPrefix();
+      final Domain own = createDomain(admin, prefix + "_own", cleanup);
+      final Domain other = createDomain(admin, prefix + "_other", cleanup);
+      final DatabaseSchema schema = resultSchema(ns);
+      final TestCase allowed =
+          reportTestCaseResult(admin, createTableInDomain(admin, schema, prefix + "_a", own));
+      final TestCase excluded =
+          reportTestCaseResult(admin, createTableInDomain(admin, schema, prefix + "_b", other));
+      final OpenMetadataClient reader = resultReader(admin, prefix, own, cleanup);
+      enableAccessControl(admin, cleanup);
+
+      final String scope = schema.getFullyQualifiedName();
+      awaitResultCases(
+          admin, scope, Set.of(allowed.getFullyQualifiedName(), excluded.getFullyQualifiedName()));
+      for (final boolean latest : List.of(false, true)) {
+        assertResultPage(
+            resultPage(reader, scope, latest, 1, 0), Set.of(allowed.getFullyQualifiedName()), 1);
+        assertResultPage(resultPage(reader, scope, latest, 1, 1), Set.of(), 1);
+        assertResultPage(
+            resultPage(reader, scope, latest, 0, 0),
+            latest ? Set.of(allowed.getFullyQualifiedName()) : Set.of(),
+            1);
+      }
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void existingResultsFollowDomainChangesOnTheirTable(final TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      final String prefix = ns.shortPrefix();
+      final Domain own = createDomain(admin, prefix + "_own", cleanup);
+      final Domain other = createDomain(admin, prefix + "_other", cleanup);
+      final DatabaseSchema schema = resultSchema(ns);
+      final Table table = createTableInDomain(admin, schema, prefix + "_tbl", other);
+      final TestCase testCase = reportTestCaseResult(admin, table);
+      final OpenMetadataClient ownReader = resultReader(admin, prefix + "_own", own, cleanup);
+      final OpenMetadataClient otherReader = resultReader(admin, prefix + "_other", other, cleanup);
+      enableAccessControl(admin, cleanup);
+      final String scope = schema.getFullyQualifiedName();
+      final Set<String> visible = Set.of(testCase.getFullyQualifiedName());
+      awaitResultCases(otherReader, scope, visible);
+
+      admin
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PATCH,
+              "/v1/tables/" + table.getId(),
+              MAPPER.writeValueAsString(
+                  List.of(
+                      Map.of(
+                          "op",
+                          "replace",
+                          "path",
+                          "/domains",
+                          "value",
+                          List.of(own.getEntityReference())))),
+              JSON_PATCH);
+      awaitResultCases(ownReader, scope, visible);
+      awaitResultCases(otherReader, scope, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void theUpgradeRebuildsTestResultsWithKeywordDomains(final TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Deque<Runnable> cleanup = new ArrayDeque<>();
+    final SearchRepository search = Entity.getSearchRepository();
+    try {
+      final String prefix = ns.shortPrefix();
+      final Domain own = createDomain(admin, prefix + "_own", cleanup);
+      final DatabaseSchema schema = resultSchema(ns);
+      final TestCase testCase =
+          reportTestCaseResult(admin, createTableInDomain(admin, schema, prefix + "_tbl", own));
+      final OpenMetadataClient reader = resultReader(admin, prefix, own, cleanup);
+      enableAccessControl(admin, cleanup);
+      final Set<String> visible = Set.of(testCase.getFullyQualifiedName());
+      awaitResultCases(admin, schema.getFullyQualifiedName(), visible);
+
+      cleanup.push(
+          () ->
+              TimeSeriesIndexRebuild.rebuildIfStale(
+                  search, Entity.getCollectionDAO(), Entity.TEST_CASE_RESULT));
+      replaceWithLegacyResultIndex(search);
+      TimeSeriesIndexRebuild.rebuildIfStale(
+          search, Entity.getCollectionDAO(), Entity.TEST_CASE_RESULT);
+
+      awaitResultCases(reader, schema.getFullyQualifiedName(), visible);
+      assertTrue(
+          IndexMappingVersionTracker.create(Entity.getCollectionDAO())
+              .isCurrent(Entity.TEST_CASE_RESULT));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  private static DatabaseSchema resultSchema(final TestNamespace ns) {
+    return DatabaseSchemaTestFactory.createSimpleWithName(
+        "sc" + ns.shortPrefix(), ns, DatabaseServiceTestFactory.createPostgres(ns));
+  }
+
+  private static TestCase reportTestCaseResult(final OpenMetadataClient admin, final Table table) {
+    final TestCase testCase =
+        TestCaseBuilder.create(admin)
+            .name("row_count")
+            .forTable(table)
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "1")
+            .create();
+    admin
+        .testCaseResults()
+        .create(
+            testCase.getFullyQualifiedName(),
+            new CreateTestCaseResult()
+                .withTimestamp(System.currentTimeMillis())
+                .withTestCaseStatus(TestCaseStatus.Success)
+                .withResult("row count"));
+    return testCase;
+  }
+
+  private static OpenMetadataClient resultReader(
+      final OpenMetadataClient admin,
+      final String prefix,
+      final Domain domain,
+      final Deque<Runnable> cleanup) {
+    final Role domainOnly = admin.roles().getByName("DomainOnlyAccessRole");
+    final Role dataConsumer = admin.roles().getByName("DataConsumer");
+    return user(
+        admin,
+        new CreateUser()
+            .withName(prefix + "_result_reader")
+            .withDomains(List.of(domain.getFullyQualifiedName()))
+            .withRoles(List.of(domainOnly.getId(), dataConsumer.getId())),
+        cleanup);
+  }
+
+  private static void awaitResultCases(
+      final OpenMetadataClient reader, final String scope, final Set<String> expected) {
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () ->
+                assertResultPage(
+                    resultPage(reader, scope, false, 10, 0), expected, expected.size()));
+  }
+
+  private static JsonNode resultPage(
+      final OpenMetadataClient reader,
+      final String scope,
+      final boolean latest,
+      final int limit,
+      final int offset)
+      throws IOException {
+    final Map<String, String> query =
+        Map.of(
+            "entityFQN",
+            scope,
+            "latest",
+            Boolean.toString(latest),
+            "limit",
+            Integer.toString(limit),
+            "offset",
+            Integer.toString(offset));
+    final String response =
+        reader
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                RESULT_LIST,
+                null,
+                RequestOptions.builder().queryParams(query).build());
+    return MAPPER.readTree(response);
+  }
+
+  private static void assertResultPage(
+      final JsonNode page, final Set<String> expected, final int total) {
+    final Set<String> cases = new HashSet<>();
+    page.path("data").forEach(row -> cases.add(row.path("testCaseFQN").asText()));
+    assertEquals(expected, cases);
+    assertEquals(expected.size(), page.path("data").size());
+    assertEquals(total, page.path("paging").path("total").asInt());
+  }
+
+  private static void replaceWithLegacyResultIndex(final SearchRepository search) {
+    final IndexMapping mapping = search.getIndexMapping(Entity.TEST_CASE_RESULT);
+    final String index = mapping.getIndexName(search.getClusterAlias());
+    recordAsBuiltFromAnOlderMapping(Entity.TEST_CASE_RESULT);
+    search.deleteIndex(mapping);
+    search
+        .getSearchClient()
+        .createIndex(
+            index,
+            """
+            {"mappings":{"properties":{"domains":{"properties":{"id":{"type":"text"}}}}}}
+            """);
   }
 
   @Test
@@ -1132,14 +1350,14 @@ public class SearchAccessRulesIT {
           .getSearchClient()
           .createEntity(indexName, record.getKey(), MAPPER.writeValueAsString(document));
     }
-    recordAsBuiltFromAnOlderMapping();
+    recordAsBuiltFromAnOlderMapping(Entity.QUERY_COST_RECORD);
   }
 
-  private static void recordAsBuiltFromAnOlderMapping() {
+  private static void recordAsBuiltFromAnOlderMapping(final String entityType) {
     Entity.getCollectionDAO()
         .indexMappingVersionDAO()
         .upsertIndexMappingVersion(
-            Entity.QUERY_COST_RECORD,
+            entityType,
             "mapping-before-access-fields",
             "{}",
             "2.0.9",
@@ -1149,7 +1367,7 @@ public class SearchAccessRulesIT {
 
   /** Leaves the cost index as the database has it, for the tests that run after. */
   private static void rebuildFromTheDatabase(SearchRepository search) {
-    recordAsBuiltFromAnOlderMapping();
+    recordAsBuiltFromAnOlderMapping(Entity.QUERY_COST_RECORD);
     QueryCostIndexRebuild.rebuildIfStale(search, Entity.getCollectionDAO());
   }
 

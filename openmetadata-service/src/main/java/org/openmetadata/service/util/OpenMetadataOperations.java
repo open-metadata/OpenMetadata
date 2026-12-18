@@ -149,6 +149,7 @@ import org.openmetadata.service.search.QueryCostIndexRebuild;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchRepositoryFactory;
+import org.openmetadata.service.search.TimeSeriesIndexRebuild;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.fitness.FitnessVerdict;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
@@ -1390,6 +1391,8 @@ public class OpenMetadataOperations implements Callable<Integer> {
       LOG.info("Update Search Indexes.");
       searchRepository.updateIndexes();
       QueryCostIndexRebuild.rebuildIfStale(searchRepository, collectionDAO);
+      TimeSeriesIndexRebuild.rebuildIfStale(
+          searchRepository, collectionDAO, Entity.TEST_CASE_RESULT);
       LOG.info("Update Index Templates.");
       searchRepository.createOrUpdateIndexTemplates();
       detachOrphanedIndexes();

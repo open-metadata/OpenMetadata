@@ -2824,6 +2824,7 @@ public class SearchRepository {
         listOrEmpty(entity.getDomains()));
     reindexQueriesForDomainSource(
         entityReference.getType(), entityReference.getId(), entity.getFullyQualifiedName());
+    TestCaseResultDomains.afterChange(this, entity.getEntityReference());
   }
 
   /**
@@ -4071,6 +4072,7 @@ public class SearchRepository {
       assetIdsByType.forEach(
           (entityType, assetIds) ->
               propagateInheritedDomainsForType(entityType, assetIds, newDomains));
+      assets.forEach(asset -> TestCaseResultDomains.afterChange(this, asset));
       refreshMovedAssetsChunkAccess(assets);
     }
   }
@@ -4477,7 +4479,7 @@ public class SearchRepository {
       IndexMapping indexMapping,
       EntityInterface<?> entity) {
 
-    reindexQueriesForDomainChange(entityType, changeDescription, entity);
+    refreshDomainDependentDocuments(entityType, changeDescription, entity);
     relabelReferenceCopies(entityType, changeDescription, entity);
 
     if (changeDescription != null && entityType.equalsIgnoreCase(Entity.PAGE)) {
@@ -4576,10 +4578,11 @@ public class SearchRepository {
     }
   }
 
-  private void reindexQueriesForDomainChange(
+  private void refreshDomainDependentDocuments(
       String entityType, ChangeDescription changeDescription, EntityInterface<?> entity) {
     if (hasFieldChange(changeDescription, FIELD_DOMAINS)) {
       reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
+      TestCaseResultDomains.afterChange(this, entity.getEntityReference());
     }
   }
 
