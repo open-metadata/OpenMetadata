@@ -595,6 +595,81 @@ describe('classification status reconciliation', () => {
     });
   });
 
+  it.each([ProgressUpdateType.Processing, ProgressUpdateType.StepComplete])(
+    'keeps the terminal status when a late %s update beats the read',
+    async (updateType) => {
+      let finish!: (value: IngestionPipeline) => void;
+      mockGetIngestionPipelineByFqn.mockReturnValueOnce(
+        new Promise<IngestionPipeline>((resolve) => {
+          finish = resolve;
+        })
+      );
+      const { result } = renderAgentsHook([pipeline()]);
+      act(() => {
+        emit(ProgressUpdateType.Processing, 100, 'run-1', 98);
+        emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+        emit(updateType, 102, 'run-1', 99);
+      });
+
+      await act(async () => {
+        finish(pipeline('run-1', PipelineState.PartialSuccess, 100));
+      });
+
+      expect(result.current.agents[0]).toMatchObject({
+        status: 'partial',
+        currentRunId: 'run-1',
+        assets: 100,
+      });
+    }
+  );
+
+  it.each([ProgressUpdateType.Processing, ProgressUpdateType.StepComplete])(
+    'keeps the confirmed terminal status after a late %s update',
+    async (updateType) => {
+      mockGetIngestionPipelineByFqn.mockResolvedValue(
+        pipeline('run-1', PipelineState.PartialSuccess, 100)
+      );
+      const { result } = renderAgentsHook([pipeline()]);
+      await act(async () => {
+        emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+      });
+      act(() => {
+        emit(updateType, 102, 'run-1', 99);
+      });
+
+      expect(result.current.agents[0]).toMatchObject({
+        status: 'partial',
+        currentRunId: 'run-1',
+        assets: 100,
+      });
+    }
+  );
+
+  it('ignores a pending terminal reply after same-run replacement discovery', async () => {
+    let finish!: (value: IngestionPipeline) => void;
+    mockGetIngestionPipelineByFqn.mockReturnValueOnce(
+      new Promise<IngestionPipeline>((resolve) => {
+        finish = resolve;
+      })
+    );
+    const { result } = renderAgentsHook([pipeline()]);
+    act(() => {
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+      emit(ProgressUpdateType.Discovery, 102, 'run-1', 0);
+      emit(ProgressUpdateType.Processing, 103, 'run-1', 1);
+    });
+    await act(async () => {
+      finish(pipeline('run-1', PipelineState.PartialSuccess, 100));
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'running',
+      currentRunId: 'run-1',
+      assets: 1,
+      errors: 0,
+    });
+  });
+
   it('ignores a status reply after a different run starts', async () => {
     let resolve!: (value: IngestionPipeline) => void;
     mockGetIngestionPipelineByFqn.mockReturnValue(

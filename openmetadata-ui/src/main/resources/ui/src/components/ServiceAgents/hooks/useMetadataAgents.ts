@@ -33,6 +33,7 @@ import { useServiceProgressStream } from './useServiceProgressStream';
 interface LastRunEvent {
   runId: string;
   timestamp: number;
+  updateType: ProgressUpdateType;
 }
 
 const isCurrentStatusReply = (
@@ -44,16 +45,31 @@ const isCurrentStatusReply = (
   lastEvent?.runId === event.runId &&
   lastEvent.timestamp === event.event.timestamp;
 
-const isStaleEvent = (
+const shouldIgnoreProgressEvent = (
   agent: Agent,
   lastEvent: LastRunEvent | undefined,
   event: ServiceProgressEvent
-): boolean =>
-  Boolean(
-    lastEvent &&
-      (agent.isDatabaseAutoClassification || lastEvent.runId === event.runId) &&
-      event.event.timestamp <= lastEvent.timestamp
+): boolean => {
+  if (!lastEvent) {
+    return false;
+  }
+  const sameRun = lastEvent.runId === event.runId;
+  const isOlderEvent =
+    (agent.isDatabaseAutoClassification || sameRun) &&
+    event.event.timestamp <= lastEvent.timestamp;
+  if (isOlderEvent) {
+    return true;
+  }
+  const isCompletedRun =
+    sameRun && isTerminalProgressUpdate(lastEvent.updateType);
+  const isProgressUpdate =
+    !isTerminalProgressUpdate(event.event.updateType) &&
+    event.event.updateType !== ProgressUpdateType.Discovery;
+
+  return (
+    agent.isDatabaseAutoClassification && isCompletedRun && isProgressUpdate
   );
+};
 
 const reconcileStatusReply = (
   mapped: Agent | undefined,
@@ -229,12 +245,13 @@ export const useMetadataAgents = (
       }
       const lastEvent = lastRunEventRef.current.get(event.pipelineFqn);
       const isClassification = currentAgent.isDatabaseAutoClassification;
-      if (isStaleEvent(currentAgent, lastEvent, event)) {
+      if (shouldIgnoreProgressEvent(currentAgent, lastEvent, event)) {
         return;
       }
       const nextRunEvent: LastRunEvent = {
         runId: event.runId,
         timestamp: event.event.timestamp,
+        updateType: event.event.updateType,
       };
       lastRunEventRef.current.set(event.pipelineFqn, nextRunEvent);
 
