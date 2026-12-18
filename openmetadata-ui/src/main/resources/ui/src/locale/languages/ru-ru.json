@@ -3438,6 +3438,7 @@
     "enter-test-case-name": "Введите название тестового примера",
     "enter-test-suite-name": "Введите название набора тестов",
     "enter-text-to-display-for-link": "Введите текст для отображения ссылки. Например, «Документы компании».",
+    "enter-value-example-and-press-enter": "Введите значение (например: {{value}}) и нажмите Enter",
     "enter-your-registered-email": "Введите e-mail для сброса пароля",
     "entities-matching-this-filter-will-not-trigger": "Сущности, соответствующие этому фильтру, не будут запускать рабочий процесс.",
     "entity-already-exists": "{{entity}} уже существует.",

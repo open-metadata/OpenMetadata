@@ -3438,6 +3438,7 @@
     "enter-test-case-name": "테스트 케이스 이름을 입력하세요",
     "enter-test-suite-name": "테스트 스위트 이름을 입력하세요",
     "enter-text-to-display-for-link": "링크에 표시할 텍스트를 입력하세요. 예: \"회사 문서\"",
+    "enter-value-example-and-press-enter": "값을 입력하고 Enter를 누르세요 (예: {{value}})",
     "enter-your-registered-email": "비밀번호 재설정 링크를 받을 등록된 이메일을 입력하세요",
     "entities-matching-this-filter-will-not-trigger": "이 필터와 일치하는 엔터티는 워크플로를 트리거하지 않습니다.",
     "entity-already-exists": "{{entity}}이(가) 이미 존재합니다.",

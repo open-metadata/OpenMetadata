@@ -3438,6 +3438,7 @@
     "enter-test-case-name": "أدخل اسم حالة الاختبار",
     "enter-test-suite-name": "أدخل اسم مجموعة الاختبار",
     "enter-text-to-display-for-link": "أدخل النص الذي سيظهر للرابط. على سبيل المثال، \"مستندات الشركة\".",
+    "enter-value-example-and-press-enter": "أدخل قيمة (مثال: {{value}}) ثم اضغط Enter",
     "enter-your-registered-email": "أدخل بريدك الإلكتروني المسجل للحصول على رابط إعادة تعيين كلمة المرور.",
     "entities-matching-this-filter-will-not-trigger": "الكيانات المطابقة لهذا المرشح لن تؤدي إلى تشغيل سير العمل.",
     "entity-already-exists": "{{entity}} موجود بالفعل.",

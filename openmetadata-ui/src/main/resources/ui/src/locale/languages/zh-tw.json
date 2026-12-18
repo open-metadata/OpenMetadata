@@ -3438,6 +3438,7 @@
     "enter-test-case-name": "輸入測試案例名稱",
     "enter-test-suite-name": "輸入測試套件名稱",
     "enter-text-to-display-for-link": "請輸入連結顯示的文字。例如，「公司文件」。",
+    "enter-value-example-and-press-enter": "輸入值（例如 {{value}}）並按Enter鍵",
     "enter-your-registered-email": "輸入您註冊的電子郵件以取得密碼重設連結。",
     "entities-matching-this-filter-will-not-trigger": "符合此過濾器的實體將不會觸發工作流程。",
     "entity-already-exists": "{{entity}} 已存在。",

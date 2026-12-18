@@ -3438,6 +3438,7 @@
     "enter-test-case-name": "输入测试用例名称",
     "enter-test-suite-name": "输入质控测试集名称",
     "enter-text-to-display-for-link": "请输入链接显示的文本。例如，“公司文档”。",
+    "enter-value-example-and-press-enter": "输入值（例如 {{value}}）并按Enter键",
     "enter-your-registered-email": "输入您注册的电子邮箱以接收密码重置链接",
     "entities-matching-this-filter-will-not-trigger": "与此过滤器匹配的实体将不会触发工作流。",
     "entity-already-exists": "{{entity}}已存在",
