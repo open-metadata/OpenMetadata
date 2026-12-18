@@ -35,12 +35,14 @@ interface UpdateEntityFieldResult<T> {
   data?: T;
 }
 
-// A JSON patch op on the entity's tag list or a column's, nested columns included: `/tags`,
-// `/columns/3/tags/2/style`, `/columns/1/children/0/tags/1`. Other members named `tags`, such as a
-// custom property, are not tag lists.
-const TAG_LIST = '(?:/columns/\\d+(?:/children/\\d+)*)?/tags';
-const TAG_LIST_PATH = new RegExp(`^(${TAG_LIST})(?:/(\\d+))?(?:/|$)`);
-const WHOLE_TAG_LIST_PATH = new RegExp(`^${TAG_LIST}$`);
+// A JSON patch op on a tag list: the entity's (`/tags`) or a child's, at any depth
+// (`/columns/3/tags/2/style`, `/messageSchema/schemaFields/0/children/1/tags/0`, `/tasks/2/tags`).
+// Custom properties live under `/extension`, and one named `tags` is not a tag list.
+const NOT_EXTENSION = '(?!/extension(?:/|$))';
+const TAG_LIST_PATH = new RegExp(
+  `^${NOT_EXTENSION}((?:/[^/]+)*?/tags)(?:/(\\d+))?(?:/|$)`
+);
+const WHOLE_TAG_LIST_PATH = new RegExp(`^${NOT_EXTENSION}(?:/[^/]+)*/tags$`);
 
 const valueAt = (document: unknown, pointer: string): unknown =>
   pointer
@@ -55,19 +57,22 @@ const valueAt = (document: unknown, pointer: string): unknown =>
     );
 
 const asTagList = (value: unknown): TagLabel[] | undefined =>
-  Array.isArray(value) ? (value as TagLabel[]) : undefined;
+  Array.isArray(value) &&
+  value.every((label) => typeof label?.tagFQN === 'string')
+    ? (value as TagLabel[])
+    : undefined;
 
 /**
  * The JSON patch from `original` to `updated`, led by a `test` op for every tag label the patch
- * addresses by position, on the entity and on its columns. Tag ops name labels by index, so a
+ * addresses by position, on the entity and on its children. Tag ops name labels by index, so a
  * patch built from a copy read before another writer (an ingestion bot, another user) changed the
  * tags lands on the wrong labels: it fails, or worse, succeeds and drops the other writer's tags.
  * The tests make the server refuse such a patch instead, and the refusal reads as "changed
  * elsewhere, refresh and retry" (#40290).
  */
-export const compareGuardingTags = <T extends object>(
-  original: T,
-  updated: T
+export const compareGuardingTags = (
+  original: object,
+  updated: object
 ): Operation[] => {
   // Removing a whole list would also drop labels another writer appended, which no test on the
   // labels this copy holds can catch: remove the labels this copy holds, one by one, instead.

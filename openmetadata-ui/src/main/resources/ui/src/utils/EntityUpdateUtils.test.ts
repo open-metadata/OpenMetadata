@@ -276,8 +276,6 @@ describe('EntityUpdateUtils', () => {
       id: '1',
       tags: fqns.map(label),
     });
-    // An entity whose tags may be gone, as after removing the whole list.
-    type Untagged = { id: string; tags?: TagLabel[] };
     const tryApply =
       (
         document: ReturnType<typeof entity>,
@@ -346,7 +344,7 @@ describe('EntityUpdateUtils', () => {
 
     it('removes only the labels it saw when the whole list is removed', () => {
       const original = entity('A.PII');
-      const patch = compareGuardingTags<Untagged>(original, { id: '1' });
+      const patch = compareGuardingTags(original, { id: '1' });
 
       expect(
         applyPatch(deepClone(original), patch, true).newDocument.tags
@@ -358,9 +356,7 @@ describe('EntityUpdateUtils', () => {
     });
 
     it('is refused when a label the whole-list removal saw has changed', () => {
-      const patch = compareGuardingTags<Untagged>(entity('A.PII'), {
-        id: '1',
-      });
+      const patch = compareGuardingTags(entity('A.PII'), { id: '1' });
 
       expect(tryApply(entity('A.Public', 'A.PII'), patch)).toThrow();
     });
@@ -389,6 +385,49 @@ describe('EntityUpdateUtils', () => {
           )
         ).toThrow();
       });
+    });
+
+    describe('on nested tag lists', () => {
+      const topic = (...fqns: string[]) => ({
+        id: '1',
+        messageSchema: {
+          schemaFields: [
+            {
+              name: 'order',
+              children: [{ name: 'email', tags: fqns.map(label) }],
+            },
+          ],
+        },
+      });
+      const pipeline = (...fqns: string[]) => ({
+        id: '1',
+        tasks: [{ name: 'load', tags: fqns.map(label) }],
+      });
+
+      it.each([
+        ['a topic schema field', topic],
+        ['a pipeline task', pipeline],
+      ])(
+        'is refused when another writer changed the tags of %s',
+        (_, build) => {
+          const patch = compareGuardingTags(
+            build('A.Internal', 'A.PII'),
+            build('A.PII')
+          );
+
+          expect(
+            applyPatch(deepClone(build('A.Internal', 'A.PII')), patch, true)
+              .newDocument
+          ).toEqual(build('A.PII'));
+          expect(() =>
+            applyPatch(
+              deepClone(build('A.Internal', 'A.Public', 'A.PII')),
+              patch,
+              true
+            )
+          ).toThrow();
+        }
+      );
     });
 
     // A custom property named `tags` is not a tag list: clearing it must remove it, not empty it.

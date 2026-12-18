@@ -16,7 +16,7 @@ import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { AxiosError } from 'axios';
-import { compare, Operation } from 'fast-json-patch';
+import { Operation } from 'fast-json-patch';
 import type { TFunction } from 'i18next';
 import { isEmpty, isUndefined, toString } from 'lodash';
 import {
@@ -80,6 +80,7 @@ import { getQueryFilterForDatabase } from '../../utils/Database/Database.util';
 import databaseClassBase from '../../utils/Database/DatabaseClassBase';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import {
@@ -351,7 +352,7 @@ const DatabaseDetails: FunctionComponent = () => {
       }
       let jsonPatch: Operation[] = [];
       if (database) {
-        jsonPatch = compare(database, updatedData);
+        jsonPatch = compareGuardingTags(database, updatedData);
       }
 
       return patchDatabaseDetails(database.id ?? '', jsonPatch);

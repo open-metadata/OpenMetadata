@@ -764,7 +764,7 @@ export const setSelected = (option: Locator, selected: boolean) =>
     .toBe(selected);
 
 /** Searches the open classification tag picker for `fqn` and sets its node. */
-const setTagInPicker = async (fqn: string, select?: boolean) => {
+export const setTagInPicker = async (fqn: string, select?: boolean) => {
   const from = searches.length;
   await userEvent.fill(
     page.getByTestId('classification-tag-picker-search'),

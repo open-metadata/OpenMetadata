@@ -15,7 +15,6 @@ import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
 import { isEmpty, isUndefined, omitBy, toString } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -76,6 +75,7 @@ import {
 } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import Fqn from '../../utils/Fqn';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
@@ -317,7 +317,7 @@ const ContainerPage = () => {
 
   const handleUpdateContainerData = useCallback(
     async (updatedData: Container) => {
-      const jsonPatch = compare(
+      const jsonPatch = compareGuardingTags(
         omitBy(containerData, isUndefined),
         updatedData
       );
