@@ -120,8 +120,27 @@ function EditConnectionFormPage() {
   const [isLoading, setIsLoading] = useState(!isOpenMetadataService);
   const [isError, setIsError] = useState(isOpenMetadataService);
   const [serviceDetails, setServiceDetails] = useState<ServicesType>();
-  const [slashedBreadcrumb, setSlashedBreadcrumb] = useState<BreadcrumbItem[]>(
-    []
+  // Translated at render, not in the fetch, so a language change does not
+  // refetch the service and drop unsaved edits.
+  const slashedBreadcrumb = useMemo<BreadcrumbItem[]>(
+    () =>
+      serviceDetails
+        ? [
+            {
+              label: getServiceCategoryLabel(serviceCategory),
+              id: 'service-category',
+            },
+            {
+              label: getEntityName(serviceDetails),
+              id: 'service-name',
+            },
+            {
+              label: t('label.edit-entity', { entity: t('label.connection') }),
+              id: 'edit-connection',
+            },
+          ]
+        : [],
+    [serviceDetails, serviceCategory, t]
   );
   const { activeField, activeFieldMeta, handleFieldFocus } =
     useFieldFocusManagement();
@@ -265,20 +284,6 @@ function EditConnectionFormPage() {
         fields: TabSpecificField.OWNERS,
       });
       setServiceDetails(response);
-      setSlashedBreadcrumb([
-        {
-          label: getServiceCategoryLabel(serviceCategory),
-          id: 'service-category',
-        },
-        {
-          label: getEntityName(response),
-          id: 'service-name',
-        },
-        {
-          label: t('label.edit-entity', { entity: t('label.connection') }),
-          id: 'edit-connection',
-        },
-      ]);
     } catch (err) {
       const error = err as AxiosError;
       if (error.response?.status === 404) {
@@ -289,7 +294,7 @@ function EditConnectionFormPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [serviceCategory, serviceFQN, t]);
+  }, [serviceCategory, serviceFQN]);
 
   // From an effect, not inline: NavigationBlocker is a child, so its effects
   // have detached the history patches by the time this runs.
