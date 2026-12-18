@@ -344,7 +344,7 @@ const KnowledgeCard: FC<KnowledgeCardProps> = ({
               data-testid={
                 isQuickLink ? 'knowledge-link' : 'knowledge-page-link'
               }
-              style={{ textDecoration: 'none', color: 'inherit' }}
+              style={{ textDecoration: 'none', color: 'inherit' }} // style-guard-allow: unlayered global a:hover underline/colour beats tw: utilities
               target={isQuickLink ? '_blank' : '_self'}
               to={path}
               onClick={handleQuickLinkRecentView}>
