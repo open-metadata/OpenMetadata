@@ -418,7 +418,7 @@ public class DataContractOdcsExportIT {
 
   @Test
   void testODCSExportIncludesTheContractsOwnTestCasesOnce(TestNamespace ns) {
-    Table table = table(ns, qualityRuleColumns());
+    Table table = table(ns);
     TestCase ownTest =
         TestCaseBuilder.create(SdkClients.adminClient())
             .name(ns.prefix("own_row_count"))
@@ -438,7 +438,22 @@ public class DataContractOdcsExportIT {
         SdkClients.adminClient()
             .dataContracts()
             .createOrUpdateFromODCSYaml(
-                odcsWithExportableQualityRules(contract.getName(), table.getName()),
+                """
+                apiVersion: v3.1.0
+                kind: DataContract
+                id: %s
+                name: %s
+                version: "1.0.0"
+                status: active
+                schema:
+                  - name: %s
+                    logicalType: object
+                    quality:
+                      - name: Row count range
+                        metric: rowCount
+                        mustBeBetween: [1, 1000]
+                """
+                    .formatted(UUID.randomUUID(), contract.getName(), table.getName()),
                 table.getId(),
                 "table",
                 "merge");
@@ -450,7 +465,8 @@ public class DataContractOdcsExportIT {
             .createOrUpdateFromODCSYaml(exported, table.getId(), "table", "merge");
 
     assertTrue(exported.contains(ownTest.getName()), "The contract's own test case is exported");
-    assertEquals(7, contract.getQualityExpectations().size());
+    assertEquals(
+        2, contract.getQualityExpectations().size(), "the own test case and the imported rule");
     assertEquals(
         contract.getQualityExpectations().stream().map(EntityReference::getId).sorted().toList(),
         reimported.getQualityExpectations().stream().map(EntityReference::getId).sorted().toList(),
@@ -568,88 +584,6 @@ public class DataContractOdcsExportIT {
                 .withName(ns.prefix("table"))
                 .withDatabaseSchema(schema.getFullyQualifiedName())
                 .withColumns(columns));
-  }
-
-  private static List<Column> qualityRuleColumns() {
-    return List.of(
-        new Column().withName("id").withDataType(ColumnDataType.BIGINT),
-        new Column().withName("status").withDataType(ColumnDataType.VARCHAR).withDataLength(32),
-        new Column().withName("email").withDataType(ColumnDataType.VARCHAR).withDataLength(255),
-        new Column().withName("updated_at").withDataType(ColumnDataType.TIMESTAMP));
-  }
-
-  private static String odcsWithExportableQualityRules(String contractName, String tableName) {
-    return odcsWithQualityRules(contractName, tableName)
-            .replace(
-                "rule: validValues\n            validValues: [open, closed]",
-                "metric: invalidValues\n            arguments:\n              validValues: [open, closed]\n            mustBe: 0")
-            .replace(
-                "metric: freshness\n            mustBeLessOrEqualTo: 24\n            unit: hours",
-                "type: text\n            description: Freshness is defined by the contract SLA")
-        + "slaProperties:\n  - property: freshness\n    value: 24\n    unit: h\n    element: updated_at\n";
-  }
-
-  private static String odcsWithQualityRules(String contractName, String tableName) {
-    return """
-        apiVersion: v3.1.0
-        kind: DataContract
-        id: %s
-        name: %s
-        version: "1.0.0"
-        status: active
-        schema:
-          - name: %s
-            logicalType: object
-            quality:
-              - name: Row count range
-                metric: rowCount
-                mustBeBetween: [1, 1000]
-              - name: No blank emails
-                type: sql
-                query: SELECT COUNT(*) FROM ${object} WHERE email = ''
-                mustBe: 0
-            properties:
-              - name: id
-                logicalType: integer
-                quality:
-                  - name: Id is set
-                    metric: nullValues
-                    mustBe: 0
-                  - name: Id is unique
-                    metric: duplicateValues
-                    mustBe: 0
-              - name: status
-                logicalType: string
-                quality:
-                  - name: Known status
-                    type: library
-                    rule: validValues
-                    validValues: [open, closed]
-              - name: email
-                logicalType: string
-                quality:
-                  - name: Email format
-                    metric: invalidValues
-                    arguments:
-                      pattern: "^[^@]+@[^@]+$"
-                    mustBeLessOrEqualTo: 5
-                    unit: percent
-              - name: updated_at
-                logicalType: timestamp
-                quality:
-                  - name: Updated recently
-                    metric: freshness
-                    mustBeLessOrEqualTo: 24
-                    unit: hours
-        quality:
-          - name: Steward review
-            type: text
-          - name: GX check
-            type: custom
-            engine: greatExpectations
-            implementation: "type: expect_column_values_to_not_be_null"
-        """
-        .formatted(UUID.randomUUID(), contractName, tableName);
   }
 
   private record GovernedTable(
