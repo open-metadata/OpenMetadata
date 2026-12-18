@@ -181,7 +181,57 @@ describe('ParameterFields', () => {
     ).toBeInTheDocument();
   });
 
-  it('surfaces the validation message when a value violates a GreaterThanOrEquals rule', async () => {
+  it.each([
+    ['10', '5'],
+    ['10', '0'],
+    ['0', '-5'],
+  ])(
+    'surfaces the validation message for min %s and max %s on a GreaterThanOrEquals rule',
+    async (min, max) => {
+      const definition = {
+        name: 'columnValuesToBeBetween',
+        parameterDefinition: [
+          {
+            name: 'minValue',
+            displayName: 'Min Value',
+            dataType: TestDataType.Number,
+          },
+          {
+            name: 'maxValue',
+            displayName: 'Max Value',
+            dataType: TestDataType.Number,
+            validationRule: {
+              parameterField: 'minValue',
+              rule: Rule.GreaterThanOrEquals,
+            },
+          },
+        ],
+      } as TestDefinition;
+
+      renderWithForm(definition);
+
+      const minInput = screen.getByRole('spinbutton', { name: 'Min Value' });
+      const maxInput = screen.getByRole('spinbutton', { name: 'Max Value' });
+
+      await act(async () => {
+        fireEvent.change(minInput, { target: { value: min } });
+        fireEvent.change(maxInput, { target: { value: max } });
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByText('submit'));
+      });
+
+      await waitFor(() => {
+        expect(
+          screen.getByText('message.maximum-value-error')
+        ).toBeInTheDocument();
+      });
+    }
+  );
+
+  it('skips the GreaterThanOrEquals rule once the dependent field is cleared', async () => {
+    const onSubmit = jest.fn();
     const definition = {
       name: 'columnValuesToBeBetween',
       parameterDefinition: [
@@ -202,14 +252,17 @@ describe('ParameterFields', () => {
       ],
     } as TestDefinition;
 
-    renderWithForm(definition);
+    renderWithForm(definition, undefined, onSubmit);
 
     const minInput = screen.getByRole('spinbutton', { name: 'Min Value' });
-    const maxInput = screen.getByRole('spinbutton', { name: 'Max Value' });
 
+    // A cleared number input holds '', which Number() would read as 0.
     await act(async () => {
-      fireEvent.change(minInput, { target: { value: '10' } });
-      fireEvent.change(maxInput, { target: { value: '5' } });
+      fireEvent.change(minInput, { target: { value: '5' } });
+      fireEvent.change(minInput, { target: { value: '' } });
+      fireEvent.change(screen.getByRole('spinbutton', { name: 'Max Value' }), {
+        target: { value: '-5' },
+      });
     });
 
     await act(async () => {
@@ -217,10 +270,12 @@ describe('ParameterFields', () => {
     });
 
     await waitFor(() => {
-      expect(
-        screen.getByText('message.maximum-value-error')
-      ).toBeInTheDocument();
+      expect(onSubmit).toHaveBeenCalled();
     });
+
+    expect(
+      screen.queryByText('message.maximum-value-error')
+    ).not.toBeInTheDocument();
   });
 
   it('renders one row by default for an Array parameter', () => {

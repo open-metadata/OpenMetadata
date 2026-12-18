@@ -24,7 +24,7 @@ import {
   useFieldDoc,
 } from '@openmetadata/ui-core-components';
 import { Plus, Trash01 } from '@openmetadata/ui-core-components/icons';
-import { isUndefined } from 'lodash';
+import { isNil, isUndefined } from 'lodash';
 import { lazy, useEffect, useRef } from 'react';
 import {
   RegisterOptions,
@@ -219,6 +219,9 @@ const NUMERIC_DATA_TYPES = new Set([
   TestDataType.Float,
 ]);
 
+const isNumericValue = (value: unknown) =>
+  !isNil(value) && value !== '' && !Number.isNaN(Number(value));
+
 const RULE_VALIDATORS: Record<
   Rule,
   (fieldValue: number, value: number) => Promise<void>
@@ -294,15 +297,19 @@ const ParameterFields: React.FC<ParameterFieldsProps> = ({
       const dependentPath = `params.${parameterField}` as const;
 
       rules.validate = async (value) => {
-        const fieldValue = Number(form.getValues(dependentPath as never));
-        const currentValue = Number(value);
+        const fieldValue = form.getValues(dependentPath as never);
         const validator = RULE_VALIDATORS[rule];
 
-        if (!fieldValue || !currentValue || !validator) {
+        // 0 is a real bound, so only a missing or non-numeric value skips the rule.
+        if (
+          !isNumericValue(fieldValue) ||
+          !isNumericValue(value) ||
+          !validator
+        ) {
           return true;
         }
 
-        return validator(fieldValue, currentValue)
+        return validator(Number(fieldValue), Number(value))
           .then(() => true)
           .catch((error: Error) => error.message);
       };

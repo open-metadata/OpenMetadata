@@ -13,7 +13,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EntityType } from '../../../../enums/entity.enum';
 import { getPersonaVersions, updatePersona } from '../../../../rest/PersonaAPI';
-import { VersionHistoryDrawer } from './VersionHistoryDrawer.component';
+import { VersionHistoryPanel } from './VersionHistoryPanel.component';
 
 jest.mock('../../../../rest/PersonaAPI', () => ({
   getPersonaVersions: jest.fn(),
@@ -62,7 +62,7 @@ const mockedUpdatePersona = updatePersona as jest.MockedFunction<
   typeof updatePersona
 >;
 
-describe('VersionHistoryDrawer', () => {
+describe('VersionHistoryPanel', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockedGetPersonaVersions.mockResolvedValue({
@@ -74,43 +74,57 @@ describe('VersionHistoryDrawer', () => {
     });
   });
 
-  it('renders the version timeline newest-first with a Current badge', async () => {
-    render(
-      <VersionHistoryDrawer canEdit open personaId="p1" onClose={jest.fn()} />
+  it('moves focus into the panel on open and returns it to the opener on close', async () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const { unmount } = render(
+      <VersionHistoryPanel canEdit personaId="p1" onClose={jest.fn()} />
     );
+
+    expect(screen.getByTestId('persona-context-version-history')).toHaveFocus();
+
+    await waitFor(() => expect(mockedGetPersonaVersions).toHaveBeenCalled());
+    unmount();
+
+    expect(opener).toHaveFocus();
+
+    opener.remove();
+  });
+
+  it('renders the version timeline newest-first with a Current badge', async () => {
+    render(<VersionHistoryPanel canEdit personaId="p1" onClose={jest.fn()} />);
 
     await waitFor(() =>
       expect(mockedGetPersonaVersions).toHaveBeenCalledWith('p1')
     );
 
-    expect(await screen.findByTestId('version-dot-1.2')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('version-selector-v1.2')
+    ).toBeInTheDocument();
     expect(screen.getAllByTestId('user-popover-card')[0]).toHaveTextContent(
       'harsha'
     );
-    expect(screen.getByTestId('version-dot-1.1')).toBeInTheDocument();
-    expect(screen.getByText('label.current')).toBeInTheDocument();
+    expect(screen.getByTestId('version-selector-v1.1')).toBeInTheDocument();
+    expect(screen.queryByText('label.current')).not.toBeInTheDocument();
   });
 
-  it('does not fetch versions while closed', () => {
-    render(
-      <VersionHistoryDrawer
-        canEdit
-        open={false}
-        personaId="p1"
-        onClose={jest.fn()}
-      />
-    );
+  it('closes through the header close button', async () => {
+    const onClose = jest.fn();
+    render(<VersionHistoryPanel canEdit personaId="p1" onClose={onClose} />);
 
-    expect(mockedGetPersonaVersions).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByTestId('version-history-close'));
+
+    expect(onClose).toHaveBeenCalled();
   });
 
   it('restores an older version through a confirmation step', async () => {
     mockedUpdatePersona.mockResolvedValue({} as never);
     const onRestored = jest.fn();
     render(
-      <VersionHistoryDrawer
+      <VersionHistoryPanel
         canEdit
-        open
         personaId="p1"
         onClose={jest.fn()}
         onRestored={onRestored}
@@ -130,15 +144,10 @@ describe('VersionHistoryDrawer', () => {
 
   it('hides restore actions when the user cannot edit', async () => {
     render(
-      <VersionHistoryDrawer
-        open
-        canEdit={false}
-        personaId="p1"
-        onClose={jest.fn()}
-      />
+      <VersionHistoryPanel canEdit={false} personaId="p1" onClose={jest.fn()} />
     );
 
-    await screen.findByTestId('version-dot-1.2');
+    await screen.findByTestId('version-selector-v1.2');
 
     expect(screen.queryByTestId('restore-version-1.1')).not.toBeInTheDocument();
   });

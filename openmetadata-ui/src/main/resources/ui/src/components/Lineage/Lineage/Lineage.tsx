@@ -1714,11 +1714,16 @@ export const Lineage = ({
         setActiveNode(node);
         setSelectedNode(toDrawerEntity(node));
         openDrawer();
-        handleLineageTracing(node);
+        // Scene nodes are keyed by scene id (`table:<uuid>`) while scene edges
+        // carry entity UUIDs, so tracing here would dim every edge.
+        if (!isPlatformLineage) {
+          handleLineageTracing(node);
+        }
       }
     },
     [
       handleLineageTracing,
+      isPlatformLineage,
       openDrawer,
       selectLoadMoreNode,
       setActiveNode,

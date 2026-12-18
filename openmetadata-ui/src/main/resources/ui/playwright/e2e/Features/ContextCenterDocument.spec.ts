@@ -837,10 +837,7 @@ test.describe('Context Center - Documents Page', () => {
       const updatedByText = await updatedByEl.textContent();
       expect(updatedByText?.trim().length).toBeGreaterThan(0);
 
-      const updatedAtEl = row.getByTestId('document-updated-at');
-      await expect(updatedAtEl).toBeVisible();
-      const updatedAtText = await updatedAtEl.textContent();
-      expect(updatedAtText?.trim().length).toBeGreaterThan(0);
+      await expect(row.getByTestId('document-updated-at')).toHaveCount(0);
 
       await expect(row.getByTestId('document-folder-name')).toHaveText(
         folderName
