@@ -23,7 +23,6 @@ import static org.openmetadata.service.Entity.QUERY;
 import static org.openmetadata.service.Entity.RAW_COST_ANALYSIS_REPORT_DATA;
 import static org.openmetadata.service.Entity.WEB_ANALYTIC_ENTITY_VIEW_REPORT_DATA;
 import static org.openmetadata.service.Entity.WEB_ANALYTIC_USER_ACTIVITY_REPORT_DATA;
-import static org.openmetadata.service.search.SearchClient.ADD_DOMAINS_SCRIPT;
 import static org.openmetadata.service.search.SearchClient.ADD_FOLLOWERS_SCRIPT;
 import static org.openmetadata.service.search.SearchClient.CASCADE_CERTIFICATION_SCRIPT;
 import static org.openmetadata.service.search.SearchClient.CASCADE_SERVICE_STYLE_SCRIPT;
@@ -109,6 +108,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -119,6 +119,7 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.analytics.ReportData;
@@ -176,6 +177,7 @@ import org.openmetadata.service.jdbi3.QueryRepository;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.InheritedFieldPropagationCheck.Origin;
+import org.openmetadata.service.search.PropagationDescriptor.PropagationType;
 import org.openmetadata.service.search.capability.EntityIndexCapability;
 import org.openmetadata.service.search.capability.EntityIndexCapabilityRegistry;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
@@ -240,6 +242,14 @@ public class SearchRepository {
   // not reach; the children's chunks are rewritten from the entities instead.
   private final ChildChunkAccessRefresh childChunkAccess =
       ChildChunkAccessRefresh.forServer(this::vectorServiceForChunkRefresh);
+  // Rewrites the owners and domains of a parent's descendants from the catalog, off the request
+  // thread (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source).
+  private final InheritedReferenceReconciler inheritedReferences =
+      InheritedReferenceReconciler.forServer(this::reconcileInheritedReferences);
+  // The lookup of the repository of an entity type that the inherited reference work reads the
+  // catalog through; one provider for the reconcile, the moved assets and the list propagation.
+  private final Function<String, EntityRepository<?>> inheritedReferenceRepositories;
+  private final InheritedReferenceListPropagation inheritedReferenceLists;
   private final Cache<String, Boolean> mappedFieldCache =
       Caffeine.newBuilder()
           .maximumSize(MAPPED_FIELD_CACHE_MAX_SIZE)
@@ -620,6 +630,19 @@ public class SearchRepository {
           "votes",
           "pipelineStatus");
 
+  // The table's update of its column documents that retries on a version conflict runs again over
+  // every document the query still matches, so it leaves a document alone whose updatedAt is newer
+  // than the table state it carries, as a newer write of the same table put there in between.
+  private static final String NEWER_COLUMN_DOCUMENT_KEPT_UPDATE_SCRIPT =
+      """
+      if (params.updatedAt != null && ctx._source.updatedAt != null
+          && ctx._source.updatedAt > params.updatedAt) {
+        ctx.op = 'noop';
+      } else {
+      """
+          + DEFAULT_UPDATE_SCRIPT
+          + "}";
+
   /**
    * A follow or unfollow changes the document's follower set, not its list: a repeated follow adds
    * nothing, and follows by different users commute, because each write applies only its own
@@ -634,6 +657,8 @@ public class SearchRepository {
           + " if (!ctx._source.followers.contains(follower)) { ctx._source.followers.add(follower); } }";
 
   private static final String TESTS = "tests";
+  private static final String PROPAGATE_INHERITED_DOMAINS = "propagateInheritedDomainsToChildren";
+  private static final String RECONCILE_MOVED_ASSETS = "reconcileMovedAssets";
   private static final String TEST_SUITES_REVISION = "testSuitesRevision";
   private static final String TESTS_REVISION = "testsRevision";
   private static final RelationshipRevisionSpec TEST_CASE_RELATIONSHIP_REVISION =
@@ -666,6 +691,21 @@ public class SearchRepository {
   private volatile boolean vectorServiceInitialized = false;
 
   public SearchRepository(ElasticSearchConfiguration config, int maxDBConnections) {
+    this(config, maxDBConnections, Entity::getEntityRepository);
+  }
+
+  /**
+   * @param inheritedReferenceRepositories the repository of an entity type, through which the
+   *     reconcile of inherited owners and domains and the moves of assets between domains read the
+   *     catalog
+   */
+  public SearchRepository(
+      final ElasticSearchConfiguration config,
+      final int maxDBConnections,
+      final Function<String, EntityRepository<?>> inheritedReferenceRepositories) {
+    this.inheritedReferenceRepositories = inheritedReferenceRepositories;
+    this.inheritedReferenceLists =
+        new InheritedReferenceListPropagation(this, inheritedReferenceRepositories);
     this.maxDBConnections = maxDBConnections;
     searchConfiguration = config;
     searchClient = buildSearchClient(searchConfiguration);
@@ -1456,6 +1496,7 @@ public class SearchRepository {
   }
 
   private static final String PIPELINE_RUN_INDEX = "pipelineStatus";
+  private static final String TABLE_ID = "table.id";
 
   // A query cost record carries the query's SQL, so a deny rule on the query must reach its cost
   // records too; they are indexed separately, so search RBAC treats them as a child of the query.
@@ -1986,11 +2027,24 @@ public class SearchRepository {
       // Only inherited fields changed - use efficient update. A column cannot be followed and its
       // entry carries no followers, so a follow or unfollow leaves the column entries alone
       // (ADR:2026-12-16-column-search-documents-carry-no-followers).
-      updateTableColumnsInheritedFields(table);
+      written =
+          updateTableColumnsInheritedFields(table, changesInheritedReferences(changeDescription));
     } else {
       written = false;
     }
     return written && columnIndexMappingIfEnabled() != null;
+  }
+
+  /**
+   * An owner or domain change of the table. A reconcile page of its database, schema or service
+   * writes those fields onto the same column documents, from a read of the table that may predate
+   * the change.
+   */
+  private boolean changesInheritedReferences(ChangeDescription changeDescription) {
+    return changeDescription != null
+        && !InheritedReferenceListPropagation.referenceFields(
+                Entity.TABLE, changedFieldNames(changeDescription).collect(Collectors.toSet()))
+            .isEmpty();
   }
 
   /**
@@ -2063,86 +2117,127 @@ public class SearchRepository {
         .map(FieldChange::getName);
   }
 
-  private void updateTableColumnsInheritedFields(Table table) {
-    IndexMapping columnIndexMapping = columnIndexMappingIfEnabled();
-    if (columnIndexMapping == null) {
-      return;
+  // Returns whether the columns were written from the table: by the update or, when that failed, by
+  // rebuilding them. When neither worked they keep their older values, and the change's propagation
+  // writes them, with its own replay of the conflicts it leaves.
+  private boolean updateTableColumnsInheritedFields(Table table, boolean retriesConflicts) {
+    boolean written = true;
+    final IndexMapping columnIndexMapping = columnIndexMappingIfEnabled();
+    if (columnIndexMapping != null) {
+      try {
+        writeColumnInheritedFields(
+            getWriteIndexNames(columnIndexMapping),
+            table.getId().toString(),
+            columnInheritedFields(table),
+            retriesConflicts);
+
+        LOG.debug(
+            "Efficiently updated inherited fields for columns of table [{}]",
+            table.getFullyQualifiedName());
+      } catch (Exception e) {
+        LOG.error(
+            "Issue updating inherited fields for columns of table [{}]: {}. Falling back to full reindex.",
+            table.getFullyQualifiedName(),
+            e.getMessage());
+        written = rebuildTableColumns(table);
+      }
+    }
+    return written;
+  }
+
+  private boolean rebuildTableColumns(Table table) {
+    boolean rebuilt = false;
+    try {
+      deleteTableColumns(table);
+      indexTableColumns(table);
+      rebuilt = true;
+    } catch (Exception fallbackEx) {
+      LOG.error(
+          "Fallback column reindex also failed for [{}]",
+          table.getFullyQualifiedName(),
+          fallbackEx);
+    }
+    return rebuilt;
+  }
+
+  private Map<String, Object> columnInheritedFields(Table table) {
+    // Build the inherited fields update map
+    Map<String, Object> inheritedFields = new HashMap<>();
+
+    // Update table reference fields
+    Map<String, Object> tableRef = new HashMap<>();
+    tableRef.put("id", table.getId().toString());
+    tableRef.put("name", table.getName());
+    tableRef.put(
+        "displayName",
+        table.getDisplayName() != null && !table.getDisplayName().isBlank()
+            ? table.getDisplayName()
+            : table.getName());
+    tableRef.put("fullyQualifiedName", table.getFullyQualifiedName());
+    tableRef.put("description", table.getDescription());
+    tableRef.put("deleted", table.getDeleted());
+    tableRef.put("type", Entity.TABLE);
+    inheritedFields.put("table", tableRef);
+
+    // Update inherited fields from table
+    inheritedFields.put("deleted", table.getDeleted() != null && table.getDeleted());
+    inheritedFields.put("updatedAt", table.getUpdatedAt());
+    inheritedFields.put("updatedBy", table.getUpdatedBy());
+    inheritedFields.put("version", table.getVersion());
+
+    if (table.getService() != null) {
+      inheritedFields.put("service", SearchIndexUtils.toEntityRefMap(table.getService()));
+    }
+    if (table.getDatabase() != null) {
+      inheritedFields.put("database", SearchIndexUtils.toEntityRefMap(table.getDatabase()));
+    }
+    if (table.getDatabaseSchema() != null) {
+      inheritedFields.put(
+          "databaseSchema", SearchIndexUtils.toEntityRefMap(table.getDatabaseSchema()));
+    }
+    if (table.getServiceType() != null) {
+      inheritedFields.put("serviceType", table.getServiceType().toString());
+    }
+    if (table.getOwners() != null) {
+      inheritedFields.put("owners", buildEntityRefListWithDisplayName(table.getOwners()));
+    }
+    if (table.getDomains() != null) {
+      inheritedFields.put("domains", buildEntityRefListWithDisplayName(table.getDomains()));
     }
 
-    try {
-      // Build the inherited fields update map
-      Map<String, Object> inheritedFields = new HashMap<>();
+    int totalVotes =
+        nullOrEmpty(table.getVotes())
+            ? 0
+            : Math.max(table.getVotes().getUpVotes() - table.getVotes().getDownVotes(), 0);
+    inheritedFields.put("totalVotes", totalVotes);
+    return inheritedFields;
+  }
 
-      // Update table reference fields
-      Map<String, Object> tableRef = new HashMap<>();
-      tableRef.put("id", table.getId().toString());
-      tableRef.put("name", table.getName());
-      tableRef.put(
-          "displayName",
-          table.getDisplayName() != null && !table.getDisplayName().isBlank()
-              ? table.getDisplayName()
-              : table.getName());
-      tableRef.put("fullyQualifiedName", table.getFullyQualifiedName());
-      tableRef.put("description", table.getDescription());
-      tableRef.put("deleted", table.getDeleted());
-      tableRef.put("type", Entity.TABLE);
-      inheritedFields.put("table", tableRef);
-
-      // Update inherited fields from table
-      inheritedFields.put("deleted", table.getDeleted() != null && table.getDeleted());
-      inheritedFields.put("updatedAt", table.getUpdatedAt());
-      inheritedFields.put("updatedBy", table.getUpdatedBy());
-      inheritedFields.put("version", table.getVersion());
-
-      if (table.getService() != null) {
-        inheritedFields.put("service", SearchIndexUtils.toEntityRefMap(table.getService()));
-      }
-      if (table.getDatabase() != null) {
-        inheritedFields.put("database", SearchIndexUtils.toEntityRefMap(table.getDatabase()));
-      }
-      if (table.getDatabaseSchema() != null) {
-        inheritedFields.put(
-            "databaseSchema", SearchIndexUtils.toEntityRefMap(table.getDatabaseSchema()));
-      }
-      if (table.getServiceType() != null) {
-        inheritedFields.put("serviceType", table.getServiceType().toString());
-      }
-      if (table.getOwners() != null) {
-        inheritedFields.put("owners", buildEntityRefListWithDisplayName(table.getOwners()));
-      }
-      if (table.getDomains() != null) {
-        inheritedFields.put("domains", buildEntityRefListWithDisplayName(table.getDomains()));
-      }
-
-      int totalVotes =
-          nullOrEmpty(table.getVotes())
-              ? 0
-              : Math.max(table.getVotes().getUpVotes() - table.getVotes().getDownVotes(), 0);
-      inheritedFields.put("totalVotes", totalVotes);
-
-      // Use updateChildren to efficiently update all columns for this table
+  /**
+   * One update-by-query over the table's column documents. It runs in the background and skips a
+   * document a concurrent write changed after the task read it, unless it {@code retriesConflicts}:
+   * then it runs here and retries such documents. An owner or domain change needs the retry: a
+   * database, schema or service reconcile page that read the table before the change and writes
+   * these documents in between would otherwise keep its older value on them, and the table's own
+   * reconcile does not write them (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source).
+   */
+  private void writeColumnInheritedFields(
+      List<String> columnIndexes,
+      String tableId,
+      Map<String, Object> inheritedFields,
+      boolean retriesConflicts)
+      throws IOException {
+    if (retriesConflicts) {
       searchClient.updateChildren(
-          getWriteIndexNames(columnIndexMapping),
-          new ImmutablePair<>("table.id", table.getId().toString()),
+          columnIndexes,
+          TABLE_ID,
+          List.of(tableId),
+          new ImmutablePair<>(NEWER_COLUMN_DOCUMENT_KEPT_UPDATE_SCRIPT, inheritedFields));
+    } else {
+      searchClient.updateChildren(
+          columnIndexes,
+          new ImmutablePair<>(TABLE_ID, tableId),
           new ImmutablePair<>(DEFAULT_UPDATE_SCRIPT, inheritedFields));
-
-      LOG.debug(
-          "Efficiently updated inherited fields for columns of table [{}]",
-          table.getFullyQualifiedName());
-    } catch (Exception e) {
-      LOG.error(
-          "Issue updating inherited fields for columns of table [{}]: {}. Falling back to full reindex.",
-          table.getFullyQualifiedName(),
-          e.getMessage());
-      try {
-        deleteTableColumns(table);
-        indexTableColumns(table);
-      } catch (Exception fallbackEx) {
-        LOG.error(
-            "Fallback column reindex also failed for [{}]",
-            table.getFullyQualifiedName(),
-            fallbackEx);
-      }
     }
   }
 
@@ -2797,8 +2892,7 @@ public class SearchRepository {
    * none). Reuses the same rebuilt-from-DB read {@link #updateEntity(EntityReference)} performs — so
    * it inherits its deferral (drained post-commit under a flush scope; read-your-writes inline
    * otherwise) and correctness — then fans the same re-derived domains out to children through the
-   * inherited-guarded {@code ADD_DOMAINS_SCRIPT}, leaving descendants with an explicit domain
-   * untouched.
+   * same domain inheritance guard as a regular update.
    */
   public void updateEntityAndPropagateInheritedDomainsToChildren(EntityReference entityReference) {
     if (deferSearchWrite(
@@ -2897,17 +2991,18 @@ public class SearchRepository {
 
   private void updateEntitiesIndexInternal(
       List<? extends EntityInterface<?>> entities, Map<UUID, Long> suppliedRelationshipRevisions) {
-    if (entities == null || entities.isEmpty()) {
-      return;
+    if (!nullOrEmpty(entities)) {
+      Map<String, EntityInterface<?>> dedupedEntities = latestStatePerEntity(entities);
+      if (!dedupedEntities.isEmpty()) {
+        writeEntitiesBulk(dedupedEntities, suppliedRelationshipRevisions);
+      }
     }
+  }
 
-    Map<UUID, Long> relationshipRevisions =
-        suppliedRelationshipRevisions == null
-            ? Map.of()
-            : Map.copyOf(suppliedRelationshipRevisions);
-
-    // Keep only the latest state per (entityType, entityId) within the same bulk call.
-    // This avoids repeated writes/propagation for duplicates in a single request.
+  // Keep only the latest state per (entityType, entityId) within the same bulk call.
+  // This avoids repeated writes/propagation for duplicates in a single request.
+  private static Map<String, EntityInterface<?>> latestStatePerEntity(
+      List<? extends EntityInterface<?>> entities) {
     Map<String, EntityInterface<?>> dedupedEntities = new LinkedHashMap<>();
     for (EntityInterface<?> entity : entities) {
       if (entity == null || entity.getId() == null || entity.getEntityReference() == null) {
@@ -2921,9 +3016,16 @@ public class SearchRepository {
       dedupedEntities.remove(key);
       dedupedEntities.put(key, entity);
     }
-    if (dedupedEntities.isEmpty()) {
-      return;
-    }
+    return dedupedEntities;
+  }
+
+  private void writeEntitiesBulk(
+      Map<String, EntityInterface<?>> dedupedEntities,
+      Map<UUID, Long> suppliedRelationshipRevisions) {
+    Map<UUID, Long> relationshipRevisions =
+        suppliedRelationshipRevisions == null
+            ? Map.of()
+            : Map.copyOf(suppliedRelationshipRevisions);
 
     // Group entities by their actual type to ensure each goes to the correct index
     Map<String, List<EntityInterface<?>>> entitiesByType = new HashMap<>();
@@ -3092,7 +3194,9 @@ public class SearchRepository {
       }
     }
 
-    propagateEntitiesAfterBulkFlush(propagationCandidates);
+    // One reconcile per parent type and fields for the whole write, not one per entity.
+    InheritedReferenceReconciler.batch(
+        () -> propagateEntitiesAfterBulkFlush(propagationCandidates));
     restampQueryCostRecords(propagationCandidates);
   }
 
@@ -3168,10 +3272,16 @@ public class SearchRepository {
         propagated++;
       } catch (Exception e) {
         LOG.error(
-            "Error propagating bulk search updates for entity {} of type {}",
+            "Error propagating bulk search updates for entity {} of type {}; it goes to the search "
+                + "retry queue",
             entity.getId(),
             entityType,
             e);
+        Metrics.counter(
+                "search.index.propagation.failed",
+                Tags.of("entity_type", entityType, "operation", "bulk_update"))
+            .increment();
+        enqueueEntityRetry(entity, "propagateEntitiesAfterBulkFlush", e);
       }
     }
 
@@ -3189,19 +3299,30 @@ public class SearchRepository {
    * reindexed, which can take minutes, so the replay is built from the parent read again from the
    * database just before it is sent; a change made after that read is caught when the replay's
    * tasks finish (ADR:2026-11-03-a-failed-background-propagation-is-replayed).
+   *
+   * @param claim the retry row the change was read from, which its chunk refreshes and reconcile
+   *     report to
+   * @return whether such a reconcile was queued and will report to {@code claim}; when not, the
+   *     replay is done once this returns
    */
-  void propagateEntityAfterRetry(
-      EntityInterface<?> entity, ChangeDescription propagationChangeDescription)
+  boolean propagateEntityAfterRetry(
+      final EntityInterface<?> entity,
+      final ChangeDescription propagationChangeDescription,
+      final InheritedReferenceReconciler.ReplayClaim claim)
       throws IOException {
+    boolean reconcileQueued = false;
     if (isReplayable(entity, propagationChangeDescription)) {
       String entityType = entity.getEntityReference().getType();
       IndexMapping indexMapping = entityIndexMap.get(entityType);
       refreshChildIndices(indexMapping);
       Optional<EntityInterface<?>> current = reloadForReplay(entity);
       if (current.isPresent()) {
-        replayFromCurrentParent(current.get(), propagationChangeDescription, indexMapping);
+        reconcileQueued =
+            replayFromCurrentParent(
+                current.get(), propagationChangeDescription, indexMapping, claim);
       }
     }
+    return reconcileQueued;
   }
 
   private boolean isReplayable(EntityInterface<?> entity, ChangeDescription queuedChange) {
@@ -3212,18 +3333,59 @@ public class SearchRepository {
         && requiresPropagation(queuedChange, entity.getEntityReference().getType(), entity);
   }
 
-  private void replayFromCurrentParent(
-      EntityInterface<?> parent, ChangeDescription queuedChange, IndexMapping indexMapping)
+  private boolean replayFromCurrentParent(
+      final EntityInterface<?> parent,
+      final ChangeDescription queuedChange,
+      final IndexMapping indexMapping,
+      final InheritedReferenceReconciler.ReplayClaim claim)
       throws IOException {
+    boolean reconcileQueued = false;
     String entityType = parent.getEntityReference().getType();
     ChangeDescription replayed =
         withoutValuesChangedSince(reconcileQueuedTagChanges(parent, queuedChange), parent);
     if (requiresPropagation(replayed, entityType, parent)) {
       propagateEntitySearchChanges(
           new PropagatedChange(
-              entityType, parent.getId().toString(), parent, replayed, Origin.REPLAY, Set.of()),
+              entityType,
+              parent.getId().toString(),
+              parent,
+              replayed,
+              Origin.REPLAY,
+              Set.of(),
+              claim),
           indexMapping);
+      reconcileQueued = reconcileReplayed(parent, claim);
     }
+    return reconcileQueued;
+  }
+
+  // A replay reconciles every reference list its level passes down, not only those its queued
+  // change names: a change queued on a parent's retry row joins the one waiting there, but replaces
+  // the change of a row that has used its attempts, so an owner change can be replaced by a later
+  // domain change of the same parent.
+  private boolean reconcileReplayed(
+      final EntityInterface<?> parent, final InheritedReferenceReconciler.ReplayClaim claim) {
+    final String entityType = parent.getEntityReference().getType();
+    final String fqn = parent.getFullyQualifiedName();
+    final Set<String> fields =
+        InheritedReferenceListPropagation.hasDescendants(entityType) && fqn != null
+            ? InheritedReferenceListPropagation.referenceFields(
+                entityType, referenceListFields(entityType))
+            : Set.of();
+    return !fields.isEmpty()
+        && inheritedReferences.schedule(
+            new InheritedReferenceReconciler.Reconcile(
+                entityType,
+                List.of(InheritedReferenceReconciler.Parent.replayed(fqn, claim)),
+                fields,
+                Set.of()),
+            () -> inheritedReferenceLists.hasDescendantsToWrite(entityType, fqn, Set.of()));
+  }
+
+  private Set<String> referenceListFields(final String entityType) {
+    return fieldNames(
+        inheritedReferenceRepositories.apply(entityType).getSearchPropagationDescriptors(),
+        descriptor -> descriptor.propagationType() == PropagationType.ENTITY_REFERENCE_LIST);
   }
 
   // Past the entity caches, with the fields the parent's own document is built from.
@@ -3342,58 +3504,40 @@ public class SearchRepository {
     ChangeDescription reconciled = JsonUtils.deepCopy(queuedChange, ChangeDescription.class);
     List<TagLabel> currentTags = listOrEmpty(entity.getTags());
     reconciled.setFieldsAdded(
-        reconcileQueuedTagFields(reconciled.getFieldsAdded(), currentTags, true, true));
+        replayTagDelta(
+            reconciled.getFieldsAdded(), reconciled.getFieldsUpdated(), currentTags, true));
     reconciled.setFieldsDeleted(
-        reconcileQueuedTagFields(reconciled.getFieldsDeleted(), currentTags, false, false));
-    reconciled.setFieldsUpdated(
-        reconcileQueuedTagUpdates(reconciled.getFieldsUpdated(), currentTags));
+        replayTagDelta(
+            reconciled.getFieldsDeleted(), reconciled.getFieldsUpdated(), currentTags, false));
+    reconciled.setFieldsUpdated(withoutTagChanges(reconciled.getFieldsUpdated()));
     return reconciled;
   }
 
-  private List<FieldChange> reconcileQueuedTagFields(
-      List<FieldChange> fieldChanges,
+  private List<FieldChange> replayTagDelta(
+      List<FieldChange> changes,
+      List<FieldChange> updates,
       List<TagLabel> currentTags,
-      boolean useNewValue,
-      boolean tagMustExist) {
-    List<FieldChange> reconciled = new ArrayList<>();
-    for (FieldChange fieldChange : listOrEmpty(fieldChanges)) {
-      if (!Entity.FIELD_TAGS.equals(fieldChange.getName())) {
-        reconciled.add(fieldChange);
-        continue;
-      }
-
-      Object value = useNewValue ? fieldChange.getNewValue() : fieldChange.getOldValue();
-      List<TagLabel> validTags = currentTagDelta(value, currentTags, tagMustExist);
-      if (!validTags.isEmpty()) {
-        if (useNewValue) {
-          fieldChange.setNewValue(validTags);
-        } else {
-          fieldChange.setOldValue(validTags);
-        }
-        reconciled.add(fieldChange);
-      }
+      boolean added) {
+    // All tag fragments share the same search parameter for adds or deletes.
+    List<TagLabel> tags =
+        Stream.concat(listOrEmpty(changes).stream(), listOrEmpty(updates).stream())
+            .filter(change -> Entity.FIELD_TAGS.equals(change.getName()))
+            .map(change -> added ? change.getNewValue() : change.getOldValue())
+            .flatMap(value -> currentTagDelta(value, currentTags, added).stream())
+            .distinct()
+            .toList();
+    List<FieldChange> fields = withoutTagChanges(changes);
+    if (!tags.isEmpty()) {
+      FieldChange delta = new FieldChange().withName(Entity.FIELD_TAGS);
+      fields.add(added ? delta.withNewValue(tags) : delta.withOldValue(tags));
     }
-    return reconciled;
+    return fields;
   }
 
-  private List<FieldChange> reconcileQueuedTagUpdates(
-      List<FieldChange> fieldChanges, List<TagLabel> currentTags) {
-    List<FieldChange> reconciled = new ArrayList<>();
-    for (FieldChange fieldChange : listOrEmpty(fieldChanges)) {
-      if (!Entity.FIELD_TAGS.equals(fieldChange.getName())) {
-        reconciled.add(fieldChange);
-        continue;
-      }
-
-      List<TagLabel> validAdds = currentTagDelta(fieldChange.getNewValue(), currentTags, true);
-      List<TagLabel> validDeletes = currentTagDelta(fieldChange.getOldValue(), currentTags, false);
-      if (!validAdds.isEmpty() || !validDeletes.isEmpty()) {
-        fieldChange.setNewValue(validAdds);
-        fieldChange.setOldValue(validDeletes);
-        reconciled.add(fieldChange);
-      }
-    }
-    return reconciled;
+  private static List<FieldChange> withoutTagChanges(List<FieldChange> changes) {
+    return listOrEmpty(changes).stream()
+        .filter(change -> !Entity.FIELD_TAGS.equals(change.getName()))
+        .collect(Collectors.toCollection(ArrayList::new));
   }
 
   private List<TagLabel> currentTagDelta(
@@ -3751,12 +3895,25 @@ public class SearchRepository {
       EntityInterface<?> entity,
       ChangeDescription change,
       Origin origin,
-      Set<String> childAliasesWritten) {}
+      Set<String> childAliasesWritten,
+      InheritedReferenceReconciler.ReplayClaim claim) {
+    PropagatedChange(
+        final String entityType,
+        final String entityId,
+        final EntityInterface<?> entity,
+        final ChangeDescription change,
+        final Origin origin,
+        final Set<String> childAliasesWritten) {
+      this(entityType, entityId, entity, change, origin, childAliasesWritten, null);
+    }
+  }
 
   private void propagateInheritedFieldsToChildren(
       PropagatedChange propagated, IndexMapping indexMapping) throws IOException {
     String entityType = propagated.entityType();
-    if (propagated.change() != null && !nullOrEmpty(indexMapping.getChildAliases())) {
+    if (propagated.change() != null
+        && (!nullOrEmpty(indexMapping.getChildAliases())
+            || InheritedReferenceListPropagation.hasDescendants(entityType))) {
       if (entityType.equalsIgnoreCase(Entity.DOMAIN)) {
         Pair<String, Map<String, Object>> updates =
             getInheritedFieldChanges(
@@ -3764,10 +3921,7 @@ public class SearchRepository {
         if (hasScript(updates)) {
           propagateToDomainChildren(propagated.entityId(), indexMapping, updates);
         }
-        refreshChildChunkAccess(
-            propagated.entity(),
-            propagated.change(),
-            domainChildren(propagated.entityId(), indexMapping));
+        refreshChildChunkAccess(propagated, domainChildren(propagated.entityId(), indexMapping));
       } else {
         propagateToEntityChildren(propagated, indexMapping);
       }
@@ -3785,6 +3939,7 @@ public class SearchRepository {
     ChangeDescription changeDescription = propagated.change();
     Pair<String, String> parentMatch =
         new ImmutablePair<>(resolveParentFieldName(entityType), propagated.entityId());
+    reconcileInheritedReferenceLists(propagated);
     List<String> taskIds = new ArrayList<>();
     for (Map.Entry<ChildView, List<String>> group :
         childAliasesByView(entityType, indexMapping, propagated.childAliasesWritten()).entrySet()) {
@@ -3803,29 +3958,109 @@ public class SearchRepository {
     }
     propagationCheck.watch(taskIds, entity, changeDescription, propagated.origin());
     Pair<String, Map<String, Object>> updates =
-        getInheritedFieldChanges(changeDescription, entity, entityType, descriptor -> true);
+        getInheritedFieldChanges(
+            changeDescription,
+            entity,
+            entityType,
+            descriptor -> descriptor.propagationType() == PropagationType.TAG_LABEL_LIST);
     if (hasScript(updates)) {
       propagateTagChangesToTimeSeriesChildren(indexMapping, parentMatch, updates);
     }
     refreshChildChunkAccess(
-        entity,
-        changeDescription,
-        embeddedChildrenOf(entityType, propagated.entityId(), indexMapping));
+        propagated, embeddedChildrenOf(entityType, propagated.entityId(), indexMapping));
+  }
+
+  // Queued, not run: a wide change rewrites its descendants a page at a time for minutes. A parent
+  // with no descendant to write takes no slot of the queue. A replay queues its own reconcile,
+  // which reports to the retry row it came from (reconcileReplayed).
+  private void reconcileInheritedReferenceLists(final PropagatedChange propagated) {
+    if (propagated.origin() == Origin.CHANGE
+        && InheritedReferenceListPropagation.hasDescendants(propagated.entityType())) {
+      final ChangeDescription change = propagated.change();
+      final Set<String> changedFields =
+          Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
+              .flatMap(List::stream)
+              .map(FieldChange::getName)
+              .collect(Collectors.toSet());
+      changedFields.retainAll(referenceListFields(propagated.entityType()));
+      final Set<String> fields =
+          InheritedReferenceListPropagation.referenceFields(propagated.entityType(), changedFields);
+      if (!fields.isEmpty()) {
+        final String fqn = propagated.entity().getFullyQualifiedName();
+        inheritedReferences.schedule(
+            new InheritedReferenceReconciler.Reconcile(
+                propagated.entityType(),
+                fqn,
+                fields,
+                propagated.childAliasesWritten(),
+                requeueOf(propagated, fields)),
+            () ->
+                inheritedReferenceLists.hasDescendantsToWrite(
+                    propagated.entityType(), fqn, propagated.childAliasesWritten()));
+      }
+    }
+  }
+
+  // What the retry of a queued change needs: the parent's reference and the changes of the fields
+  // the reconcile writes, not the parent entity nor the rest of its change (a table update from
+  // ingestion carries its column diffs), which the queue would otherwise keep until the change
+  // runs.
+  // The other fields reached the children through the change's own update-by-query; when that
+  // failed, their replay waits on the same retry row, and the queue joins this change to it
+  // rather than replacing it (SearchIndexRetryQueue).
+  private static Runnable requeueOf(final PropagatedChange propagated, final Set<String> fields) {
+    final EntityReference parent =
+        new EntityReference()
+            .withId(propagated.entity().getId())
+            .withType(propagated.entityType())
+            .withFullyQualifiedName(propagated.entity().getFullyQualifiedName());
+    final ChangeDescription change = onlyFields(propagated.change(), fields);
+    return () ->
+        SearchIndexRetryQueue.enqueueWithPropagation(
+            parent, change, InheritedReferenceReconciler.REQUEUE_REASON);
+  }
+
+  private static ChangeDescription onlyFields(
+      final ChangeDescription change, final Set<String> fields) {
+    final Predicate<FieldChange> kept = fieldChange -> fields.contains(fieldChange.getName());
+    return new ChangeDescription()
+        .withPreviousVersion(change.getPreviousVersion())
+        .withFieldsAdded(listOrEmpty(change.getFieldsAdded()).stream().filter(kept).toList())
+        .withFieldsUpdated(listOrEmpty(change.getFieldsUpdated()).stream().filter(kept).toList())
+        .withFieldsDeleted(listOrEmpty(change.getFieldsDeleted()).stream().filter(kept).toList());
+  }
+
+  void reconcileInheritedReferences(final InheritedReferenceReconciler.Reconcile reconcile)
+      throws IOException {
+    inheritedReferenceLists.reconcile(reconcile, nestedChunkRefresh(reconcile));
+  }
+
+  // A nested glossary term is matched by no parent field of a term above its parent, so the chunk
+  // refresh that lists a parent's children misses it; its chunks are refreshed from the pages the
+  // reconcile wrote. The other hierarchies' children carry every ancestor's id.
+  private Consumer<List<EntityReference>> nestedChunkRefresh(
+      final InheritedReferenceReconciler.Reconcile reconcile) {
+    return Entity.GLOSSARY_TERM.equals(reconcile.parentType())
+        ? page ->
+            childChunkAccess.schedule(
+                new ChildChunkAccessRefresh.Refresh(page, List.of(), reconcile::requeue))
+        : page -> {};
   }
 
   private void refreshChildChunkAccess(
-      EntityInterface<?> parent,
-      ChangeDescription changeDescription,
-      List<ChildChunkAccessRefresh.Children> children) {
-    List<ChildChunkAccessRefresh.Children> withIndices =
+      final PropagatedChange propagated, final List<ChildChunkAccessRefresh.Children> children) {
+    final List<ChildChunkAccessRefresh.Children> withIndices =
         children.stream().filter(child -> !child.indices().isEmpty()).toList();
-    if (ChildChunkAccessRefresh.changesChunkAccess(changeDescription)) {
-      childChunkAccess.schedule(
-          ChildChunkAccessRefresh.Refresh.ofChildren(
-              withIndices,
-              () ->
+    if (ChildChunkAccessRefresh.changesChunkAccess(propagated.change())) {
+      final Runnable requeue =
+          propagated.claim() != null
+              ? propagated.claim()::requeue
+              : () ->
                   SearchIndexRetryQueue.enqueueWithPropagation(
-                      parent, changeDescription, ChildChunkAccessRefresh.REQUEUE_REASON)));
+                      propagated.entity(),
+                      propagated.change(),
+                      ChildChunkAccessRefresh.REQUEUE_REASON);
+      childChunkAccess.schedule(ChildChunkAccessRefresh.Refresh.ofChildren(withIndices, requeue));
     }
   }
 
@@ -3881,7 +4116,12 @@ public class SearchRepository {
             .toList()) {
       ChildView view =
           new ChildView(
-              fieldNames(descriptors, descriptor -> !descriptor.reaches(alias)),
+              fieldNames(
+                  descriptors,
+                  descriptor ->
+                      !descriptor.reaches(alias)
+                          || InheritedReferenceListPropagation.replacesCascade(
+                              entityType, alias, descriptor.fieldName())),
               fieldNames(descriptors, descriptor -> descriptor.carriesOnlyInheritedTerms(alias)));
       groups.computeIfAbsent(view, key -> new ArrayList<>()).add(alias);
     }
@@ -4051,8 +4291,7 @@ public class SearchRepository {
    * routes (data product domain change, Domain page asset move) reindex only the direct asset's own
    * doc, so descendants that inherit their domain keep the stale value in search even though the
    * entity page recomputes it on read. This mirrors the child fan-out a normal entity update
-   * performs, reusing {@code ADD_DOMAINS_SCRIPT} which overwrites a child only when its domain is
-   * empty or inherited, leaving descendants that carry an explicit domain untouched.
+   * performs, resolving multi-level inheritance from the catalog.
    *
    * <p>The {@code updateByQuery} fan-out is routed through {@link #deferIfFlushScopeActive}, so when
    * the move runs inside a create/update flush its blocking Elasticsearch round trip is drained after
@@ -4094,9 +4333,7 @@ public class SearchRepository {
                         entityIndexMap.get(asset.getType()))
                         .stream())
             .toList();
-    ChangeDescription domainsMoved =
-        new ChangeDescription()
-            .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
+    final ChangeDescription domainsMoved = domainChangeForReplay();
     ChildChunkAccessRefresh.Refresh refresh =
         new ChildChunkAccessRefresh.Refresh(
             List.copyOf(assets),
@@ -4122,6 +4359,15 @@ public class SearchRepository {
     childChunkAccess.close();
   }
 
+  /**
+   * Stops the reconcile of inherited owners and domains at a server stop; the changes it had not
+   * finished go to the search retry queue. Call it before {@link #closeChildChunkAccessRefresh},
+   * which takes the chunk refreshes its pages queue.
+   */
+  public void closeInheritedReferenceReconcile() {
+    inheritedReferences.close();
+  }
+
   // The children of one entity whose documents carry chunks, matched on the parent field the
   // update-by-query uses; none when its type has no embedded children.
   private List<ChildChunkAccessRefresh.Children> embeddedChildrenOf(
@@ -4140,54 +4386,137 @@ public class SearchRepository {
     List<String> childAliases =
         indexMapping == null
             ? List.of()
-            : filterChildWriteTargetsByCapability(
+            : childAliasesWithCapability(
                 indexMapping, capability -> capability == null || !capability.isTimeSeries());
-    if (!nullOrEmpty(childAliases)) {
-      Pair<String, Map<String, Object>> updates = buildInheritedDomainUpdate(newDomains);
+    final List<String> directAliases =
+        childWriteTargets(
+            childAliases.stream()
+                .filter(
+                    alias ->
+                        !InheritedReferenceListPropagation.replacesCascade(
+                            entityType, alias, FIELD_DOMAINS))
+                .toList());
+    if (!directAliases.isEmpty()
+        || InheritedReferenceListPropagation.hasDescendants(entityType)
+        || InheritedReferenceListPropagation.isReconciled(entityType)) {
       String parentField = resolveParentFieldName(entityType);
-      List<String> parentIds = assetIds.stream().map(UUID::toString).toList();
+      final List<EntityReference> inheritedDomains = copyWithInheritedFlag(newDomains);
       // Chunk so the terms query never approaches Elasticsearch's index.max_terms_count on an
       // extreme bulk move; a normal move stays a single update-by-query.
-      for (int start = 0; start < parentIds.size(); start += MAX_PARENT_IDS_PER_TERMS_QUERY) {
-        List<String> chunk =
+      for (int start = 0; start < assetIds.size(); start += MAX_PARENT_IDS_PER_TERMS_QUERY) {
+        final List<UUID> chunk =
             List.copyOf(
-                parentIds.subList(
-                    start, Math.min(start + MAX_PARENT_IDS_PER_TERMS_QUERY, parentIds.size())));
-        updateChildrenForInheritedDomains(childAliases, parentField, chunk, updates, entityType);
+                assetIds.subList(
+                    start, Math.min(start + MAX_PARENT_IDS_PER_TERMS_QUERY, assetIds.size())));
+        updateChildrenForInheritedDomains(
+            directAliases, parentField, chunk, inheritedDomains, entityType);
       }
     }
-  }
-
-  private Pair<String, Map<String, Object>> buildInheritedDomainUpdate(
-      List<EntityReference> newDomains) {
-    List<EntityReference> inheritedDomains =
-        newDomains == null
-            ? new ArrayList<>()
-            : JsonUtils.deepCopyList(newDomains, EntityReference.class);
-    inheritedDomains.forEach(domain -> domain.setInherited(true));
-    return new ImmutablePair<>(ADD_DOMAINS_SCRIPT, Map.of("updatedDomains", inheritedDomains));
   }
 
   private void updateChildrenForInheritedDomains(
       List<String> childAliases,
       String parentField,
-      List<String> parentIds,
-      Pair<String, Map<String, Object>> updates,
+      final List<UUID> parentIds,
+      final List<EntityReference> inheritedDomains,
       String entityType) {
     deferIfFlushScopeActive(
         () -> {
-          try {
-            searchClient.updateChildren(childAliases, parentField, parentIds, updates);
-          } catch (IOException e) {
-            String reason =
-                SearchIndexRetryQueue.failureReason("propagateInheritedDomainsToChildren", e);
-            parentIds.forEach(id -> SearchIndexRetryQueue.enqueue(id, null, entityType, reason));
-          }
+          reconcileMovedAssetsOrRequeue(entityType, parentIds);
+          writeMovedAssetChildDomains(
+              childAliases, parentField, parentIds, inheritedDomains, entityType);
         },
-        "propagateInheritedDomainsToChildren",
+        PROPAGATE_INHERITED_DOMAINS,
         null,
         null,
         entityType);
+  }
+
+  // A database error reading the moved assets leaves the children's direct domain write to run,
+  // and queues each moved asset: the deferred write carries no entity to queue on its own.
+  private void reconcileMovedAssetsOrRequeue(final String entityType, final List<UUID> parentIds) {
+    try {
+      reconcileMovedAssets(entityType, parentIds);
+    } catch (JdbiException e) {
+      LOG.warn(
+          "Could not read the {} {} assets a move re-homed; they go to the search retry queue: {}",
+          parentIds.size(),
+          entityType,
+          e.getMessage());
+      requeueMovedAssets(
+          entityType, parentIds, SearchIndexRetryQueue.failureReason(RECONCILE_MOVED_ASSETS, e));
+    }
+  }
+
+  private void writeMovedAssetChildDomains(
+      final List<String> childAliases,
+      final String parentField,
+      final List<UUID> parentIds,
+      final List<EntityReference> inheritedDomains,
+      final String entityType) {
+    try {
+      if (!childAliases.isEmpty()) {
+        searchClient.updateChildren(
+            childAliases,
+            parentField,
+            parentIds.stream().map(UUID::toString).toList(),
+            Pair.of(
+                generateAddListScript(FIELD_DOMAINS), Map.of("updatedDomains", inheritedDomains)));
+      }
+    } catch (IOException e) {
+      requeueMovedAssets(
+          entityType,
+          parentIds,
+          SearchIndexRetryQueue.failureReason(PROPAGATE_INHERITED_DOMAINS, e));
+    }
+  }
+
+  private static void requeueMovedAssets(
+      final String entityType, final List<UUID> parentIds, final String reason) {
+    final ChangeDescription change = domainChangeForReplay();
+    parentIds.forEach(
+        id ->
+            SearchIndexRetryQueue.enqueueWithPropagation(
+                new EntityReference().withId(id).withType(entityType), change, reason));
+  }
+
+  private static InheritedReferenceReconciler.Parent movedParent(final EntityReference parent) {
+    return new InheritedReferenceReconciler.Parent(
+        parent.getFullyQualifiedName(),
+        InheritedReferenceListPropagation.isReconciled(parent.getType()) ? parent.getId() : null,
+        () ->
+            SearchIndexRetryQueue.enqueueWithPropagation(
+                parent, domainChangeForReplay(), InheritedReferenceReconciler.REQUEUE_REASON));
+  }
+
+  private static ChangeDescription domainChangeForReplay() {
+    return new ChangeDescription()
+        .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
+  }
+
+  // One reconcile for the whole chunk (up to MAX_PARENT_IDS_PER_TERMS_QUERY parents), so a move of
+  // many tables takes one slot of the queue, not one per table. It writes the descendants of each
+  // moved asset and the asset's own documents again: the move leaves the asset's updatedAt, so a
+  // page of an ancestor that read it before the move would otherwise write the old domain over the
+  // move's, and a reconcile of the asset's descendants does not write the asset.
+  private void reconcileMovedAssets(final String entityType, final List<UUID> parentIds) {
+    if (InheritedReferenceListPropagation.hasDescendants(entityType)
+        || InheritedReferenceListPropagation.isReconciled(entityType)) {
+      final List<InheritedReferenceReconciler.Parent> parents =
+          inheritedReferenceRepositories
+              .apply(entityType)
+              .getDao()
+              .findReferencesByIds(parentIds, Include.ALL)
+              .stream()
+              .filter(parent -> parent.getFullyQualifiedName() != null)
+              .map(parent -> movedParent(parent.withType(entityType)))
+              .toList();
+      if (!parents.isEmpty()) {
+        inheritedReferences.schedule(
+            new InheritedReferenceReconciler.Reconcile(
+                entityType, parents, Set.of(FIELD_DOMAINS), Set.of()));
+      }
+    }
   }
 
   /**
@@ -4217,7 +4546,7 @@ public class SearchRepository {
       for (FieldChange field : changeDescription.getFieldsAdded()) {
         if (propagateFields.contains(field.getName())) {
           List<TagLabel> tagLabels =
-              JsonUtils.readObjects((String) field.getNewValue(), TagLabel.class);
+              JsonUtils.readOrConvertValues(field.getNewValue(), TagLabel.class);
           tagLabels.forEach(tagLabel -> tagLabel.setLabelType(TagLabel.LabelType.DERIVED));
           fieldData.put("tagAdded", tagLabels);
         }
@@ -4225,7 +4554,7 @@ public class SearchRepository {
       for (FieldChange field : changeDescription.getFieldsDeleted()) {
         if (propagateFields.contains(field.getName())) {
           List<TagLabel> tagLabels =
-              JsonUtils.readObjects((String) field.getOldValue(), TagLabel.class);
+              JsonUtils.readOrConvertValues(field.getOldValue(), TagLabel.class);
           tagLabels.forEach(tagLabel -> tagLabel.setLabelType(TagLabel.LabelType.DERIVED));
           fieldData.put("tagDeleted", tagLabels);
         }
@@ -4840,33 +5169,29 @@ public class SearchRepository {
   }
 
   private String generateAddListScript(String fieldName) {
-    String cap = capitalizeFirst(fieldName);
     return String.format(
         """
-        if (ctx._source.%s == null || ctx._source.%s.isEmpty() ||
-            (ctx._source.%s.size() > 0 && ctx._source.%s[0] != null && ctx._source.%s[0].inherited == true)) {
-          ctx._source.%s = params.updated%s;
+        if (ctx._source.%1$s == null || ctx._source.%1$s.isEmpty() ||
+            (ctx._source.%1$s[0] != null && ctx._source.%1$s[0].inherited == true)) {
+          ctx._source.%1$s = params.updated%2$s;
         }
         """,
-        fieldName, fieldName, fieldName, fieldName, fieldName, fieldName, cap);
+        fieldName, capitalizeFirst(fieldName));
   }
 
   private String generateRemoveListScript(String fieldName) {
-    String cap = capitalizeFirst(fieldName);
-    // Re-add the (inherited) refs only when the child keeps no explicit value of its own.
-    // A domain/owner change is recorded as delete-old + add-new, so this delete branch runs with
-    // params.removed<Field> holding the parent's NEW inherited refs; without the emptiness guard it
-    // would append them onto children that carry an explicit value, matching generateAddListScript.
+    // A reference replacement is recorded as delete-old and add-new. The delete branch may
+    // restore inherited refs when the child has no explicit refs left.
     return String.format(
         """
-        if (ctx._source.%s != null) {
-          ctx._source.%s.removeIf(item -> item.inherited == true);
-          if (ctx._source.%s.isEmpty()) {
-            ctx._source.%s.addAll(params.removed%s);
+        if (ctx._source.%1$s != null) {
+          ctx._source.%1$s.removeIf(item -> item != null && item.inherited == true);
+          if (ctx._source.%1$s.isEmpty()) {
+            ctx._source.%1$s.addAll(params.removed%2$s);
           }
         }
         """,
-        fieldName, fieldName, fieldName, fieldName, cap);
+        fieldName, capitalizeFirst(fieldName));
   }
 
   private String generateAddTagLabelListScript() {

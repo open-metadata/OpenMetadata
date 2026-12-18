@@ -75,6 +75,9 @@ public final class ChildChunkAccessRefresh {
   private static final String PAGE_TIMEOUT = "page_timeout";
   private static final String STOPPED = "stopped";
   private static final String FAILED = "failed";
+  // Set on the thread that puts a change a server stop dropped, rather than one that failed, on
+  // the retry queue, for the time of that requeue.
+  private static final ThreadLocal<Boolean> DROPPED_AT_STOP = new ThreadLocal<>();
   private static final List<String> LOADED_ACCESS_FIELDS =
       List.of(
           Entity.FIELD_OWNERS,
@@ -242,7 +245,11 @@ public final class ChildChunkAccessRefresh {
                 + "stopped; it goes to the search retry queue",
             refresh.subject(),
             MAX_QUEUED_PARENTS);
-        requeue(refresh, QUEUE_FULL);
+        requeue(
+            refresh,
+            executor instanceof ExecutorService service && service.isShutdown()
+                ? STOPPED
+                : QUEUE_FULL);
       }
     }
   }
@@ -363,8 +370,17 @@ public final class ChildChunkAccessRefresh {
     return listed;
   }
 
+  /**
+   * Whether the requeue running on this thread is of a change a server stop dropped, queued or in
+   * progress, rather than one that failed.
+   */
+  public static boolean requeuingDroppedAtStop() {
+    return Boolean.TRUE.equals(DROPPED_AT_STOP.get());
+  }
+
   private static void requeue(Refresh refresh, String reason) {
     Metrics.counter(MISSED_METRIC, "reason", reason).increment();
+    DROPPED_AT_STOP.set(STOPPED.equals(reason));
     try {
       refresh.requeue().run();
     } catch (RuntimeException e) {
@@ -372,6 +388,8 @@ public final class ChildChunkAccessRefresh {
           "Could not queue a retry of the chunk access refresh of {}: {}",
           refresh.subject(),
           e.getMessage());
+    } finally {
+      DROPPED_AT_STOP.remove();
     }
   }
 

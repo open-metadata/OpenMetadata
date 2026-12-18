@@ -19,6 +19,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -83,14 +86,25 @@ public class SearchIndexRetryWorker implements Managed {
   private final Object candidateTypesLock = new Object();
   private final Object staleRecoveryLock = new Object();
 
+  private final long renewalIntervalMillis;
+  private volatile ScheduledExecutorService claimRenewal;
   private volatile long lastStaleRecoveryAt;
   private volatile long candidateTypesLastRefreshAt;
   private volatile List<String> cachedCandidateEntityTypes = Collections.emptyList();
   private final AtomicInteger consecutiveUnavailableCount = new AtomicInteger();
+  // Renew queued reconciles independently of the consumers. Each claim leaves the set when its
+  // reconcile reports, so the set holds at most the queued changes and the one in progress.
+  private final Set<SearchIndexRetryRecord> heldClaims = ConcurrentHashMap.newKeySet();
 
   public SearchIndexRetryWorker(CollectionDAO collectionDAO, SearchRepository searchRepository) {
+    this(collectionDAO, searchRepository, STALE_RECOVERY_INTERVAL_MS);
+  }
+
+  SearchIndexRetryWorker(
+      CollectionDAO collectionDAO, SearchRepository searchRepository, long renewalIntervalMillis) {
     this.collectionDAO = collectionDAO;
     this.searchRepository = searchRepository;
+    this.renewalIntervalMillis = renewalIntervalMillis;
   }
 
   // ---------------------------------------------------------------------------
@@ -103,6 +117,11 @@ public class SearchIndexRetryWorker implements Managed {
       return;
     }
 
+    claimRenewal =
+        Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().daemon().name("search-index-retry-claim-renewal").factory());
+    claimRenewal.scheduleWithFixedDelay(
+        this::renewHeldClaims, 0, renewalIntervalMillis, TimeUnit.MILLISECONDS);
     for (int i = 0; i < CONSUMER_THREADS; i++) {
       final int workerId = i;
       Thread thread = new Thread(() -> runLoop(workerId), "search-index-retry-worker-" + workerId);
@@ -120,6 +139,7 @@ public class SearchIndexRetryWorker implements Managed {
       return;
     }
 
+    claimRenewal.shutdownNow();
     for (Thread thread : workerThreads) {
       if (thread != null) {
         thread.interrupt();
@@ -203,10 +223,11 @@ public class SearchIndexRetryWorker implements Managed {
       EntityReference root = resolveEntityReference(record);
       if (root != null) {
         EntityInterface<?> rootEntity = reindexEntityCascade(root);
-        propagateAfterRetry(rootEntity, record.getFailureReason());
         removeChunksUnlessEmbedded(normalize(record.getEntityId()), root.getType(), rootEntity);
         refreshChunkAccess(rootEntity);
-        completeClaim(record);
+        if (!propagateAfterRetry(rootEntity, record)) {
+          completeClaim(record);
+        }
         return;
       }
 
@@ -234,14 +255,7 @@ public class SearchIndexRetryWorker implements Managed {
         return;
       }
       if (STATUS_FAILED.equals(nextStatus)) {
-        Metrics.counter("search.retry.processed", "result", "exhausted").increment();
-        LOG.warn(
-            "Retryable failures hit the {}-attempt ceiling for entityId={} entityFqn={}; "
-                + "dead-lettering to FAILED: {}",
-            MAX_PROCESSING_ATTEMPTS,
-            record.getEntityId(),
-            record.getEntityFqn(),
-            e.getMessage());
+        reportExhausted(record, e.getMessage());
       } else {
         LOG.debug(
             "Retry failed for entityId={} entityFqn={} nextStatus={}: {}",
@@ -263,6 +277,38 @@ public class SearchIndexRetryWorker implements Managed {
     }
   }
 
+  private static void reportExhausted(final SearchIndexRetryRecord record, final String detail) {
+    Metrics.counter("search.retry.processed", "result", "exhausted").increment();
+    LOG.warn(
+        "Retryable failures hit the {}-attempt ceiling for entityId={} entityFqn={}; "
+            + "dead-lettering to FAILED: {}",
+        MAX_PROCESSING_ATTEMPTS,
+        record.getEntityId(),
+        record.getEntityFqn(),
+        detail);
+  }
+
+  void recordReconcileMissed(final SearchIndexRetryRecord record, final String reason) {
+    if (InheritedReferenceReconciler.FAILED.equals(reason)) {
+      recordCountedFailure(record, InheritedReferenceReconciler.REQUEUE_REASON);
+    } else {
+      int released =
+          collectionDAO
+              .searchIndexRetryQueueDAO()
+              .deferClaim(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
+      if (released == 0) {
+        recordSuperseded(record);
+      }
+    }
+  }
+
+  private void recordCountedFailure(SearchIndexRetryRecord record, String reason) {
+    final String nextStatus = retryableNextStatus(record.getRetryCount());
+    if (recordRetryFailure(record, reason, nextStatus) && STATUS_FAILED.equals(nextStatus)) {
+      reportExhausted(record, reason);
+    }
+  }
+
   boolean recordRetryFailure(SearchIndexRetryRecord record, String reason, String status) {
     String retainedReason =
         SearchIndexRetryQueue.preservePropagationContext(record.getFailureReason(), reason);
@@ -276,7 +322,7 @@ public class SearchIndexRetryWorker implements Managed {
                 status,
                 record.getClaimToken());
     if (updated == 0) {
-      recordSuperseded(record);
+      releaseRequeuedClaim(record);
       return false;
     }
     Metrics.counter("search.retry.processed", "result", "failure").increment();
@@ -289,11 +335,24 @@ public class SearchIndexRetryWorker implements Managed {
             .searchIndexRetryQueueDAO()
             .deleteClaimed(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
     if (deleted == 0) {
-      recordSuperseded(record);
+      releaseRequeuedClaim(record);
       return false;
     }
     Metrics.counter("search.retry.processed", "result", "success").increment();
     return true;
+  }
+
+  private void releaseRequeuedClaim(SearchIndexRetryRecord record) {
+    // The active replay used a snapshot taken before this enqueue. Keep the joined payload
+    // pending for the next replay regardless of how this one ended.
+    int released =
+        collectionDAO
+            .searchIndexRetryQueueDAO()
+            .releaseRequeuedClaim(
+                record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
+    if (released == 0) {
+      recordSuperseded(record);
+    }
   }
 
   private void recordSuperseded(SearchIndexRetryRecord record) {
@@ -523,11 +582,109 @@ public class SearchIndexRetryWorker implements Managed {
     return rootEntity;
   }
 
-  void propagateAfterRetry(EntityInterface<?> rootEntity, String failureReason) throws IOException {
-    ChangeDescription propagationChangeDescription =
-        SearchIndexRetryQueue.getPropagationContext(failureReason);
+  /**
+   * Replays the record's propagation context. A replay that queues a reconcile of inherited owners
+   * and domains leaves the record claimed: the reconcile completes it when it finishes, or counts a
+   * failed attempt on it when a page or nested chunk refresh fails. Queue rejection and shutdown
+   * defer the row unless a chunk refresh has already failed. Until the
+   * reconcile reports, the claim is renewed periodically. A server that dies leaves the claim to
+   * go stale, and another worker replays it.
+   *
+   * @return whether the propagation replay owns completion of the record; otherwise the caller
+   *     completes it
+   */
+  boolean propagateAfterRetry(
+      final EntityInterface<?> rootEntity, final SearchIndexRetryRecord record) throws IOException {
+    final ChangeDescription propagationChangeDescription =
+        SearchIndexRetryQueue.getPropagationContext(record.getFailureReason());
+    boolean replayed = false;
     if (rootEntity != null && propagationChangeDescription != null) {
-      searchRepository.propagateEntityAfterRetry(rootEntity, propagationChangeDescription);
+      final HeldClaim claim = new HeldClaim(record);
+      heldClaims.add(record);
+      try {
+        if (!searchRepository.propagateEntityAfterRetry(
+            rootEntity, propagationChangeDescription, claim)) {
+          claim.finished();
+        }
+        replayed = true;
+      } finally {
+        if (!replayed) {
+          heldClaims.remove(record);
+        }
+      }
+    }
+    return replayed;
+  }
+
+  /** A record that waits for the reconcile its replay queued. */
+  private final class HeldClaim implements InheritedReferenceReconciler.ReplayClaim {
+    private final SearchIndexRetryRecord record;
+    private boolean ended;
+    private boolean chunkFailed;
+    private boolean chunkDroppedAtStop;
+    private boolean failureCounted;
+    private boolean deferred;
+
+    HeldClaim(final SearchIndexRetryRecord record) {
+      this.record = record;
+    }
+
+    @Override
+    public synchronized void finished() {
+      if (!ended) {
+        ended = true;
+        heldClaims.remove(record);
+        if (chunkFailed) {
+          recordCountedFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON);
+        } else if (chunkDroppedAtStop) {
+          deferred = true;
+          recordReconcileMissed(record, InheritedReferenceReconciler.STOPPED);
+        } else {
+          completeClaim(record);
+        }
+      }
+    }
+
+    @Override
+    public synchronized void missed(final String reason) {
+      if (!ended) {
+        ended = true;
+        heldClaims.remove(record);
+        if (chunkFailed) {
+          recordCountedFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON);
+        } else {
+          failureCounted = InheritedReferenceReconciler.FAILED.equals(reason);
+          deferred = !failureCounted;
+          recordReconcileMissed(record, reason);
+        }
+      }
+    }
+
+    @Override
+    public synchronized void requeue() {
+      if (!chunkFailed && !failureCounted) {
+        if (ChildChunkAccessRefresh.requeuingDroppedAtStop()) {
+          chunkDroppedAtStop = true;
+          if (ended && !deferred) {
+            deferred = true;
+            final String status =
+                record.getRetryCount() >= MAX_PROCESSING_ATTEMPTS - 1
+                    ? STATUS_PENDING_RETRY_2
+                    : STATUS_PENDING_RETRY_1;
+            SearchIndexRetryQueue.enqueueDeferred(collectionDAO, record, status);
+          }
+        } else {
+          chunkFailed = true;
+          if (ended) {
+            final String status = retryableNextStatus(record.getRetryCount());
+            if (SearchIndexRetryQueue.enqueueRetry(
+                    collectionDAO, record, status, ChildChunkAccessRefresh.REQUEUE_REASON)
+                && STATUS_FAILED.equals(status)) {
+              reportExhausted(record, ChildChunkAccessRefresh.REQUEUE_REASON);
+            }
+          }
+        }
+      }
     }
   }
 
@@ -866,7 +1023,7 @@ public class SearchIndexRetryWorker implements Managed {
   // Scheduling
   // ---------------------------------------------------------------------------
 
-  private void recoverStaleInProgressIfNeeded() {
+  void recoverStaleInProgressIfNeeded() {
     long now = System.currentTimeMillis();
     if (now - lastStaleRecoveryAt < STALE_RECOVERY_INTERVAL_MS) {
       return;
@@ -889,6 +1046,18 @@ public class SearchIndexRetryWorker implements Managed {
       } catch (Exception e) {
         LOG.warn("Failed to recover stale IN_PROGRESS records: {}", e.getMessage());
       }
+    }
+  }
+
+  void renewHeldClaims() {
+    try {
+      final List<String> claimTokens =
+          heldClaims.stream().map(SearchIndexRetryRecord::getClaimToken).toList();
+      if (!claimTokens.isEmpty()) {
+        collectionDAO.searchIndexRetryQueueDAO().renewClaims(claimTokens);
+      }
+    } catch (RuntimeException e) {
+      LOG.warn("Failed to renew held search retry claims: {}", e.getMessage());
     }
   }
 

@@ -425,6 +425,43 @@ class ChildChunkAccessRefreshTest {
   }
 
   /**
+   * The requeue of a change a stop dropped tells its callback so, and only for that requeue; the
+   * requeue of a change that failed does not.
+   */
+  @Test
+  void onlyTheRequeueOfAChangeAStopDroppedIsMarkedAsDroppedAtStop() {
+    List<Boolean> dropped = new ArrayList<>();
+    Runnable requeue = () -> dropped.add(ChildChunkAccessRefresh.requeuingDroppedAtStop());
+    List<RuntimeException> escaped = new ArrayList<>();
+    new ChildChunkAccessRefresh(
+            () -> vectorService,
+            pages(List.of()),
+            (entities, operation, work) -> {
+              throw new IllegalStateException("the lanes are closed");
+            },
+            (type, ids) -> List.of(),
+            asThePoolThreadRuns(escaped))
+        .schedule(new Refresh(refs(table()), List.of(), requeue));
+    try {
+      new ChildChunkAccessRefresh(
+              () -> vectorService,
+              pages(List.of(refs(table()))),
+              (entities, operation, work) -> {
+                Thread.currentThread().interrupt();
+                return new CompletableFuture<>();
+              },
+              (type, ids) -> List.of(),
+              asThePoolThreadRuns(escaped))
+          .schedule(Refresh.ofChildren(List.of(SCHEMA_CHILDREN), requeue));
+    } finally {
+      Thread.interrupted();
+    }
+
+    assertEquals(List.of(false, true), dropped);
+    assertFalse(ChildChunkAccessRefresh.requeuingDroppedAtStop(), "the mark ends with the requeue");
+  }
+
+  /**
    * At a server stop the change in progress and every queued one go to the retry queue, whose
    * replay on the next server schedules them again.
    */
@@ -544,6 +581,8 @@ class ChildChunkAccessRefreshTest {
     children.schedule(ofSchemaChildren());
 
     assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
+    assertEquals(1, missed("stopped"));
+    assertEquals(0, missed("queue_full"));
   }
 
   /** Runs a task as a pool thread does: what it throws ends the task, not the caller. */

@@ -43,7 +43,7 @@ import org.openmetadata.schema.type.EventType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
-import org.openmetadata.service.search.SearchIndexRetryQueue;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 @ExtendWith(MockitoExtension.class)
@@ -722,6 +722,7 @@ class EntityLifecycleEventDispatcherTest {
     SearchIndexRetryQueueDAO retryQueue = mock(SearchIndexRetryQueueDAO.class);
     when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(retryQueue);
     Entity.setCollectionDAO(collectionDAO);
+    SearchIndexRetryRecord emptyRow = mock(SearchIndexRetryRecord.class);
     EntityReference refused = entities.getFirst();
     try {
       dispatcher
@@ -738,12 +739,13 @@ class EntityLifecycleEventDispatcherTest {
 
       assertEquals(Set.copyOf(entities), Set.copyOf(ran));
       verify(retryQueue, timeout(10_000))
-          .upsert(
-              refused.getId().toString(),
-              refused.getFullyQualifiedName(),
-              "refreshChildChunkAccess: cluster refused",
-              SearchIndexRetryQueue.STATUS_PENDING,
-              Entity.TABLE);
+          .enqueue(
+              eq(refused.getId().toString()),
+              eq(refused.getFullyQualifiedName()),
+              eq(Entity.TABLE),
+              argThat(
+                  reason ->
+                      "refreshChildChunkAccess: cluster refused".equals(reason.apply(emptyRow))));
     } finally {
       Entity.setCollectionDAO(null);
     }
@@ -756,6 +758,7 @@ class EntityLifecycleEventDispatcherTest {
     SearchIndexRetryQueueDAO retryQueue = mock(SearchIndexRetryQueueDAO.class);
     when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(retryQueue);
     Entity.setCollectionDAO(collectionDAO);
+    SearchIndexRetryRecord emptyRow = mock(SearchIndexRetryRecord.class);
     List<EntityReference> entities = tables(3);
     try {
       dispatcher.submitInEntityOrder(
@@ -767,12 +770,13 @@ class EntityLifecycleEventDispatcherTest {
 
       for (EntityReference entity : entities) {
         verify(retryQueue, timeout(10_000))
-            .upsert(
-                entity.getId().toString(),
-                entity.getFullyQualifiedName(),
-                "deleteEntityChunks: cluster refused",
-                SearchIndexRetryQueue.STATUS_PENDING,
-                Entity.TABLE);
+            .enqueue(
+                eq(entity.getId().toString()),
+                eq(entity.getFullyQualifiedName()),
+                eq(Entity.TABLE),
+                argThat(
+                    reason ->
+                        "deleteEntityChunks: cluster refused".equals(reason.apply(emptyRow))));
       }
     } finally {
       Entity.setCollectionDAO(null);
