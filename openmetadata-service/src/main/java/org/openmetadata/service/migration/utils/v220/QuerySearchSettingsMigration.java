@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Iterator;
 import java.util.Optional;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Handle;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -29,8 +30,11 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
  * <p>The Query entry searched {@code queryText} and {@code queryText.ngram}, which no query search
  * document or mapping has: the SQL is indexed as {@code query}. The engine skips a clause on a
  * missing field, so searching by SQL text through those settings matched nothing. Each stored
- * {@code queryText} becomes {@code query} with its boost kept, and {@code queryText.ngram} is
- * removed, since the SQL text has no ngram field.
+ * {@code queryText} becomes {@code query} with its boost kept.
+ *
+ * <p>{@code queryText.ngram}, {@code name.ngram} and {@code displayName.ngram} are removed: the
+ * query mapping has none of them, and ingested queries are named with hashes, so partial matching
+ * on names would only match fragments of random hex.
  */
 @Slf4j
 public final class QuerySearchSettingsMigration {
@@ -39,7 +43,8 @@ public final class QuerySearchSettingsMigration {
   private static final String CONFIG_TYPE = "searchSettings";
   private static final String QUERY = "query";
   private static final String OLD_FIELD = "queryText";
-  private static final String OLD_NGRAM_FIELD = "queryText.ngram";
+  private static final Set<String> UNMAPPED_FIELDS =
+      Set.of("queryText.ngram", "name.ngram", "displayName.ngram");
   private static final String ASSET_TYPE_CONFIGURATIONS = "assetTypeConfigurations";
   private static final String ASSET_TYPE = "assetType";
   private static final String SEARCH_FIELDS = "searchFields";
@@ -103,7 +108,7 @@ public final class QuerySearchSettingsMigration {
         .orElse(null);
   }
 
-  /** Renames {@code queryText} to {@code query} unless already present, and drops the ngram. */
+  /** Renames {@code queryText} to {@code query} unless already present; drops unmapped fields. */
   private static boolean replaceFields(final JsonNode fields, final String key) {
     boolean changed = false;
     if (fields instanceof ArrayNode array) {
@@ -113,7 +118,7 @@ public final class QuerySearchSettingsMigration {
       while (it.hasNext()) {
         final JsonNode field = it.next();
         final String name = field.path(key).asText();
-        if (OLD_NGRAM_FIELD.equals(name) || OLD_FIELD.equals(name) && hasQuery) {
+        if (UNMAPPED_FIELDS.contains(name) || OLD_FIELD.equals(name) && hasQuery) {
           it.remove();
           changed = true;
         } else if (OLD_FIELD.equals(name) && field instanceof ObjectNode object) {

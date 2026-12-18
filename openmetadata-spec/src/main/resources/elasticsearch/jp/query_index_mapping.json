@@ -39,25 +39,6 @@
             "asciifolding",
             "flatten_graph"
           ]
-        },
-        "om_ngram": {
-          "type": "custom",
-          "tokenizer": "n_gram_tokenizer",
-          "filter": [
-            "lowercase",
-            "asciifolding"
-          ]
-        }
-      },
-      "tokenizer": {
-        "n_gram_tokenizer": {
-          "type": "ngram",
-          "min_gram": 1,
-          "max_gram": 2,
-          "token_chars": [
-            "letter",
-            "digit"
-          ]
         }
       },
       "filter": {
@@ -128,10 +109,6 @@
           "keyword": {
             "type": "keyword",
             "ignore_above": 256
-          },
-          "ngram": {
-            "type": "text",
-            "analyzer": "om_ngram"
           },
           "compound": {
             "type": "text",
@@ -213,10 +190,6 @@
           "actualCase": {
             "type": "keyword",
             "ignore_above": 256
-          },
-          "ngram": {
-            "type": "text",
-            "analyzer": "om_ngram"
           },
           "compound": {
             "type": "text",

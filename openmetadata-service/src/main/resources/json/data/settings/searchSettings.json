@@ -685,11 +685,6 @@
           "matchType": "phrase"
         },
         {
-          "field": "name.ngram",
-          "boost": 1.0,
-          "matchType": "fuzzy"
-        },
-        {
           "field": "name.compound",
           "boost": 8.0,
           "matchType": "standard"
@@ -698,11 +693,6 @@
           "field": "displayName",
           "boost": 10.0,
           "matchType": "phrase"
-        },
-        {
-          "field": "displayName.ngram",
-          "boost": 1.0,
-          "matchType": "fuzzy"
         },
         {
           "field": "description",
@@ -3156,16 +3146,8 @@
           "description": "Standard text analysis on query name with tokenization and stemming."
         },
         {
-          "name": "name.ngram",
-          "description": "Partial matching on query name for finding queries with partial name information."
-        },
-        {
           "name": "displayName",
           "description": "Standard text analysis on the human-readable query name."
-        },
-        {
-          "name": "displayName.ngram",
-          "description": "Partial matching on display name for flexible search."
         },
         {
           "name": "description",

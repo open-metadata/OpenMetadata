@@ -26,12 +26,15 @@ import org.openmetadata.schema.utils.JsonUtils;
 class QuerySearchSettingsMigrationTest {
 
   @Test
-  void renamesQueryTextKeepingItsBoostAndDropsTheNgram() {
+  void renamesQueryTextKeepingItsBoostAndDropsTheNgramFields() {
     final ObjectNode stored =
         settings(
-            "{\"field\":\"name\",\"boost\":10.0},{\"field\":\"queryText\",\"boost\":7.0},"
+            "{\"field\":\"name\",\"boost\":10.0},{\"field\":\"name.ngram\",\"boost\":1.0},"
+                + "{\"field\":\"displayName.ngram\",\"boost\":1.0},"
+                + "{\"field\":\"queryText\",\"boost\":7.0},"
                 + "{\"field\":\"queryText.ngram\",\"boost\":1.0}",
-            "{\"name\":\"queryText\"},{\"name\":\"queryText.ngram\"},{\"name\":\"name\"}");
+            "{\"name\":\"queryText\"},{\"name\":\"queryText.ngram\"},{\"name\":\"name\"},"
+                + "{\"name\":\"name.ngram\"},{\"name\":\"displayName.ngram\"}");
 
     assertTrue(QuerySearchSettingsMigration.pointAtSqlText(stored));
 

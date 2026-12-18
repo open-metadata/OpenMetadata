@@ -139,10 +139,6 @@
             "type": "keyword",
             "ignore_above": 256
           },
-          "ngram": {
-            "type": "text",
-            "analyzer": "om_ngram"
-          },
           "compound": {
             "type": "text",
             "analyzer": "om_compound_analyzer"
@@ -223,10 +219,6 @@
           "actualCase": {
             "type": "keyword",
             "ignore_above": 256
-          },
-          "ngram": {
-            "type": "text",
-            "analyzer": "om_ngram"
           },
           "compound": {
             "type": "text",
