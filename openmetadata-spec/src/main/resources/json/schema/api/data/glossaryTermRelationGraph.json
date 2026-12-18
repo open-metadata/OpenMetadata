@@ -6,6 +6,15 @@
   "type": "object",
   "javaType": "org.openmetadata.schema.api.data.GlossaryTermRelationGraph",
   "properties": {
+    "paging": {
+      "description": "Cursor and total for the glossary seed terms. Finish paging edges on this slice before advancing after.",
+      "$ref": "../../type/paging.json"
+    },
+    "nextEdgeOffset": {
+      "description": "Resume incident relationships on the same seed page at this offset, keeping the other query parameters unchanged.",
+      "type": "integer",
+      "minimum": 0
+    },
     "nodes": {
       "description": "Glossary terms included in the graph.",
       "type": "array",
