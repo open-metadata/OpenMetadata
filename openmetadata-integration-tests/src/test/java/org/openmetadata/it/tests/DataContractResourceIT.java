@@ -1883,7 +1883,27 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             """,
             "apiVersion",
             null,
-            ".odcs_must_not_exist"));
+            ".odcs_must_not_exist"),
+        new InvalidOdcsDocument(
+            "schema-less rule with an unknown field",
+            """
+            apiVersion: v3.1.0
+            kind: DataContract
+            id: 5a7c9e1f-3b5d-4f7a-9c1e-3f5a7c9e1b3d
+            name: invalid_document
+            version: 1.0.0
+            status: active
+            quality:
+              - name: must_not_exist
+                type: library
+                metric: nullValues
+                column: id
+                mustBe: 0
+                unexpectedField: invalid
+            """,
+            "malformed",
+            "v3.1.0",
+            ".id.odcs_must_not_exist"));
   }
 
   private static JsonNode parseOdcsYaml(OpenMetadataClient client, String content) {
@@ -1895,61 +1915,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             content,
             JsonNode.class,
             RequestOptions.builder().header("Content-Type", "application/yaml").build());
-  }
-
-  /**
-   * A schema-less document whose root rule carries an unknown field is blocked in the preview,
-   * rejected by the parse route and every write route, and leaves nothing behind. The same check in
-   * each v3 profile is covered by ODCSVersionedImportTest#schemaLessRuleWithAnUnknownFieldIsRejectedInEveryV3Profile.
-   */
-  @Test
-  void testSchemaLessODCSInvalidQualityHasNoSideEffects(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTestTable(ns);
-    String content =
-        """
-        apiVersion: v3.1.0
-        kind: DataContract
-        id: %s
-        name: %s
-        version: 1.0.0
-        status: active
-        quality:
-          - name: must_not_exist
-            type: library
-            metric: nullValues
-            column: id
-            mustBe: 0
-            unexpectedField: invalid
-        """
-            .formatted(UUID.randomUUID(), ns.prefix("invalid_profile"));
-
-    ContractValidation preview =
-        client.dataContracts().validateODCSYaml(content, table.getId(), "table");
-    assertFalse(preview.getValid());
-    assertFalse(preview.getOdcsImportReport().getCanImport());
-    assertEquals("v3.1.0", preview.getOdcsImportReport().getOdcsVersion());
-    assertTrue(
-        preview.getOdcsImportReport().getIssues().stream()
-            .anyMatch(issue -> issue.getMessage().contains("malformed")),
-        () -> preview.getOdcsImportReport().getIssues().toString());
-    OpenMetadataException parseError =
-        assertThrows(
-            OpenMetadataException.class,
-            () ->
-                client
-                    .getHttpClient()
-                    .execute(
-                        HttpMethod.POST,
-                        "/v1/dataContracts/odcs/parse/yaml",
-                        content,
-                        JsonNode.class,
-                        RequestOptions.builder()
-                            .header("Content-Type", "application/yaml")
-                            .build()));
-    assertEquals(400, parseError.getStatusCode());
-    assertEveryOdcsWriteRouteRejects(client, table, content);
-    assertNothingImported(client, table, table.getFullyQualifiedName() + ".id.odcs_must_not_exist");
   }
 
   private static void assertEveryOdcsWriteRouteRejects(
