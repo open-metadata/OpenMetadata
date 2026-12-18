@@ -12,6 +12,7 @@
  */
 import { APIRequestContext, Locator, Page, Response } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import {
   expect,
@@ -362,51 +363,60 @@ test.describe(
   'Inbox — Activity',
   { tag: ['@Features', DOMAIN_TAGS.DISCOVERY] },
   () => {
-    test('shows the seeded activity and task on their tabs', async ({
-      isolatedUserPage: page,
-      activity,
-    }) => {
-      await visitInbox(page);
+    test(
+      'shows the seeded activity and task on their tabs',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiInbox.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, activity }) => {
+        await visitInbox(page);
 
-      await test.step('My Assets lists the seeded event and conversation, merged', async () => {
-        await switchActivityFeed(page, 'My Assets');
-        await expect(
-          feedItem(page, activity.messages.description)
-        ).toBeVisible();
-        await expect(
-          feedItem(page, activity.messages.viewerConversation)
-        ).toBeVisible();
-      });
+        await test.step('My Assets lists the seeded event and conversation, merged', async () => {
+          await switchActivityFeed(page, 'My Assets');
+          await expect(
+            feedItem(page, activity.messages.description)
+          ).toBeVisible();
+          await expect(
+            feedItem(page, activity.messages.viewerConversation)
+          ).toBeVisible();
+        });
 
-      await test.step('Triage lists the seeded task', async () => {
-        await switchInboxTab(page, 'Triage');
-        await expect(await searchInboxTask(page, activity.task)).toBeVisible();
-      });
+        await test.step('Triage lists the seeded task', async () => {
+          await switchInboxTab(page, 'Triage');
+          await expect(
+            await searchInboxTask(page, activity.task)
+          ).toBeVisible();
+        });
 
-      await test.step('Switching back to Activity restores the item', async () => {
-        await switchInboxTab(page, 'Activity');
-        await switchActivityFeed(page, 'My Assets');
-        await expect(
-          feedItem(page, activity.messages.description)
-        ).toBeVisible();
-      });
+        await test.step('Switching back to Activity restores the item', async () => {
+          await switchInboxTab(page, 'Activity');
+          await switchActivityFeed(page, 'My Assets');
+          await expect(
+            feedItem(page, activity.messages.description)
+          ).toBeVisible();
+        });
 
-      await test.step('The sidebar inbox badge shows a count', async () => {
-        await expect(page.getByTestId('ai-inbox-badge')).toHaveText(
-          /^(\d+|99\+)$/
-        );
-      });
-    });
+        await test.step('The sidebar inbox badge shows a count', async () => {
+          await expect(page.getByTestId('ai-inbox-badge')).toHaveText(
+            /^(\d+|99\+)$/
+          );
+        });
+      }
+    );
 
-    test('the sidebar inbox icon opens the inbox', async ({
-      isolatedUserPage: page,
-    }) => {
-      await openInboxFromSidebar(page);
+    test(
+      'the sidebar inbox icon opens the inbox',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiInbox.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page }) => {
+        await openInboxFromSidebar(page);
 
-      // Lands on the Inbox; the badge opens the Tasks sub-tab when the user has
-      // open tasks (`/inbox/tasks`), otherwise the default `/inbox`.
-      await expect(page).toHaveURL(/\/inbox(\/tasks)?$/);
-    });
+        // Lands on the Inbox; the badge opens the Tasks sub-tab when the user has
+        // open tasks (`/inbox/tasks`), otherwise the default `/inbox`.
+        await expect(page).toHaveURL(/\/inbox(\/tasks)?$/);
+      }
+    );
 
     // An activity's replies live in a conversation keyed by the activity id;
     // the card opens them inline, under itself.
@@ -625,30 +635,34 @@ test.describe(
       }
     });
 
-    test('refetches the feed for a narrower date range and keeps the label', async ({
-      isolatedUserPage: page,
-    }) => {
-      await visitInbox(page);
+    test(
+      'refetches the feed for a narrower date range and keeps the label',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiInbox.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page }) => {
+        await visitInbox(page);
 
-      await test.step('A shorter preset re-reads the feed for its window', async () => {
-        const refetch = waitForResponseWithStatus(
-          page,
-          isNarrowedActivityFetch,
-          200
-        );
-        await pickActivityDatePreset(page, 'Last 7 days');
-        await refetch;
-      });
+        await test.step('A shorter preset re-reads the feed for its window', async () => {
+          const refetch = waitForResponseWithStatus(
+            page,
+            isNarrowedActivityFetch,
+            200
+          );
+          await pickActivityDatePreset(page, 'Last 7 days');
+          await refetch;
+        });
 
-      await test.step('The label survives a Triage → Activity round trip', async () => {
-        await switchInboxTab(page, 'Triage');
-        await expect(page.getByTestId('inbox-tasks-tab')).toBeVisible();
-        await switchInboxTab(page, 'Activity');
-        await expect(page.getByTestId('activity-date-filter')).toContainText(
-          'Last 7 days'
-        );
-      });
-    });
+        await test.step('The label survives a Triage → Activity round trip', async () => {
+          await switchInboxTab(page, 'Triage');
+          await expect(page.getByTestId('inbox-tasks-tab')).toBeVisible();
+          await switchInboxTab(page, 'Activity');
+          await expect(page.getByTestId('activity-date-filter')).toContainText(
+            'Last 7 days'
+          );
+        });
+      }
+    );
 
     test('likes, reacts to and un-likes an activity item', async ({
       isolatedUserPage: page,
@@ -696,36 +710,44 @@ test.describe(
       });
     });
 
-    test('fetches every conversation the viewer can see on All', async ({
-      isolatedUserPage: page,
-    }) => {
-      // All is everything the viewer may see, so its conversation fetch carries
-      // no filter. Every sub-tab's count loads too, so match All's by its
-      // missing filterType.
-      const allConversations = waitForResponseWithStatus(
-        page,
-        (r) =>
-          isInboxConversationFetch(r) &&
-          new URL(r.url()).searchParams.get('filterType') === null,
-        200
-      );
-      await visitInbox(page);
-      const response = await allConversations;
+    test(
+      'fetches every conversation the viewer can see on All',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiInbox.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page }) => {
+        // All is everything the viewer may see, so its conversation fetch carries
+        // no filter. Every sub-tab's count loads too, so match All's by its
+        // missing filterType.
+        const allConversations = waitForResponseWithStatus(
+          page,
+          (r) =>
+            isInboxConversationFetch(r) &&
+            new URL(r.url()).searchParams.get('filterType') === null,
+          200
+        );
+        await visitInbox(page);
+        const response = await allConversations;
 
-      expect(new URL(response.url()).searchParams.get('userId')).toBeNull();
-    });
+        expect(new URL(response.url()).searchParams.get('userId')).toBeNull();
+      }
+    );
 
     // Triage is a work queue: an open task never ages out, so it has no window.
-    test('offers no date filter on Triage', async ({
-      isolatedUserPage: page,
-    }) => {
-      await visitInbox(page);
-      await expect(page.getByTestId('activity-date-filter')).toBeVisible();
-      await switchInboxTab(page, 'Triage');
+    test(
+      'offers no date filter on Triage',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiInbox.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page }) => {
+        await visitInbox(page);
+        await expect(page.getByTestId('activity-date-filter')).toBeVisible();
+        await switchInboxTab(page, 'Triage');
 
-      await expect(page.getByTestId('inbox-tasks-tab')).toBeVisible();
-      await expect(page.getByTestId('activity-date-filter')).toHaveCount(0);
-    });
+        await expect(page.getByTestId('inbox-tasks-tab')).toBeVisible();
+        await expect(page.getByTestId('activity-date-filter')).toHaveCount(0);
+      }
+    );
 
     test('lists owner-scoped conversations for a non-admin on My Assets', async ({
       browser,
@@ -784,59 +806,66 @@ test.describe(
       }
     });
 
-    test('renders the owned assets and stat cards on My Data', async ({
-      isolatedUserPage: page,
-      activity,
-    }) => {
-      await visitMyData(page);
+    test(
+      'renders the owned assets and stat cards on My Data',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiInbox.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, activity }) => {
+        await visitMyData(page);
 
-      await expect(page.getByTestId('stat-card-assets-owned')).toBeVisible();
-      await expect(page.getByTestId('stat-card-data-health')).toBeVisible();
-      await expect(page.getByTestId('stat-card-open-incidents')).toBeVisible();
-      await expect(page.getByTestId('stat-card-queries')).toBeVisible();
-      // The viewer owns the seeded table, so the list renders, not the empty
-      // state.
-      await expect(page.getByTestId('user-assets-list')).toContainText(
-        activity.table.entityResponseData.displayName ??
-          activity.table.entityResponseData.name
-      );
-      await expect(page.getByTestId('user-assets-empty')).toHaveCount(0);
-    });
+        await expect(page.getByTestId('stat-card-assets-owned')).toBeVisible();
+        await expect(page.getByTestId('stat-card-data-health')).toBeVisible();
+        await expect(
+          page.getByTestId('stat-card-open-incidents')
+        ).toBeVisible();
+        await expect(page.getByTestId('stat-card-queries')).toBeVisible();
+        // The viewer owns the seeded table, so the list renders, not the empty
+        // state.
+        await expect(page.getByTestId('user-assets-list')).toContainText(
+          activity.table.entityResponseData.displayName ??
+            activity.table.entityResponseData.name
+        );
+        await expect(page.getByTestId('user-assets-empty')).toHaveCount(0);
+      }
+    );
 
-    test('switches My Data to the Following tab', async ({
-      isolatedUserPage: page,
-      isolatedUser,
-      activity,
-    }) => {
-      await visitMyData(page);
+    test(
+      'switches My Data to the Following tab',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiInbox.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, isolatedUser, activity }) => {
+        await visitMyData(page);
 
-      const myDataTab = page.getByRole('tab', { name: 'My Data' });
-      const followingTab = page.getByRole('tab', { name: 'Following' });
-      await expect(myDataTab).toHaveAttribute('aria-selected', 'true');
-      // The viewer owns the seeded table, so My Data shows the tile the
-      // Following tab must drop.
-      await expect(page.getByTestId('stat-card-assets-owned')).toBeVisible();
-      const ownedCard = page.getByTestId(
-        `user-asset-card-${activity.table.entityResponseData.fullyQualifiedName}`
-      );
-      await expect(ownedCard).toBeVisible();
+        const myDataTab = page.getByRole('tab', { name: 'My Data' });
+        const followingTab = page.getByRole('tab', { name: 'Following' });
+        await expect(myDataTab).toHaveAttribute('aria-selected', 'true');
+        // The viewer owns the seeded table, so My Data shows the tile the
+        // Following tab must drop.
+        await expect(page.getByTestId('stat-card-assets-owned')).toBeVisible();
+        const ownedCard = page.getByTestId(
+          `user-asset-card-${activity.table.entityResponseData.fullyQualifiedName}`
+        );
+        await expect(ownedCard).toBeVisible();
 
-      const followedFetch = waitForResponseWithStatus(
-        page,
-        isFollowedAssetsSearch(isolatedUser.responseData.id),
-        200
-      );
-      await followingTab.click();
-      await followedFetch;
+        const followedFetch = waitForResponseWithStatus(
+          page,
+          isFollowedAssetsSearch(isolatedUser.responseData.id),
+          200
+        );
+        await followingTab.click();
+        await followedFetch;
 
-      await expect(followingTab).toHaveAttribute('aria-selected', 'true');
-      // Stat tiles belong to owned assets only.
-      await expect(page.getByTestId('stat-card-assets-owned')).toBeHidden();
-      await expect(ownedCard).toBeHidden();
-      // The viewer follows nothing, so the self empty state offers Explore.
-      await expect(page.getByTestId('user-assets-empty')).toContainText(
-        "You aren't following anything"
-      );
-    });
+        await expect(followingTab).toHaveAttribute('aria-selected', 'true');
+        // Stat tiles belong to owned assets only.
+        await expect(page.getByTestId('stat-card-assets-owned')).toBeHidden();
+        await expect(ownedCard).toBeHidden();
+        // The viewer follows nothing, so the self empty state offers Explore.
+        await expect(page.getByTestId('user-assets-empty')).toContainText(
+          "You aren't following anything"
+        );
+      }
+    );
   }
 );

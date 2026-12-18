@@ -14,6 +14,7 @@ import { applyPatch, deepClone, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { CreateTask } from '../../../generated/api/tasks/createTask';
 import { ResolveTask } from '../../../generated/api/tasks/resolveTask';
+import { Table } from '../../../generated/entity/data/table';
 import { TaskFormSchema } from '../../../generated/entity/feed/taskFormSchema';
 import {
   Task,
@@ -120,7 +121,7 @@ export interface TaskServer {
 /**
  * The task endpoints the activity feed, task panel and task forms call,
  * answered from an in-memory store the way `TaskResource` does: lists by
- * `aboutEntity`, `statusGroup`, `status` and `type`; comments, resolve, close
+ * `q`, `aboutEntity`, `statusGroup`, `status` and `type`; comments, resolve, close
  * and PATCH all change the stored task, which later reads return. `actor` is
  * the signed-in user, who authors comments and files new tasks.
  */
@@ -149,11 +150,20 @@ export const serveTasks = (
     !wanted || actual === wanted;
   const inGroup = (group: string | null, t: Task) =>
     !group || (group === 'closed') !== OPEN.has(t.status as TaskStatus);
+  // `q` searches a task's name and id, as the server's text match does.
+  const found = (q: string | null, t: Task) =>
+    !q ||
+    [t.name, t.displayName, t.taskId].some((v) =>
+      v?.toLowerCase().includes(q.toLowerCase())
+    );
   const matches = (params: URLSearchParams) => (t: Task) =>
-    is(params.get('aboutEntity'), t.about?.fullyQualifiedName) &&
-    is(params.get('status'), t.status) &&
-    is(params.get('type'), t.type) &&
-    inGroup(params.get('statusGroup'), t);
+    [
+      found(params.get('q'), t),
+      is(params.get('aboutEntity'), t.about?.fullyQualifiedName),
+      is(params.get('status'), t.status),
+      is(params.get('type'), t.type),
+      inGroup(params.get('statusGroup'), t),
+    ].every(Boolean);
   const newestFirst = (a: Task, b: Task) =>
     (b.createdAt ?? 0) - (a.createdAt ?? 0);
   const page = (data: Task[]) =>
@@ -336,3 +346,20 @@ export const serveTasks = (
 
   return server;
 };
+
+/**
+ * What a task's detail panel reads about the table it is about: the table,
+ * and its downstream count (none).
+ */
+export const serveTaskAboutTable = (table: Table) =>
+  worker.use(
+    http.get('/api/v1/tables/name/:fqn', () => HttpResponse.json(table)),
+    http.get('/api/v1/lineage/getLineageByEntityCount', () =>
+      HttpResponse.json({
+        nodes: {},
+        upstreamEdges: {},
+        downstreamEdges: {},
+        paginationInfo: { totalDownstreamEntities: 0 },
+      })
+    )
+  );
