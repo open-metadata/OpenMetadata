@@ -177,7 +177,9 @@ const ContractSchemaTable: React.FC<{
   );
 
   return (
-    <Grid className="layout-row layout-grid" style={{ ...getLayoutGutter(20) }}>
+    <Grid
+      className="layout-row layout-grid"
+      style={{ /* style-guard-allow: legacy gutter */ ...getLayoutGutter(20) }}>
       <Grid.Item className="layout-column" span={12}>
         <Table
           columns={schemaColumns}
