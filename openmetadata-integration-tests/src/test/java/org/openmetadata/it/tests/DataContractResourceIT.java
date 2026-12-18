@@ -96,6 +96,13 @@ import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.util.FullyQualifiedName;
+import java.util.function.Function;
+import java.util.stream.Stream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
 
 
 /**
@@ -302,19 +309,42 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // DATA CONTRACT-SPECIFIC TESTS
   // ===================================================================
 
-  @Test
-  void testGetDataContractByEntityId(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("test_get_by_entity"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test get by entity ID");
-    DataContract contract = createEntity(request);
+  static Stream<Arguments> governedAssets() {
+    return Stream.of(
+        Arguments.of(
+            "table",
+            (Function<TestNamespace, EntityReference>)
+                ns ->
+                    TableTestFactory.createSimple(
+                            ns, DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName())
+                        .getEntityReference()),
+        Arguments.of(
+            "container",
+            (Function<TestNamespace, EntityReference>)
+                ns ->
+                    SdkClients.adminClient()
+                        .containers()
+                        .create(
+                            new CreateContainer()
+                                .withName(ns.prefix("dc_container"))
+                                .withService(
+                                    StorageServiceTestFactory.createS3(ns).getFullyQualifiedName()))
+                        .getEntityReference()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("governedAssets")
+  void testGetDataContractByEntityId(
+      String entityType, Function<TestNamespace, EntityReference> createAsset, TestNamespace ns) {
+    EntityReference asset = createAsset.apply(ns);
+    DataContract contract =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("by_entity_" + entityType))
+                .withEntity(asset));
     DataContract fetched =
-        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
-    assertNotNull(fetched);
-    assertEquals(contract.getId(), fetched.getId());
+        SdkClients.adminClient().dataContracts().getByEntityId(asset.getId(), entityType);
+    assertEquals(contract.getId(), fetched.getId(), "the contract bound to the " + entityType);
   }
 
   @Test
