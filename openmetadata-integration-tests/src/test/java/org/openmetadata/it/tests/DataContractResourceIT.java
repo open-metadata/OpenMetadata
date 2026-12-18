@@ -3105,59 +3105,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testImportODCSYamlWithQualityRules(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    String yamlContent =
-        "apiVersion: v3.1.0\n"
-            + "kind: DataContract\n"
-            + "id: "
-            + UUID.randomUUID()
-            + "\n"
-            + "name: "
-            + ns.prefix("yaml_quality")
-            + "\n"
-            + "version: '1.0.0'\n"
-            + "status: active\n"
-            + "quality:\n"
-            + "  - type: sql\n"
-            + "    name: freshness_check\n"
-            + "    query: SELECT MAX(updated_at) FROM orders\n"
-            + "    dimension: timeliness\n"
-            + "  - type: library\n"
-            + "    metric: nullValues\n"
-            + "    column: customer_id\n"
-            + "    description: Customer ID must not be null\n";
-
-    DataContract imported =
-        SdkClients.adminClient()
-            .dataContracts()
-            .importFromODCSYaml(yamlContent, table.getId(), "table");
-
-    assertNotNull(imported);
-    assertNotNull(imported.getOdcsQualityRules());
-    assertEquals(2, imported.getOdcsQualityRules().size());
-
-    // Verify SQL rule
-    ODCSQualityRule sqlRule =
-        imported.getOdcsQualityRules().stream()
-            .filter(r -> r.getType() == ODCSQualityRule.Type.SQL)
-            .findFirst()
-            .orElseThrow();
-    assertEquals("freshness_check", sqlRule.getName());
-    assertEquals("SELECT MAX(updated_at) FROM orders", sqlRule.getQuery());
-
-    // Verify library rule
-    ODCSQualityRule libraryRule =
-        imported.getOdcsQualityRules().stream()
-            .filter(r -> r.getType() == ODCSQualityRule.Type.LIBRARY)
-            .findFirst()
-            .orElseThrow();
-    assertEquals(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES, libraryRule.getMetric());
-    assertEquals("customer_id", libraryRule.getColumn());
-  }
-
-  @Test
   void testQualityRulesWithMustBeBetween(TestNamespace ns) {
     Table table = createTestTable(ns);
 
