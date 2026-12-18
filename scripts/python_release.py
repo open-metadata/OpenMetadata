@@ -24,6 +24,7 @@ from python_tools import ROOT, ensure_uv
 SDK = ROOT / "ingestion"
 AIRFLOW = ROOT / "openmetadata-airflow-apis"
 TWINE_ENV = SDK / ".nox/release-publish"
+# ADR:2026-12-18-python-release-packages-use-their-own-locks
 HASHED_BUILDS = ("--require-build-hashes", "--preview-features", "build-dependency-hashes", "--no-cache")
 
 
@@ -116,7 +117,9 @@ def validate(uv, project, directory, selection, artifacts, smoke, *, interpreter
     python = install(uv, directory / "env", requirements, constraints, cwd=directory, interpreter=interpreter)
     environment = {**os.environ, "AIRFLOW_HOME": str(directory / "airflow")}
     subprocess.run([python, "-I", "-c", smoke], check=True, cwd=directory, env=environment)
-    subprocess.run([python, "-I", python.with_name("metadata"), "--version"], check=True, cwd=directory)
+    subprocess.run(
+        [python, "-I", python.with_name("metadata"), "--version"], check=True, cwd=directory, env=environment
+    )
 
 
 def distribution(project, pattern):
@@ -185,7 +188,11 @@ def main():
     build_parser.add_argument("--lock-project", type=Path)
     build_parser.add_argument("--out-dir", type=Path, required=True)
     check_parser = commands.add_parser("check")
-    check_parser.add_argument("--sdist", action="store_true")
+    check_parser.add_argument(
+        "--sdist",
+        action="store_true",
+        help="Install both sdists. The managed API check uses the SDK wheel to preserve the SDK build pins.",
+    )
     check_parser.add_argument("--sdk-versions", help="Comma-separated Python versions for the SDK install checks")
     commands.add_parser("check-metadata")
     args = parser.parse_args()
