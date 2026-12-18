@@ -910,7 +910,7 @@ class GetEntityToolTest {
             Map.of(
                 "created", Map.of("timestamp", 1763489941262L, "utc", "2025-11-18T18:19:01.262Z")));
 
-    Map<String, Object> onlyUpdated = new HashMap<>();
+    final Map<String, Object> onlyUpdated = new HashMap<>();
     onlyUpdated.put("lifeCycle", Map.of("updated", Map.of("timestamp", 1L)));
     assertThat(GetEntityTool.cleanEntityResponse(Entity.TABLE, onlyUpdated))
         .doesNotContainKey("lifeCycle");
