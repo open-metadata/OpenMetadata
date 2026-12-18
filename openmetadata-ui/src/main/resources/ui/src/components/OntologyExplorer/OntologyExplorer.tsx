@@ -51,6 +51,7 @@ import { buildOntologySlideoutEntityDetails } from './buildOntologySlideoutEntit
 import ExportGraphPanel from './ExportGraphPanel';
 import GraphSettingsPanel from './GraphSettingsPanel';
 import { useOntologyExplorer } from './hooks/useOntologyExplorer';
+import { MAX_RELATION_NODES } from './hooks/useRelationPages';
 import OntologyAuthoringInspector from './OntologyAuthoringInspector';
 import OntologyControlButtons from './OntologyControlButtons';
 import OntologyDataGraph from './OntologyDataGraph';
@@ -282,6 +283,15 @@ function NoTermsGraphEmptyState() {
   );
 }
 
+// A global page that lands while a term is focused would merge into the
+// focused graph and be lost on Reset view, with its cursor already advanced.
+function canFocusOnTerm(
+  scope: OntologyExplorerProps['scope'],
+  isLoadingPage: boolean
+) {
+  return scope !== 'global' || !isLoadingPage;
+}
+
 // The global explorer inspects a concept in place; embedded graphs and data
 // assets open the entity slideout.
 function getSelectionPanels(
@@ -407,6 +417,7 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
     return () => controller.abort();
   }, [scope, searchGlossary, searchText, explorationMode]);
 
+  const canFocusTerm = canFocusOnTerm(scope, loading || isLoadingMore);
   const focusTerm = (id?: string) => {
     setSearchInput('');
     setSelectedNode(null);
@@ -805,6 +816,7 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
         {matches.map((term) => (
           <Button
             color="tertiary"
+            isDisabled={!canFocusTerm}
             key={term.id}
             size="sm"
             onPress={() => focusTerm(term.id)}>
@@ -852,14 +864,20 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
             })}
           </Typography>
         )}
-        <Button
-          color="secondary"
-          data-testid="ontology-load-more-terms"
-          isLoading={isLoadingMore}
-          size="sm"
-          onPress={handleLoadMore}>
-          {t('label.load-more')}
-        </Button>
+        {loadedTermCount >= MAX_RELATION_NODES ? (
+          <Typography size="text-sm">
+            {t('server.entity-limit-reached', { entity: t('label.graph') })}
+          </Typography>
+        ) : (
+          <Button
+            color="secondary"
+            data-testid="ontology-load-more-terms"
+            isLoading={isLoadingMore}
+            size="sm"
+            onPress={handleLoadMore}>
+            {t('label.load-more')}
+          </Button>
+        )}
       </Card>
     ) : null;
 
@@ -1002,7 +1020,11 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
             {t('label.collapse')}
           </Button>
         )}
-        <Button color="secondary" size="sm" onPress={() => focusTerm(selected)}>
+        <Button
+          color="secondary"
+          isDisabled={!canFocusTerm}
+          size="sm"
+          onPress={() => focusTerm(selected)}>
           {t('label.focus-on-node')}
         </Button>
       </div>
@@ -1209,6 +1231,7 @@ const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
 
     return (
       <OntologyAuthoringInspector
+        branchControls={renderBranchControls(selectedNode)}
         edges={(filteredGraphData?.edges ?? []).filter(
           (edge) => edge.relationType !== ASSET_RELATION_TYPE
         )}

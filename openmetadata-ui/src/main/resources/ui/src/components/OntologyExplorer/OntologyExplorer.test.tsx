@@ -12,6 +12,7 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { PaletteKey } from '../../generated/entity/data/relationshipType';
 import { createRelationshipTypeMock } from '../../mocks/Ontology.mock';
 import { searchGlossaryTermsPaginated } from '../../rest/glossaryAPI';
@@ -83,13 +84,22 @@ jest.mock('./OntologyEntityPanel', () => ({
 
 jest.mock('./OntologyAuthoringInspector', () => ({
   __esModule: true,
-  default: ({ onShowFullDetails }: { onShowFullDetails: () => void }) => (
-    <button
-      data-testid="ontology-authoring-inspector"
-      type="button"
-      onClick={onShowFullDetails}>
-      inspector
-    </button>
+  default: ({
+    branchControls,
+    onShowFullDetails,
+  }: {
+    branchControls?: ReactNode;
+    onShowFullDetails: () => void;
+  }) => (
+    <>
+      {branchControls}
+      <button
+        data-testid="ontology-authoring-inspector"
+        type="button"
+        onClick={onShowFullDetails}>
+        inspector
+      </button>
+    </>
   ),
 }));
 
@@ -317,6 +327,54 @@ describe('OntologyExplorer Studio data controls', () => {
     expect(state.relationPages.recenter).toHaveBeenCalledWith(match.id);
   });
 
+  it('blocks focusing a search match while a global page is still loading', async () => {
+    const match = {
+      id: 'match-id',
+      name: 'r12c3',
+      fullyQualifiedName: 'A.r12c3',
+    };
+    (searchGlossaryTermsPaginated as jest.Mock).mockResolvedValue({
+      data: [match],
+      paging: {},
+    });
+    const state = createExplorerState({ isLoadingMore: true });
+    mockUseOntologyExplorer.mockReturnValue({
+      ...state,
+      filters: { ...state.filters, searchQuery: 'r12c3' },
+    });
+
+    render(<OntologyExplorer scope="global" />);
+    const matchButton = await screen.findByRole('button', {
+      name: match.fullyQualifiedName,
+    });
+
+    expect(matchButton).toBeDisabled();
+
+    fireEvent.click(matchButton);
+
+    expect(state.relationPages.recenter).not.toHaveBeenCalled();
+  });
+
+  it('offers branch controls in the global inspector of a focused graph', () => {
+    const state = createExplorerState({ selectedNode: termNode });
+    const relationPages = {
+      ...state.relationPages,
+      focus: 'root-id',
+      rootId: 'root-id',
+      canExpand: jest.fn(() => true),
+      expanded: jest.fn(() => false),
+    };
+    mockUseOntologyExplorer.mockReturnValue({ ...state, relationPages });
+
+    render(<OntologyExplorer scope="global" />);
+    fireEvent.click(screen.getByRole('button', { name: 'label.expand' }));
+
+    expect(relationPages.expand).toHaveBeenCalledWith(termNode.id);
+    expect(
+      screen.getByRole('button', { name: 'label.focus-on-node' })
+    ).toBeInTheDocument();
+  });
+
   it('trades the page bar for Reset view while a searched term is focused', () => {
     const state = createExplorerState({ hasMoreTerms: true });
     mockUseOntologyExplorer.mockReturnValue({
@@ -333,6 +391,23 @@ describe('OntologyExplorer Studio data controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'label.reset-view' }));
 
     expect(state.relationPages.recenter).toHaveBeenCalledWith(undefined);
+  });
+
+  it('stops offering Load more once the global canvas holds 500 terms', () => {
+    mockUseOntologyExplorer.mockReturnValue(
+      createExplorerState({
+        hasMoreTerms: true,
+        loadedTermCount: 500,
+        totalTermCount: 5000,
+      })
+    );
+
+    render(<OntologyExplorer scope="global" />);
+
+    expect(
+      screen.queryByTestId('ontology-load-more-terms')
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('server.entity-limit-reached')).toBeInTheDocument();
   });
 
   it('hides Load more while a glossary filter shows whole glossaries', () => {

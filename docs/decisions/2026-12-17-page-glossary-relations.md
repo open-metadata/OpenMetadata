@@ -1,9 +1,9 @@
 # Page glossary terms and their incident relationships independently
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-17 (initial)
+- **Revisions:** v1 2026-12-17 (initial) · v2 2026-12-18 (the global ontology graph pages the same way)
 - **Deciders:** OpenMetadata contributors
-- **Guard:** `GlossaryTermRelationEdgeIT.relationPagingCountsOnlyReadableEdges`, useRelationPages.test.ts, GlossaryRelationsGraph.browser.test.tsx
+- **Guard:** `GlossaryTermRelationEdgeIT.relationPagingCountsOnlyReadableEdges`, useRelationPages.test.ts, GlossaryRelationsGraph.browser.test.tsx, useOntologyExplorer.test.ts, OntologyExplorer.test.tsx
 - **Related:** #32962
 
 ## Context
@@ -40,3 +40,19 @@ A dense term may need multiple requests. A page that cannot fit can leave some
 of the canvas budget unused. Search the glossary on the server so users can
 focus on a term outside that budget. Offset paging can shift under concurrent
 edits, so refresh the graph to pick up changes. No persisted data changes.
+
+## Amendment
+
+v2: The global ontology graph had the same failure. After each 300-term page it
+fetched related terms five levels deep, which on a dense catalogue loaded most
+of it. It now loads 50 terms per explicit Load more, drawing glossaries one after
+another. It draws a relationship only once both terms are loaded and never
+fetches related terms that are not on a page. A glossary filter loads that
+glossary's terms the same way, without related terms. Load more stops at 500
+terms, the canvas cap above. Search queries every glossary on the server, and a
+picked match shows that term's neighbourhood from the term endpoint in place of
+the pages, which Reset view restores. A term cannot be focused while a page is
+loading, so no page lands in the focused view.
+
+Early pages hold one glossary, so a cross-glossary view stays sparse until more
+pages load; search reaches terms outside them.
