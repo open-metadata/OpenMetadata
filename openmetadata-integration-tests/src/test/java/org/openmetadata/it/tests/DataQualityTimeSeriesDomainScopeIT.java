@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -68,7 +69,7 @@ import org.slf4j.LoggerFactory;
  * member is refused the other domain's test case, so its result text and its incidents must not
  * reach them through a listing either.
  */
-@Execution(ExecutionMode.CONCURRENT)
+@Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
 public class DataQualityTimeSeriesDomainScopeIT {
@@ -124,8 +125,8 @@ public class DataQualityTimeSeriesDomainScopeIT {
       TestNamespace ns, boolean searchAccessControl) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
-    try {
-      setSearchAccessControl(admin, searchAccessControl, cleanup);
+    try (final AutoCloseable restoreSearchAccess =
+        setSearchAccessControl(admin, searchAccessControl)) {
       Fixture fixture = createFixture(admin, ns.shortPrefix(), cleanup);
       awaitResultsIndexed(admin, fixture);
       Set<String> unscoped =
@@ -150,6 +151,7 @@ public class DataQualityTimeSeriesDomainScopeIT {
             "other-domain result is left out (latest=" + latest + "). Saw: " + foreign);
         JsonNode bothDomains =
             listPage(fixture.member(), RESULT_SEARCH_LIST_PATH, bySchema(fixture, latest));
+        assertReadableResultPages(fixture, latest);
         totals.add(
             () ->
                 assertEquals(
@@ -171,13 +173,30 @@ public class DataQualityTimeSeriesDomainScopeIT {
     }
   }
 
+  private void assertReadableResultPages(final Fixture fixture, final boolean latest) {
+    final Map<String, String> scope = new HashMap<>(bySchema(fixture, latest));
+    final JsonNode firstPage = readPage(fixture.member(), RESULT_SEARCH_LIST_PATH, scope, 1);
+    assertEquals(Set.of(fixture.own().resultText()), resultTexts(firstPage));
+    assertEquals(1, total(firstPage));
+
+    scope.put("offset", "1");
+    final JsonNode nextPage = readPage(fixture.member(), RESULT_SEARCH_LIST_PATH, scope, 1);
+    assertTrue(nextPage.path("data").isEmpty());
+    assertEquals(1, total(nextPage));
+
+    final JsonNode unlimitedOrCount =
+        readPage(fixture.member(), RESULT_SEARCH_LIST_PATH, bySchema(fixture, latest), 0);
+    assertEquals(1, total(unlimitedOrCount));
+    assertEquals(
+        latest ? Set.of(fixture.own().resultText()) : Set.of(), resultTexts(unlimitedOrCount));
+  }
+
   /** Called with no filter, the latest result is the newest one in the index, of any domain. */
   @Test
   void latestResultSearchLeavesOutResultsOfAnotherDomain(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
-    try {
-      setSearchAccessControl(admin, true, cleanup);
+    try (final AutoCloseable restoreSearchAccess = setSearchAccessControl(admin, true)) {
       Fixture fixture = createFixture(admin, ns.shortPrefix(), cleanup);
       String newestText = fixture.foreign().resultText() + " newest";
       String foreignFqn = fixture.foreign().testCase().getFullyQualifiedName();
@@ -206,18 +225,21 @@ public class DataQualityTimeSeriesDomainScopeIT {
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
     try {
-      Fixture fixture = createFixture(admin, ns.shortPrefix(), cleanup);
-      String ownFqn = fixture.own().testCase().getFullyQualifiedName();
-      String foreignFqn = fixture.foreign().testCase().getFullyQualifiedName();
-      // A second event, so a one-event page of the other domain's history has an older page.
-      admin
-          .testCaseResolutionStatuses()
-          .create(
-              new CreateTestCaseResolutionStatus()
-                  .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Ack)
-                  .withTestCaseReference(foreignFqn));
+      final Fixture original = createFixture(admin, ns.shortPrefix(), cleanup);
+      final String ownFqn = original.own().testCase().getFullyQualifiedName();
+      final String foreignFqn = original.foreign().testCase().getFullyQualifiedName();
+      acknowledgeIncident(admin, ownFqn);
+      acknowledgeIncident(admin, foreignFqn);
+      final Fixture fixture =
+          new Fixture(
+              original.own(),
+              original.foreign(),
+              original.member(),
+              original.createdFrom(),
+              System.currentTimeMillis());
       List<Executable> paging = new ArrayList<>();
       for (boolean latest : List.of(false, true)) {
+        assertReadableIncidentPages(fixture, latest);
         assertTrue(
             incidentFqns(listIncidents(admin, fixture, byDomain(fixture.foreign()), latest))
                 .contains(foreignFqn),
@@ -275,18 +297,64 @@ public class DataQualityTimeSeriesDomainScopeIT {
     }
   }
 
+  private void assertReadableIncidentPages(final Fixture fixture, final boolean latest) {
+    final Map<String, String> params = incidentParams(fixture, Map.of(), latest);
+    final JsonNode firstPage = readPage(fixture.member(), INCIDENT_LIST_PATH, params, 1);
+    final String ownFqn = fixture.own().testCase().getFullyQualifiedName();
+    assertEquals(Set.of(ownFqn), incidentFqns(firstPage));
+    assertEquals(latest ? 1 : 2, total(firstPage));
+    final String nextCursor = firstPage.path("paging").path("after").asText(null);
+    if (latest) {
+      assertNull(nextCursor);
+    } else {
+      assertNotNull(nextCursor);
+      assertSecondIncidentPage(fixture, params, firstPage, nextCursor);
+    }
+  }
+
+  private void assertSecondIncidentPage(
+      final Fixture fixture,
+      final Map<String, String> params,
+      final JsonNode firstPage,
+      final String nextCursor) {
+    params.put("page", "2");
+    final JsonNode secondPage = readPage(fixture.member(), INCIDENT_LIST_PATH, params, 1);
+    assertEquals(incidentFqns(firstPage), incidentFqns(secondPage));
+    assertNotEquals(firstPage.path("data"), secondPage.path("data"));
+    assertEquals(2, total(secondPage));
+    assertNull(secondPage.path("paging").path("after").asText(null));
+
+    params.remove("page");
+    params.put("offset", nextCursor);
+    final JsonNode nextPage = readPage(fixture.member(), INCIDENT_LIST_PATH, params, 1);
+    assertEquals(secondPage.path("data"), nextPage.path("data"));
+  }
+
+  private void acknowledgeIncident(final OpenMetadataClient admin, final String testCaseFqn) {
+    admin
+        .testCaseResolutionStatuses()
+        .create(
+            new CreateTestCaseResolutionStatus()
+                .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Ack)
+                .withTestCaseReference(testCaseFqn));
+  }
+
   private Fixture createFixture(OpenMetadataClient admin, String prefix, Deque<Runnable> cleanup) {
     long createdFrom = System.currentTimeMillis();
     DatabaseSchema schema = createShortNamedSchema(admin, prefix, cleanup);
-    DomainCase own = createDomainCase(admin, prefix + "_a", schema, cleanup);
-    DomainCase foreign = createDomainCase(admin, prefix + "_b", schema, cleanup);
+    DomainCase own = createDomainCase(admin, prefix + "_a", schema, cleanup, createdFrom + 1);
+    DomainCase foreign = createDomainCase(admin, prefix + "_b", schema, cleanup, createdFrom + 2);
     OpenMetadataClient member = createTeamMember(admin, prefix + "_a", own.domain(), cleanup);
     return new Fixture(own, foreign, member, createdFrom, System.currentTimeMillis());
   }
 
   /** A domain with one table in it, and a test case on that table with a result and an incident. */
   private DomainCase createDomainCase(
-      OpenMetadataClient admin, String name, DatabaseSchema schema, Deque<Runnable> cleanup) {
+      final OpenMetadataClient admin,
+      final String name,
+      final DatabaseSchema schema,
+      final Deque<Runnable> cleanup,
+      final long resultTimestamp) {
     Domain domain =
         admin
             .domains()
@@ -315,7 +383,7 @@ public class DataQualityTimeSeriesDomainScopeIT {
                         "<#E::table::" + table.getFullyQualifiedName() + "::columns::id>")
                     .withTestDefinition(NOT_NULL_TEST_DEFINITION));
     String resultText = name + " result text";
-    addResult(admin, testCase, System.currentTimeMillis(), resultText);
+    addResult(admin, testCase, resultTimestamp, resultText);
     admin
         .testCaseResolutionStatuses()
         .create(
@@ -469,11 +537,16 @@ public class DataQualityTimeSeriesDomainScopeIT {
 
   private JsonNode listIncidents(
       OpenMetadataClient client, Fixture fixture, Map<String, String> scope, boolean latest) {
-    Map<String, String> params = new HashMap<>(scope);
+    return listPage(client, INCIDENT_LIST_PATH, incidentParams(fixture, scope, latest));
+  }
+
+  private static Map<String, String> incidentParams(
+      final Fixture fixture, final Map<String, String> scope, final boolean latest) {
+    final Map<String, String> params = new HashMap<>(scope);
     params.put("startTs", String.valueOf(fixture.createdFrom()));
     params.put("endTs", String.valueOf(fixture.createdTo() + WINDOW_SLACK_MS));
     params.put("latest", String.valueOf(latest));
-    return listPage(client, INCIDENT_LIST_PATH, params);
+    return params;
   }
 
   private static Set<String> incidentFqns(JsonNode page) {
@@ -524,17 +597,24 @@ public class DataQualityTimeSeriesDomainScopeIT {
 
   /** A page of a listing; it must hold every row in scope, or a missing row would prove nothing. */
   private JsonNode listPage(OpenMetadataClient client, String path, Map<String, String> scope) {
-    RequestOptions options =
-        RequestOptions.builder()
-            .queryParam("limit", String.valueOf(PAGE_SIZE))
-            .queryParams(scope)
-            .build();
-    JsonNode page =
-        readTree(client.getHttpClient().executeForString(HttpMethod.GET, path, null, options));
+    final JsonNode page = readPage(client, path, scope, PAGE_SIZE);
     assertTrue(
         page.path("paging").path("total").asInt() <= PAGE_SIZE,
         "every row in scope fits one page of " + path + ": " + page.path("paging"));
     return page;
+  }
+
+  private JsonNode readPage(
+      final OpenMetadataClient client,
+      final String path,
+      final Map<String, String> scope,
+      final int limit) {
+    final RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("limit", String.valueOf(limit))
+            .queryParams(scope)
+            .build();
+    return readTree(client.getHttpClient().executeForString(HttpMethod.GET, path, null, options));
   }
 
   private static JsonNode readTree(String json) {
@@ -545,13 +625,12 @@ public class DataQualityTimeSeriesDomainScopeIT {
     }
   }
 
-  private void setSearchAccessControl(
-      OpenMetadataClient admin, boolean enabled, Deque<Runnable> cleanup) {
-    boolean previous =
+  private AutoCloseable setSearchAccessControl(
+      final OpenMetadataClient admin, final boolean enabled) {
+    final boolean previous =
         RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, enabled);
-    cleanup.push(
-        () ->
-            RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, previous));
+    return () ->
+        RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, previous);
   }
 
   private static void drain(Deque<Runnable> cleanup) {
@@ -559,8 +638,7 @@ public class DataQualityTimeSeriesDomainScopeIT {
       try {
         cleanup.pop().run();
       } catch (RuntimeException e) {
-        // Teardown is best effort: every entity is named by the namespace, so a leftover is
-        // harmless.
+        LOG.warn("Could not clean up a domain-scoped listing test fixture", e);
       }
     }
   }

@@ -5,6 +5,8 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.resolveDomainFilterIds;
 import static org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.resolveFilterEntityId;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
+import static org.openmetadata.service.util.jdbi.JdbiUtils.getBeforeOffset;
+import static org.openmetadata.service.util.jdbi.JdbiUtils.getOffset;
 
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
@@ -70,6 +72,8 @@ import org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.Inciden
 import org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.IncidentListRange;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityTimeSeriesResource;
+import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.PageWindow;
+import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.VisiblePage;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.search.SearchListFilter;
 import org.openmetadata.service.search.SearchSortFilter;
@@ -99,8 +103,11 @@ public class TestCaseResolutionStatusResource
   public static final String COLLECTION_PATH = "/v1/dataQuality/testCases/testCaseIncidentStatus";
   private static final int MAX_BULK_CREATE_SIZE = 100;
   private static final String MAX_BULK_CREATE_SIZE_TEXT = "100";
+  private static final int INCIDENT_SCAN_BATCH_SIZE = 10_000;
   private final TestCaseResolutionStatusMapper mapper = new TestCaseResolutionStatusMapper();
   private final TestCaseRowAuthorization incidentRows;
+
+  private record IncidentListing(ListFilter filter, boolean latest, IncidentListRange range) {}
 
   public TestCaseResolutionStatusResource(Authorizer authorizer) {
     super(Entity.TEST_CASE_RESOLUTION_STATUS, authorizer);
@@ -274,19 +281,44 @@ public class TestCaseResolutionStatusResource
       filter.addQueryParam("testDefinitionId", testDefinitionId.toString());
     }
     repository.addTestCaseOwnerFilter(filter, owner, unowned);
-    IncidentListRange range = new IncidentListRange(dateField, startTs, endTs);
-    ResultList<TestCaseResolutionStatus> incidents =
-        repository.listIncidentRecords(
-            cursorForPage(page, limitParam, offset), limitParam, filter, latest, range);
-    return incidentRows.readablePage(
-        securityContext,
-        incidents,
-        TestCaseResolutionStatusResource::testCaseFQNOf,
-        rows -> repository.listIncidentRecords(null, rows, filter, latest, range).getData());
+    final IncidentListRange range = new IncidentListRange(dateField, startTs, endTs);
+    final String pageCursor = cursorForPage(page, limitParam, offset);
+    return incidentRows.rowsMayDiffer(securityContext)
+        ? listReadableIncidents(
+            securityContext,
+            new PageWindow(getOffset(pageCursor), limitParam),
+            new IncidentListing(filter, latest, range))
+        : repository.listIncidentRecords(pageCursor, limitParam, filter, latest, range);
   }
 
-  private static String testCaseFQNOf(TestCaseResolutionStatus incident) {
-    return incident.getTestCaseReference().getFullyQualifiedName();
+  private ResultList<TestCaseResolutionStatus> listReadableIncidents(
+      final SecurityContext securityContext,
+      final PageWindow window,
+      final IncidentListing listing) {
+    final VisiblePage<TestCaseResolutionStatus> incidents =
+        incidentRows.readablePage(
+            securityContext,
+            window,
+            TestCaseResolutionStatusResource::testCaseFQNOf,
+            cursor ->
+                repository.listIncidentRecords(
+                    cursor,
+                    INCIDENT_SCAN_BATCH_SIZE,
+                    listing.filter(),
+                    listing.latest(),
+                    listing.range()));
+    final String before =
+        window.limit() > 0 ? getBeforeOffset(window.offset(), window.limit()) : null;
+    final String after =
+        window.limit() > 0 && window.endOffset() < incidents.total()
+            ? String.valueOf(window.endOffset())
+            : null;
+    return new ResultList<>(incidents.data(), before, after, incidents.total());
+  }
+
+  private static String testCaseFQNOf(final TestCaseResolutionStatus incident) {
+    final EntityReference testCase = incident.getTestCaseReference();
+    return testCase == null ? null : testCase.getFullyQualifiedName();
   }
 
   @GET
@@ -486,22 +518,20 @@ public class TestCaseResolutionStatusResource
         buildViewAuthRequests(testCaseResourceContext, entityResourceContext);
     authorizer.authorizeRequests(securityContext, requests, AuthorizationLogic.ANY);
 
-    return isHistoryRefused(securityContext, stateId)
-        ? new ResultList<>(List.of(), null, null, 0)
-        : repository.listTestCaseResolutionStatusesForStateId(stateId, limit, after);
+    return canReadHistory(securityContext, stateId)
+        ? repository.listTestCaseResolutionStatusesForStateId(stateId, limit, after)
+        : new ResultList<>(List.of(), null, null, 0);
   }
 
   /**
-   * Whether {@code GET /{id}} would refuse the incident this history belongs to. Every event of a
-   * history has the same test case, so a refused history is answered as an unknown one, before
-   * its page and count are read.
+   * Every event of a history belongs to the same test case. Establish access before reading the
+   * page or its count, including when there is no event with a resolvable test case.
    */
-  private boolean isHistoryRefused(SecurityContext securityContext, UUID stateId) {
-    TestCaseResolutionStatus latest = repository.getLatestRecordForStateId(stateId);
-    return latest != null
-        && incidentRows.readableOrNull(
-                securityContext, latest, TestCaseResolutionStatusResource::testCaseFQNOf)
-            == null;
+  private boolean canReadHistory(final SecurityContext securityContext, final UUID stateId) {
+    final TestCaseResolutionStatus latest = repository.getLatestRecordForStateId(stateId);
+    return incidentRows.readableOrNull(
+            securityContext, latest, TestCaseResolutionStatusResource::testCaseFQNOf)
+        != null;
   }
 
   @GET
