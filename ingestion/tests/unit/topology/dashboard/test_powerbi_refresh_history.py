@@ -346,15 +346,16 @@ def test_member_mode_keeps_reading_a_workspace_after_not_found(powerbi_over_http
 
 
 @pytest.mark.parametrize(
-    ("response", "advice"),
+    ("response", "advice", "logged_models"),
     [
-        ((403, {"error": {"code": "PowerBINotAuthorizedException"}}), "write permission"),
-        (NOT_FOUND, "member of the workspace"),
+        ((403, {"error": {"code": "PowerBINotAuthorizedException"}}), "write permission", [DATASET_ID, "costs"]),
+        # Admin mode skips the rest of a workspace it cannot reach, so only the first model is logged.
+        (NOT_FOUND, "member of the workspace", [DATASET_ID]),
     ],
     ids=["forbidden", "workspace-unreachable"],
 )
 def test_history_the_identity_cannot_access_is_logged_without_a_run_summary_warning(
-    powerbi_over_http, caplog, response, advice
+    powerbi_over_http, caplog, response, advice, logged_models
 ):
     source, _ = powerbi_over_http({REFRESH_PATH: response, refresh_path("costs"): response}, connection=ADMIN_APIS)
 
@@ -365,25 +366,27 @@ def test_history_the_identity_cannot_access_is_logged_without_a_run_summary_warn
         )
 
     assert source.status.warnings == []
-    assert any(
-        record.levelno == logging.INFO
-        and WORKSPACE_ID in record.getMessage()
-        and DATASET_ID in record.getMessage()
-        and advice in record.getMessage().lower()
+    info_lines = [
+        record.getMessage()
         for record in caplog.records
-    )
+        if record.levelno == logging.INFO and advice in record.getMessage().lower()
+    ]
+    assert len(info_lines) == len(logged_models), info_lines
+    for model, line in zip(logged_models, info_lines, strict=True):
+        assert WORKSPACE_ID in line and model in line, line
 
 
 @pytest.mark.parametrize(
-    ("response", "advice"),
+    ("response", "advice", "failed_models"),
     [
-        ((429, {"error": {"code": "TooManyRequests"}}), "throttled"),
-        ((500, {"error": {"code": "InternalServerError"}}), "availability"),
-        (Timeout("request timed out"), "availability"),
+        # A throttled read skips the remaining reads, so only the first model fails.
+        ((429, {"error": {"code": "TooManyRequests"}}), "throttled", [DATASET_ID]),
+        ((500, {"error": {"code": "InternalServerError"}}), "availability", [DATASET_ID, "costs"]),
+        (Timeout("request timed out"), "availability", [DATASET_ID, "costs"]),
     ],
     ids=["throttled", "server-error", "transport-error"],
 )
-def test_history_read_failures_reach_the_run_summary(powerbi_over_http, monkeypatch, response, advice):
+def test_history_read_failures_reach_the_run_summary(powerbi_over_http, monkeypatch, response, advice, failed_models):
     source, _ = powerbi_over_http({REFRESH_PATH: response, refresh_path("costs"): response}, connection=ADMIN_APIS)
     monkeypatch.setattr("metadata.ingestion.ometa.client.time.sleep", lambda _: None)
 
@@ -393,8 +396,9 @@ def test_history_read_failures_reach_the_run_summary(powerbi_over_http, monkeypa
     )
 
     reasons = [reason for warning in source.status.warnings for reason in warning.values()]
-    assert any(DATASET_ID in reason for reason in reasons)
-    assert all(advice in reason.lower() for reason in reasons)
+    assert len(reasons) == len(failed_models), reasons
+    for model, reason in zip(failed_models, reasons, strict=True):
+        assert model in reason and advice in reason.lower(), reason
 
 
 def test_refresh_history_is_skipped_when_data_model_ingestion_is_disabled(powerbi_over_http):
