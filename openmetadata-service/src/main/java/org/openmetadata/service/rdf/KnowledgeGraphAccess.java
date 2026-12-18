@@ -88,14 +88,15 @@ public final class KnowledgeGraphAccess {
         new StepValidation().withDescription(POLICY_FILTER_DESCRIPTION);
     final boolean enforced =
         PolicyEnforcement.isEnforced(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH);
-    switch (checkPolicyFilter(repository)) {
+    final PolicyFilterState state = checkPolicyFilter(repository);
+    switch (state) {
       case AVAILABLE -> validation.withPassed(true).withMessage(POLICY_FILTER_PASSED_MESSAGE);
       case MISSING -> validation.withPassed(!enforced).withMessage(missingFilter(repository));
       case UNCONFIRMED -> validation
           .withPassed(!enforced)
           .withMessage(POLICY_FILTER_UNCONFIRMED_MESSAGE);
     }
-    if (!enforced) {
+    if (!enforced && state != PolicyFilterState.AVAILABLE) {
       validation.setMessage(validation.getMessage() + POLICY_FILTER_ENFORCEMENT_OFF_HINT);
     }
     return validation;

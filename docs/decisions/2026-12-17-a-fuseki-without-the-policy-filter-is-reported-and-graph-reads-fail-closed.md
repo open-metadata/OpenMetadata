@@ -26,7 +26,7 @@ two ways to go wrong here: an unfiltered answer, or an error that does not say w
   with installation guidance when the filter is missing, and fails with "could not confirm"
   when the check cannot complete. Each status read probes the serving store again with a timeout
   of at most three seconds. A busy probe reports that the result is unconfirmed immediately.
-  When enforcement is off, the step passes with a hint about the prerequisite for enabling enforcement.
+  When enforcement is off, the step passes; if the filter is missing or unconfirmed, it adds a hint that the filter is needed before enabling enforcement.
 - **The Knowledge Graph enforcement toggle is saved, never refused.** On the off-to-on transition of
   `policyEnforcement.knowledgeGraph` the serving store is probed again using the same short check
   as the Health page. If the filter is missing or the check cannot confirm it, the
