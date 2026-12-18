@@ -383,7 +383,7 @@ public class DataContractOdcsExportIT {
   }
 
   @Test
-  void testExportODCSYamlByFqn(TestNamespace ns) {
+  void testExportODCSYamlByFqn(TestNamespace ns) throws Exception {
     Table table = table(ns);
 
     List<Column> schema =
@@ -407,13 +407,10 @@ public class DataContractOdcsExportIT {
             .dataContracts()
             .exportToODCSYamlByFqn(contract.getFullyQualifiedName());
 
-    assertNotNull(yamlContent);
-    assertTrue(yamlContent.contains("apiVersion:"));
-    assertTrue(yamlContent.contains("v3.1.0"));
-    assertTrue(yamlContent.contains("kind:"));
-    assertTrue(yamlContent.contains("DataContract"));
-    assertTrue(yamlContent.contains("name:"));
-    assertTrue(yamlContent.contains(contract.getName()));
+    JsonNode document = new YAMLMapper().readTree(yamlContent);
+    assertEquals("v3.1.0", document.path("apiVersion").asText());
+    assertEquals("DataContract", document.path("kind").asText());
+    assertEquals(contract.getName(), document.path("name").asText());
   }
 
   @Test
