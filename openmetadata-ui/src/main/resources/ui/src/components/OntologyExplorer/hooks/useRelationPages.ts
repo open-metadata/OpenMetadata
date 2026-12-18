@@ -173,7 +173,6 @@ export function useRelationPages(glossary?: string, termId?: string) {
     setBranches(new Map());
     setCapped(false);
     setFailed(undefined);
-    setBusy(false);
     if (glossary || rootId) {
       void load(new Map(), ROOT);
     }

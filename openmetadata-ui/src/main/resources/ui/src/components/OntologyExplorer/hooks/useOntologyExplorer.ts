@@ -509,11 +509,7 @@ export function useOntologyExplorer({
           setGlossaries([glossary]);
         }
       })
-      .catch(() => {
-        if (active) {
-          setGlossaryListComplete(false);
-        }
-      });
+      .catch(() => setGlossaryListComplete(false));
 
     return () => {
       active = false;
@@ -921,15 +917,16 @@ export function useOntologyExplorer({
     [glossaries, t]
   );
 
-  // One build over every selected glossary, so edges between them survive.
-  const fetchFilteredGlossaries = useCallback(
-    async (ids: string[]) => {
-      const selected = glossariesRef.current.filter((item) =>
-        ids.includes(item.id)
-      );
-      const terms = await Promise.all(selected.map(fetchAllTermsForGlossary));
+  const fetchFilteredGlossary = useCallback(
+    async (id: string) => {
+      const glossary = glossariesRef.current.find((item) => item.id === id);
+      const terms = glossary ? await fetchAllTermsForGlossary(glossary) : [];
 
-      return buildGraphFromAllTermsCb(terms.flat(), selected, drawnNodeIds());
+      return buildGraphFromAllTermsCb(
+        terms,
+        glossary ? [glossary] : [],
+        drawnNodeIds()
+      );
     },
     [buildGraphFromAllTermsCb]
   );
@@ -1035,11 +1032,9 @@ export function useOntologyExplorer({
           .map((n) => n.glossaryId)
           .filter((id): id is string => Boolean(id))
       );
-      // A glossary cut off mid-page by paging is not fully loaded yet.
-      const partialId = partialGlossaryRef.current?.glossary.id;
       const unloaded = filtered.filter(
         (id) =>
-          (id === partialId || !loadedGlossaryIds.has(id)) &&
+          !loadedGlossaryIds.has(id) &&
           !filterFetchedGlossariesRef.current.has(id)
       );
       if (unloaded.length === 0) {
@@ -1048,11 +1043,13 @@ export function useOntologyExplorer({
 
       setLoading(true);
       try {
-        const result = await fetchFilteredGlossaries(unloaded);
+        const results = await Promise.all(
+          unloaded.map((id) => fetchFilteredGlossary(id))
+        );
         unloaded.forEach((id) => filterFetchedGlossariesRef.current.add(id));
         setGraphData((prev) =>
           mergeMetricsIntoGraph(
-            mergeIncomingGraphResults(prev, [result]),
+            mergeIncomingGraphResults(prev, results),
             metricsRef.current,
             t
           )
@@ -1063,7 +1060,7 @@ export function useOntologyExplorer({
         setLoading(false);
       }
     },
-    [fetchFilteredGlossaries, t]
+    [fetchFilteredGlossary, t]
   );
 
   // --- Effects ---
