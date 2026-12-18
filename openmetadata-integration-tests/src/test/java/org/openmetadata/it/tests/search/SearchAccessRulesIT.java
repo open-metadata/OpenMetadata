@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.jdbi3.TestCaseResultRepository.TESTCASE_RESULT_EXTENSION;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,13 +21,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -73,6 +74,7 @@ import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.type.TestCaseResult;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -91,6 +93,7 @@ import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO;
+import org.openmetadata.service.jdbi3.TestCaseResultRepository;
 import org.openmetadata.service.search.IndexMappingVersionTracker;
 import org.openmetadata.service.search.QueryCostIndexRebuild;
 import org.openmetadata.service.search.SearchIndexFactory;
@@ -106,7 +109,7 @@ import org.openmetadata.service.search.indexes.SearchIndex;
  * <p>The callers are users the harness signs tokens for, which a deployed cluster does not trust,
  * so these tests run embedded only.
  */
-@Execution(ExecutionMode.CONCURRENT)
+@Isolated("Upgrade tests replace shared search indexes")
 @ExtendWith(TestNamespaceExtension.class)
 @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
 public class SearchAccessRulesIT {
@@ -213,27 +216,159 @@ public class SearchAccessRulesIT {
       final String scope = schema.getFullyQualifiedName();
       final Set<String> visible = Set.of(testCase.getFullyQualifiedName());
       awaitResultCases(otherReader, scope, visible);
+      final SearchRepository search = Entity.getSearchRepository();
+      final TestCaseResult result = storedResult(testCase);
+      final SearchIndexFactory factory = search.getSearchIndexFactory();
+      final Map<String, Object> beforeMove =
+          factory.buildIndex(Entity.TEST_CASE_RESULT, result).buildSearchIndexDoc();
+      final String staged = stageUnrefreshedResult(search, result, cleanup);
+      assertTrue(indexedResults(search, staged, result.getId()).isEmpty());
 
-      admin
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.PATCH,
-              "/v1/tables/" + table.getId(),
-              MAPPER.writeValueAsString(
-                  List.of(
-                      Map.of(
-                          "op",
-                          "replace",
-                          "path",
-                          "/domains",
-                          "value",
-                          List.of(own.getEntityReference())))),
-              JSON_PATCH);
+      patchResultParent(
+          admin,
+          "/v1/tables/" + table.getId(),
+          "replace",
+          "/domains",
+          List.of(own.getEntityReference()));
+      awaitResultCases(ownReader, scope, visible);
+      awaitResultCases(otherReader, scope, Set.of());
+      final JsonNode domains =
+          indexedResults(search, staged, result.getId()).path(0).path("_source").path("domains");
+      assertEquals(own.getId().toString(), domains.path(0).path("id").asText());
+
+      // The write was prepared before the move and finishes after the domain refresh.
+      search.setSearchIndexFactory(rewriteResult(result.getId(), factory, ignored -> beforeMove));
+      try {
+        search.createTimeSeriesEntity(result);
+      } finally {
+        search.setSearchIndexFactory(factory);
+      }
       awaitResultCases(ownReader, scope, visible);
       awaitResultCases(otherReader, scope, Set.of());
     } finally {
       drain(cleanup);
     }
+  }
+
+  @Test
+  void resultAccessFollowsTheLinkedTableWhenTheCaseHasAnExplicitDomain(final TestNamespace ns)
+      throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      final String prefix = ns.shortPrefix();
+      final Domain own = createDomain(admin, prefix + "_own", cleanup);
+      final Domain other = createDomain(admin, prefix + "_other", cleanup);
+      final DatabaseSchema schema = resultSchema(ns);
+      final Table original = createTableInDomain(admin, schema, prefix + "_a", own);
+      final Table destination = createTableInDomain(admin, schema, prefix + "_b", other);
+      final TestCase testCase = createRowCountCase(admin, original);
+      final String path = "/v1/dataQuality/testCases/" + testCase.getId();
+      patchResultParent(admin, path, "add", "/domains", List.of(other.getEntityReference()));
+      assertEquals(
+          other.getId(),
+          admin
+              .testCases()
+              .get(testCase.getId().toString(), "domains")
+              .getDomains()
+              .getFirst()
+              .getId());
+      reportTestCaseResult(admin, testCase);
+      final OpenMetadataClient ownReader = resultReader(admin, prefix + "_own", own, cleanup);
+      final OpenMetadataClient otherReader = resultReader(admin, prefix + "_other", other, cleanup);
+      enableAccessControl(admin, cleanup);
+
+      final String scope = schema.getFullyQualifiedName();
+      final Set<String> visible = Set.of(testCase.getFullyQualifiedName());
+      awaitResultCases(ownReader, scope, visible);
+      awaitResultCases(otherReader, scope, Set.of());
+
+      patchResultParent(
+          admin,
+          path,
+          "replace",
+          "/entityLink",
+          "<#E::table::" + destination.getFullyQualifiedName() + ">");
+      awaitResultCases(otherReader, destination.getFullyQualifiedName(), visible);
+      awaitResultCases(ownReader, scope, Set.of());
+      awaitResultCases(admin, original.getFullyQualifiedName(), Set.of());
+
+      patchResultParent(
+          admin,
+          "/v1/tables/" + destination.getId(),
+          "replace",
+          "/domains",
+          List.of(own.getEntityReference()));
+      awaitResultCases(ownReader, destination.getFullyQualifiedName(), visible);
+      awaitResultCases(otherReader, scope, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  private static void patchResultParent(
+      final OpenMetadataClient admin,
+      final String path,
+      final String operation,
+      final String field,
+      final Object value)
+      throws IOException {
+    admin
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            path,
+            MAPPER.writeValueAsString(
+                List.of(Map.of("op", operation, "path", field, "value", value))),
+            JSON_PATCH);
+  }
+
+  private static String stageUnrefreshedResult(
+      final SearchRepository search, final TestCaseResult result, final Deque<Runnable> cleanup)
+      throws IOException {
+    final String stage =
+        search
+            .createReindexHandler()
+            .reCreateIndexes(Set.of(Entity.TEST_CASE_RESULT))
+            .getStagedIndex(Entity.TEST_CASE_RESULT)
+            .orElseThrow();
+    cleanup.push(
+        () -> {
+          try {
+            search.getSearchClient().deleteIndex(stage);
+          } finally {
+            search.unregisterStagedIndex(Entity.TEST_CASE_RESULT, stage);
+          }
+        });
+    final var document =
+        search
+            .getSearchIndexFactory()
+            .buildIndex(Entity.TEST_CASE_RESULT, result)
+            .buildSearchIndexDoc();
+    final var response =
+        search
+            .getSearchClient()
+            .rawSearchRequest(
+                "PUT",
+                "/" + stage + "/_doc/" + result.getId() + "?refresh=false",
+                MAPPER.writeValueAsString(document));
+    assertEquals(201, response.statusCode(), response.body());
+    return stage;
+  }
+
+  private static JsonNode indexedResults(
+      final SearchRepository search, final String index, final UUID resultId) throws IOException {
+    final var response =
+        search
+            .getSearchClient()
+            .rawSearchRequest(
+                "POST",
+                "/" + index + "/_search",
+                MAPPER.writeValueAsString(
+                    Map.of("query", Map.of("ids", Map.of("values", List.of(resultId))))));
+    assertEquals(200, response.statusCode(), response.body());
+    return MAPPER.readTree(response.body()).path("hits").path("hits");
   }
 
   @Test
@@ -245,26 +380,67 @@ public class SearchAccessRulesIT {
     try {
       final String prefix = ns.shortPrefix();
       final Domain own = createDomain(admin, prefix + "_own", cleanup);
+      final Domain other = createDomain(admin, prefix + "_other", cleanup);
       final DatabaseSchema schema = resultSchema(ns);
       final TestCase testCase =
           reportTestCaseResult(admin, createTableInDomain(admin, schema, prefix + "_tbl", own));
+      final Table otherTable = createTableInDomain(admin, schema, prefix + "_other_tbl", other);
+      final TestCase excluded = reportTestCaseResult(admin, otherTable);
       final OpenMetadataClient reader = resultReader(admin, prefix, own, cleanup);
       enableAccessControl(admin, cleanup);
-      final Set<String> visible = Set.of(testCase.getFullyQualifiedName());
-      awaitResultCases(admin, schema.getFullyQualifiedName(), visible);
+      final Set<String> both =
+          Set.of(testCase.getFullyQualifiedName(), excluded.getFullyQualifiedName());
+      awaitResultCases(admin, schema.getFullyQualifiedName(), both);
 
       cleanup.push(
           () ->
-              TimeSeriesIndexRebuild.rebuildIfStale(
-                  search, Entity.getCollectionDAO(), Entity.TEST_CASE_RESULT));
-      replaceWithLegacyResultIndex(search);
-      TimeSeriesIndexRebuild.rebuildIfStale(
-          search, Entity.getCollectionDAO(), Entity.TEST_CASE_RESULT);
+              TimeSeriesIndexRebuild.rebuildAccessIndicesOnUpgrade(
+                  search, Entity.getCollectionDAO()));
+      final UUID withoutCase = insertResultWithoutCase();
+      cleanup.push(
+          () -> Entity.getCollectionDAO().testCaseResultTimeSeriesDao().deleteById(withoutCase));
+      final TestCaseResult result = storedResult(testCase);
+      final TestCaseResult movedResult = storedResult(excluded);
+      final String liveIndex = replaceWithLegacyResultIndex(search, List.of(result, movedResult));
+      final IndexMappingVersionTracker tracker =
+          IndexMappingVersionTracker.create(Entity.getCollectionDAO());
+      final SearchIndexFactory factory = search.getSearchIndexFactory();
+      search.setSearchIndexFactory(
+          rewriteResult(
+              result.getId(),
+              factory,
+              document -> {
+                document.put("domains", "invalid object");
+                return document;
+              }));
+      try {
+        TimeSeriesIndexRebuild.rebuildAccessIndicesOnUpgrade(search, Entity.getCollectionDAO());
+      } finally {
+        search.setSearchIndexFactory(factory);
+      }
+      assertFalse(tracker.isCurrent(Entity.TEST_CASE_RESULT));
+      assertEquals(Set.of(liveIndex), search.getSearchClient().listIndicesByPrefix(liveIndex));
+      assertEquals(1, indexedResults(search, liveIndex, result.getId()).size());
 
-      awaitResultCases(reader, schema.getFullyQualifiedName(), visible);
-      assertTrue(
-          IndexMappingVersionTracker.create(Entity.getCollectionDAO())
-              .isCurrent(Entity.TEST_CASE_RESULT));
+      final Map<String, Object> beforeMove =
+          factory.buildIndex(Entity.TEST_CASE_RESULT, movedResult).buildSearchIndexDoc();
+      patchResultParent(
+          admin,
+          "/v1/tables/" + otherTable.getId(),
+          "replace",
+          "/domains",
+          List.of(own.getEntityReference()));
+      search.setSearchIndexFactory(
+          rewriteResult(movedResult.getId(), factory, ignored -> beforeMove));
+      try {
+        TimeSeriesIndexRebuild.rebuildAccessIndicesOnUpgrade(search, Entity.getCollectionDAO());
+      } finally {
+        search.setSearchIndexFactory(factory);
+      }
+      awaitResultCases(admin, schema.getFullyQualifiedName(), both);
+      awaitResultCases(reader, schema.getFullyQualifiedName(), both);
+      assertTrue(indexedResults(search, liveIndex, withoutCase).isEmpty());
+      assertTrue(tracker.isCurrent(Entity.TEST_CASE_RESULT));
     } finally {
       drain(cleanup);
     }
@@ -276,13 +452,22 @@ public class SearchAccessRulesIT {
   }
 
   private static TestCase reportTestCaseResult(final OpenMetadataClient admin, final Table table) {
-    final TestCase testCase =
-        TestCaseBuilder.create(admin)
-            .name("row_count")
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "1")
-            .create();
+    final TestCase testCase = createRowCountCase(admin, table);
+    reportTestCaseResult(admin, testCase);
+    return testCase;
+  }
+
+  private static TestCase createRowCountCase(final OpenMetadataClient admin, final Table table) {
+    return TestCaseBuilder.create(admin)
+        .name("row_count")
+        .forTable(table)
+        .testDefinition("tableRowCountToEqual")
+        .parameter("value", "1")
+        .create();
+  }
+
+  private static void reportTestCaseResult(
+      final OpenMetadataClient admin, final TestCase testCase) {
     admin
         .testCaseResults()
         .create(
@@ -291,7 +476,12 @@ public class SearchAccessRulesIT {
                 .withTimestamp(System.currentTimeMillis())
                 .withTestCaseStatus(TestCaseStatus.Success)
                 .withResult("row count"));
-    return testCase;
+  }
+
+  private static TestCaseResult storedResult(final TestCase testCase) {
+    final TestCaseResultRepository results =
+        (TestCaseResultRepository) Entity.getEntityTimeSeriesRepository(Entity.TEST_CASE_RESULT);
+    return results.getLatestRecord(testCase.getFullyQualifiedName(), TESTCASE_RESULT_EXTENSION);
   }
 
   private static OpenMetadataClient resultReader(
@@ -358,7 +548,8 @@ public class SearchAccessRulesIT {
     assertEquals(total, page.path("paging").path("total").asInt());
   }
 
-  private static void replaceWithLegacyResultIndex(final SearchRepository search) {
+  private static String replaceWithLegacyResultIndex(
+      final SearchRepository search, final List<TestCaseResult> results) throws IOException {
     final IndexMapping mapping = search.getIndexMapping(Entity.TEST_CASE_RESULT);
     final String index = mapping.getIndexName(search.getClusterAlias());
     recordAsBuiltFromAnOlderMapping(Entity.TEST_CASE_RESULT);
@@ -370,6 +561,70 @@ public class SearchAccessRulesIT {
             """
             {"mappings":{"properties":{"domains":{"properties":{"id":{"type":"text"}}}}}}
             """);
+    for (final TestCaseResult result : results) {
+      final Map<String, Object> document =
+          search
+              .getSearchIndexFactory()
+              .buildIndex(Entity.TEST_CASE_RESULT, result)
+              .buildSearchIndexDoc();
+      search
+          .getSearchClient()
+          .createEntity(index, result.getId().toString(), MAPPER.writeValueAsString(document));
+    }
+    return index;
+  }
+
+  private static UUID insertResultWithoutCase() {
+    final UUID id = UUID.randomUUID();
+    final String fqn = "resultWithoutCase_" + id;
+    Entity.getCollectionDAO()
+        .testCaseResultTimeSeriesDao()
+        .insert(
+            fqn,
+            TESTCASE_RESULT_EXTENSION,
+            Entity.TEST_CASE_RESULT,
+            JsonUtils.pojoToJson(
+                new TestCaseResult()
+                    .withId(id)
+                    .withTestCaseFQN(fqn)
+                    .withTimestamp(System.currentTimeMillis())
+                    .withTestCaseStatus(TestCaseStatus.Success)),
+            (UUID) null);
+    return id;
+  }
+
+  private static SearchIndexFactory rewriteResult(
+      final UUID id,
+      final SearchIndexFactory factory,
+      final UnaryOperator<Map<String, Object>> rewrite) {
+    return new SearchIndexFactory() {
+      @Override
+      public SearchIndex buildIndex(String type, Object entity) {
+        final SearchIndex original = factory.buildIndex(type, entity);
+        SearchIndex index = original;
+        if (entity instanceof TestCaseResult result && id.equals(result.getId())) {
+          index =
+              new SearchIndex() {
+                @Override
+                public Object getEntity() {
+                  return entity;
+                }
+
+                @Override
+                public String getEntityTypeName() {
+                  return type;
+                }
+
+                @Override
+                public Map<String, Object> buildSearchIndexDocInternal(
+                    Map<String, Object> ignored) {
+                  return rewrite.apply(original.buildSearchIndexDoc());
+                }
+              };
+        }
+        return index;
+      }
+    };
   }
 
   @Test

@@ -185,7 +185,7 @@
       "testCase": {
         "properties": {
           "id": {
-            "type": "text"
+            "type": "keyword"
           },
           "name": {
             "type": "text",

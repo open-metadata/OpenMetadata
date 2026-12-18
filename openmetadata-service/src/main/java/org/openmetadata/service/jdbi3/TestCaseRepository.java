@@ -318,6 +318,11 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     return resultList;
   }
 
+  /** The result index authorizes against these tables, even for cases with explicit domains. */
+  public Map<String, Table> getLinkedTablesWithDomains(List<TestCase> testCases) {
+    return batchLoadLinkedTables(testCases, Set.of(FIELD_DOMAINS));
+  }
+
   private Map<String, Table> batchLoadLinkedTables(
       List<TestCase> testCases, Set<String> tableFields) {
     if (tableFields == null || tableFields.isEmpty()) {

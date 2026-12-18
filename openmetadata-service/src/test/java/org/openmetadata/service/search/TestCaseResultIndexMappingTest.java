@@ -19,12 +19,20 @@ class TestCaseResultIndexMappingTest {
   @EnumSource(IndexMappingLanguage.class)
   void resultDomainReferencesUseTheTableMapping(final IndexMappingLanguage language)
       throws IOException {
-    final JsonNode domains = domainMapping(language, "test_case_result");
+    final JsonNode domains = properties(language, "test_case_result").path("domains");
     assertEquals("keyword", domains.at("/properties/id/type").asText());
-    assertEquals(domainMapping(language, "table"), domains);
+    assertEquals(properties(language, "table").path("domains"), domains);
   }
 
-  private JsonNode domainMapping(final IndexMappingLanguage language, final String index)
+  @ParameterizedTest
+  @EnumSource(IndexMappingLanguage.class)
+  void domainUpdatesCanMatchTheExactTestCaseId(final IndexMappingLanguage language)
+      throws IOException {
+    final JsonNode result = properties(language, "test_case_result");
+    assertEquals("keyword", result.at("/testCase/properties/id/type").asText());
+  }
+
+  private JsonNode properties(final IndexMappingLanguage language, final String index)
       throws IOException {
     final String path =
         "/elasticsearch/"
@@ -34,7 +42,7 @@ class TestCaseResultIndexMappingTest {
             + "_index_mapping.json";
     try (InputStream input = getClass().getResourceAsStream(path)) {
       assertNotNull(input, path);
-      return MAPPER.readTree(input).at("/mappings/properties/domains");
+      return MAPPER.readTree(input).at("/mappings/properties");
     }
   }
 }

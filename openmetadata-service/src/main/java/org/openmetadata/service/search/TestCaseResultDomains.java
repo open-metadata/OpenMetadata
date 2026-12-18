@@ -7,29 +7,37 @@ import static org.openmetadata.service.Entity.TEST_CASE;
 import static org.openmetadata.service.Entity.TEST_CASE_RESULT;
 import static org.openmetadata.service.search.SearchIndexRetryQueue.failureReason;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import java.io.IOException;
-import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.ImmutablePair;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
+import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 
-/** Refreshes the domain copies on historical results after their test cases change domain. */
+/**
+ * Reconciles the domains copied onto results when the tested table or test case changes.
+ */
 @Slf4j
 final class TestCaseResultDomains {
   private static final String OPERATION = "refreshTestCaseResultDomains";
   private static final String TEST_CASE_ID = TEST_CASE + ".id";
+  private static final TypeReference<List<EntityReference>> DOMAIN_REFS = new TypeReference<>() {};
   private static final int CASES_PER_BATCH = 250;
   private static final Set<String> SOURCES =
       Set.of(
@@ -40,19 +48,49 @@ final class TestCaseResultDomains {
           Entity.DATABASE_SERVICE);
   private static final String REPLACE_DOMAINS =
       """
-      if (params.domains.equals(ctx._source.domains)
-          && params.domains.equals(ctx._source.testCase.domains)) {
+      def scope = params.byCase[ctx._source.testCase.id];
+      if (scope == null || (scope.table.equals(ctx._source.domains)
+          && scope.testCase.equals(ctx._source.testCase.domains)
+          && scope.entityFQN.equals(ctx._source.testCase.entityFQN)
+          && scope.entityLink.equals(ctx._source.testCase.entityLink))) {
         ctx.op = 'noop';
       } else {
-        ctx._source.domains = params.domains;
-        ctx._source.testCase.domains = params.domains;
+        ctx._source.domains = scope.table;
+        ctx._source.testCase.domains = scope.testCase;
+        ctx._source.testCase.entityFQN = scope.entityFQN;
+        ctx._source.testCase.entityLink = scope.entityLink;
       }
       """;
 
   private TestCaseResultDomains() {}
 
+  private record Scope(
+      List<EntityReference> table,
+      List<EntityReference> testCase,
+      String entityFQN,
+      String entityLink) {
+    boolean matches(Map<String, Object> document, Map<String, Object> embeddedCase) {
+      return sameDomainIds(table, document.get(FIELD_DOMAINS))
+          && sameDomainIds(testCase, embeddedCase.get(FIELD_DOMAINS))
+          && entityFQN.equals(embeddedCase.get("entityFQN"))
+          && entityLink.equals(embeddedCase.get("entityLink"));
+    }
+
+    private static boolean sameDomainIds(List<EntityReference> current, Object indexed) {
+      final List<EntityReference> written = sorted(JsonUtils.convertValue(indexed, DOMAIN_REFS));
+      return current.stream()
+          .map(EntityReference::getId)
+          .toList()
+          .equals(written.stream().map(EntityReference::getId).toList());
+    }
+  }
+
+  static boolean isSource(final String type) {
+    return SOURCES.contains(type);
+  }
+
   static void afterChange(final SearchRepository search, final EntityReference source) {
-    if (SOURCES.contains(source.getType())) {
+    if (isSource(source.getType())) {
       search.deferIfFlushScopeActive(
           () -> refreshOrRetry(search, source),
           OPERATION,
@@ -64,42 +102,91 @@ final class TestCaseResultDomains {
 
   private static void refreshOrRetry(final SearchRepository search, final EntityReference source) {
     try {
-      final List<String> indices =
-          search.getWriteIndexNames(search.getIndexMapping(TEST_CASE_RESULT));
-      if (TEST_CASE.equals(source.getType())) {
-        refreshBatch(
-            search,
-            indices,
-            List.of(Entity.getEntity(TEST_CASE, source.getId(), FIELD_DOMAINS, Include.ALL)));
-      } else {
-        refreshDescendants(search, indices, source);
+      refresh(search, source);
+    } catch (IOException | RuntimeException e) {
+      retry(source, e);
+    }
+  }
+
+  private static void retry(final EntityReference source, final Exception failure) {
+    final ChangeDescription domainsChanged =
+        new ChangeDescription()
+            .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
+    SearchIndexRetryQueue.enqueueWithPropagation(
+        source, domainsChanged, failureReason(OPERATION, failure));
+    LOG.warn(
+        "Could not refresh the test result domains for {} {}",
+        source.getType(),
+        source.getId(),
+        failure);
+  }
+
+  // Replay lets the retry worker account for failures on its existing claim.
+  static void refresh(final SearchRepository search, final EntityReference source)
+      throws IOException {
+    final TestCaseRepository cases = (TestCaseRepository) Entity.getEntityRepository(TEST_CASE);
+    final List<String> indices = writeTargets(search);
+    if (TEST_CASE.equals(source.getType())) {
+      reconcile(search, cases, List.of(source.getId()), indices);
+    } else {
+      // A test case keeps its own FQN when moved to a different table.
+      final ListFilter filter =
+          new ListFilter(Include.ALL)
+              .addQueryParam("entityFQN", sourceFqn(source))
+              .addQueryParam("includeAllTests", true);
+      reconcileCases(search, cases, filter, indices);
+    }
+  }
+
+  /** Reconcile after all backfill writes, before the staged copy starts serving searches. */
+  static void beforePromotion(final SearchRepository search, final String stagedIndex)
+      throws IOException {
+    final TestCaseRepository cases = (TestCaseRepository) Entity.getEntityRepository(TEST_CASE);
+    reconcileCases(search, cases, new ListFilter(Include.ALL), List.of(stagedIndex));
+  }
+
+  /**
+   * A result write may finish after a move's update-by-query. Verify the projection after the
+   * write and repair this result if the move has already committed.
+   */
+  static void afterResultWrite(
+      final SearchRepository search, final String resultId, final Map<String, Object> document) {
+    final Map<String, Object> embeddedCase = JsonUtils.getMap(document.get(TEST_CASE));
+    final String caseId = embeddedCase.get("id").toString();
+    final UUID testCaseId = UUID.fromString(caseId);
+    try {
+      final List<UUID> ids = List.of(testCaseId);
+      final TestCaseRepository cases = (TestCaseRepository) Entity.getEntityRepository(TEST_CASE);
+      final Map<String, Scope> current = currentScopes(cases, ids);
+      final Scope scope = current.get(caseId);
+      if (scope != null && !scope.matches(document, embeddedCase)) {
+        write(search, writeTargets(search), "_id", List.of(resultId), current);
+        if (!current.equals(currentScopes(cases, ids))) {
+          throw new IOException("Test result scope changed during indexing");
+        }
       }
     } catch (IOException | RuntimeException e) {
-      final ChangeDescription domainsChanged =
-          new ChangeDescription()
-              .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
-      SearchIndexRetryQueue.enqueueWithPropagation(
-          source, domainsChanged, failureReason(OPERATION, e));
-      LOG.warn(
-          "Could not refresh the test result domains for {} {}",
-          source.getType(),
-          source.getId(),
+      // The result was written already. Replay the case's access propagation from the database.
+      retry(
+          new EntityReference()
+              .withType(TEST_CASE)
+              .withId(testCaseId)
+              .withFullyQualifiedName((String) embeddedCase.get("fullyQualifiedName")),
           e);
     }
   }
 
-  private static void refreshDescendants(
-      final SearchRepository search, final List<String> indices, final EntityReference source)
+  private static void reconcileCases(
+      final SearchRepository search,
+      final TestCaseRepository cases,
+      final ListFilter filter,
+      final List<String> indices)
       throws IOException {
-    final TestCaseRepository cases = (TestCaseRepository) Entity.getEntityRepository(TEST_CASE);
-    final ListFilter filter = new ListFilter(Include.ALL);
-    filter.addQueryParam("parent", sourceFqn(source));
     String after = null;
     do {
       final ResultList<TestCase> page =
-          cases.listAfterKeyset(
-              filter, CASES_PER_BATCH, after, 0, false, cases.getFields(FIELD_DOMAINS));
-      refreshBatch(search, indices, page.getData());
+          cases.listAfterKeyset(filter, CASES_PER_BATCH, after, 0, false, cases.getFields(""));
+      reconcile(search, cases, page.getData().stream().map(TestCase::getId).toList(), indices);
       after = page.getPaging().getAfter();
     } while (after != null);
   }
@@ -110,24 +197,71 @@ final class TestCaseResultDomains {
         : source.getFullyQualifiedName();
   }
 
-  private static void refreshBatch(
-      final SearchRepository search, final List<String> indices, final List<TestCase> cases)
+  private static void reconcile(
+      final SearchRepository search,
+      final TestCaseRepository cases,
+      final List<UUID> ids,
+      final List<String> indices)
       throws IOException {
-    // Load the effective domains from the test case because a descendant can override its parent.
-    final Map<List<EntityReference>, List<String>> idsByDomains = new LinkedHashMap<>();
-    for (final TestCase testCase : cases) {
-      idsByDomains
-          .computeIfAbsent(listOrEmpty(testCase.getDomains()), ignored -> new ArrayList<>())
-          .add(testCase.getId().toString());
+    if (!ids.isEmpty()) {
+      final Map<String, Scope> scopes = currentScopes(cases, ids);
+      write(search, indices, TEST_CASE_ID, List.copyOf(scopes.keySet()), scopes);
+      // A newer change can finish propagating before this update-by-query finishes.
+      final Map<String, Scope> current = currentScopes(cases, ids);
+      if (!current.equals(scopes)) {
+        write(search, indices, TEST_CASE_ID, List.copyOf(current.keySet()), current);
+        if (!current.equals(currentScopes(cases, ids))) {
+          throw new IOException("Test result domains changed during propagation");
+        }
+      }
     }
-    for (final Map.Entry<List<EntityReference>, List<String>> entry : idsByDomains.entrySet()) {
+  }
+
+  private static Map<String, Scope> currentScopes(
+      final TestCaseRepository cases, final List<UUID> ids) {
+    final List<TestCase> loaded = cases.get(null, ids, cases.getFields(FIELD_DOMAINS), Include.ALL);
+    final Map<String, Table> tables = cases.getLinkedTablesWithDomains(loaded);
+    final Map<String, Scope> byCase = new LinkedHashMap<>();
+    for (final TestCase testCase : loaded) {
+      final EntityLink link = EntityLink.parse(testCase.getEntityLink());
+      final Table table = tables.get(link.getEntityFQN());
+      if (table != null) {
+        byCase.put(
+            testCase.getId().toString(),
+            new Scope(
+                sorted(table.getDomains()), sorted(testCase.getDomains()),
+                link.getFullyQualifiedFieldValue(), testCase.getEntityLink()));
+      }
+    }
+    return byCase;
+  }
+
+  private static List<EntityReference> sorted(final List<EntityReference> domains) {
+    return listOrEmpty(domains).stream()
+        .sorted(Comparator.comparing(EntityReference::getId))
+        .toList();
+  }
+
+  private static List<String> writeTargets(final SearchRepository search) {
+    return search.getWriteIndexNames(search.getIndexMapping(TEST_CASE_RESULT));
+  }
+
+  private static void write(
+      final SearchRepository search,
+      final List<String> indices,
+      final String field,
+      final List<String> ids,
+      final Map<String, Scope> scopes)
+      throws IOException {
+    if (!scopes.isEmpty() && !indices.isEmpty()) {
+      // Reindex writes are normally invisible while refresh is disabled on the staged index.
+      for (final String index : indices) {
+        search.getSearchClient().refreshIndex(index);
+      }
       search
           .getSearchClient()
           .updateChildren(
-              indices,
-              TEST_CASE_ID,
-              entry.getValue(),
-              new ImmutablePair<>(REPLACE_DOMAINS, Map.of(FIELD_DOMAINS, entry.getKey())));
+              indices, field, ids, new ImmutablePair<>(REPLACE_DOMAINS, Map.of("byCase", scopes)));
     }
   }
 }
