@@ -6521,6 +6521,8 @@ nox = [
     { name = "pip" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2" },
 ]
+release-build = [{ name = "setuptools", specifier = ">=83" }]
+release-publish = [{ name = "twine" }]
 style = [
     { name = "pip" },
     { name = "ruff", specifier = "~=0.15.12" },
@@ -6590,6 +6592,9 @@ dev = [
 ]
 
 [package.dev-dependencies]
+release-build = [
+    { name = "setuptools" },
+]
 test = [
     { name = "filelock", version = "4.3.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "nox" },
@@ -6615,6 +6620,7 @@ requires-dist = [
 provides-extras = ["dev"]
 
 [package.metadata.requires-dev]
+release-build = [{ name = "setuptools", specifier = ">=83" }]
 test = [
     { name = "filelock", marker = "python_full_version >= '3.11'", specifier = ">=4.3.0" },
     { name = "nox" },

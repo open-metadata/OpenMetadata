@@ -23,6 +23,9 @@ Source = "https://github.com/open-metadata/OpenMetadata"
 [dependency-groups]
 nox = [{ include-group = "bootstrap" }, "nox"]
 
+release-build = ["setuptools>=83"]
+release-publish = ["twine"]
+
 style = [
     { include-group = "bootstrap" },
     "ruff~=0.15.12",
@@ -51,7 +54,7 @@ dev = [
     { include-group = "hooks" },
     { include-group = "imports" },
     "nox",
-    "twine",
+    { include-group = "release-publish" },
     "build",
 ]
 

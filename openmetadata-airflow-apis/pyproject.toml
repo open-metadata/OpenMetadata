@@ -30,6 +30,8 @@ dev = [
 ]
 
 [dependency-groups]
+release-build = ["setuptools>=83"]
+
 test = [
     "nox",
     "pytest==9.0.3",

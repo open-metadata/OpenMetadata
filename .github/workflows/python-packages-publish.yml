@@ -30,26 +30,17 @@ jobs:
       - name: Install Ubuntu related dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y libsasl2-dev unixodbc-dev python3-venv
-      - name: Install and Publish PyPi packages for OpenMetadata Ingestion
+      - name: Build and verify Python release packages
+        run: |
+          sudo make install_antlr_cli
+          make release_python_packages
+      - name: Publish OpenMetadata Ingestion to PyPI
         env:
           TWINE_USERNAME: '${{ secrets.TWINE_OPENMETADATA_INGESTION_USERNAME }}'
           TWINE_PASSWORD: '${{ secrets.TWINE_OPENMETADATA_INGESTION_PASSWORD }}'
-        run: |
-          sudo make install_antlr_cli
-          make install_dev
-          source env/bin/activate
-          cd ingestion; \
-            python -m build; \
-            twine check dist/*; \
-            twine upload dist/* --verbose
-      - name: Install and Publish PyPi packages for OpenMetadata Managed (Airflow) APIs
+        run: ingestion/.nox/release-publish/bin/python -I -m twine upload ingestion/dist/*.whl ingestion/dist/*.tar.gz --verbose
+      - name: Publish OpenMetadata Managed (Airflow) APIs to PyPI
         env:
           TWINE_USERNAME: '${{ secrets.TWINE_OPENMETADATA_AIRFLOW_MANAGED_APIS_USERNAME }}'
           TWINE_PASSWORD: '${{ secrets.TWINE_OPENMETADATA_AIRFLOW_MANAGED_APIS_PASSWORD }}'
-        run: |
-          source env/bin/activate
-          make install_apis
-          cd openmetadata-airflow-apis; \
-            python -m build; \
-            twine check dist/*; \
-            twine upload dist/* --verbose
+        run: ingestion/.nox/release-publish/bin/python -I -m twine upload openmetadata-airflow-apis/dist/*.whl openmetadata-airflow-apis/dist/*.tar.gz --verbose

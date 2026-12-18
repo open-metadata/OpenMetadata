@@ -10321,6 +10321,12 @@ nox = [
     { name = "pip" },
     { name = "tomli", marker = "python_full_version < '3.11'" },
 ]
+release-build = [
+    { name = "setuptools" },
+]
+release-publish = [
+    { name = "twine" },
+]
 style = [
     { name = "pip" },
     { name = "ruff" },
@@ -11440,6 +11446,8 @@ nox = [
     { name = "pip" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2" },
 ]
+release-build = [{ name = "setuptools", specifier = ">=83" }]
+release-publish = [{ name = "twine" }]
 style = [
     { name = "pip" },
     { name = "ruff", specifier = "~=0.15.12" },
