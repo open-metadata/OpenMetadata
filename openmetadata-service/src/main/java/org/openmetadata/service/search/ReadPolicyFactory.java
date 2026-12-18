@@ -27,6 +27,7 @@ import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
 import org.openmetadata.service.search.security.DataInsightCopyIndexes;
 import org.openmetadata.service.search.security.DataInsightSnapshotPolicy;
 import org.openmetadata.service.search.security.FieldVisibility;
+import org.openmetadata.service.search.security.IndexFieldPresence;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.search.security.RBACConditionEvaluator.CompiledPredicate;
@@ -225,6 +226,7 @@ public final class ReadPolicyFactory {
     Set<String> hiddenFields = fieldVisibility.hiddenFields(AccessScope.forUser(subject), index);
     List<RowPredicate> clauses = new ArrayList<>();
     boolean exact = true;
+    IndexFieldPresence fieldPresence = resolveFieldPresence(index);
 
     if (appliesRbac(subject, decision)) {
       CompiledPredicate rbac = evaluateRbac(subject);
@@ -233,7 +235,24 @@ public final class ReadPolicyFactory {
     }
     clauses.add(auditReportLeaf(subject));
     clauses.add(new ContextMemoryVisibleTo(subject, memoryStatuses, pinnedAnchors, null));
-    return new ReadPolicy(RowPredicate.and(clauses), hiddenFields, exact);
+    return new ReadPolicy(RowPredicate.and(clauses), hiddenFields, exact, null, fieldPresence);
+  }
+
+  /**
+   * Whether the live index expression a read names maps the top-level {@code owners} / {@code
+   * domains} fields the RBAC row predicate negates. A directly-named time-series index (e.g.
+   * {@code mcpExecution}) resolves to a type whose mapping lacks the field; the common search targets
+   * ({@code table}, {@code mcpServer}, the {@code all}/{@code dataAsset} aliases) keep both mapped.
+   * An empty or unrecognised index keeps both mapped, so legacy and system reads are unchanged. The
+   * Data Insights snapshot path renders its own partitions and does not carry this.
+   */
+  private IndexFieldPresence resolveFieldPresence(String index) {
+    SearchRepository searchRepository = Entity.getSearchRepository();
+    if (searchRepository == null) {
+      return IndexFieldPresence.MAPPED;
+    }
+    List<String> entityTypes = searchRepository.getEntityTypesForIndex(index);
+    return IndexFieldPresence.forEntityTypes(entityTypes);
   }
 
   private boolean appliesRbac(SubjectContext subject, SearchAccessDecision decision) {

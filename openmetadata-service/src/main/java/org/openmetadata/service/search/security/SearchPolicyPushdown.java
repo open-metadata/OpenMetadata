@@ -93,14 +93,27 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
 
   private final QueryBuilderFactory queryBuilderFactory;
   private final Target target;
+  private final IndexFieldPresence fieldPresence;
 
   public SearchPolicyPushdown(QueryBuilderFactory queryBuilderFactory) {
-    this(queryBuilderFactory, Target.ENTITY_INDEX);
+    this(queryBuilderFactory, Target.ENTITY_INDEX, IndexFieldPresence.MAPPED);
   }
 
   public SearchPolicyPushdown(QueryBuilderFactory queryBuilderFactory, Target target) {
+    this(queryBuilderFactory, target, IndexFieldPresence.MAPPED);
+  }
+
+  /**
+   * Renders against {@code target} whose top-level {@code owners} / {@code domains} fields are
+   * described by {@code fieldPresence}. When the target index lacks the field a leaf negates, the
+   * leaf renders {@code match_none} (and marks the plan inexact) so the negation fails closed
+   * instead of matching every document.
+   */
+  public SearchPolicyPushdown(
+      QueryBuilderFactory queryBuilderFactory, Target target, IndexFieldPresence fieldPresence) {
     this.queryBuilderFactory = queryBuilderFactory;
     this.target = target;
+    this.fieldPresence = fieldPresence == null ? IndexFieldPresence.MAPPED : fieldPresence;
   }
 
   @Override
@@ -187,12 +200,25 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
 
   private OMQueryBuilder renderNot(
       RowPredicate inner, boolean negated, Bound bound, Exactness exactness) {
-    OMQueryBuilder rendered = renderNode(inner, !negated, bound, exactness);
+    // Render the inner on its own exactness so a negation can tell a definite false (exact, e.g.
+    // Const.FALSE) from a leaf that could not be judged (inexact, e.g. an owner/domain leaf on an
+    // index that does not map the field). The plan is inexact whenever the inner is.
+    Exactness innerExactness = new Exactness();
+    OMQueryBuilder rendered = renderNode(inner, !negated, bound, innerExactness);
+    if (!innerExactness.exact) {
+      exactness.exact = false;
+    }
     OMQueryBuilder result;
     if (rendered.isMatchAll()) {
       result = queryBuilderFactory.matchNoneQuery();
     } else if (rendered.isMatchNone()) {
-      result = queryBuilderFactory.matchAllQuery();
+      // Negate a match-none: a definite false (exact) is match-all, but a leaf that could not be
+      // evaluated (inexact) must fail closed to match-none, or its negation would match every
+      // document and leak what the authorizer denies.
+      result =
+          innerExactness.exact
+              ? queryBuilderFactory.matchAllQuery()
+              : queryBuilderFactory.matchNoneQuery();
     } else {
       result = queryBuilderFactory.boolQuery().mustNot(List.of(rendered));
     }
@@ -200,6 +226,10 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
   }
 
   private OMQueryBuilder renderLeaf(Cond leaf, boolean negated, Bound bound, Exactness exactness) {
+    OMQueryBuilder unmapped = fieldUnavailableMatchNone(leaf, exactness);
+    if (unmapped != null) {
+      return unmapped;
+    }
     return switch (leaf) {
       case OwnedBy owned -> ownersIncludingUserSelf(owned.owners());
       case OwnerTeamWithin teamOwned -> ownersIn(teamOwned.teams());
@@ -230,6 +260,35 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
       case AuditReportVisibleTo report -> renderAuditReportVisibility(report);
       case ContextMemoryVisibleTo memory -> renderContextMemoryVisibility(memory);
     };
+  }
+
+  /**
+   * When the target index does not map the top-level {@code owners} or {@code domains} field a leaf
+   * reads, the leaf cannot be answered and renders {@code match_none} (the plan becomes inexact).
+   * Both the negation leaves ({@code NoOwner}/{@code NoDomain}) and the positive leaves they share
+   * a disjunction with ({@code OwnedBy}/{@code InDomains}) are covered, so {@code or(NoDomain,
+   * InDomains)} collapses to {@code match_none} and {@code Not(OwnedBy)} fails closed rather than
+   * negating an empty match into match-all.
+   */
+  private OMQueryBuilder fieldUnavailableMatchNone(Cond leaf, Exactness exactness) {
+    if (!fieldPresence.ownersMapped() && readsOwnersField(leaf)
+        || !fieldPresence.domainsMapped() && readsDomainsField(leaf)) {
+      exactness.exact = false;
+      return queryBuilderFactory.matchNoneQuery();
+    }
+    return null;
+  }
+
+  private static boolean readsOwnersField(Cond leaf) {
+    return leaf instanceof OwnedBy
+        || leaf instanceof OwnerTeamWithin
+        || leaf instanceof AnyTeamOwner
+        || leaf instanceof OwnerUnderTeams
+        || leaf instanceof NoOwner;
+  }
+
+  private static boolean readsDomainsField(Cond leaf) {
+    return leaf instanceof InDomains || leaf instanceof ExactDomains || leaf instanceof NoDomain;
   }
 
   private OMQueryBuilder renderAuditReportVisibility(AuditReportVisibleTo report) {
