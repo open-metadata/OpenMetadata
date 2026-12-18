@@ -50,6 +50,8 @@ jest.mock('../../../utils/TableUtils', () => ({
 }));
 
 jest.mock('../../../utils/EntityNameUtils', () => ({
+  getColumnDisplayName: jest.requireActual('../../../utils/EntityNameUtils').getColumnDisplayName,
+  getReadableColumnName: jest.requireActual('../../../utils/EntityNameUtils').getReadableColumnName,
   getEntityName: jest.fn((entity) => entity?.displayName || entity?.name || ''),
 }));
 

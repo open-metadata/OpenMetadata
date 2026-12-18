@@ -35,7 +35,7 @@ import {
   searchDataModelColumnsByFQN,
   updateDataModelColumn,
 } from '../../../../../rest/dataModelsAPI';
-import { getEntityName } from '../../../../../utils/EntityNameUtils';
+import { getColumnDisplayName } from '../../../../../utils/EntityNameUtils';
 import { getColumnSorter } from '../../../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../../../utils/PermissionDerivation';
 import { columnFilterIcon } from '../../../../../utils/TableColumn.util';
@@ -504,7 +504,7 @@ const ModelTab = () => {
           <ModalWithMarkdownEditor
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
-            })}: "${getEntityName(editColumnDescription)}"`}
+            })}: "${getColumnDisplayName(editColumnDescription)}"`}
             placeholder={t('label.enter-field-description', {
               field: t('label.column'),
             })}

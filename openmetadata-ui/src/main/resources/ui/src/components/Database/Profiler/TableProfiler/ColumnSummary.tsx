@@ -14,7 +14,7 @@ import { Badge, Box, Card, Grid } from '@openmetadata/ui-core-components';
 import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Column } from '../../../../generated/entity/data/container';
-import { getEntityName } from '../../../../utils/EntityNameUtils';
+import { getColumnDisplayName } from '../../../../utils/EntityNameUtils';
 import { getFilterTags } from '../../../../utils/TableTags/TableTags.utils';
 import RichTextEditorPreviewerV1 from '../../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import TagsViewer from '../../../Tag/TagsViewer/TagsViewer';
@@ -36,7 +36,7 @@ const ColumnSummary: FC<ColumnSummaryProps> = ({ column, className }) => {
       <Card.Header
         title={
           <Box align="center" gap={3}>
-            {getEntityName(column)}
+            {getColumnDisplayName(column)}
             <Badge className="tw:text-xs" color="gray" size="lg" type="color">
               {column.dataType}
             </Badge>

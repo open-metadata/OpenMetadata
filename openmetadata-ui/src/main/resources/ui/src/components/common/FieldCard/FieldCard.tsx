@@ -22,7 +22,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TagSource } from '../../../generated/tests/testCase';
 import { TagLabel } from '../../../generated/type/tagLabel';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  getEntityName,
+  getReadableColumnName,
+} from '../../../utils/EntityNameUtils';
 import { getDataTypeString } from '../../../utils/TablePureUtils';
 import { prepareConstraintIcon } from '../../../utils/TableUtils';
 import RichTextEditorPreviewerV1 from '../RichTextEditor/RichTextEditorPreviewerV1';
@@ -452,7 +455,7 @@ const FieldCard: React.FC<FieldCardProps> = ({
             as="div"
             className="not-prose tw:mb-1 tw:break-words tw:text-[13px] tw:font-semibold tw:text-primary"
             data-testid={`field-name-${fieldName}`}>
-            {fieldName}
+            {getReadableColumnName(fieldName)}
           </Typography>
         </div>
         <Typography

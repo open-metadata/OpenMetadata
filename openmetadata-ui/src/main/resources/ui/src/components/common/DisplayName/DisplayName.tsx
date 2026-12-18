@@ -18,6 +18,7 @@ import { isEmpty, isString } from 'lodash';
 import React, { ReactNode, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
+import { getReadableColumnName } from '../../../utils/EntityNameUtils';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import EntityNameModal from '../../Modals/EntityNameModal/EntityNameModal.component';
@@ -28,6 +29,10 @@ import { DisplayNameProps } from './DisplayName.interface';
 interface DisplayNamePropsWithParent extends DisplayNameProps {
   parentEntityFqn?: string;
 }
+
+// A name passed as JSX already carries its own markup, such as a search highlight
+const toReadableName = (name: ReactNode) =>
+  isString(name) ? getReadableColumnName(name) : name;
 
 const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
   id,
@@ -69,15 +74,17 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
     );
   };
 
+  const readableName = toReadableName(name);
+
   const renderMainContent = useMemo(() => {
     if (isEmpty(displayName)) {
-      return renderNameWithOptionalLink(name);
+      return renderNameWithOptionalLink(readableName);
     }
 
     // Show both name and displayName when displayName exists
     return (
       <>
-        {renderNameWithOptionalLink(name)}
+        {renderNameWithOptionalLink(readableName)}
         <Typography
           className="d-block break-word"
           data-testid="column-display-name">
@@ -85,7 +92,7 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
         </Typography>
       </>
     );
-  }, [displayName, name, renderNameWithOptionalLink]);
+  }, [displayName, readableName, renderNameWithOptionalLink]);
 
   return (
     <div
