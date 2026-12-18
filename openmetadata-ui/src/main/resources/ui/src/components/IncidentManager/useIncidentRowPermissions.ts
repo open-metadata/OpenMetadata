@@ -10,85 +10,47 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { useEffect, useRef, useState } from 'react';
-import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
+import { useMemo } from 'react';
 import { ResourceEntity } from '../../enums/permissions.enum';
+import { useBulkEntityPermissions } from '../../hooks/useEntityPermissions/useBulkEntityPermissions';
 import { TestCaseIncidentStatusData } from '../../pages/IncidentManager/IncidentManager.interface';
 import { TestCasePermission } from '../Database/Profiler/ProfilerDashboard/profilerDashboard.interface';
 
 export interface UseIncidentRowPermissionsProps {
   testCaseListData: TestCaseIncidentStatusData;
-  getEntityPermissionByFqn: (
-    resource: ResourceEntity,
-    entityFqn: string
-  ) => Promise<OperationPermission>;
 }
 
 /**
- * Owns the per-row TEST_CASE permission resolution: the fqn-keyed permission
- * array and its loading flag. The effect fires whenever the loaded incident
- * rows change and resolves a permission for each referenced test case. The
- * rows and the permission resolver are injected.
+ * The TEST_CASE permission of each loaded incident row, tagged with its fqn,
+ * from one batched request per page. Results are keyed by the rows' fqns, so
+ * a slower answer for rows the table no longer shows never replaces the
+ * current rows' permissions.
  */
 export const useIncidentRowPermissions = ({
   testCaseListData,
-  getEntityPermissionByFqn,
 }: UseIncidentRowPermissionsProps) => {
-  const [isPermissionLoading, setIsPermissionLoading] = useState(true);
-  const [testCasePermissions, setTestCasePermissions] = useState<
-    TestCasePermission[]
-  >([]);
-  // Only the latest batch may write: a slower batch for rows the table no
-  // longer shows must not replace the current rows' permissions.
-  const latestRequestId = useRef(0);
+  const testCaseFqns = useMemo(
+    () =>
+      testCaseListData.data.map(
+        (incident) => incident.testCaseReference?.fullyQualifiedName ?? ''
+      ),
+    [testCaseListData.data]
+  );
+  const { permissionsByFqn, isLoading } = useBulkEntityPermissions(
+    ResourceEntity.TEST_CASE,
+    testCaseFqns
+  );
 
-  const fetchTestCasePermissions = async () => {
-    const requestId = ++latestRequestId.current;
-    const { data: incident } = testCaseListData;
-    try {
-      setIsPermissionLoading(true);
-      const promises = incident.map((testCase) => {
-        return getEntityPermissionByFqn(
-          ResourceEntity.TEST_CASE,
-          testCase.testCaseReference?.fullyQualifiedName ?? ''
-        );
-      });
-      const testCasePermission = await Promise.allSettled(promises);
-      const data = testCasePermission.reduce((acc, status, i) => {
-        if (status.status === 'fulfilled') {
-          return [
-            ...acc,
-            {
-              ...status.value,
-              fullyQualifiedName:
-                incident[i].testCaseReference?.fullyQualifiedName ?? '',
-            },
-          ];
-        }
-
-        return acc;
-      }, [] as TestCasePermission[]);
-
-      if (requestId === latestRequestId.current) {
-        setTestCasePermissions(data);
-      }
-    } catch {
-      // do nothing
-    } finally {
-      if (requestId === latestRequestId.current) {
-        setIsPermissionLoading(false);
-      }
-    }
-  };
-
-  useEffect(() => {
-    if (testCaseListData.data.length > 0) {
-      fetchTestCasePermissions();
-    }
-  }, [testCaseListData.data]);
+  const testCasePermissions = useMemo<TestCasePermission[]>(
+    () =>
+      testCaseFqns
+        .filter((fqn) => permissionsByFqn[fqn])
+        .map((fqn) => ({ ...permissionsByFqn[fqn], fullyQualifiedName: fqn })),
+    [testCaseFqns, permissionsByFqn]
+  );
 
   return {
-    isPermissionLoading,
+    isPermissionLoading: isLoading,
     testCasePermissions,
   };
 };

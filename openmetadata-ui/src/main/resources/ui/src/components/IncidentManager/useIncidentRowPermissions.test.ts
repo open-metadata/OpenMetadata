@@ -10,218 +10,155 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { createElement, ReactNode } from 'react';
 import { ResourceEntity } from '../../enums/permissions.enum';
+import { Access } from '../../generated/entity/policies/accessControl/resourcePermission';
+import { Operation } from '../../generated/entity/policies/policy';
 import { TestCaseResolutionStatus } from '../../generated/tests/testCaseResolutionStatus';
 import { TestCaseIncidentStatusData } from '../../pages/IncidentManager/IncidentManager.interface';
+import { getEntityPermissionsByFqns } from '../../rest/permissionAPI';
 import { useIncidentRowPermissions } from './useIncidentRowPermissions';
 
-const mockGetPermission = jest.fn();
+jest.mock('../../rest/permissionAPI', () => ({
+  getEntityPermissionByFqn: jest.fn(),
+  getEntityPermissionsByFqns: jest.fn(),
+}));
+
+const mockBatch = getEntityPermissionsByFqns as jest.Mock;
+
+const editStatus = (access: Access) => ({
+  resource: 'testCase',
+  permissions: [{ operation: Operation.EditStatus, access }],
+});
+
+const answerAll = (access: Access) => async (_r: string, names: string[]) => ({
+  data: names.map((name) => ({ name, permission: editStatus(access) })),
+});
 
 const listWithFqns = (...fqns: string[]): TestCaseIncidentStatusData => ({
   data: fqns.map((fullyQualifiedName) => ({
-    testCaseReference: { fullyQualifiedName },
+    testCaseReference: fullyQualifiedName ? { fullyQualifiedName } : undefined,
   })) as unknown as TestCaseResolutionStatus[],
   isLoading: false,
 });
 
+const createQueryClientWrapper = () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  return ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client: queryClient }, children);
+};
+
+const renderRows = (testCaseListData: TestCaseIncidentStatusData) =>
+  renderHook(
+    ({ data }) => useIncidentRowPermissions({ testCaseListData: data }),
+    {
+      initialProps: { data: testCaseListData },
+      wrapper: createQueryClientWrapper(),
+    }
+  );
+
 describe('useIncidentRowPermissions', () => {
   beforeEach(() => {
-    mockGetPermission.mockResolvedValue({ ViewAll: true });
+    jest.clearAllMocks();
+    mockBatch.mockImplementation(answerAll(Access.Allow));
   });
 
-  it('should stay loading with empty permissions when there are no rows', () => {
-    const testCaseListData = listWithFqns();
-    const { result } = renderHook(() =>
-      useIncidentRowPermissions({
-        testCaseListData,
-        getEntityPermissionByFqn: mockGetPermission,
-      })
-    );
+  it('should not load or ask anything when there are no rows', () => {
+    const { result } = renderRows(listWithFqns());
 
-    expect(result.current.isPermissionLoading).toBe(true);
+    expect(result.current.isPermissionLoading).toBe(false);
     expect(result.current.testCasePermissions).toEqual([]);
-    expect(mockGetPermission).not.toHaveBeenCalled();
+    expect(mockBatch).not.toHaveBeenCalled();
   });
 
-  it('should resolve a TEST_CASE permission for every referenced test case', async () => {
-    const testCaseListData = listWithFqns('fqn1', 'fqn2');
-    const { result } = renderHook(() =>
-      useIncidentRowPermissions({
-        testCaseListData,
-        getEntityPermissionByFqn: mockGetPermission,
-      })
-    );
+  it('should ask for every row in one TEST_CASE request and tag each answer with its fqn', async () => {
+    const { result } = renderRows(listWithFqns('fqn1', 'fqn2'));
 
     await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
 
-    expect(mockGetPermission).toHaveBeenCalledTimes(2);
-    expect(mockGetPermission).toHaveBeenCalledWith(
-      ResourceEntity.TEST_CASE,
-      'fqn1'
-    );
-    expect(mockGetPermission).toHaveBeenCalledWith(
-      ResourceEntity.TEST_CASE,
-      'fqn2'
-    );
-  });
-
-  it('should keep only fulfilled permissions and tag each with its fqn', async () => {
-    mockGetPermission
-      .mockResolvedValueOnce({ ViewAll: true })
-      .mockRejectedValueOnce(new Error('denied'));
-    const testCaseListData = listWithFqns('fqn1', 'fqn2');
-    const { result } = renderHook(() =>
-      useIncidentRowPermissions({
-        testCaseListData,
-        getEntityPermissionByFqn: mockGetPermission,
-      })
-    );
-
-    await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
-
-    expect(result.current.testCasePermissions).toEqual([
-      { ViewAll: true, fullyQualifiedName: 'fqn1' },
+    expect(mockBatch).toHaveBeenCalledTimes(1);
+    expect(mockBatch).toHaveBeenCalledWith(ResourceEntity.TEST_CASE, [
+      'fqn1',
+      'fqn2',
     ]);
-  });
-
-  it('should toggle the loading flag from true to false around resolution', async () => {
-    const testCaseListData = listWithFqns('fqn1');
-    const { result } = renderHook(() =>
-      useIncidentRowPermissions({
-        testCaseListData,
-        getEntityPermissionByFqn: mockGetPermission,
-      })
-    );
-
-    expect(result.current.isPermissionLoading).toBe(true);
-
-    await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
-  });
-
-  it('should fall back to an empty fqn for a row without a test-case reference', async () => {
-    const testCaseListData: TestCaseIncidentStatusData = {
-      data: [{}] as unknown as TestCaseResolutionStatus[],
-      isLoading: false,
-    };
-    const { result } = renderHook(() =>
-      useIncidentRowPermissions({
-        testCaseListData,
-        getEntityPermissionByFqn: mockGetPermission,
-      })
-    );
-
-    await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
-
-    expect(mockGetPermission).toHaveBeenCalledWith(
-      ResourceEntity.TEST_CASE,
-      ''
-    );
-    expect(result.current.testCasePermissions).toEqual([
-      { ViewAll: true, fullyQualifiedName: '' },
-    ]);
-  });
-
-  it('should re-resolve permissions when the loaded rows change', async () => {
-    const { result, rerender } = renderHook(
-      ({ testCaseListData }) =>
-        useIncidentRowPermissions({
-          testCaseListData,
-          getEntityPermissionByFqn: mockGetPermission,
-        }),
-      { initialProps: { testCaseListData: listWithFqns('fqn1') } }
-    );
-
-    await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
-
-    mockGetPermission.mockClear();
-    rerender({ testCaseListData: listWithFqns('fqn2') });
-
-    await waitFor(() =>
-      expect(mockGetPermission).toHaveBeenCalledWith(
-        ResourceEntity.TEST_CASE,
-        'fqn2'
-      )
-    );
-  });
-
-  it('should keep the latest rows permissions when an older batch resolves last', async () => {
-    let resolveStale: (value: { ViewAll: boolean }) => void = jest.fn();
-    mockGetPermission
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveStale = resolve;
+    expect(
+      result.current.testCasePermissions.map(
+        ({ fullyQualifiedName, EditStatus }) => ({
+          fullyQualifiedName,
+          EditStatus,
         })
       )
-      .mockResolvedValueOnce({ ViewAll: true });
+    ).toEqual([
+      { fullyQualifiedName: 'fqn1', EditStatus: true },
+      { fullyQualifiedName: 'fqn2', EditStatus: true },
+    ]);
+  });
 
-    const { result, rerender } = renderHook(
-      ({ testCaseListData }) =>
-        useIncidentRowPermissions({
-          testCaseListData,
-          getEntityPermissionByFqn: mockGetPermission,
-        }),
-      { initialProps: { testCaseListData: listWithFqns('oldFqn') } }
-    );
+  it('should leave a row whose permission could not be read without edit rights', async () => {
+    mockBatch.mockImplementation(async (_r, names: string[]) => ({
+      data: names.map((name) =>
+        name === 'gone'
+          ? { name, error: 'not found' }
+          : { name, permission: editStatus(Access.Allow) }
+      ),
+    }));
+    const { result } = renderRows(listWithFqns('fqn1', 'gone'));
 
-    rerender({ testCaseListData: listWithFqns('newFqn') });
+    await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
 
-    await waitFor(() =>
-      expect(result.current.testCasePermissions).toEqual([
-        { ViewAll: true, fullyQualifiedName: 'newFqn' },
+    const byFqn = Object.fromEntries(
+      result.current.testCasePermissions.map((permission) => [
+        permission.fullyQualifiedName,
+        Boolean(permission.EditStatus),
       ])
     );
 
-    await act(async () => {
-      resolveStale({ ViewAll: false });
-    });
-
-    expect(result.current.testCasePermissions).toEqual([
-      { ViewAll: true, fullyQualifiedName: 'newFqn' },
-    ]);
-    expect(result.current.isPermissionLoading).toBe(false);
+    expect(byFqn).toEqual({ fqn1: true, gone: false });
   });
 
-  it('should keep loading while the latest batch is pending after an older one resolves', async () => {
-    let resolveLatest: (value: { ViewAll: boolean }) => void = jest.fn();
-    let resolveStale: (value: { ViewAll: boolean }) => void = jest.fn();
-    mockGetPermission
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveStale = resolve;
-        })
+  it('should not ask for a row without a test-case reference', async () => {
+    const { result } = renderRows(listWithFqns('fqn1', ''));
+
+    await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
+
+    expect(mockBatch).toHaveBeenCalledWith(ResourceEntity.TEST_CASE, ['fqn1']);
+  });
+
+  it('should keep the latest rows permissions when an older batch resolves last', async () => {
+    let resolveFirst: () => void = () => undefined;
+    mockBatch
+      .mockImplementationOnce(
+        (_r, names: string[]) =>
+          new Promise((resolve) => {
+            resolveFirst = () =>
+              resolve({
+                data: names.map((name) => ({
+                  name,
+                  permission: editStatus(Access.Allow),
+                })),
+              });
+          })
       )
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveLatest = resolve;
-        })
-      );
-
-    const { result, rerender } = renderHook(
-      ({ testCaseListData }) =>
-        useIncidentRowPermissions({
-          testCaseListData,
-          getEntityPermissionByFqn: mockGetPermission,
-        }),
-      { initialProps: { testCaseListData: listWithFqns('oldFqn') } }
-    );
-
-    rerender({ testCaseListData: listWithFqns('newFqn') });
-
-    await act(async () => {
-      resolveStale({ ViewAll: false });
-    });
+      .mockImplementationOnce(answerAll(Access.Deny));
+    const { result, rerender } = renderRows(listWithFqns('old'));
 
     expect(result.current.isPermissionLoading).toBe(true);
-    expect(result.current.testCasePermissions).toEqual([]);
 
-    await act(async () => {
-      resolveLatest({ ViewAll: true });
+    rerender({ data: listWithFqns('new') });
+    await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
+    await act(async () => resolveFirst());
+
+    expect(result.current.testCasePermissions).toHaveLength(1);
+    expect(result.current.testCasePermissions[0]).toMatchObject({
+      fullyQualifiedName: 'new',
     });
-
-    expect(result.current.isPermissionLoading).toBe(false);
-    expect(result.current.testCasePermissions).toEqual([
-      { ViewAll: true, fullyQualifiedName: 'newFqn' },
-    ]);
+    expect(Boolean(result.current.testCasePermissions[0].EditStatus)).toBe(
+      false
+    );
   });
 });

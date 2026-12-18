@@ -17,6 +17,7 @@ import { ResourceEntity } from '../../../enums/permissions.enum';
 import { Access } from '../../../generated/entity/policies/accessControl/resourcePermission';
 import { TestDefinition } from '../../../generated/tests/testDefinition';
 import { getEntityPermissionByFqn } from '../../../rest/permissionAPI';
+import { mockPermissionsByFqnsFrom } from '../../../test/unit/mocks/permissionAPI.mock';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { useTestDefinitionRowPermissions } from './useTestDefinitionRowPermissions';
 
@@ -54,6 +55,8 @@ jest.mock('../../../rest/permissionAPI', () => ({
   getEntityPermissionByFqn: (
     ...args: Parameters<typeof getEntityPermissionByFqn>
   ) => mockGetEntityPermissionByFqn(...args),
+  getEntityPermissionsByFqns: (...args: [ResourceEntity, string[]]) =>
+    mockPermissionsByFqnsFrom(mockGetEntityPermissionByFqn)(...args),
 }));
 
 // The provider mock reads `mockPermissions` at call time so a test can supply a

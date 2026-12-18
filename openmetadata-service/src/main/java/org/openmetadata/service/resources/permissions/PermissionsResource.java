@@ -19,7 +19,11 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -30,6 +34,9 @@ import jakarta.ws.rs.core.SecurityContext;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.openmetadata.schema.api.policies.ResourcePermissionByName;
+import org.openmetadata.schema.api.policies.ResourcePermissionsByName;
+import org.openmetadata.schema.api.policies.ResourcePermissionsByNameRequest;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -38,6 +45,7 @@ import org.openmetadata.schema.type.ResourcePermission;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.ResourceRegistry;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -184,6 +192,59 @@ public class PermissionsResource {
           String name) {
     return authorizer.getPermission(
         securityContext, user, buildResourceContext(resource, null, name));
+  }
+
+  @POST
+  @Path("/{resource}/names")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Operation(
+      operationId = "getResourcePermissionsByNames",
+      summary = "Get permissions on several entities, by name, for the logged in user",
+      description =
+          "One call for the permissions a list view needs on each of its rows. Each entry is "
+              + "evaluated exactly as `GET /v1/permissions/{resource}/name/{name}` would for the "
+              + "caller; a name no entity carries gets an `error` instead of failing the batch. "
+              + "At most 100 names.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Permissions of the logged in user, one entry per distinct name",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ResourcePermissionsByName.class))),
+        @ApiResponse(responseCode = "400", description = "No `names`, or more than 100")
+      })
+  public ResourcePermissionsByName getPermissionsByNames(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Type of the resource", schema = @Schema(type = "String"))
+          @PathParam("resource")
+          String resource,
+      @Valid @NotNull ResourcePermissionsByNameRequest request) {
+    return new ResourcePermissionsByName()
+        .withData(
+            request.getNames().stream()
+                .distinct()
+                .map(name -> getPermissionByName(securityContext, resource, name))
+                .toList());
+  }
+
+  /**
+   * Always the caller's own permissions: a batch never evaluates for another user. The entity is
+   * looked up first because evaluation alone answers for a name nothing carries.
+   */
+  private ResourcePermissionByName getPermissionByName(
+      SecurityContext securityContext, String resource, String name) {
+    final ResourcePermissionByName entry = new ResourcePermissionByName().withName(name);
+    try {
+      Entity.getEntityReferenceByName(resource, name, Include.ALL);
+      entry.setPermission(
+          authorizer.getPermission(
+              securityContext, null, buildResourceContext(resource, null, name)));
+    } catch (EntityNotFoundException e) {
+      entry.setError(e.getMessage());
+    }
+    return entry;
   }
 
   private ResourceContextInterface buildResourceContext(String resource, UUID id, String name) {

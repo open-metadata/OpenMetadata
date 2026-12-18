@@ -17,94 +17,174 @@ import { ReactNode } from 'react';
 import { ResourceEntity } from '../../enums/permissions.enum';
 import { Access } from '../../generated/entity/policies/accessControl/resourcePermission';
 import { Operation } from '../../generated/entity/policies/policy';
-import { getEntityPermissionByFqn } from '../../rest/permissionAPI';
-import { useBulkEntityPermissions } from './useBulkEntityPermissions';
+import {
+  getEntityPermissionByFqn,
+  getEntityPermissionsByFqns,
+} from '../../rest/permissionAPI';
+import { getOperationPermissions } from '../../utils/PermissionsUtils';
+import { permissionQueryKeys } from './permissionQueryKeys';
+import {
+  PERMISSIONS_BY_NAME_BATCH_SIZE,
+  useBulkEntityPermissions,
+} from './useBulkEntityPermissions';
 
 jest.mock('../../rest/permissionAPI', () => ({
   getEntityPermissionByFqn: jest.fn(),
+  getEntityPermissionsByFqns: jest.fn(),
 }));
 
-const mockApi = getEntityPermissionByFqn as jest.Mock;
+const mockBatch = getEntityPermissionsByFqns as jest.Mock;
+const mockSingle = getEntityPermissionByFqn as jest.Mock;
 
-const createWrapper = () => {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-
-  return ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-  );
+const EDIT_ALL = {
+  resource: 'testCase',
+  permissions: [{ operation: Operation.EditAll, access: Access.Allow }],
 };
+
+const createClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+const wrapperFor =
+  (queryClient: QueryClient) =>
+  ({ children }: { children: ReactNode }) =>
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+
+const renderBulk = (fqns: string[], queryClient = createClient()) =>
+  renderHook(
+    ({ names }) => useBulkEntityPermissions(ResourceEntity.TEST_CASE, names),
+    { initialProps: { names: fqns }, wrapper: wrapperFor(queryClient) }
+  );
+
+const requestedNames = () =>
+  mockBatch.mock.calls.flatMap(([, names]: [string, string[]]) => names);
 
 describe('useBulkEntityPermissions', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockApi.mockImplementation((_r, fqn: string) =>
-      fqn === 'bad'
-        ? Promise.reject(new Error('403'))
-        : Promise.resolve({
-            resource: 'testCase',
-            permissions: [
-              { operation: Operation.EditAll, access: Access.Allow },
-            ],
-          })
-    );
+    mockBatch.mockImplementation(async (_resource, names: string[]) => ({
+      data: names.map((name) =>
+        name === 'bad'
+          ? { name, error: 'testCase instance for bad not found' }
+          : { name, permission: EDIT_ALL }
+      ),
+    }));
   });
 
-  it('resolves a flags entry per fqn; failures degrade to no-permission', async () => {
-    const { result } = renderHook(
-      () =>
-        useBulkEntityPermissions(ResourceEntity.TEST_CASE, ['a', 'bad', 'c']),
-      { wrapper: createWrapper() }
-    );
+  it('asks for every row in one request and keys the flags by fqn', async () => {
+    const { result } = renderBulk(['a', 'bad', 'c']);
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
+    expect(mockBatch).toHaveBeenCalledTimes(1);
+    expect(mockBatch).toHaveBeenCalledWith(ResourceEntity.TEST_CASE, [
+      'a',
+      'bad',
+      'c',
+    ]);
+    expect(mockSingle).not.toHaveBeenCalled();
     expect(result.current.flagsByFqn['a'].canEditAll).toBe(true);
-    expect(result.current.flagsByFqn['bad'].canEditAll).toBe(false);
     expect(result.current.flagsByFqn['c'].canEditAll).toBe(true);
+    expect(result.current.flagsByFqn['bad'].canEditAll).toBe(false);
+  });
+
+  it('degrades every row to no-permission when the request fails', async () => {
+    mockBatch.mockRejectedValue(new Error('500'));
+    const { result } = renderBulk(['a', 'c']);
+    await waitFor(() => expect(mockBatch).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.flagsByFqn['a'].canEditAll).toBe(false);
+    expect(result.current.flagsByFqn['c'].canEditAll).toBe(false);
   });
 
   it('does not refetch when the fqns array identity changes but content is equal', async () => {
-    const { result, rerender } = renderHook(
-      ({ fqns }) => useBulkEntityPermissions(ResourceEntity.TEST_CASE, fqns),
-      { initialProps: { fqns: ['a', 'c'] }, wrapper: createWrapper() }
-    );
+    const { result, rerender } = renderBulk(['a', 'c']);
     await waitFor(() => expect(result.current.isLoading).toBe(false));
-    const calls = mockApi.mock.calls.length;
-    rerender({ fqns: ['a', 'c'] }); // new array, same content → same queryKeys → cache
+    rerender({ names: ['c', 'a'] });
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    expect(mockApi.mock.calls.length).toBe(calls);
+    expect(mockBatch).toHaveBeenCalledTimes(1);
   });
 
   it('empty fqns → empty maps, no fetch, not loading', () => {
-    const { result } = renderHook(
-      () => useBulkEntityPermissions(ResourceEntity.TEST_CASE, []),
-      { wrapper: createWrapper() }
-    );
+    const { result } = renderBulk([]);
 
     expect(result.current.isLoading).toBe(false);
     expect(result.current.flagsByFqn).toEqual({});
-    expect(mockApi).not.toHaveBeenCalled();
+    expect(mockBatch).not.toHaveBeenCalled();
   });
 
-  it('shares cache with useEntityPermissions (same queryKey → one request)', async () => {
-    const wrapper = createWrapper();
-    const bulk = renderHook(
-      () => useBulkEntityPermissions(ResourceEntity.TEST_CASE, ['a']),
-      { wrapper }
+  it('asks only for the rows the cache holds no fresh answer for', async () => {
+    const queryClient = createClient();
+    queryClient.setQueryData(
+      permissionQueryKeys.entity(ResourceEntity.TEST_CASE, 'a'),
+      getOperationPermissions(EDIT_ALL)
     );
-    await waitFor(() => expect(bulk.result.current.isLoading).toBe(false));
+    const { result } = renderBulk(['a', 'c'], queryClient);
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    expect(mockApi).toHaveBeenCalledTimes(1);
+    expect(requestedNames()).toEqual(['c']);
+    expect(result.current.flagsByFqn['a'].canEditAll).toBe(true);
+  });
 
-    // A second bulk hook over the same fqn hits the warm cache.
-    const again = renderHook(
-      () => useBulkEntityPermissions(ResourceEntity.TEST_CASE, ['a']),
-      { wrapper }
+  it('makes no request when every row is already cached', async () => {
+    const queryClient = createClient();
+    ['a', 'c'].forEach((fqn) =>
+      queryClient.setQueryData(
+        permissionQueryKeys.entity(ResourceEntity.TEST_CASE, fqn),
+        getOperationPermissions(EDIT_ALL)
+      )
     );
+    const { result } = renderBulk(['a', 'c'], queryClient);
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.flagsByFqn['c'].canEditAll).toBe(true);
+
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(
+          permissionQueryKeys.bulk(ResourceEntity.TEST_CASE, ['a', 'c'])
+        )?.status
+      ).toBe('success')
+    );
+
+    expect(mockBatch).not.toHaveBeenCalled();
+  });
+
+  it('seeds the single-entity cache useEntityPermissions reads', async () => {
+    const queryClient = createClient();
+    const { result } = renderBulk(['a'], queryClient);
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(
+      queryClient.getQueryData(
+        permissionQueryKeys.entity(ResourceEntity.TEST_CASE, 'a')
+      )
+    ).toEqual(getOperationPermissions(EDIT_ALL));
+
+    const again = renderBulk(['a'], queryClient);
     await waitFor(() => expect(again.result.current.isLoading).toBe(false));
 
-    expect(mockApi).toHaveBeenCalledTimes(1);
+    expect(mockBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('splits more rows than the server takes at once into several requests', async () => {
+    const fqns = Array.from(
+      { length: PERMISSIONS_BY_NAME_BATCH_SIZE + 1 },
+      (_, index) => `case_${index}`
+    );
+    const { result } = renderBulk(fqns);
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(mockBatch).toHaveBeenCalledTimes(2);
+    expect(requestedNames()).toHaveLength(fqns.length);
+    expect(result.current.flagsByFqn['case_100'].canEditAll).toBe(true);
+  });
+
+  it('asks once for a row listed twice and skips empty fqns', async () => {
+    const { result } = renderBulk(['a', '', 'a']);
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(requestedNames()).toEqual(['a']);
+    expect(Object.keys(result.current.flagsByFqn)).toEqual(['a']);
   });
 });

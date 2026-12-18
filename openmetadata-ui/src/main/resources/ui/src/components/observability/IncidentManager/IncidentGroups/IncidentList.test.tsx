@@ -19,23 +19,30 @@ import {
   within,
 } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { ResourceEntity } from '../../../../enums/permissions.enum';
 import {
   Severities,
   TestCaseResolutionStatus,
   TestCaseResolutionStatusTypes,
 } from '../../../../generated/tests/testCaseResolutionStatus';
 import { updateTestCaseIncidentById } from '../../../../rest/incidentManagerAPI';
+import { mockPermissionsByFqnsFrom } from '../../../../test/unit/mocks/permissionAPI.mock';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import { formatDate } from '../../../../utils/date-time/DateTimeUtils';
 import observabilityRouterClassBase from '../../../../utils/ObservabilityRouterClassBase';
 import IncidentList from './IncidentList';
 
+// Per-row answers; the batched request the list sends is answered from them.
 const mockGetEntityPermissionByFqn = jest.fn();
+const mockGetEntityPermissionsByFqns = jest.fn(
+  (...args: [ResourceEntity, string[]]) =>
+    mockPermissionsByFqnsFrom(mockGetEntityPermissionByFqn)(...args)
+);
 const mockOnIncidentChange = jest.fn();
 
 jest.mock('../../../../rest/permissionAPI', () => ({
-  getEntityPermissionByFqn: (...args: unknown[]) =>
-    mockGetEntityPermissionByFqn(...args),
+  getEntityPermissionsByFqns: (...args: [ResourceEntity, string[]]) =>
+    mockGetEntityPermissionsByFqns(...args),
 }));
 
 // The permission API answers with operation/access pairs.
@@ -150,6 +157,31 @@ describe('IncidentList', () => {
     jest.clearAllMocks();
     mockGetEntityPermissionByFqn.mockResolvedValue(
       resourcePermission({ EditStatus: false, EditAll: false, ViewAll: true })
+    );
+  });
+
+  it('should ask for the permissions of all its rows in one request', async () => {
+    const incidents = Array.from({ length: 15 }, (_, index) => ({
+      ...fresh,
+      id: `incident-${index}`,
+      testCaseReference: {
+        ...fresh.testCaseReference,
+        id: `case-${index}`,
+        type: 'testCase',
+        fullyQualifiedName: `svc.db.shop.orders.case_${index}`,
+      },
+    }));
+    renderList(incidents);
+
+    await waitFor(() =>
+      expect(mockGetEntityPermissionsByFqns).toHaveBeenCalledTimes(1)
+    );
+
+    expect(mockGetEntityPermissionsByFqns).toHaveBeenCalledWith(
+      ResourceEntity.TEST_CASE,
+      incidents
+        .map((incident) => incident.testCaseReference.fullyQualifiedName)
+        .sort()
     );
   });
 

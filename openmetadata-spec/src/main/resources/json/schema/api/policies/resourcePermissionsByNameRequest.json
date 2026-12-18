@@ -1,0 +1,20 @@
+{
+  "$id": "https://open-metadata.org/schema/api/policies/resourcePermissionsByNameRequest.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ResourcePermissionsByNameRequest",
+  "description": "Request the logged in user's permissions on several entities of one resource type, by fully qualified name, in one call. Replaces one `GET /v1/permissions/{resource}/name/{name}` per listed row (ADR:2026-12-18-bulk-entity-permissions-are-fetched-by-name-in-one-post).",
+  "javaType": "org.openmetadata.schema.api.policies.ResourcePermissionsByNameRequest",
+  "type": "object",
+  "properties": {
+    "names": {
+      "description": "Fully qualified names of the entities. At most 100, the largest page size the UI lists with; a client splits a longer list into several calls.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 100
+    }
+  },
+  "required": ["names"],
+  "additionalProperties": false
+}

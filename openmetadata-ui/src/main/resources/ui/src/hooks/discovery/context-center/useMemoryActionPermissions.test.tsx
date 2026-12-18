@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../enums/permissions.enum';
@@ -22,6 +22,7 @@ import {
 } from '../../../generated/entity/policies/accessControl/resourcePermission';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { getEntityPermissionByFqn } from '../../../rest/permissionAPI';
+import { mockPermissionsByFqnsFrom } from '../../../test/unit/mocks/permissionAPI.mock';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { useApplicationStore } from '../../useApplicationStore';
 import { permissionQueryKeys } from '../../useEntityPermissions/permissionQueryKeys';
@@ -32,6 +33,10 @@ import {
 
 jest.mock('../../../rest/permissionAPI', () => ({
   getEntityPermissionByFqn: jest.fn(),
+  getEntityPermissionsByFqns: (...args: [ResourceEntity, string[]]) =>
+    mockPermissionsByFqnsFrom(
+      jest.requireMock('../../../rest/permissionAPI').getEntityPermissionByFqn
+    )(...args),
 }));
 
 const mockGetEntityPermissionByFqn = getEntityPermissionByFqn as jest.Mock;
@@ -143,8 +148,16 @@ describe('useMemoryActionPermissions', () => {
 
     const { result, queryStatus } = setup([OWN]);
 
-    await waitFor(() => expect(queryStatus('own')).toBe('error'));
+    await waitFor(() =>
+      expect(mockGetEntityPermissionByFqn).toHaveBeenCalledWith(
+        ResourceEntity.CONTEXT_MEMORY,
+        'own'
+      )
+    );
+    await act(async () => undefined);
 
+    // A failed row seeds no answer, so the memory's permission stays unread.
+    expect(queryStatus('own')).toBe('pending');
     expect(result.current.getMemoryActions(OWN)).toEqual(NO_MEMORY_ACTIONS);
   });
 

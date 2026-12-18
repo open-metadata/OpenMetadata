@@ -24,6 +24,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
@@ -34,6 +35,9 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.policies.ResourcePermissionByName;
+import org.openmetadata.schema.api.policies.ResourcePermissionsByName;
+import org.openmetadata.schema.api.policies.ResourcePermissionsByNameRequest;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -756,6 +760,195 @@ public class PermissionsResourceIT {
     ResourcePermissionListWrapper wrapper =
         OBJECT_MAPPER.readValue(response, ResourcePermissionListWrapper.class);
     return wrapper.getData();
+  }
+
+  private static final String PERMISSIONS_BY_NAME_PATH = "/v1/permissions/table/names";
+
+  @Test
+  void permissionsByName_adminBatchMatchesPerNameAnswers() throws Exception {
+    final OpenMetadataClient adminClient = SdkClients.adminClient();
+    final TestNamespace ns = new TestNamespace("PermissionsResourceIT");
+    final Table first = createTestTable(adminClient, ns, "batch_admin_first");
+    final Table second = createTestTable(adminClient, ns, "batch_admin_second");
+    try {
+      assertBatchMatchesPerNameAnswers(
+          adminClient,
+          List.of(first.getFullyQualifiedName(), second.getFullyQualifiedName()),
+          ns.prefix("no_such_table"));
+    } finally {
+      cleanupTable(adminClient, first);
+      cleanupTable(adminClient, second);
+    }
+  }
+
+  /**
+   * isOwner() and matchAnyTag() rules decide per row (on operations the default DataConsumer role
+   * does not already grant), and an isOwner() deny on an operation an
+   * unconditional rule allows denies the owned row only — the row answer a type-level permission
+   * cannot give. Each batch entry is the answer the per-name endpoint gives.
+   */
+  @Test
+  void permissionsByName_conditionalRulesMatchPerNameAnswers() throws Exception {
+    final OpenMetadataClient adminClient = SdkClients.adminClient();
+    final TestNamespace ns = new TestNamespace("PermissionsResourceIT");
+    final Principal principal =
+        createPrincipalWithRules(
+            adminClient,
+            ns,
+            "batchConditional",
+            List.of(
+                rule("ownerEditsLineage", Rule.Effect.ALLOW, MetadataOperation.EDIT_LINEAGE)
+                    .withCondition("isOwner()"),
+                rule(
+                        "piiEditsCustomFields",
+                        Rule.Effect.ALLOW,
+                        MetadataOperation.EDIT_CUSTOM_FIELDS)
+                    .withCondition(
+                        "matchAnyTag('"
+                            + SharedEntities.get().PII_SENSITIVE_TAG_LABEL.getTagFQN()
+                            + "')"),
+                rule("anyoneRenames", Rule.Effect.ALLOW, MetadataOperation.EDIT_DISPLAY_NAME),
+                rule("ownerMayNotRename", Rule.Effect.DENY, MetadataOperation.EDIT_DISPLAY_NAME)
+                    .withCondition("isOwner()")));
+    final Table owned = createTestTableWithOwner(adminClient, ns, "batch_owned", principal.user());
+    // Owned by someone else: OrganizationPolicy's noOwner() would open an ownerless table up.
+    final User otherOwner = UserTestFactory.createUser(ns, "batch_other_owner");
+    final Table tagged = createTaggedTable(adminClient, ns, "batch_pii", otherOwner);
+    final Table plain = createTestTableWithOwner(adminClient, ns, "batch_plain", otherOwner);
+    try {
+      final Map<String, ResourcePermissionByName> batch =
+          assertBatchMatchesPerNameAnswers(
+              principal.client(),
+              List.of(
+                  owned.getFullyQualifiedName(),
+                  tagged.getFullyQualifiedName(),
+                  plain.getFullyQualifiedName()),
+              ns.prefix("no_such_table"));
+
+      final ResourcePermission ownedPermission =
+          batch.get(owned.getFullyQualifiedName()).getPermission();
+      final ResourcePermission plainPermission =
+          batch.get(plain.getFullyQualifiedName()).getPermission();
+      assertTrue(hasAllow(ownedPermission, MetadataOperation.EDIT_LINEAGE));
+      assertFalse(hasAllow(plainPermission, MetadataOperation.EDIT_LINEAGE));
+      assertEquals(
+          Permission.Access.DENY, accessOf(ownedPermission, MetadataOperation.EDIT_DISPLAY_NAME));
+      assertTrue(hasAllow(plainPermission, MetadataOperation.EDIT_DISPLAY_NAME));
+      assertTrue(
+          hasAllow(
+              batch.get(tagged.getFullyQualifiedName()).getPermission(),
+              MetadataOperation.EDIT_CUSTOM_FIELDS));
+      assertFalse(hasAllow(plainPermission, MetadataOperation.EDIT_CUSTOM_FIELDS));
+    } finally {
+      cleanupTable(adminClient, owned);
+      cleanupTable(adminClient, tagged);
+      cleanupTable(adminClient, plain);
+      cleanupUser(adminClient, otherOwner);
+      cleanupPrincipal(adminClient, principal);
+    }
+  }
+
+  @Test
+  void permissionsByName_evaluatesForTheCallerOnly() throws Exception {
+    final OpenMetadataClient adminClient = SdkClients.adminClient();
+    final TestNamespace ns = new TestNamespace("PermissionsResourceIT");
+    UserTestFactory.getDataConsumer(ns);
+    final Table table = createTestTable(adminClient, ns, "batch_caller_only");
+    try {
+      final String response =
+          SdkClients.dataConsumerClient()
+              .getHttpClient()
+              .executeForString(
+                  HttpMethod.POST,
+                  PERMISSIONS_BY_NAME_PATH + "?user=admin",
+                  new ResourcePermissionsByNameRequest()
+                      .withNames(List.of(table.getFullyQualifiedName())));
+      final ResourcePermission permission =
+          OBJECT_MAPPER
+              .readValue(response, ResourcePermissionsByName.class)
+              .getData()
+              .getFirst()
+              .getPermission();
+      assertFalse(hasAllow(permission, MetadataOperation.EDIT_ALL));
+    } finally {
+      cleanupTable(adminClient, table);
+    }
+  }
+
+  @Test
+  void permissionsByName_emptyListAnswersNoEntries() throws Exception {
+    assertTrue(postPermissionsByName(SdkClients.adminClient(), List.of()).getData().isEmpty());
+  }
+
+  @Test
+  void permissionsByName_refusesMoreThanOneHundredNames() {
+    final List<String> names =
+        Stream.iterate(0, index -> index + 1).limit(101).map(index -> "table_" + index).toList();
+    final OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> postPermissionsByName(SdkClients.adminClient(), names));
+    assertEquals(400, error.getStatusCode());
+  }
+
+  /**
+   * Each existing entity's entry is the per-name endpoint's answer; a name no entity carries gets an
+   * error and no permission.
+   */
+  private Map<String, ResourcePermissionByName> assertBatchMatchesPerNameAnswers(
+      OpenMetadataClient client, List<String> existing, String missing) throws Exception {
+    final List<String> names = Stream.concat(existing.stream(), Stream.of(missing)).toList();
+    final Map<String, ResourcePermissionByName> batch =
+        postPermissionsByName(client, names).getData().stream()
+            .collect(Collectors.toMap(ResourcePermissionByName::getName, entry -> entry));
+    assertEquals(Set.copyOf(names), batch.keySet());
+    for (String name : existing) {
+      assertEquals(
+          getPermissionForEntityByName(
+              client, Entity.TABLE, URLEncoder.encode(name, StandardCharsets.UTF_8)),
+          batch.get(name).getPermission(),
+          name);
+      assertNull(batch.get(name).getError(), name);
+    }
+    assertNull(batch.get(missing).getPermission());
+    assertNotNull(batch.get(missing).getError());
+    return batch;
+  }
+
+  private ResourcePermissionsByName postPermissionsByName(
+      OpenMetadataClient client, List<String> names) throws Exception {
+    final String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.POST,
+                PERMISSIONS_BY_NAME_PATH,
+                new ResourcePermissionsByNameRequest().withNames(names));
+    return OBJECT_MAPPER.readValue(response, ResourcePermissionsByName.class);
+  }
+
+  private static Permission.Access accessOf(
+      ResourcePermission permission, MetadataOperation operation) {
+    return permission.getPermissions().stream()
+        .filter(candidate -> candidate.getOperation() == operation)
+        .map(Permission::getAccess)
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private Table createTaggedTable(
+      OpenMetadataClient client, TestNamespace ns, String tableName, User owner) {
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    return client
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(ns.prefix(tableName))
+                .withDatabaseSchema(schema.getFullyQualifiedName())
+                .withColumns(List.of(ColumnBuilder.of("id", "BIGINT").build()))
+                .withOwners(List.of(owner.getEntityReference()))
+                .withTags(List.of(SharedEntities.get().PII_SENSITIVE_TAG_LABEL)));
   }
 
   /** The header's tier, owner and certification edits stay closed when only EditAll is allowed. */

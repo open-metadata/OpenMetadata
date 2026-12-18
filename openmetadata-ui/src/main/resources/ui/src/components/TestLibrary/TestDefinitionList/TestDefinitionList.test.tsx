@@ -24,6 +24,7 @@ import {
   patchTestDefinition,
 } from '../../../rest/testAPI';
 
+import { mockPermissionsByFqnsFrom } from '../../../test/unit/mocks/permissionAPI.mock';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import TestDefinitionForm from '../TestDefinitionForm/TestDefinitionForm.component';
 import TestDefinitionList from './TestDefinitionList.component';
@@ -43,6 +44,8 @@ jest.mock('../../../rest/permissionAPI', () => ({
   getEntityPermissionByFqn: (
     ...args: Parameters<typeof getEntityPermissionByFqn>
   ) => mockGetEntityPermissionByFqn(...args),
+  getEntityPermissionsByFqns: (...args: [ResourceEntity, string[]]) =>
+    mockPermissionsByFqnsFrom(mockGetEntityPermissionByFqn)(...args),
 }));
 
 const buildPermissionResponse = (flags: Record<string, boolean>) => ({

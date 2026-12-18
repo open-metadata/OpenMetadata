@@ -23,6 +23,7 @@ import {
   getListTestDefinitions,
   patchTestDefinition,
 } from '../../../rest/testAPI';
+import { mockPermissionsByFqnsFrom } from '../../../test/unit/mocks/permissionAPI.mock';
 import { showSuccessToast } from '../../../utils/ToastUtils';
 import { useTestDefinitionListPage } from './useTestDefinitionListPage';
 
@@ -99,6 +100,8 @@ jest.mock('../../../rest/permissionAPI', () => ({
   getEntityPermissionByFqn: (
     ...args: Parameters<typeof getEntityPermissionByFqn>
   ) => mockGetEntityPermissionByFqn(...args),
+  getEntityPermissionsByFqns: (...args: [ResourceEntity, string[]]) =>
+    mockPermissionsByFqnsFrom(mockGetEntityPermissionByFqn)(...args),
 }));
 
 jest.mock('../../../hooks/paging/usePaging', () => ({

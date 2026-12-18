@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -24,7 +25,6 @@ import { useIncidentManagerListPage } from './useIncidentManagerListPage';
 const mockCurrentUser = { name: 'incident-paging-user' };
 const mockPermissionProvider = {
   permissions: { testCase: { ViewAll: true, ViewBasic: true } },
-  getEntityPermissionByFqn: jest.fn().mockResolvedValue({}),
 };
 const mockFilterOptions = {
   assigneeOptionsWithSelected: [],
@@ -48,6 +48,10 @@ jest.mock('./useIncidentFilterOptions', () => ({
   useIncidentFilterOptions: jest.fn(() => mockFilterOptions),
 }));
 
+jest.mock('../../rest/permissionAPI', () => ({
+  getEntityPermissionsByFqns: jest.fn().mockResolvedValue({ data: [] }),
+}));
+
 jest.mock('../../rest/incidentManagerAPI', () => ({
   ...jest.requireActual('../../rest/incidentManagerAPI'),
   getListTestCaseIncidentStatusFromSearch: jest.fn(),
@@ -64,11 +68,13 @@ const makeWrapper =
   (search = '') =>
   ({ children }: { children: ReactNode }) =>
     (
-      <MemoryRouter initialEntries={[`/incident-manager${search}`]}>
-        <Routes>
-          <Route element={children} path="/incident-manager" />
-        </Routes>
-      </MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={[`/incident-manager${search}`]}>
+          <Routes>
+            <Route element={children} path="/incident-manager" />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
     );
 
 const renderLoadedPage = async (search = '') => {

@@ -17,6 +17,9 @@ export const permissionQueryKeys = {
   all: ['permissions'] as const,
   entity: (resource: ResourceEntity, fqn: string) =>
     [...permissionQueryKeys.all, 'entity', resource, fqn] as const,
+  /** A list view's batch; it seeds `entity` for each FQN, so it holds no answers itself. */
+  bulk: (resource: ResourceEntity, sortedFqns: string[]) =>
+    [...permissionQueryKeys.all, 'bulk', resource, sortedFqns] as const,
   entityById: (resource: ResourceEntity, id: string) =>
     [...permissionQueryKeys.all, 'entityById', resource, id] as const,
   resource: (resource: ResourceEntity) =>
