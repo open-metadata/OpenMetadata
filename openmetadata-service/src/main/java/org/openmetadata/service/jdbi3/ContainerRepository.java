@@ -1017,14 +1017,14 @@ public class ContainerRepository extends EntityRepository<Container> {
    */
   private void updateAssetIndexes(String oldFqn, String newFqn) {
     searchRepository.deferIfFlushScopeActive(
-        () ->
+        () -> {
+          for (String indexName :
+              searchRepository.getWriteIndexNames(searchRepository.getIndexMapping(CONTAINER))) {
             searchRepository
                 .getSearchClient()
-                .updateByFqnPrefix(
-                    searchRepository.getWriteIndexName(searchRepository.getIndexMapping(CONTAINER)),
-                    oldFqn,
-                    newFqn,
-                    "fullyQualifiedName"),
+                .updateByFqnPrefix(indexName, oldFqn, newFqn, "fullyQualifiedName");
+          }
+        },
         "containerUpdateAssetIndexes",
         null,
         newFqn,

@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.jena.datatypes.xsd.XSDDatatype;
+import org.apache.jena.rdf.model.Literal;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.Property;
 import org.apache.jena.rdf.model.RDFNode;
@@ -887,12 +888,8 @@ public class RdfPropertyMapper {
    * last accessed before date X" or "Find entities created by user Y"
    */
   private void addLifeCycle(JsonNode lifeCycle, Resource entityResource, Model model) {
-    if (lifeCycle == null || lifeCycle.isNull()) {
-      return;
-    }
-
     // Create a resource for lifecycle
-    String lifeCycleUri = baseUri + "lifecycle/" + entityResource.getLocalName();
+    String lifeCycleUri = baseUri + "lifecycle/" + entityId(entityResource);
     Resource lifeCycleNode = model.createResource(lifeCycleUri);
 
     // Link entity to lifecycle
@@ -903,19 +900,16 @@ public class RdfPropertyMapper {
     lifeCycleNode.addProperty(RDF.type, model.createResource(OM_NS + "LifeCycle"));
 
     // Add created access details
-    if (lifeCycle.has("created")) {
-      addAccessDetails(lifeCycle.get("created"), lifeCycleNode, "lifecycleCreated", model);
-    }
+    RdfJsonNode.object(lifeCycle, "created")
+        .ifPresent(details -> addAccessDetails(details, lifeCycleNode, "lifecycleCreated", model));
 
     // Add updated access details
-    if (lifeCycle.has("updated")) {
-      addAccessDetails(lifeCycle.get("updated"), lifeCycleNode, "lifecycleUpdated", model);
-    }
+    RdfJsonNode.object(lifeCycle, "updated")
+        .ifPresent(details -> addAccessDetails(details, lifeCycleNode, "lifecycleUpdated", model));
 
     // Add accessed details
-    if (lifeCycle.has("accessed")) {
-      addAccessDetails(lifeCycle.get("accessed"), lifeCycleNode, "lifecycleAccessed", model);
-    }
+    RdfJsonNode.object(lifeCycle, "accessed")
+        .ifPresent(details -> addAccessDetails(details, lifeCycleNode, "lifecycleAccessed", model));
   }
 
   /**
@@ -923,10 +917,6 @@ public class RdfPropertyMapper {
    */
   private void addAccessDetails(
       JsonNode accessDetails, Resource lifeCycleNode, String propertyName, Model model) {
-    if (accessDetails == null || accessDetails.isNull()) {
-      return;
-    }
-
     // Create access details node
     String accessUri = lifeCycleNode.getURI() + "/" + propertyName;
     Resource accessNode = model.createResource(accessUri);
@@ -942,8 +932,7 @@ public class RdfPropertyMapper {
     if (accessDetails.has("timestamp")) {
       accessNode.addProperty(
           model.createProperty(OM_NS, "accessTimestamp"),
-          model.createTypedLiteral(
-              accessDetails.get("timestamp").asText(), XSDDatatype.XSDdateTime));
+          RdfJsonNode.epochDateTime(accessDetails.get("timestamp")));
     }
 
     // Add accessedBy (user reference)
@@ -1161,10 +1150,6 @@ public class RdfPropertyMapper {
    */
   private void addLineageDetails(
       JsonNode details, Resource fromEntity, Resource toEntity, Model model) {
-    if (details == null || details.isNull()) {
-      return;
-    }
-
     // Create a lineage details resource
     String detailsUri =
         baseUri
@@ -1225,12 +1210,12 @@ public class RdfPropertyMapper {
     if (details.has("createdAt") && !details.get("createdAt").isNull()) {
       detailsResource.addProperty(
           model.createProperty(DCT_NS, "created"),
-          model.createTypedLiteral(details.get("createdAt").asText(), XSDDatatype.XSDdateTime));
+          RdfJsonNode.epochDateTime(details.get("createdAt")));
     }
     if (details.has("updatedAt") && !details.get("updatedAt").isNull()) {
       detailsResource.addProperty(
           model.createProperty(DCT_NS, "modified"),
-          model.createTypedLiteral(details.get("updatedAt").asText(), XSDDatatype.XSDdateTime));
+          RdfJsonNode.epochDateTime(details.get("updatedAt")));
     }
 
     // Add creator/updater
@@ -1529,11 +1514,18 @@ public class RdfPropertyMapper {
         if (XSDDatatype.XSDstring.equals(datatype) && literal.isBlank()) {
           return;
         }
-        resource.addProperty(property, model.createTypedLiteral(literal, datatype));
+        resource.addProperty(property, typedLiteral(value, datatype, model));
       }
     } else {
       addSimpleProperty(resource, propertyId, value, model);
     }
+  }
+
+  // Entity times such as updatedAt are epoch millis; written as text they are not valid dates.
+  private static Literal typedLiteral(JsonNode value, XSDDatatype datatype, Model model) {
+    return XSDDatatype.XSDdateTime.equals(datatype) && value.isNumber()
+        ? RdfJsonNode.epochDateTime(value)
+        : model.createTypedLiteral(value.asText(), datatype);
   }
 
   private void addNumericProperty(

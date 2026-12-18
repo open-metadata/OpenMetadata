@@ -1394,6 +1394,17 @@ public interface CoreRelationshipDAOs {
         @Bind("toEntity") String toEntity);
 
     @SqlQuery(
+        "SELECT toId FROM entity_relationship "
+            + "WHERE fromId = :fromId AND fromEntity = :fromEntity AND relation = :relation "
+            + "AND toEntity = :toEntity AND deleted = FALSE ORDER BY toId LIMIT :limit")
+    List<String> findToIdsWithLimit(
+        @BindUUID("fromId") UUID fromId,
+        @Bind("fromEntity") String fromEntity,
+        @Bind("relation") int relation,
+        @Bind("toEntity") String toEntity,
+        @Bind("limit") int limit);
+
+    @SqlQuery(
         "SELECT DISTINCT toId FROM entity_relationship "
             + "WHERE fromId = :tableId AND fromEntity = 'table' AND toEntity = 'query' "
             + "AND relation = :relation AND deleted = FALSE AND toId > :afterId "

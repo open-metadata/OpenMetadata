@@ -2536,7 +2536,7 @@ om:ExtensionProperty a owl:Class ;
 <http://purl.org/dc/terms/created> a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "created" ;
-    rdfs:comment "On a lineage details node (om:LineageDetails), when the lineage edge was first recorded, in Unix epoch milliseconds (xsd:long)." ;
+    rdfs:comment "On a lineage details node (om:LineageDetails), when the lineage edge was first recorded, as xsd:dateTime (the same instant as prov:startedAtTime)." ;
     schema:domainIncludes om:LineageDetails .
 
 <http://purl.org/dc/terms/description> a rdf:Property ;
@@ -2582,7 +2582,7 @@ om:ExtensionProperty a owl:Class ;
 <http://purl.org/dc/terms/modified> a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "modified" ;
-    rdfs:comment "When the entity last changed in OpenMetadata, as xsd:dateTime. On om:LineageDetails it is the lineage edge's last update, in Unix epoch milliseconds (xsd:long)." ;
+    rdfs:comment "When the entity last changed in OpenMetadata, as xsd:dateTime. On om:LineageDetails it is the lineage edge's last update, also as xsd:dateTime (the same instant as prov:endedAtTime)." ;
     schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiFrameworkControl,
         om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:App, om:AppMarketPlaceDefinition,
         om:AuditReport, om:Bot, om:Chart, om:Classification, om:Container, om:ContextFile,

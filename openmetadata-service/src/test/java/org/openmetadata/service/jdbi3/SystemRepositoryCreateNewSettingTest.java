@@ -14,9 +14,11 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -25,12 +27,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.Response;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.OpenMetadataBaseUrlConfiguration;
+import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.configuration.RbacPreferences;
 import org.openmetadata.schema.email.SmtpSettings;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.settings.SettingsType;
@@ -39,7 +44,9 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.SystemSettingsException;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.migration.MigrationValidationClient;
+import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
 
 /**
  * Exercises the {@code SystemRepository.createNewSetting} seed path that {@link
@@ -83,6 +90,150 @@ class SystemRepositoryCreateNewSettingTest {
     settingsCacheMock.close();
     migrationMock.close();
     entityMock.close();
+  }
+
+  @Test
+  void enablingGraphEnforcementWithThePolicyFilterSavesWithoutAWarning() {
+    RdfRepository repository = rdfRepository(RdfConfiguration.StorageType.FUSEKI);
+    when(repository.refreshPolicyAstSupport()).thenReturn(true);
+    try (MockedStatic<RdfRepository> rdfMock = serving(repository)) {
+      List<String> warnings = systemRepository.updateSetting(rbacPreferences(true, false));
+
+      assertEquals(List.of(), warnings);
+      verify(systemDAO).insertSettings(anyString(), argThat(json -> graphEnforced(json)));
+    }
+  }
+
+  @Test
+  void putEnablingGraphEnforcementWithoutThePolicyFilterSavesAndWarns() {
+    RdfRepository repository = rdfRepository(RdfConfiguration.StorageType.FUSEKI);
+    when(repository.refreshPolicyAstSupport()).thenReturn(false);
+    try (MockedStatic<RdfRepository> rdfMock = serving(repository)) {
+      List<String> warnings = systemRepository.updateSetting(rbacPreferences(true, false));
+
+      verify(systemDAO).insertSettings(anyString(), argThat(json -> graphEnforced(json)));
+      assertEquals(1, warnings.size(), warnings.toString());
+      assertTrue(warnings.get(0).contains("X-OpenMetadata-Policy-Ast"), warnings.get(0));
+      assertTrue(warnings.get(0).contains("503"), warnings.get(0));
+    }
+  }
+
+  @Test
+  void theGenericSettingsPutSavesGraphEnforcementWithoutThePolicyFilter() {
+    RdfRepository repository = rdfRepository(RdfConfiguration.StorageType.FUSEKI);
+    when(repository.refreshPolicyAstSupport()).thenReturn(false);
+    try (MockedStatic<RdfRepository> rdfMock = serving(repository)) {
+      Response response = systemRepository.createOrUpdate(rbacPreferences(true, false));
+
+      assertEquals(Response.Status.CREATED.getStatusCode(), response.getStatus());
+      verify(systemDAO).insertSettings(anyString(), argThat(json -> graphEnforced(json)));
+    }
+  }
+
+  @Test
+  void patchEnablingGraphEnforcementWithoutThePolicyFilterSavesAndWarns() {
+    RdfRepository repository = rdfRepository(RdfConfiguration.StorageType.FUSEKI);
+    when(repository.refreshPolicyAstSupport()).thenReturn(false);
+    try (MockedStatic<RdfRepository> rdfMock = serving(repository)) {
+      String original = JsonUtils.pojoToJson(PolicyEnforcement.defaults());
+      when(systemDAO.updateSettingsIfCurrent(
+              eq(SettingsType.RBAC_PREFERENCES.value()), eq(original), anyString()))
+          .thenReturn(1);
+
+      List<String> warnings =
+          systemRepository.replaceSettingIfCurrent(rbacPreferences(true, false), original);
+
+      verify(systemDAO)
+          .updateSettingsIfCurrent(
+              eq(SettingsType.RBAC_PREFERENCES.value()),
+              eq(original),
+              argThat(json -> graphEnforced(json)));
+      assertEquals(1, warnings.size(), warnings.toString());
+      assertTrue(warnings.get(0).contains("X-OpenMetadata-Policy-Ast"), warnings.get(0));
+    }
+  }
+
+  @Test
+  void enablingGraphEnforcementWhenThePolicyFilterCannotBeVerifiedSavesAndWarns() {
+    RdfRepository repository = rdfRepository(RdfConfiguration.StorageType.FUSEKI);
+    when(repository.refreshPolicyAstSupport())
+        .thenThrow(new IllegalStateException("Could not verify Fuseki dataset configuration"));
+    try (MockedStatic<RdfRepository> rdfMock = serving(repository)) {
+      List<String> warnings = systemRepository.updateSetting(rbacPreferences(true, false));
+
+      verify(systemDAO).insertSettings(anyString(), argThat(json -> graphEnforced(json)));
+      assertEquals(1, warnings.size(), warnings.toString());
+      assertTrue(warnings.get(0).contains("could not be verified"), warnings.get(0));
+      assertTrue(warnings.get(0).contains("503"), warnings.get(0));
+    }
+  }
+
+  @Test
+  void aStoreOtherThanFusekiWarnsWithoutNamingTheFusekiImage() {
+    RdfRepository repository = rdfRepository(RdfConfiguration.StorageType.QLEVER);
+    when(repository.refreshPolicyAstSupport()).thenReturn(false);
+    try (MockedStatic<RdfRepository> rdfMock = serving(repository)) {
+      List<String> warnings = systemRepository.updateSetting(rbacPreferences(true, false));
+
+      verify(systemDAO).insertSettings(anyString(), argThat(json -> graphEnforced(json)));
+      assertEquals(1, warnings.size(), warnings.toString());
+      assertTrue(warnings.get(0).contains("policy filter"), warnings.get(0));
+      assertFalse(warnings.get(0).contains("openmetadata/fuseki"), warnings.get(0));
+    }
+  }
+
+  @Test
+  void changingAnotherSurfaceWhileGraphEnforcementIsOnSavesWithoutProbing() {
+    RdfRepository repository = rdfRepository(RdfConfiguration.StorageType.FUSEKI);
+    when(systemDAO.getConfigJsonWithKey(SettingsType.RBAC_PREFERENCES.value()))
+        .thenReturn(JsonUtils.pojoToJson(rbacPreferences(true, false).getConfigValue()));
+    try (MockedStatic<RdfRepository> rdfMock = serving(repository)) {
+      List<String> warnings = systemRepository.updateSetting(rbacPreferences(true, true));
+
+      assertEquals(List.of(), warnings);
+      verify(repository, never()).refreshPolicyAstSupport();
+      verify(systemDAO).insertSettings(anyString(), argThat(json -> graphEnforced(json)));
+    }
+  }
+
+  @Test
+  void enablingGraphEnforcementWithRdfDisabledSavesWithoutProbing() {
+    RdfRepository repository = rdfRepository(RdfConfiguration.StorageType.FUSEKI);
+    when(repository.isEnabled()).thenReturn(false);
+    try (MockedStatic<RdfRepository> rdfMock = serving(repository)) {
+      List<String> warnings = systemRepository.updateSetting(rbacPreferences(true, false));
+
+      assertEquals(List.of(), warnings);
+      verify(repository, never()).refreshPolicyAstSupport();
+      verify(systemDAO).insertSettings(anyString(), argThat(json -> graphEnforced(json)));
+    }
+  }
+
+  private static Settings rbacPreferences(boolean graph, boolean search) {
+    RbacPreferences preferences = PolicyEnforcement.defaults();
+    preferences.getPolicyEnforcement().getKnowledgeGraph().setEnabled(graph);
+    preferences.getPolicyEnforcement().getSearch().setEnabled(search);
+    return new Settings()
+        .withConfigType(SettingsType.RBAC_PREFERENCES)
+        .withConfigValue(preferences);
+  }
+
+  private static boolean graphEnforced(String json) {
+    return PolicyEnforcement.Surface.KNOWLEDGE_GRAPH.enabledIn(
+        JsonUtils.readValue(json, RbacPreferences.class));
+  }
+
+  private static RdfRepository rdfRepository(RdfConfiguration.StorageType storageType) {
+    RdfRepository repository = mock(RdfRepository.class);
+    when(repository.isEnabled()).thenReturn(true);
+    when(repository.getConfig()).thenReturn(new RdfConfiguration().withStorageType(storageType));
+    return repository;
+  }
+
+  private static MockedStatic<RdfRepository> serving(RdfRepository repository) {
+    MockedStatic<RdfRepository> rdfMock = mockStatic(RdfRepository.class);
+    rdfMock.when(RdfRepository::getInstanceOrNull).thenReturn(repository);
+    return rdfMock;
   }
 
   @Test

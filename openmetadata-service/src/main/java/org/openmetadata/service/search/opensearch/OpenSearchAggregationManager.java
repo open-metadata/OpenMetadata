@@ -44,6 +44,7 @@ import os.org.opensearch.client.opensearch.core.SearchResponse;
 @Slf4j
 public class OpenSearchAggregationManager {
   private static final String MATCH_ALL_TEXT = "*";
+  private static final String MATCH_ALL_INCLUDE = ".*";
   private static final String DEFAULT_TIMEOUT = "30s";
 
   private final OpenSearchClient client;
@@ -298,6 +299,10 @@ public class OpenSearchAggregationManager {
       int size,
       AggregationRequest request,
       List<String> sourceExcludes) {
+    boolean applyInclude =
+        includePattern != null
+            && !includePattern.isEmpty()
+            && !MATCH_ALL_INCLUDE.equals(includePattern);
     Aggregation agg;
     if (request.getSourceFields() != null && !request.getSourceFields().isEmpty()) {
       final var source =
@@ -307,11 +312,15 @@ public class OpenSearchAggregationManager {
           Aggregation.of(
               a ->
                   a.terms(
-                          t ->
-                              t.field(field)
-                                  .size(size)
-                                  .order(Collections.singletonMap("_key", SortOrder.Asc))
-                                  .include(tb -> tb.regexp(includePattern)))
+                          t -> {
+                            t.field(field)
+                                .size(size)
+                                .order(Collections.singletonMap("_key", SortOrder.Asc));
+                            if (applyInclude) {
+                              t.include(tb -> tb.regexp(includePattern));
+                            }
+                            return t;
+                          })
                       .aggregations(
                           "top",
                           Aggregation.of(
@@ -321,11 +330,15 @@ public class OpenSearchAggregationManager {
           Aggregation.of(
               a ->
                   a.terms(
-                      t ->
-                          t.field(field)
-                              .size(size)
-                              .order(Collections.singletonMap("_key", SortOrder.Asc))
-                              .include(tb -> tb.regexp(includePattern))));
+                      t -> {
+                        t.field(field)
+                            .size(size)
+                            .order(Collections.singletonMap("_key", SortOrder.Asc));
+                        if (applyInclude) {
+                          t.include(tb -> tb.regexp(includePattern));
+                        }
+                        return t;
+                      }));
     }
     return agg;
   }

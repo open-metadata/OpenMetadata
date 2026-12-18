@@ -61,6 +61,7 @@ import {
   getTaskAboutPath,
   hasVotedInCurrentStage,
   isAllowedDecider,
+  resolveTaskLink,
 } from '../../../../../utils/TaskNavigationUtils';
 import {
   isAwaitingReviewPanel,
@@ -220,7 +221,9 @@ const computeAssetSpan = (
  */
 const resolveTaskAboutTitle = (task: Task, titleText: string): ReactNode => {
   const incidentTestCaseFqn = resolveIncidentTestCaseFqn(task);
-  const aboutPath = getTaskAboutPath(task, incidentTestCaseFqn);
+  const aboutPath = resolveTaskLink(
+    getTaskAboutPath(task, incidentTestCaseFqn)
+  );
   const { index: assetIndex, end: assetEnd } = computeAssetSpan(
     task,
     titleText,

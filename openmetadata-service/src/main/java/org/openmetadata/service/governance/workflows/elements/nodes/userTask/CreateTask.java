@@ -75,6 +75,7 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.DataAccessRequestPayload;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.RecognizerFeedback;
@@ -563,7 +564,7 @@ public class CreateTask implements TaskListener {
     String workflowStageId = WorkflowVariableResolver.stringExpression(stageIdExpr, delegateTask);
     String workflowStageDisplayName =
         WorkflowVariableResolver.stringExpression(stageDisplayNameExpr, delegateTask);
-    LifecycleMove lifecycleMove = readLifecycleMove(delegateTask);
+    LifecycleMove lifecycleMove = withCurrentStage(readLifecycleMove(delegateTask), entity);
     TaskEntityStatus stageStatus = resolveStageStatus(delegateTask);
     List<TaskAvailableTransition> availableTransitions =
         TaskWorkflowLifecycleResolver.parseTransitions(
@@ -835,7 +836,7 @@ public class CreateTask implements TaskListener {
     }
     if (created != null) {
       // A resolving reviewer can need the asset row locked by createTaskIfCurrent.
-      supersedePriorApprovalTask(delegateTask, taskRepository, created);
+      supersedePriorApprovalTask(delegateTask, taskRepository, created, lifecycleMove);
       created = approvalStillOpen(delegateTask, taskRepository, created);
     }
     return created;
@@ -900,7 +901,16 @@ public class CreateTask implements TaskListener {
    */
   void supersedePriorApprovalTask(
       DelegateTask delegateTask, TaskRepository taskRepository, Task current) {
+    supersedePriorApprovalTask(delegateTask, taskRepository, current, null);
+  }
+
+  void supersedePriorApprovalTask(
+      DelegateTask delegateTask, TaskRepository taskRepository, Task current, LifecycleMove move) {
     if (current.getCategory() == TaskCategory.Approval && !reviewsStaleRevision(delegateTask)) {
+      // A change request's review keeps one live approval per (entity, workflow, requester): a
+      // new held edit supersedes only the same requester's prior review, so other requesters'
+      // reviews survive. Every other run keeps the entity-level supersede (requesterToMatch =
+      // null).
       String requesterToMatch = reviewsChangeRequest(delegateTask) ? current.getUpdatedBy() : null;
       for (Task prior :
           findPriorOpenApprovals(
@@ -909,11 +919,13 @@ public class CreateTask implements TaskListener {
               current.getWorkflowDefinitionId(),
               current.getWorkflowInstanceId(),
               requesterToMatch)) {
-        supersedeQuietly(
-            inferWorkflowDefinitionRef(delegateTask),
-            taskRepository,
-            prior,
-            current.getUpdatedBy());
+        if (decidesSameMove(prior, move)) {
+          supersedeQuietly(
+              inferWorkflowDefinitionRef(delegateTask),
+              taskRepository,
+              prior,
+              current.getUpdatedBy());
+        }
       }
     }
   }
@@ -1045,6 +1057,28 @@ public class CreateTask implements TaskListener {
             prior ->
                 isSupersedablePriorApprovalTask(
                     prior, workflowDefinitionId, workflowInstanceId, requesterToMatch));
+  }
+
+  /**
+   * A lifecycle can ask for approval of several moves on one asset at once, such as its onboarding
+   * step and a transition to Deprecated, so a new approval replaces only an earlier one for a move
+   * to the same stage. Comparing the target alone keeps an approval asked from an earlier stage, for
+   * a transition from any stage, from staying open next to its replacement. An approval that gates
+   * no lifecycle move, on either side, replaces as before.
+   */
+  static boolean decidesSameMove(Task prior, LifecycleMove move) {
+    boolean same = true;
+    if (move != null && prior.getPayload() != null) {
+      // The task payload is free-form JSON shared by every task type, so it is read as a map.
+      Map<String, Object> payload = JsonUtils.getMap(prior.getPayload());
+      Object priorMove = payload == null ? null : payload.get(LIFECYCLE_MOVE_KEY);
+      same =
+          priorMove == null
+              || Objects.equals(
+                  JsonUtils.convertValue(priorMove, LifecycleMove.class).getTargetStage(),
+                  move.getTargetStage());
+    }
+    return same;
   }
 
   static boolean isSupersedablePriorApprovalTask(
@@ -1504,6 +1538,20 @@ public class CreateTask implements TaskListener {
     updated.remove(ChangePreviewUtils.PROPOSED_CHANGES_INCOMPLETE_KEY);
     updated.put(LIFECYCLE_MOVE_KEY, move);
     return updated;
+  }
+
+  /** A move made from any stage names the stage the asset is in when its approval is asked. */
+  static LifecycleMove withCurrentStage(LifecycleMove move, EntityInterface<?> entity) {
+    LifecycleMove resolved = move;
+    // The generated status enums print their value.
+    Object current = entity == null ? null : entity.getEntityStatus();
+    if (move != null && move.getStage() == null && current != null) {
+      resolved =
+          new LifecycleMove()
+              .withStage(EntityStatus.fromValue(current.toString()))
+              .withTargetStage(move.getTargetStage());
+    }
+    return resolved;
   }
 
   private LifecycleMove readLifecycleMove(DelegateTask delegateTask) {

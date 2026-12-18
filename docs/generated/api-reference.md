@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2061 endpoints** across 76 resource packages · 2051 carry a summary.
+**2067 endpoints** across 76 resource packages · 2057 carry a summary.
 
 ## (root)
 
@@ -1123,6 +1123,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/glossaryTerms/ontology/data` | Get a bounded page of ontology data clusters |
 | `GET` | `/v1/glossaryTerms/ontology/summary` | Get the bounded ontology health summary |
 | `GET` | `/v1/glossaryTerms/relationTypes/usage` | Get usage counts for all relation types |
+| `GET` | `/v1/glossaryTerms/relationsGraph` | Page readable glossary terms and their immediate neighbors |
 | `PUT` | `/v1/glossaryTerms/restore` | Restore a soft deleted glossary term |
 | `GET` | `/v1/glossaryTerms/search` | Search glossary terms with pagination |
 | `DELETE` | `/v1/glossaryTerms/{id}` | Delete a glossary term by Id |
@@ -1299,6 +1300,9 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/mcp/clients` | List MCP clients without credentials (admin only) |
 | `DELETE` | `/v1/mcp/clients/{clientId}` | Remove an MCP client and revoke all its grants (admin only) |
 | `DELETE` | `/v1/mcp/clients/{clientId}/tokens` | Revoke a client's tokens and pending grants without removing its registration (admin only) |
+| `GET` | `/v1/mcp/connections` | List who uses MCP and through which client (admin only) |
+| `DELETE` | `/v1/mcp/connections/{userName}` | End all MCP OAuth grants of a user; the user can sign in again (admin only) |
+| `DELETE` | `/v1/mcp/connections/{userName}/clients/{clientId}` | End a user's MCP OAuth grant on one client (admin only) |
 | `GET` | `/v1/mcp/usage/breakdown/tools` | Per-tool call counts with errors + latency |
 | `GET` | `/v1/mcp/usage/breakdown/users` | Per-user call counts with client name |
 | `GET` | `/v1/mcp/usage/history` | Daily MCP usage counts |
@@ -1592,6 +1596,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PATCH` | `/v1/policies/name/{fqn}` | Update a policy by name. |
 | `GET` | `/v1/policies/resources` | Get list of policy resources used in authoring a policy |
 | `PUT` | `/v1/policies/restore` | Restore a soft deleted policy |
+| `GET` | `/v1/policies/search` | Search policies |
 | `GET` | `/v1/policies/validation/condition/{expression}` | Validate a given condition |
 | `DELETE` | `/v1/policies/{id}` | Delete a policy by Id |
 | `GET` | `/v1/policies/{id}` | Get a policy by id |
@@ -2426,6 +2431,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/metadata/types/fields/workflowTriggerFields` | Get workflow trigger fields |
 | `GET` | `/v1/metadata/types/fields/{entityType}` |  |
 | `GET` | `/v1/metadata/types/lifecycleStages` | Get entity lifecycle stages |
+| `GET` | `/v1/metadata/types/lifecycleStages/{entityType}/{id}/requestableStages` | Get the stages a user can request for an entity |
 | `GET` | `/v1/metadata/types/name/{entityType}/customProperties` | Get custom properties for an entity type |
 | `PATCH` | `/v1/metadata/types/name/{fqn}` | Update a type using name. |
 | `DELETE` | `/v1/metadata/types/name/{name}` | Delete a type by name |

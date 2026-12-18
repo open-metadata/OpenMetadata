@@ -1,9 +1,9 @@
 # Python CI selects workloads by event and shares preparation across runners
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-20 (entrypoint ownership); v3 2026-11-23 (runner consolidation); v4 2026-11-25 (single PR Python job); v5 2026-11-26 (nightly selection and reporting); v6 2026-11-26 (native PR Python check); v7 2026-11-27 (nightly alerts go to the failing job's owner); v8 2026-11-27 (shared status gate); v9 2026-11-30 (nightly v2 connector E2E); v10 2026-12-02 (Java Sonar removed); v11 2026-12-07 (v2 is the nightly connector suite)
+- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-20 (entrypoint ownership); v3 2026-11-23 (runner consolidation); v4 2026-11-25 (single PR Python job); v5 2026-11-26 (nightly selection and reporting); v6 2026-11-26 (native PR Python check); v7 2026-11-27 (nightly alerts go to the failing job's owner); v8 2026-11-27 (shared status gate); v9 2026-11-30 (nightly v2 connector E2E); v10 2026-12-02 (Java Sonar removed); v11 2026-12-07 (v2 is the nightly connector suite); v12 2026-12-17 (manual runs choose whether they alert); v13 2026-12-17 (Airflow API lock check)
 - **Deciders:** Pablo Takara
-- **Guard:** reviewer; `actionlint`; `ingestion/tests/cli_e2e_v2/meta/test_ci_workflow.py`
+- **Guard:** reviewer; `actionlint`; `ingestion/tests/cli_e2e_v2/meta/test_ci_workflow.py`; `test_slack_alerts_default_to_main_and_can_be_toggled_per_run`
 - **Related:** ADR:2026-11-09-python-classification-models-use-explicit-profiles-and-caches; https://github.com/open-metadata/OpenMetadata/issues/35889; https://github.com/open-metadata/OpenMetadata/pull/37562; https://github.com/open-metadata/OpenMetadata/pull/38105
 
 ## Context
@@ -42,8 +42,8 @@ runs; CI does not preinstall it. Static-check logs are uploaded only for a faile
 with an available log, and upload failures do not alter the check result. Ruff targets Python 3.10
 independently of its host interpreter.
 
-PR and merge-queue Airflow API tests are selected only by changes to the API module or its composite
-action. Shared SDK, schema, backend and tooling changes are covered by the full nightly API run.
+PR and merge-queue Airflow API tests are selected by the `airflow-apis` filter in
+`.github/ci/paths.yml`. The nightly API run covers shared changes outside that filter.
 Backend-only paths select Python workloads in the merge queue. PRs select ingestion workloads
 from Python paths, including model-generation inputs and shared Python build tools.
 
@@ -204,3 +204,25 @@ reporting through its own workflow status without coverage. Athena, QuickSight, 
 BigQuery multiple-project have no v2 suite yet, so v1 is the only nightly coverage they have; v1
 is removed once they move to v2. Snowflake and Tableau jobs stay serialized across the two
 workflows by the shared concurrency groups.
+
+## Amendment: manual runs choose whether they alert (2026-12-17)
+
+This replaces the rule above that manual nightly failures notify Slack. Manual runs from a branch
+test connector suites, and their failures paged on-duty as if the nightly had failed. The
+`slack_notify` dispatch input of `ci-nightly.yml` now decides: `auto` (default) alerts only when the
+run is on `main`, `always` alerts from any branch, and `never` stays silent. Scheduled runs have no
+inputs and take `auto`, so they keep alerting on `main`. Guard:
+`test_slack_alerts_default_to_main_and_can_be_toggled_per_run`.
+
+## Amendment: Airflow API lock validation (2026-12-17)
+
+The `airflow-apis` filter includes SDK dependency declarations, the API module and lock,
+and the action and uv tooling used for lock validation. Manual Python runs also select
+the workload. PR and merge-queue runners check out the workflow's `github.sha`.
+
+The Airflow API action checks the lock with the pinned uv before starting the test
+environment. A stale lock fails the workload and `py-tests-status` before API test setup.
+In the merge queue, the shared backend image build precedes the Airflow API job.
+
+The workflow run summary lists the stale lock changes and the command to refresh the lock.
+The job log carries uv's resolver diagnostics if validation fails during resolution.

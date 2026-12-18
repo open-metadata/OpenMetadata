@@ -102,19 +102,23 @@ const getDefaultBucket = (counts: HealthCounts): ServiceHealthFilter =>
   ) ?? 'failing';
 
 /**
- * The three bucket chips. Each filters the rows below in place; an empty
- * bucket has no rows to show, so its chip cannot be picked.
+ * The bucket chips. Each filters the rows below in place; an empty bucket has
+ * no rows to show, so its chip cannot be picked. The failing chip is dropped
+ * outright when nothing fails: a red "0 of N failing" reads as an alarm.
  */
 const buildHealthStats = (counts: HealthCounts, t: TFunction): TopicStat[] => [
-  {
-    id: 'failing',
-    isDisabled: counts.failingCount === 0,
-    label: t('message.count-of-total-failing', {
-      count: counts.failingCount,
-      total: counts.connectedServices,
-    }),
-    tone: 'critical',
-  },
+  ...(counts.failingCount > 0
+    ? [
+        {
+          id: 'failing',
+          label: t('message.count-of-total-failing', {
+            count: counts.failingCount,
+            total: counts.connectedServices,
+          }),
+          tone: 'critical' as const,
+        },
+      ]
+    : []),
   {
     id: 'healthy',
     isDisabled: counts.healthyServices === 0,
@@ -343,7 +347,11 @@ const HealthBuckets: React.FC<HealthBucketsProps> = ({
   // Unset until the viewer picks one, so the default follows the counts as
   // they change rather than freezing on the first response.
   const [chosenBucket, setChosenBucket] = useState<ServiceHealthFilter>();
-  const bucket = chosenBucket ?? getDefaultBucket(counts);
+  // A failing pick outlives its chip once the last failure clears.
+  const bucket =
+    (chosenBucket === 'failing' && counts.failingCount === 0
+      ? undefined
+      : chosenBucket) ?? getDefaultBucket(counts);
   const quietBucket = bucket === 'failing' ? undefined : bucket;
   const bucketServices = useBucketServices(quietBucket, MAX_VISIBLE_ROWS);
 

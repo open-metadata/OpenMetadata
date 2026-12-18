@@ -4,7 +4,7 @@
 
 Master map of every **project (`--om-*`) token** — the tokens components reference. Each references the matching upstream `globals.css` token (or holds a raw value) and resolves to the value shown. Full layering: [../README.md](../README.md).
 
-Total project tokens: **739**.
+Total project tokens: **722**.
 
 ## Spacing (41)
 
@@ -62,7 +62,7 @@ Shared viewport and shell-derived dimensions.
 | --- | --- |
 | `--om-page-height` | `calc(100vh - var(--navbar-height, 80px))` |
 
-## Radius (23)
+## Radius (22)
 
 border-radius. See foundations/radius.md.
 
@@ -82,7 +82,6 @@ border-radius. See foundations/radius.md.
 | `--om-radius-18` | `18px` |
 | `--om-radius-20` | `20px` |
 | `--om-radius-30` | `30px` |
-| `--om-radius-200` | `200px` |
 | `--om-radius-999` | `999px` |
 | `--om-radius-full` | `9999px` |
 | `--om-radius-lg` | `8px` |
@@ -671,11 +670,11 @@ Fixed swatches; do NOT adapt to dark mode. Prefer semantic tokens.
 
 </details>
 
-## Legacy colors (131)
+## Legacy colors (116)
 
 Exact migrated one-offs (migration debt). Do not use in new code; re-express with a semantic token.
 
-<details><summary>Show all 131</summary>
+<details><summary>Show all 116</summary>
 
 | Token | Value |
 | --- | --- |
@@ -717,15 +716,11 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 | `--om-legacy-color-0066cc` | `#06c` |
 | `--om-legacy-color-86-54-205-0-38` | `rgba(86, 54, 205, 0.38)` |
 | `--om-legacy-color-107-114-128-0-15` | `rgba(107, 114, 128, 0.15)` |
-| `--om-legacy-color-113-71-232-0-6` | `#7147e899` |
-| `--om-legacy-color-113-71-232-0-102` | `#7147e81a` |
 | `--om-legacy-color-203-36-49-0-059` | `#cb24310f` |
 | `--om-legacy-color-209-236-241-0-867` | `#d1ecf1dd` |
 | `--om-legacy-color-212-237-218-0-867` | `#d4eddadd` |
 | `--om-legacy-color-220-227-236-0-3` | `rgba(220, 227, 236, 0.3)` |
 | `--om-legacy-color-221-227-234-0-2` | `#dde3ea33` |
-| `--om-legacy-color-239-244-250-0-25` | `rgba(239, 244, 250, 0.25)` |
-| `--om-legacy-color-240-175-44-0-051` | `#f0af2c0d` |
 | `--om-legacy-color-248-215-218-0-867` | `#f8d7dadd` |
 | `--om-legacy-color-255-76-59-0-102` | `#ff4c3b1a` |
 | `--om-legacy-color-255-190-14-0-149` | `#ffbe0e26` |
@@ -753,7 +748,6 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 | `--om-legacy-color-777777` | `#777` |
 | `--om-legacy-color-856404` | `#856404` |
 | `--om-legacy-color-afafc1` | `#afafc1` |
-| `--om-legacy-color-b0e7d4` | `#b0e7d4` |
 | `--om-legacy-color-b4d5ff` | `#b4d5ff` |
 | `--om-legacy-color-b93815` | `#b93815` |
 | `--om-legacy-color-bee5eb` | `#bee5eb` |
@@ -762,7 +756,6 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 | `--om-legacy-color-c45296` | `#c45296` |
 | `--om-legacy-color-cb2431` | `#cb2431` |
 | `--om-legacy-color-cccccc` | `#cccccc` |
-| `--om-legacy-color-d4d4d8` | `#d4d4d8` |
 | `--om-legacy-color-d5d6d9` | `#d5d6d9` |
 | `--om-legacy-color-d9ceee` | `#d9ceee` |
 | `--om-legacy-color-d99600` | `#d99600` |
@@ -774,7 +767,6 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 | `--om-legacy-color-e3d9f8` | `#e3d9f8` |
 | `--om-legacy-color-e4e4e4` | `#e4e4e4` |
 | `--om-legacy-color-e6f1fe` | `#e6f1fe` |
-| `--om-legacy-color-e8e8e8` | `#e8e8e8` |
 | `--om-legacy-color-e8e8e9` | `#e8e8e9` |
 | `--om-legacy-color-e60000` | `#e60000` |
 | `--om-legacy-color-ebeef1` | `#ebeef1` |
@@ -793,19 +785,11 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 | `--om-legacy-color-f6f6f6` | `#f6f6f6` |
 | `--om-legacy-color-f6ffed` | `#f6ffed` |
 | `--om-legacy-color-f7f9fc` | `#f7f9fc` |
-| `--om-legacy-color-f7fbf9` | `#f7fbf9` |
 | `--om-legacy-color-f8f7fc` | `#f8f7fc` |
 | `--om-legacy-color-f8f8f8` | `#f8f8f8` |
 | `--om-legacy-color-f9dbaf` | `#f9dbaf` |
-| `--om-legacy-color-f9816c` | `#f9816c` |
-| `--om-legacy-color-f44336` | `#f44336` |
-| `--om-legacy-color-fbf8f8` | `#fbf8f8` |
-| `--om-legacy-color-fbfaf9` | `#fbfaf9` |
-| `--om-legacy-color-fec0ac` | `#fec0ac` |
-| `--om-legacy-color-fee39c` | `#fee39c` |
 | `--om-legacy-color-fef6ee` | `#fef6ee` |
 | `--om-legacy-color-ff9900` | `#f90` |
-| `--om-legacy-color-ffab2a` | `#ffab2a` |
 | `--om-legacy-color-ffe1a6` | `#ffe1a6` |
 | `--om-legacy-color-ffeeba` | `#ffeeba` |
 | `--om-legacy-color-fff3dc` | `#fff3dc` |
@@ -813,7 +797,7 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 
 </details>
 
-## Legacy LESS aliases (33)
+## Legacy LESS aliases (32)
 
 Existing LESS palette names retain their light fallbacks; tokens.css supplies dark-mode overrides. Prefer semantic tokens for new work.
 
@@ -827,7 +811,6 @@ Existing LESS palette names retain their light fallbacks; tokens.css supplies da
 | `--om-blue-29` | `#eff4fa` |
 | `--om-blue-30` | `#d2dbeb` |
 | `--om-blue-500` | `#0ba5ec` |
-| `--om-border-color-base` | `#d9d9d9` |
 | `--om-green-9` | `#ecfdf3` |
 | `--om-green-10` | `#027a48` |
 | `--om-green-12` | `#d1fadf` |

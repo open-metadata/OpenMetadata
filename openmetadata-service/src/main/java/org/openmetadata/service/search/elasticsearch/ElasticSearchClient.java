@@ -29,6 +29,7 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.security.KeyStoreException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -81,6 +82,7 @@ import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryDsl;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
@@ -376,6 +378,11 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    return indexManager.waitForPrimaryShards(indexName, timeout);
+  }
+
+  @Override
   public void forceMerge(String indexName, int maxNumSegments) {
     indexManager.forceMerge(indexName, maxNumSegments);
   }
@@ -502,10 +509,12 @@ public class ElasticSearchClient implements SearchClient {
 
   @Override
   public void invalidateLineageCache(String fqn) {
-    if (lineageGraphBuilder == null) {
-      return;
+    ESLineageGraphBuilder builder = lineageGraphBuilder;
+    if (builder != null) {
+      builder.invalidateLineageCacheForFqn(fqn);
+    } else {
+      RedisLineageGraphCache.invalidator().invalidate(null, null, fqn);
     }
-    lineageGraphBuilder.invalidateLineageCacheForFqn(fqn);
   }
 
   @Override

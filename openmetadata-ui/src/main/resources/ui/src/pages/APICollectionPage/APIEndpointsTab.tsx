@@ -23,7 +23,7 @@ import NoDataPlaceholder from '../../components/common/EmptyPlaceholder/NoDataPl
 import NoSearchResultsPlaceholder from '../../components/common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { PagingHandlerParams } from '../../components/common/NextPrevious/NextPrevious.interface';
 import { ColumnsType } from '../../components/common/Table/Table.interface';
-import TableAntd from '../../components/common/Table/TableV2';
+import TableV2 from '../../components/common/Table/TableV2';
 import { useGenericContext } from '../../components/Customization/GenericProvider/GenericContext';
 import { API_COLLECTION_API_ENDPOINTS } from '../../constants/APICollection.constants';
 import { INITIAL_PAGING_VALUE, NO_DATA } from '../../constants/constants';
@@ -279,7 +279,7 @@ function APIEndpointsTab({
   );
 
   return (
-    <TableAntd
+    <TableV2
       columns={tableColumn}
       customPaginationProps={{
         currentPage,

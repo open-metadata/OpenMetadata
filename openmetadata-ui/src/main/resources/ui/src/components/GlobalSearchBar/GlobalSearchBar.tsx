@@ -24,23 +24,16 @@ import {
   XCircle,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { debounce, isEmpty, isString } from 'lodash';
+import { debounce, isString } from 'lodash';
 import Qs from 'qs';
-import {
-  KeyboardEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { KeyboardEvent, useCallback, useMemo, useRef, useState } from 'react';
 import { useInteractOutside } from 'react-aria';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
-import { useSearchStore } from '../../hooks/useSearchStore';
+import { useNlqSearchToggle } from '../../hooks/useNlqSearchToggle';
 import { ExploreSearchIndex } from '../../interface/discovery/explore.interface';
 import { addToRecentSearched } from '../../utils/RecentActivityUtils';
 import {
@@ -73,15 +66,17 @@ const ALL_SEARCH_CRITERIA_KEY = 'all';
 
 export const GlobalSearchBar = ({ compact = false }: { compact?: boolean }) => {
   const tabsInfo = searchClassBase.getTabsInfo();
-  const { searchCriteria, updateSearchCriteria, currentUser } =
-    useApplicationStore(
-      useShallow((state) => ({
-        searchCriteria: state.searchCriteria,
-        updateSearchCriteria: state.updateSearchCriteria,
-        currentUser: state.currentUser,
-      }))
-    );
-  const { isNLPEnabled, isNLPActive, setNLPActive, initNLP } = useSearchStore();
+  const { searchCriteria, updateSearchCriteria } = useApplicationStore(
+    useShallow((state) => ({
+      searchCriteria: state.searchCriteria,
+      updateSearchCriteria: state.updateSearchCriteria,
+    }))
+  );
+  const {
+    isEnabled: isNLPEnabled,
+    isActive: isNLPActive,
+    toggle: toggleNLP,
+  } = useNlqSearchToggle();
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const { t, i18n } = useTranslation();
   const [isSearchBlur, setIsSearchBlur] = useState<boolean>(true);
@@ -186,12 +181,6 @@ export const GlobalSearchBar = ({ compact = false }: { compact?: boolean }) => {
     setIsSearchBoxOpen(Boolean(value));
   };
 
-  useEffect(() => {
-    if (!isEmpty(currentUser)) {
-      initNLP();
-    }
-  }, [currentUser]);
-
   const shouldShowSearchContent = Boolean(searchValue) || isNLPActive;
 
   const renderNlpToggle = () => {
@@ -210,7 +199,7 @@ export const GlobalSearchBar = ({ compact = false }: { compact?: boolean }) => {
               ? t('message.natural-language-search-active')
               : t('label.use-natural-language-search')
           }
-          onClick={() => setNLPActive(!isNLPActive)}
+          onClick={toggleNLP}
         />
         <Divider
           className="h-5 tw:mx-2 tw:self-center"

@@ -291,6 +291,17 @@ export const getTermQuery = (
   };
 };
 
+/**
+ * The assets a user follows. A column cannot be followed on its own, but
+ * column documents written before columns stopped copying their table's
+ * followers keep them until a reindex: without the exclusion a followed table
+ * brings those columns along (ADR:2026-12-16-column-search-documents-carry-no-followers).
+ */
+export const getFollowedAssetsQuery = (userId: string) =>
+  getTermQuery({ followers: userId }, 'should', 1, {
+    mustNotTerms: { entityType: EntityType.TABLE_COLUMN },
+  });
+
 // One option shape for tag-like entities (tiers, tags, certifications).
 export const toTagSelectOptions = (
   tags: Array<{

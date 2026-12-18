@@ -290,9 +290,8 @@
   --om-warning-100: #fef0c7;
   --om-warning-400: #fdb022;
   --om-heading-color: rgba(0, 0, 0, 0.85);
-  --om-border-color-base: #d9d9d9;
 
-  /* Legacy antd @orange-7 / @orange-50 / @orange-200 — no upstream palette
+  /* Legacy @orange-7 / @orange-50 / @orange-200 — no upstream palette
      step matches.
      Referenced from TSX (tw arbitrary values), so gen-tokens cannot see
      them; they live here rather than in the generated block. */
@@ -402,16 +401,15 @@
   --om-grey-6: var(--color-bg-secondary);
   --om-grey-50: var(--color-bg-secondary);
   /* @grey-15 (= @border-color / @global-border) is the primary neutral border
-     across antd + legacy components (cards, tabs, tables, panels, dividers).
+     across legacy components (cards, tabs, tables, panels, dividers).
      In dark, map it to the subtle white-alpha border (rgba(255,255,255,0.08))
-     so every antd surface reads consistently instead of a solid gray edge —
+     so every legacy surface reads consistently instead of a solid gray edge —
      one change themes all @border-color borders app-wide (OSS + Collate via
      submodule). Light keeps the frozen #eaecf5 fallback. */
   --om-grey-15: var(--color-border-subtle);
   --om-grey-38: var(--color-border-subtle);
   --om-grey-7: var(--color-text-quaternary);
   --om-heading-color: var(--color-text-primary);
-  --om-border-color-base: var(--color-border-primary);
   /* @blue-29/@blue-30 are the fill/edge of legacy neutral chips (column data
      type, tag/glossary chips, async-select tags) — dark uses the core gray Badge pair. */
   --om-blue-29: var(--tw-color-utility-gray-50);
@@ -791,8 +789,6 @@
   --om-legacy-color-10-13-18-0-05: rgba(10, 13, 18, 0.05);
   --om-legacy-color-10-13-18-0-08: rgba(10, 13, 18, 0.08);
   --om-legacy-color-107-114-128-0-15: rgba(107, 114, 128, 0.15);
-  --om-legacy-color-113-71-232-0-102: #7147e81a;
-  --om-legacy-color-113-71-232-0-6: #7147e899;
   --om-legacy-color-15-15-15-0-1: rgba(15, 15, 15, 0.1);
   --om-legacy-color-155724: #155724;
   --om-legacy-color-16-24-40-0-12: rgba(16, 24, 40, 0.12);
@@ -803,10 +799,8 @@
   --om-legacy-color-212-237-218-0-867: #d4eddadd;
   --om-legacy-color-220-227-236-0-3: rgba(220, 227, 236, 0.3);
   --om-legacy-color-221-227-234-0-2: #dde3ea33;
-  --om-legacy-color-239-244-250-0-25: rgba(239, 244, 250, 0.25);
   --om-legacy-color-23aa66: #23aa66;
   --om-legacy-color-24-144-255-0-1: rgba(24, 144, 255, 0.1);
-  --om-legacy-color-240-175-44-0-051: #f0af2c0d;
   --om-legacy-color-248-215-218-0-867: #f8d7dadd;
   --om-legacy-color-255-190-14-0-149: #ffbe0e26;
   --om-legacy-color-255-193-67-0-15: rgba(255, 193, 67, 0.15);
@@ -846,7 +840,6 @@
   --om-legacy-color-9-80-197-0-05: rgba(9, 80, 197, 0.05);
   --om-legacy-color-9933ff: #93f;
   --om-legacy-color-afafc1: #afafc1;
-  --om-legacy-color-b0e7d4: #b0e7d4;
   --om-legacy-color-b4d5ff: #b4d5ff;
   --om-legacy-color-bee5eb: #bee5eb;
   --om-legacy-color-c3e6cb: #c3e6cb;
@@ -854,7 +847,6 @@
   --om-legacy-color-c6c6c6: #c6c6c6;
   --om-legacy-color-cb2431: #cb2431;
   --om-legacy-color-cccccc: #cccccc;
-  --om-legacy-color-d4d4d8: #d4d4d8;
   --om-legacy-color-d5d6d9: #d5d6d9;
   --om-legacy-color-d99600: #d99600;
   --om-legacy-color-d9ceee: #d9ceee;
@@ -867,7 +859,6 @@
   --om-legacy-color-e4e4e4: #e4e4e4;
   --om-legacy-color-e60000: #e60000;
   --om-legacy-color-e6f1fe: #e6f1fe;
-  --om-legacy-color-e8e8e8: #e8e8e8;
   --om-legacy-color-e8e8e9: #e8e8e9;
   --om-legacy-color-ebeef1: #ebeef1;
   --om-legacy-color-ece5fb: #ece5fb;
@@ -879,23 +870,15 @@
   --om-legacy-color-f1f1f1: #f1f1f1;
   --om-legacy-color-f2f1f5: #f2f1f5;
   --om-legacy-color-f3effc: #f3effc;
-  --om-legacy-color-f44336: #f44336;
   --om-legacy-color-f4f7f9: #f4f7f9;
   --om-legacy-color-f5c6cb: #f5c6cb;
   --om-legacy-color-f5f8fa: #f5f8fa;
   --om-legacy-color-f6f6f6: #f6f6f6;
   --om-legacy-color-f6ffed: #f6ffed;
   --om-legacy-color-f7f9fc: #f7f9fc;
-  --om-legacy-color-f7fbf9: #f7fbf9;
   --om-legacy-color-f8f7fc: #f8f7fc;
   --om-legacy-color-f8f8f8: #f8f8f8;
-  --om-legacy-color-f9816c: #f9816c;
-  --om-legacy-color-fbf8f8: #fbf8f8;
-  --om-legacy-color-fbfaf9: #fbfaf9;
-  --om-legacy-color-fec0ac: #fec0ac;
-  --om-legacy-color-fee39c: #fee39c;
   --om-legacy-color-ff9900: #f90;
-  --om-legacy-color-ffab2a: #ffab2a;
   --om-legacy-color-ffe1a6: #ffe1a6;
   --om-legacy-color-ffeeba: #ffeeba;
   --om-legacy-color-fff3dc: #fff3dc;
@@ -938,7 +921,6 @@
   --om-radius-18: 18px;
   --om-radius-20: 20px;
   --om-radius-30: 30px;
-  --om-radius-200: 200px;
   --om-radius-999: 999px;
 
   /* Extended font sizes — off-scale values in use. */
