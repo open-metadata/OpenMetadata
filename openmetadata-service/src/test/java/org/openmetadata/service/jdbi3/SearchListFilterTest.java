@@ -287,7 +287,7 @@ public class SearchListFilterTest {
     searchListFilter.addQueryParam("tier", "Tier.Tier1");
     searchListFilter.addQueryParam("serviceName", "sample-service");
     searchListFilter.addQueryParam("dataQualityDimension", "Accuracy");
-    searchListFilter.addQueryParam("followedBy", "follower-id");
+    searchListFilter.addQueryParam("followedTableIds", "table-1,table-2");
 
     String actual = searchListFilter.getCondition(Entity.TEST_CASE);
 
@@ -307,7 +307,17 @@ public class SearchListFilterTest {
     assertTrue(actual.contains("{\"term\":{\"tier.tagFQN\":\"tier.tier1\"}}"));
     assertTrue(actual.contains("{\"term\": {\"service.name\": \"sample-service\"}}"));
     assertTrue(actual.contains("{\"term\": {\"dataQualityDimensionName\": \"Accuracy\"}}"));
-    assertTrue(actual.contains("{\"term\": {\"followers.keyword\": \"follower-id\"}}"));
+    assertTrue(actual.contains("{\"terms\": {\"table.id\": [\"table-1\",\"table-2\"]}}"));
+  }
+
+  @Test
+  void testTestCaseConditionMatchesNoTestWhenTheFollowerFollowsNoTable() {
+    SearchListFilter searchListFilter = new SearchListFilter();
+    searchListFilter.addQueryParam("followedTableIds", "");
+
+    String actual = searchListFilter.getCondition(Entity.TEST_CASE);
+
+    assertTrue(actual.contains("{\"terms\": {\"table.id\": []}}"));
   }
 
   @Test

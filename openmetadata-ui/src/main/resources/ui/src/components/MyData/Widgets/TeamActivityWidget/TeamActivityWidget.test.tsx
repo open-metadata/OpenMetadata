@@ -19,11 +19,17 @@ import {
   within,
 } from '@testing-library/react';
 import {
+  AI_APP_MODE,
+  DEFAULT_APP_MODE,
+} from '../../../../constants/appMode.constants';
+import {
   ActivityEvent,
   ActivityEventType,
 } from '../../../../generated/entity/activity/activityEvent';
+import { useAppModeStore } from '../../../../hooks/useAppMode';
 import { queryClient } from '../../../../queryClient';
 import { getMyActivityFeed } from '../../../../rest/activityAPI';
+import { registerAppModeSessionPredicate } from '../../../../utils/appModeSession';
 import TeamActivityWidget, {
   TEAM_ACTIVITY_COUNT_CAP,
   TEAM_ACTIVITY_WINDOW_DAYS,
@@ -37,14 +43,9 @@ jest.mock('react-i18next', () => ({
 }));
 
 const mockNavigate = jest.fn();
-let mockIsAiMode = false;
 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
-}));
-
-jest.mock('../../../../hooks/useAppMode', () => ({
-  useIsAiMode: () => mockIsAiMode,
 }));
 
 jest.mock('../Common/TopicWidget/TopicCard', () => ({
@@ -135,11 +136,11 @@ describe('TeamActivityWidget', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     queryClient.clear();
-    mockIsAiMode = false;
+    useAppModeStore.getState().setMode(DEFAULT_APP_MODE);
   });
 
   it('opens the inbox on My Assets in AI mode, the feed this card reads', async () => {
-    mockIsAiMode = true;
+    useAppModeStore.getState().setMode(AI_APP_MODE);
     mockFeed.mockResolvedValue({ data: events(3) } as never);
     renderWidget();
 
@@ -157,6 +158,24 @@ describe('TeamActivityWidget', () => {
     fireEvent.click(await screen.findByTestId('action'));
 
     expect(mockNavigate).toHaveBeenCalledWith('/users/ada/activity_feed/all');
+  });
+
+  // The AI shell serves no `/users/*` page, so an AI session over a Classic
+  // stored mode must not send the viewer to the profile tab.
+  it('opens the inbox while an AI session holds the shell in Classic mode', async () => {
+    registerAppModeSessionPredicate(() => true);
+    mockFeed.mockResolvedValue({ data: events(3) } as never);
+    renderWidget();
+
+    try {
+      fireEvent.click(await screen.findByTestId('action'));
+
+      expect(mockNavigate).toHaveBeenCalledWith(
+        '/inbox/activity?filter=my-assets'
+      );
+    } finally {
+      registerAppModeSessionPredicate(() => false);
+    }
   });
 
   it('reads one event past the cap so it can tell "20" from "more than 20"', async () => {
