@@ -1,12 +1,12 @@
 package org.openmetadata.service.rdf;
 
+import com.github.benmanes.caffeine.cache.Caffeine;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -76,10 +76,19 @@ final class RdfSourceNormalizer {
    */
   private static final String BLANK_SIGNATURE_MARKER = "*";
 
+  /**
+   * Upper bound on the blank-node signature cache. The cache only memoizes a pure content digest,
+   * so evicting an entry recomputes it on the next visit (correct, just slower); the {@code path} and
+   * {@code depth} guards still bound recursion independently. Bounded per the repo rule that every
+   * cache carries an explicit cap.
+   */
+  private static final int MAX_SIGNATURE_CACHE_SIZE = 1024;
+
   private final BiPredicate<Resource, Property> retained;
   private final Model model;
   private final RdfSkipLedger ledger;
-  private final Map<Resource, String> signatureCache = new HashMap<>();
+  private final Map<Resource, String> signatureCache =
+      Caffeine.newBuilder().maximumSize(MAX_SIGNATURE_CACHE_SIZE).<Resource, String>build().asMap();
 
   private RdfSourceNormalizer(
       final Model model,
