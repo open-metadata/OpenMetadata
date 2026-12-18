@@ -174,6 +174,7 @@ export const renderFieldElement = (
         {...rest}
         // A field that searches remotely already gets matching items, so the
         // client filter would only empty the stale list while the fetch runs.
+        // ADR:2026-12-18-async-pickers-report-loading-and-skip-client-filtering
         filterOption={
           rest.filterOption ?? (onSearchChange ? acceptAllOptions : undefined)
         }
