@@ -115,7 +115,7 @@
       "additionalProperties": false
     },
     "conflicts": {
-      "description": "Settings for judging conflicting definitions.",
+      "description": "Settings for finding and judging conflicting definitions.",
       "type": "object",
       "javaType": "org.openmetadata.schema.configuration.ContextHealthConflicts",
       "properties": {
@@ -125,6 +125,13 @@
           "minimum": 0,
           "maximum": 5000,
           "default": 500
+        },
+        "maxSearchedPerRun": {
+          "description": "Maximum changed definitions the look-alike search reads per analysis run. Remaining definitions are searched in later runs, and 0 turns look-alike search off.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 5000
         }
       },
       "additionalProperties": false
@@ -174,7 +181,7 @@
       "$ref": "#/definitions/surfaces"
     },
     "conflicts": {
-      "description": "Settings for judging conflicting definitions.",
+      "description": "Settings for finding and judging conflicting definitions.",
       "$ref": "#/definitions/conflicts"
     },
     "privacy": {

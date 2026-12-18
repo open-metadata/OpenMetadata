@@ -17,7 +17,7 @@
  */
 export interface ContextHealthSettings {
     /**
-     * Settings for judging conflicting definitions.
+     * Settings for finding and judging conflicting definitions.
      */
     conflicts?: Conflicts;
     /**
@@ -47,7 +47,7 @@ export interface ContextHealthSettings {
 }
 
 /**
- * Settings for judging conflicting definitions.
+ * Settings for finding and judging conflicting definitions.
  */
 export interface Conflicts {
     /**
@@ -55,6 +55,11 @@ export interface Conflicts {
      * cap wait for later runs, and 0 turns judging off.
      */
     maxJudgedPerRun?: number;
+    /**
+     * Maximum changed definitions the look-alike search reads per analysis run. Remaining
+     * definitions are searched in later runs, and 0 turns look-alike search off.
+     */
+    maxSearchedPerRun?: number;
 }
 
 /**
