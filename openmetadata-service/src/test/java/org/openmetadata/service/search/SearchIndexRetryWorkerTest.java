@@ -767,6 +767,66 @@ class SearchIndexRetryWorkerTest {
     verify(queue, never()).enqueue(any(), any(), any(), any());
   }
 
+  /**
+   * A server stop defers a replay without consuming an attempt, and the chunk refreshes its pages
+   * queued are dropped by the same stop; the deferred replay schedules them again, so dropping them
+   * consumes no attempt either.
+   */
+  @Test
+  void aChunkRefreshDroppedByTheStopThatDeferredItsReplayConsumesNoAttempt() throws Exception {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.deferClaim(anyString(), anyString(), anyString())).thenReturn(1);
+    final SearchRepository repository = mock(SearchRepository.class);
+    final AtomicReference<InheritedReferenceReconciler.ReplayClaim> claim = new AtomicReference<>();
+    when(repository.propagateEntityAfterRetry(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              claim.set(invocation.getArgument(2));
+              return true;
+            });
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, repository);
+    final SearchIndexRetryRecord record = replayRecord(2);
+    retryWorker.propagateAfterRetry(entity(false), record);
+    claim.get().missed(InheritedReferenceReconciler.STOPPED);
+    try (MockedStatic<ChildChunkAccessRefresh> refresh =
+        mockStatic(ChildChunkAccessRefresh.class)) {
+      refresh.when(ChildChunkAccessRefresh::requeuingDroppedAtStop).thenReturn(true);
+      claim.get().requeue();
+    }
+    verify(queue).deferClaim(record.getEntityId(), record.getEntityFqn(), REPLAY_CLAIM);
+    verify(queue, never()).enqueueRetry(any(), any(), any());
+    verify(queue, never()).updateFailureAndRetryCount(any(), any(), any(), any(), any());
+  }
+
+  /** A chunk refresh that fails after a stop deferred its replay still counts the attempt. */
+  @Test
+  void aChunkRefreshFailingAfterAStopDeferredItsReplayCountsTheAttempt() throws Exception {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.deferClaim(anyString(), anyString(), anyString())).thenReturn(1);
+    final SearchRepository repository = mock(SearchRepository.class);
+    final AtomicReference<InheritedReferenceReconciler.ReplayClaim> claim = new AtomicReference<>();
+    when(repository.propagateEntityAfterRetry(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              claim.set(invocation.getArgument(2));
+              return true;
+            });
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, repository);
+    final SearchIndexRetryRecord record = replayRecord(1);
+    retryWorker.propagateAfterRetry(entity(false), record);
+    claim.get().missed(InheritedReferenceReconciler.STOPPED);
+    claim.get().requeue();
+    claim.get().requeue();
+    verify(queue).enqueueRetry(eq(record), eq(STATUS_PENDING_RETRY_2), any());
+    verify(queue, never()).updateFailureAndRetryCount(any(), any(), any(), any(), any());
+  }
+
   private static SearchIndexRetryRecord replayRecord(final int retryCount) {
     return new SearchIndexRetryRecord(
         UUID.randomUUID().toString(),

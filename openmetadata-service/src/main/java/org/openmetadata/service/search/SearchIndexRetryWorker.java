@@ -619,6 +619,7 @@ public class SearchIndexRetryWorker implements Managed {
     private boolean ended;
     private boolean chunkFailed;
     private boolean failureCounted;
+    private boolean deferred;
 
     HeldClaim(final SearchIndexRetryRecord record) {
       this.record = record;
@@ -646,14 +647,19 @@ public class SearchIndexRetryWorker implements Managed {
           recordCountedFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON);
         } else {
           failureCounted = InheritedReferenceReconciler.FAILED.equals(reason);
+          deferred = !failureCounted;
           recordReconcileMissed(record, reason);
         }
       }
     }
 
+    // A chunk refresh that the stop which deferred this replay dropped is scheduled again by the
+    // deferred replay; it did not fail, so it consumes no attempt.
     @Override
     public synchronized void requeue() {
-      if (!chunkFailed && !failureCounted) {
+      if (!chunkFailed
+          && !failureCounted
+          && !(deferred && ChildChunkAccessRefresh.requeuingDroppedAtStop())) {
         chunkFailed = true;
         if (ended) {
           final String status = retryableNextStatus(record.getRetryCount());

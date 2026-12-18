@@ -118,7 +118,9 @@ domains then disagreed with what the API returns.
   pages include soft-deleted terms. A failed chunk refresh of a fresh change queues the term's
   propagation. During a replay, it records a failure on the claim when the reconcile ends. A first
   failure reported after completion queues the replay's original payload with its incremented attempt
-  count and backoff (or `FAILED` at the cap); a fresh waiting change retains its attempt budget. At a
+  count and backoff (or `FAILED` at the cap); a fresh waiting change retains its attempt budget. A
+  chunk refresh that the server stop which deferred the replay dropped, queued or in progress,
+  consumes no attempt, since the deferred replay schedules it again; one that fails still does. At a
   server stop the reconcile is closed before the chunk refresh, because its pages queue chunk
   refreshes.
 
