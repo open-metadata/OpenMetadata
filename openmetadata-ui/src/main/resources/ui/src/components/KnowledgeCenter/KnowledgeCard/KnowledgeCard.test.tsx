@@ -382,7 +382,10 @@ describe('Knowledge Card', () => {
     expect(link).not.toContainElement(
       await screen.findByTestId('edit-quick-link-btn')
     );
-    expect(link).not.toContainElement(screen.getByTestId('knowledge-footer'));
+    expect(link).not.toContainElement(
+      screen.getByTestId('delete-quick-link-btn')
+    );
+    expect(link).not.toContainElement(screen.getByTestId('owner-name'));
     expect(link).toHaveTextContent(QUICK_LINK_MOCK_DATA.displayName ?? '');
   });
 
