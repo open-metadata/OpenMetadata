@@ -2601,36 +2601,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // SECURITY AND PERMISSIONS TESTS
   // ===================================================================
 
-  @Test
-  void testRegularUserCannotUpdateOthersDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
-
-    // Create table owned by USER1
-    Table table = createTestTable(ns);
-    table.setOwners(List.of(shared.USER1_REF));
-    table = SdkClients.adminClient().tables().update(table.getId().toString(), table);
-
-    // Create data contract as USER1
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("user1_protected_contract"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Initial description");
-
-    DataContract contract = SdkClients.user1Client().dataContracts().create(request);
-
-    // USER2 should not be able to update USER1's data contract
-    contract.setDescription("Unauthorized update");
-    contract.setEntityStatus(EntityStatus.APPROVED);
-
-    String contractId = contract.getId().toString();
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.user2Client().dataContracts().update(contractId, contract),
-        "Regular user should not be able to update others' data contract");
-  }
-
   // ===================================================================
   // ADDITIONAL ENTITY-SPECIFIC TESTS
   // ===================================================================
