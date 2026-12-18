@@ -34,7 +34,7 @@ class SearchMetadataCleanTest {
 
   @Test
   void aTableHitLeavesOutItsSourceUpdateTime() {
-    Map<String, Object> accessed =
+    final Map<String, Object> accessed =
         Map.of(
             "timestamp",
             1763489941262L,
@@ -61,7 +61,7 @@ class SearchMetadataCleanTest {
         cleaned.get("lifeCycle"),
         "incremental metadata runs leave updated out of date, and an agent misreads raw epoch millis");
 
-    Map<String, Object> onlyUpdated =
+    final Map<String, Object> onlyUpdated =
         hit(Map.of("entityType", "table", "lifeCycle", Map.of("updated", Map.of("timestamp", 1L))));
     assertFalse(onlyUpdated.containsKey("lifeCycle"), "an empty lifeCycle reads as data");
   }
