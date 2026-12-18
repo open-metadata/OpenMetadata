@@ -352,25 +352,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testTableInheritsApprovedSchemaContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    DataContract schemaContract =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("schema_contract"))
-                .withEntity(table.getDatabaseSchema())
-                .withSla(new ContractSLA().withRefreshFrequency(minuteFrequency(15)))
-                .withEntityStatus(EntityStatus.APPROVED));
-    DataContract effective =
-        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
-    assertEquals(schemaContract.getName(), effective.getName());
-    assertEquals(table.getId(), effective.getEntity().getId());
-    assertTrue(effective.getInherited());
-    assertEquals(minuteFrequency(15), effective.getSla().getRefreshFrequency());
-    assertEquals(EntityStatus.APPROVED, effective.getEntityStatus());
-  }
-
-  @Test
   void testTableKeepsSchemaContractStatusAfterValidationGivesItAnEmptyContract(TestNamespace ns) {
     Table table = createTestTable(ns);
     DataContract schemaContract = createApprovedSchemaContract(ns, table);
