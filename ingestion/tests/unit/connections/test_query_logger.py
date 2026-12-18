@@ -21,6 +21,7 @@ Regression for the bug where every source DB query was recorded under
 
 import threading
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
@@ -65,11 +66,26 @@ def wait_for_thread_start(monkeypatch):
     monkeypatch.setattr(threading, "Thread", ReadyThread)
 
 
+def _stop_metrics_worker():
+    """Stop the background worker on any live ``OperationMetricsState``.
+
+    ``Singleton.clear_all`` drops the instance from the registry but leaves its
+    daemon worker thread and ``atexit`` callback referencing the old instance, so
+    each test that records metrics would leak a worker until pytest exits. Shut
+    the worker down explicitly before clearing the singleton.
+    """
+    instance = Singleton._instances.get(OperationMetricsState)
+    if instance is not None:
+        instance._shutdown_worker()
+
+
 @pytest.fixture(autouse=True)
 def reset_metrics():
     """The query logger records into the ``OperationMetricsState`` singleton."""
+    _stop_metrics_worker()
     Singleton.clear_all()
     yield
+    _stop_metrics_worker()
     Singleton.clear_all()
 
 
@@ -184,6 +200,50 @@ class TestAfterCursorExecuteRecordsPristineStatement:
         tracker.after_cursor_execute(None, None, f"{OM_HEADER}\nSELECT 1", None, None, False)
 
         assert OperationMetricsState().get_summary().get("source_db_queries", {}) == {}
+
+
+class TestConcurrentExecutionsKeepOwnStatement:
+    """A shared engine (one ``QueryLogger``) serving concurrent workers must keep
+    each execution's pristine statement on its own SQLAlchemy execution context --
+    not on an engine-wide slot that the next ``before_cursor_execute`` overwrites.
+
+    Regression for the concurrency review note: interleaving
+    ``before_A, before_B, after_A, after_B`` must record ``SELECT`` for A and
+    ``SHOW`` for B, never both under whichever worker started last.
+    """
+
+    def test_interleaved_executions_record_each_own_keyword(self):
+        tracker = QueryLogger()
+        ctx_a = SimpleNamespace()
+        ctx_b = SimpleNamespace()
+
+        # Worker A starts a SELECT; worker B starts before A finishes.
+        tracker.before_cursor_execute(None, None, "SELECT 1", None, ctx_a, False)
+        tracker.before_cursor_execute(None, None, "SHOW TABLES", None, ctx_b, False)
+
+        # A finishes first. The after-event argument is the header-prepended string,
+        # but the recorded operation must be A's SELECT, not B's SHOW.
+        tracker.after_cursor_execute(None, None, f"{OM_HEADER}\nSELECT 1", None, ctx_a, False)
+        tracker.after_cursor_execute(None, None, f"{OM_HEADER}\nSHOW TABLES", None, ctx_b, False)
+
+        ops = OperationMetricsState().get_summary().get("source_db_queries", {})
+        assert ops.get("SELECT", {}).get("_default", {}).get("count") == 1
+        assert ops.get("SHOW", {}).get("_default", {}).get("count") == 1
+
+    def test_unfinished_execution_is_not_clobbered_by_next_start(self):
+        tracker = QueryLogger()
+        ctx_a = SimpleNamespace()
+        ctx_b = SimpleNamespace()
+
+        # A starts and is never finished; B then starts and finishes. A's still-open
+        # query must not surface as B's recorded operation, and B must record SHOW.
+        tracker.before_cursor_execute(None, None, "SELECT 1", None, ctx_a, False)
+        tracker.before_cursor_execute(None, None, "SHOW TABLES", None, ctx_b, False)
+        tracker.after_cursor_execute(None, None, f"{OM_HEADER}\nSHOW TABLES", None, ctx_b, False)
+
+        ops = OperationMetricsState().get_summary().get("source_db_queries", {})
+        assert "SELECT" not in ops
+        assert ops.get("SHOW", {}).get("_default", {}).get("count") == 1
 
 
 class TestEngineWithPrependQueryHeader:

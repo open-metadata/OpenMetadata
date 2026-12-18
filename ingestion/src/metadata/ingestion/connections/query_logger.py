@@ -57,11 +57,19 @@ class QueryLogger:
         executemany: bool,
     ) -> tuple[str | TextClause, dict[str, Any] | None]:
         """Event listener for before cursor execute"""
-        self._current_query = QueryInfo(
+        query = QueryInfo(
             statement=statement,
             parameters=parameters,
             start_time=datetime.now(timezone.utc),
         )
+        # Store on the per-execution context so concurrent executions on a shared
+        # engine don't overwrite each other (an engine-wide slot would let the next
+        # ``before_cursor_execute`` clobber a still-running query). Fall back to the
+        # instance slot only when context is unavailable (direct unit-test calls).
+        if context is not None:
+            context._om_query_info = query
+        else:
+            self._current_query = query
         return statement, parameters
 
     def after_cursor_execute(
@@ -74,8 +82,13 @@ class QueryLogger:
         executemany: bool,
     ) -> None:
         """Event listener for after cursor execute"""
-        if self._current_query:
+        if context is not None:
+            query = getattr(context, "_om_query_info", None)
+            context._om_query_info = None
+        else:
             query = self._current_query
+            self._current_query = None
+        if query:
             query.end_time = datetime.now(timezone.utc)
             query.duration_ms = (query.end_time - query.start_time).total_seconds() * 1000
 
@@ -94,8 +107,6 @@ class QueryLogger:
                 operation=operation_type,
                 duration_ms=query.duration_ms,
             )
-
-            self._current_query = None
 
     @staticmethod
     def _extract_query_type(statement: str | TextClause) -> str:
