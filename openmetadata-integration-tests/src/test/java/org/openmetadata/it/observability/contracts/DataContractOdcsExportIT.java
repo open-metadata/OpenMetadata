@@ -475,7 +475,8 @@ public class DataContractOdcsExportIT {
 
   /**
    * The export stays the stored contract, so importing it back never pins what the table inherits:
-   * after the data product's SLA changes, the table follows it.
+   * the table keeps no SLA of its own and still inherits the data product's. Inheritance itself is
+   * covered by DataContractInheritanceIT.
    */
   @Test
   void testODCSExportRoundTripKeepsInheritance(TestNamespace ns) {
@@ -487,13 +488,8 @@ public class DataContractOdcsExportIT {
     importOdcs(table.getEntityReference(), exportOdcs(own));
     assertNull(client.dataContracts().get(own.getId().toString()).getSla());
 
-    DataContract productContract =
-        client.dataContracts().get(governed.productContract().getId().toString());
-    productContract.setSla(hourlyRefresh(48));
-    client.dataContracts().update(productContract.getId().toString(), productContract);
-
     DataContract effective = client.dataContracts().getByEntityId(table.getId(), "table");
-    assertEquals(48, effective.getSla().getRefreshFrequency().getInterval());
+    assertEquals(24, effective.getSla().getRefreshFrequency().getInterval());
     assertEquals(Boolean.TRUE, effective.getSla().getInherited());
   }
 
