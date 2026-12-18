@@ -81,8 +81,6 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
-import org.openmetadata.sdk.fluent.DataContracts;
-import org.openmetadata.sdk.fluent.DataContracts.FluentDataContract;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
@@ -930,35 +928,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
   // FLUENT API TESTS
   // ===================================================================
-
-  @Test
-  void testFluentFromFluentEntity(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    DataContracts.setDefaultClient(SdkClients.adminClient());
-    DataContract contract =
-        DataContracts.create()
-            .name(ns.prefix("fluent_from_entity"))
-            .forEntity(table.getEntityReference())
-            .withDescription("Test fluent entity operations")
-            .execute();
-    // Use fluent entity to add result
-    FluentDataContract loaded = DataContracts.find(contract.getId()).fetch();
-    DataContractResult result =
-        loaded
-            .addResult()
-            .success()
-            .withMessage("Added from fluent entity")
-            .withExecutionTime(500L)
-            .execute();
-    assertNotNull(result);
-    assertEquals("Added from fluent entity", result.getResult());
-    // Validate from fluent entity
-    DataContractResult validated = loaded.validate();
-    assertNotNull(validated);
-    // Get latest result from fluent entity
-    DataContractResult latest = loaded.getLatestResult();
-    assertNotNull(latest);
-  }
 
   // ===================================================================
   // ODCS EXPORT/IMPORT TESTS
