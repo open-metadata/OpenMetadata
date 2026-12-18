@@ -3,10 +3,11 @@ package org.openmetadata.service.rules;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.type.TagLabel.TagSource;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -26,6 +27,10 @@ final class ParentMatcher {
 
   private static final String SOURCE_KEY = "source";
   private static final String TYPE_KEY = "type";
+  // <#E::{kind}::{fqn}>. Not MessageParser.EntityLink: it rejects '<', which a name may hold. A
+  // name
+  // cannot hold '::' or '>', so the first '::' ends the kind and the final '>' ends the FQN.
+  private static final Pattern PARENT_LINK = Pattern.compile("^<#E::(\\w+)::(.+)>$");
   private static final Map<String, String> KIND_BY_TAG_SOURCE =
       Map.of(
           TagSource.CLASSIFICATION.value(), Entity.CLASSIFICATION,
@@ -75,15 +80,9 @@ final class ParentMatcher {
 
   // A link that does not parse names no parent.
   private static Parent parentOf(final String parentLink) {
-    Parent parent = null;
-    try {
-      final EntityLink link = EntityLink.parse(parentLink);
-      final List<String> segments = segmentsOf(link.getEntityFQN());
-      parent = segments.isEmpty() ? null : new Parent(link.getEntityType(), segments);
-    } catch (IllegalArgumentException e) {
-      LOG.debug("hasParent skipped malformed parent link '{}'", parentLink, e);
-    }
-    return parent;
+    final Matcher link = PARENT_LINK.matcher(parentLink);
+    final List<String> segments = link.matches() ? segmentsOf(link.group(2)) : List.of();
+    return segments.isEmpty() ? null : new Parent(link.group(1), segments);
   }
 
   // A malformed FQN (an unbalanced quote) has no segments, so it is under nothing.

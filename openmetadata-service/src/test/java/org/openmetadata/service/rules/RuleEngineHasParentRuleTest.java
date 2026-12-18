@@ -115,6 +115,16 @@ class RuleEngineHasParentRuleTest {
     assertEquals(false, apply(anyTag(hasParent(classification("pii"))), email));
   }
 
+  // A name may hold '<' (only '>', '"', '::' and control characters are barred), which the general
+  // entity-link parser rejects, so a parent like Revenue<2026 must still read from its link.
+  @Test
+  void matchesParentNamesHoldingALessThanSign() {
+    TagLabel quarter = classificationTag("Revenue<2026.Q1");
+
+    assertEquals(true, apply(anyTag(hasParent(classification("Revenue<2026"))), quarter));
+    assertEquals(false, apply(anyTag(hasParent(classification("Revenue"))), quarter));
+  }
+
   @Test
   void matchesNestedGlossaryTermsAtAnyDepth() {
     TagLabel revenue = glossaryTerm("Business.Finance.Revenue");
