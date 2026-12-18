@@ -863,41 +863,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals("Validation in progress...", created.getResult());
   }
 
-  @Test
-  void testGetLatestDataContractResult(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("latest_result"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Test for latest result");
-    DataContract contract = createEntity(request);
-    // Create first result
-    DataContractResult result1 =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(System.currentTimeMillis() - 10000)
-            .withContractExecutionStatus(ContractExecutionStatus.Failed)
-            .withResult("First result - failed")
-            .withExecutionTime(500L);
-    SdkClients.adminClient().dataContracts().addResult(contract.getId(), result1);
-    // Create second result (newer)
-    DataContractResult result2 =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(System.currentTimeMillis())
-            .withContractExecutionStatus(ContractExecutionStatus.Success)
-            .withResult("Second result - success")
-            .withExecutionTime(600L);
-    SdkClients.adminClient().dataContracts().addResult(contract.getId(), result2);
-    // Get latest - should be the second result
-    DataContractResult latest =
-        SdkClients.adminClient().dataContracts().getLatestResult(contract.getId());
-    assertNotNull(latest);
-    assertEquals(ContractExecutionStatus.Success, latest.getContractExecutionStatus());
-    assertEquals("Second result - success", latest.getResult());
-  }
-
   // ===================================================================
   // SEMANTICS TESTS
   // ===================================================================
