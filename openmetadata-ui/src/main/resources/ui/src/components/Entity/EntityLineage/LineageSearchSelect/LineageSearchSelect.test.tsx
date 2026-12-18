@@ -88,6 +88,7 @@ const defaultStoreValue = {
   isEditMode: false,
   setSelectedColumn: mockColumnClick,
   lineageConfig: { upstreamDepth: 1, downstreamDepth: 2 },
+  isColumnLevelLineage: true,
 };
 
 jest.mock('../../../../context/LineageProvider/LineageProvider', () => ({
@@ -108,6 +109,10 @@ describe('LineageSearchSelect', () => {
     (useLineageProvider as jest.Mock).mockImplementation(
       () => defaultMockProps
     );
+    (useLineageStore as unknown as jest.Mock).mockImplementation(
+      () => defaultStoreValue
+    );
+    (searchLineageNodes as jest.Mock).mockResolvedValue([]);
   });
 
   it('should render select with options', async () => {
@@ -179,8 +184,8 @@ describe('LineageSearchSelect', () => {
   });
 
   it('should not render when platform view is not None', () => {
-    (useLineageProvider as jest.Mock).mockImplementation(() => ({
-      ...defaultMockProps,
+    (useLineageStore as unknown as jest.Mock).mockImplementation(() => ({
+      ...defaultStoreValue,
       platformView: LineagePlatformView.Service,
     }));
 
@@ -249,7 +254,8 @@ describe('LineageSearchSelect', () => {
         endTime: undefined,
       },
       'test',
-      undefined
+      undefined,
+      expect.any(AbortSignal)
     );
   });
 
@@ -334,5 +340,114 @@ describe('LineageSearchSelect', () => {
 
     expect(mockNodeClick).not.toHaveBeenCalled();
     expect(mockColumnClick).toHaveBeenLastCalledWith('');
+  });
+
+  const openAndType = async (container: HTMLElement, text: string) => {
+    await act(async () => {
+      const selectElm = container.querySelector('.ant-select-selector');
+      selectElm && userEvent.click(selectElm);
+    });
+    const input = container.querySelector(
+      '.ant-select-selection-search-input'
+    ) as HTMLInputElement;
+    await act(async () => {
+      userEvent.type(input, text);
+    });
+  };
+
+  it('shows a loader instead of No data while a remote search is in flight', async () => {
+    let resolveSearch: (value: unknown[]) => void = () => undefined;
+    (searchLineageNodes as jest.Mock).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSearch = resolve;
+        })
+    );
+    const { container } = render(<LineageSearchSelect />);
+
+    await openAndType(container, 'zzz');
+
+    expect(
+      await screen.findByTestId('lineage-search-loading')
+    ).toBeInTheDocument();
+    expect(screen.queryByText('label.no-data-found')).not.toBeInTheDocument();
+
+    await waitFor(() => expect(searchLineageNodes).toHaveBeenCalled());
+    await act(async () => {
+      resolveSearch([]);
+    });
+
+    expect(
+      screen.queryByTestId('lineage-search-loading')
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('label.no-data-found')).toBeInTheDocument();
+  });
+
+  it('aborts an in-flight remote search when the user keeps typing', async () => {
+    (searchLineageNodes as jest.Mock).mockImplementation(
+      () => new Promise(() => undefined)
+    );
+    const { container } = render(<LineageSearchSelect />);
+
+    await openAndType(container, 'zzz');
+    await waitFor(() => expect(searchLineageNodes).toHaveBeenCalledTimes(1));
+    const firstSignal = (searchLineageNodes as jest.Mock).mock
+      .calls[0][3] as AbortSignal;
+
+    const input = container.querySelector(
+      '.ant-select-selection-search-input'
+    ) as HTMLInputElement;
+    await act(async () => {
+      userEvent.type(input, 'z');
+    });
+    await waitFor(() => expect(searchLineageNodes).toHaveBeenCalledTimes(2));
+
+    expect(firstSignal.aborted).toBe(true);
+  });
+
+  it('distinguishes assets that share a display name by their FQN path', async () => {
+    (searchLineageNodes as jest.Mock).mockResolvedValue([
+      {
+        fullyQualifiedName: 'looker.model_a.view_dim',
+        name: 'view_dim',
+      },
+      {
+        fullyQualifiedName: 'looker.model_b.view_dim',
+        name: 'view_dim',
+      },
+    ]);
+    const { container } = render(<LineageSearchSelect />);
+
+    await openAndType(container, 'view_dim');
+
+    expect(
+      await screen.findByTestId('option-subtitle-looker.model_a.view_dim')
+    ).toHaveTextContent('looker › model_a');
+    expect(
+      screen.getByTestId('option-subtitle-looker.model_b.view_dim')
+    ).toHaveTextContent('looker › model_b');
+  });
+
+  it('lists only assets, not columns, while column lineage is off', async () => {
+    (useLineageStore as unknown as jest.Mock).mockImplementation(() => ({
+      ...defaultStoreValue,
+      isColumnLevelLineage: false,
+    }));
+    const { container } = render(<LineageSearchSelect />);
+
+    await act(async () => {
+      const selectElm = container.querySelector('.ant-select-selector');
+      selectElm && userEvent.click(selectElm);
+    });
+
+    expect(await screen.findByTestId('option-test1')).toBeInTheDocument();
+    expect(screen.queryByTestId('option-column1')).not.toBeInTheDocument();
+
+    await openAndType(container, 'zzz');
+    await waitFor(() =>
+      expect(screen.getByTestId('lineage-search-no-results')).toHaveTextContent(
+        'message.lineage-search-enable-column-lineage'
+      )
+    );
   });
 });

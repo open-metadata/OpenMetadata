@@ -78,17 +78,24 @@ export const exportLineageAsync = async (
  */
 export const postLineageAggregateFieldOptions = (
   scope: Omit<LineageAggregationRequest, 'aggregation'>,
-  aggregation: AggregationRequest
+  aggregation: AggregationRequest,
+  signal?: AbortSignal
 ) => {
   const body: LineageAggregationRequest = {
     ...scope,
     aggregation: getWildcardAggregationRequest(aggregation),
   };
 
-  return APIClient.post<SearchResponse<ExploreSearchIndex>>(
-    '/lineage/aggregate',
-    body
-  );
+  return signal
+    ? APIClient.post<SearchResponse<ExploreSearchIndex>>(
+        '/lineage/aggregate',
+        body,
+        { signal }
+      )
+    : APIClient.post<SearchResponse<ExploreSearchIndex>>(
+        '/lineage/aggregate',
+        body
+      );
 };
 
 const LINEAGE_SEARCH_SOURCE_FIELDS = [
@@ -110,17 +117,22 @@ const LINEAGE_SEARCH_SIZE = 20;
 export const searchLineageNodes = async (
   scope: Omit<LineageAggregationRequest, 'aggregation'>,
   text: string,
-  query?: string
+  query?: string,
+  signal?: AbortSignal
 ) => {
-  const response = await postLineageAggregateFieldOptions(scope, {
-    index: 'all',
-    fieldName: 'fullyQualifiedName',
-    fieldValue: '',
-    query: getLineageSearchQuery(text, query),
-    size: LINEAGE_SEARCH_SIZE,
-    sourceFields: LINEAGE_SEARCH_SOURCE_FIELDS,
-    topHits: { size: 1 },
-  });
+  const response = await postLineageAggregateFieldOptions(
+    scope,
+    {
+      index: 'all',
+      fieldName: 'fullyQualifiedName',
+      fieldValue: '',
+      query: getLineageSearchQuery(text, query),
+      size: LINEAGE_SEARCH_SIZE,
+      sourceFields: LINEAGE_SEARCH_SOURCE_FIELDS,
+      topHits: { size: 1 },
+    },
+    signal
+  );
 
   return getLineageSearchMatches([response.data.aggregations]);
 };
