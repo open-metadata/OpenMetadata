@@ -28,6 +28,9 @@ final class RdfTableKeyMapper {
   private static final String PRIMARY_KEY = "PRIMARY_KEY";
   private static final String UNIQUE = "UNIQUE";
   private static final String FOREIGN_KEY = "FOREIGN_KEY";
+  private static final String INFERRED_CARDINALITY = "inferredCardinality";
+  private static final String ONE_TO_ONE = "ONE_TO_ONE";
+  private static final String MANY_TO_ONE = "MANY_TO_ONE";
   private static final String CONSTRAINT_TYPE = "constraintType";
   private static final String TABLE_CONSTRAINTS = "tableConstraints";
   private static final String MEMBER_SEGMENT = "/member/";
@@ -63,13 +66,18 @@ final class RdfTableKeyMapper {
   }
 
   void emitDeclared(
-      final JsonNode constraints, final String tableFqn, final Resource table, final Model model) {
+      final JsonNode entityJson,
+      final JsonNode constraints,
+      final String tableFqn,
+      final Resource table,
+      final Model model) {
     if (!nullOrEmpty(tableFqn)) {
+      final List<Set<String>> uniqueKeySets = uniqueKeySets(entityJson, tableFqn);
       int index = 0;
       for (final JsonNode constraint : constraints) {
         if (isDeclaration(constraint)) {
           final Key key = Key.of(constraint, tableFqn);
-          emitKey(key, constraintUri(table, key.type(), index), table, model);
+          emitKey(key, constraintUri(table, key.type(), index), table, uniqueKeySets, model);
         }
         index++;
       }
@@ -92,20 +100,30 @@ final class RdfTableKeyMapper {
             new Key(PRIMARY_KEY, markedPrimary, List.of(), null),
             constraintUri(table, PRIMARY_KEY, declarationCount(entityJson)),
             table,
+            List.of(),
             model);
       }
       retractSharedUniqueness(entityJson, declared, markedPrimary, model);
     }
   }
 
-  private void emitKey(final Key key, final String uri, final Resource table, final Model model) {
+  private void emitKey(
+      final Key key,
+      final String uri,
+      final Resource table,
+      final List<Set<String>> uniqueKeySets,
+      final Model model) {
     final Resource constraint = model.createResource(uri);
     constraint.addProperty(RDF.type, model.createResource(OM_NS + "TableConstraint"));
     constraint.addProperty(model.createProperty(OM_NS, "constraintType"), key.type());
     table.addProperty(model.createProperty(OM_NS, "hasConstraint"), constraint);
-    if (key.relationshipType() != null) {
+    if (!nullOrEmpty(key.relationshipType())) {
       constraint.addProperty(
           model.createProperty(OM_NS, "relationshipType"), key.relationshipType());
+    } else if (FOREIGN_KEY.equals(key.type()) && !key.columns().isEmpty()) {
+      constraint.addProperty(
+          model.createProperty(OM_NS, INFERRED_CARDINALITY),
+          inferForeignKeyCardinality(key.columns(), uniqueKeySets));
     }
     final List<Resource> columns = columnResources(key.columns(), model, true);
     final List<Resource> referred =
@@ -196,6 +214,42 @@ final class RdfTableKeyMapper {
       column.addProperty(model.createProperty(OM_NS, "fullyQualifiedName"), columnFqn);
     }
     return column;
+  }
+
+  private static String inferForeignKeyCardinality(
+      final List<String> fkColumns, final List<Set<String>> uniqueKeySets) {
+    final Set<String> fkSet = Set.copyOf(fkColumns);
+    final boolean isUnique = uniqueKeySets.stream().anyMatch(fkSet::containsAll);
+    return isUnique ? ONE_TO_ONE : MANY_TO_ONE;
+  }
+
+  /**
+   * Every column-FQN set that uniquely identifies a row in the table: declared PRIMARY_KEY and
+   * UNIQUE table constraints, column-level UNIQUE markers, and column-level PRIMARY_KEY markers
+   * when no declared PRIMARY_KEY exists.
+   */
+  private static List<Set<String>> uniqueKeySets(final JsonNode entityJson, final String tableFqn) {
+    final List<Set<String>> uniqueKeys = new ArrayList<>();
+    final List<Key> declared = declaredKeys(entityJson, tableFqn);
+    boolean hasDeclaredPk = false;
+    for (final Key key : declared) {
+      if (key.isPrimaryKey()) {
+        hasDeclaredPk = true;
+      }
+      if (key.isKey() && !key.columns().isEmpty()) {
+        uniqueKeys.add(Set.copyOf(key.columns()));
+      }
+    }
+    if (!hasDeclaredPk) {
+      final List<String> markedPrimary = markedColumns(entityJson, PRIMARY_KEY);
+      if (!markedPrimary.isEmpty()) {
+        uniqueKeys.add(Set.copyOf(markedPrimary));
+      }
+    }
+    for (final String uniqueCol : markedColumns(entityJson, UNIQUE)) {
+      uniqueKeys.add(Set.of(uniqueCol));
+    }
+    return uniqueKeys;
   }
 
   private static List<Key> declaredKeys(final JsonNode entityJson, final String tableFqn) {
