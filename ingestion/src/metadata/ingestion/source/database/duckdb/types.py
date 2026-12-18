@@ -144,8 +144,8 @@ FieldNames = list[tuple[str, "FieldNames | None"]]
 def struct_field_names(type_string: str) -> FieldNames | None:
     """STRUCT field names as DuckDB spells them, nested the way ``ColumnTypeParser`` nests children.
 
-    The shared parser lowercases and drops spaces from field names (``"Zip Code"`` becomes
-    ``zipcode``); these names restore them. An array carries its element's fields, because
+    The shared parser lowercases field names (``"Zip Code"`` becomes ``zip code``);
+    these names restore the original spelling. An array carries its element's fields, because
     the parser lifts the children of ``array<struct<...>>`` onto the array column.
     """
     type_string = type_string.strip()
