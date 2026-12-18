@@ -923,7 +923,6 @@
         "playwright/e2e/Flow/*Search*.spec.ts",
         "playwright/e2e/Search/**/*.spec.ts",
         "playwright/e2e/Features/SearchSeparation/**/*.spec.ts",
-        "playwright/e2e/**/*AfterReindex.spec.ts",
         "playwright/e2e/Pages/Glossary.spec.ts"
       ]
     },
@@ -1244,8 +1243,7 @@
       "specs": [
         "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
         "playwright/e2e/Pages/ExploreTree.spec.ts",
-        "playwright/e2e/Pages/LearningResources.spec.ts",
-        "playwright/e2e/Pages/Lineage/LineageFilters.spec.ts"
+        "playwright/e2e/Pages/LearningResources.spec.ts"
       ]
     },
     {
@@ -2061,7 +2059,7 @@
       ]
     },
     {
-      "_comment": "The product tour: its engine, the Classic tour's steps and recorded fixtures, the request mock that serves them, the page code it loads up front, the recording tools, and the pages carrying its data-tour-step markers. ProductTour.spec.ts walks the tour, closes it early, follows Back/Forward and a reload, and fails on any tour page request that reaches the server; WelcomeScreen.spec.ts starts the tour from the welcome screen.",
+      "_comment": "The product tour: its engine, the Classic tour's steps and recorded fixtures, the request mock that serves them, the page code it loads up front, the recording tools, and the pages carrying its data-tour-step markers. WelcomeScreen.spec.ts starts the tour from the welcome screen.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/product-tour/**",
         "openmetadata-ui/src/main/resources/ui/src/constants/product-tour/**",
@@ -2085,10 +2083,7 @@
         "openmetadata-ui/src/main/resources/ui/src/components/MyData/HomeLandingPage/useDismissedAnnouncements.ts"
       ],
       "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Flow/ProductTour.spec.ts",
-        "playwright/e2e/Features/WelcomeScreen.spec.ts"
-      ]
+      "specs": ["playwright/e2e/Features/WelcomeScreen.spec.ts"]
     },
     {
       "sources": [
@@ -2219,25 +2214,14 @@
       ]
     },
     {
-      "_comment": "The lineage seed behind LineageDataClass: LineageFilters.spec.ts reads its entities and edges. The helper also writes shared-infra.json, which most specs read through ParentResolver, so it is listed under sharedInfrastructure as well.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/playwright/e2e/lineage-data.helper.ts"
-      ],
-      "projects": ["chromium"],
-      "specs": ["playwright/e2e/Pages/Lineage/LineageFilters.spec.ts"]
-    },
-    {
       "_comment": "The lineage UI types (nodes, edges, lineage responses). Only the lineage pages and their specs read them.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/interface/lineage.interface.ts"
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Pages/Lineage/DataAssetLineage.spec.ts",
         "playwright/e2e/Pages/Lineage/LineageControls.spec.ts",
-        "playwright/e2e/Pages/Lineage/LineageFilters.spec.ts",
-        "playwright/e2e/Pages/Lineage/LineageInteraction.spec.ts",
-        "playwright/e2e/Pages/Lineage/LineageTempTables.spec.ts"
+        "playwright/e2e/Pages/Lineage/LineageInteraction.spec.ts"
       ]
     },
     {
