@@ -114,6 +114,16 @@ def test_expected_record_errors_must_match_exactly(runner, errors):
         )
 
 
+@pytest.mark.parametrize("warnings", [1, 3])
+def test_expected_warnings_must_match_exactly(runner, warnings):
+    with pytest.raises(CliExecutionError, match=rf"warnings={warnings};.*expected.*warnings=0"):
+        runner.run(WorkflowInvocation("ingest", {"probe": {"warnings": warnings}}), expected_warnings=0)
+
+
+def test_warnings_are_unchecked_unless_expected(runner):
+    assert runner.run(WorkflowInvocation("ingest", {"probe": {"warnings": 2}})).status.total_warnings == 2
+
+
 @pytest.mark.parametrize(
     "probe",
     [

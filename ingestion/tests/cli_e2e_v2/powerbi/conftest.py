@@ -14,8 +14,21 @@ import pytest
 
 from metadata.generated.schema.entity.services.dashboardService import DashboardService
 
+from ..runtime.cli import CliRunner
 from .connector import PowerBIContext
 from .source import fresh_powerbi_workspace, powerbi_tenant
+
+
+class _NoWarningCli(CliRunner):
+    """Each test owns its workspace, so a warning is never expected and always fails the run."""
+
+    def run(self, invocation, *, expected_warnings=0, **expectations):
+        return super().run(invocation, expected_warnings=expected_warnings, **expectations)
+
+
+@pytest.fixture
+def cli(tmp_path) -> CliRunner:
+    return _NoWarningCli(tmp_path / "cli")
 
 
 @pytest.fixture(scope="session")
