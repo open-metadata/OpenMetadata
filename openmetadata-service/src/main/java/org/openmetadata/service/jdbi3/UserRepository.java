@@ -1979,14 +1979,19 @@ public class UserRepository extends EntityRepository<User> {
     // still exist. Without it a deleted user keeps showing as an owner — and keeps granting
     // owner-level access on single-entity NON_DELETED reads — until the entity TTL. The asset
     // invalidations target cacheable asset types, so USER sitting in UNCACHED_ENTITY_TYPES does
-    // not short-circuit them. See EntityRepository#getOwners.
-    EntityRepository.invalidateCacheForReferencersOf(
-        entity.getId(), Entity.USER, Relationship.OWNS);
+    // not short-circuit them. See EntityRepository#getOwners. The list is captured here and
+    // re-evicted in close() — after the delete commits — to close the window a racing reader has
+    // to repopulate the cache from the still-visible row after the 500 ms EntityCacheRepair fires.
+    List<EntityRelationshipRecord> ownedAssets =
+        EntityRepository.invalidateCacheForReferencersOf(
+            entity.getId(), Entity.USER, Relationship.OWNS);
     return () -> {
       try (parentLifecycle) {
         Credentials.changed(entity.getName());
         daoCollection.oauthRefreshTokenDAO().revokeAllGrantsOfUser(entity.getName());
         PostCommitActionQueue.runOrDefer(() -> endPushFeedAccess(entity));
+      } finally {
+        EntityRepository.invalidateCachesForReferencedEntities(ownedAssets);
       }
     };
   }

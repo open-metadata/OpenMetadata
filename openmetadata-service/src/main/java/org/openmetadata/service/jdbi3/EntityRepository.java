@@ -4460,9 +4460,20 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * #UNCACHED_ENTITY_TYPES}, so {@code deferOrInvalidateRedisL2} short-circuits for the changed
    * owner's own entity — this fan-out targets the owned assets (cacheable types), so it is unaffected
    * by that gate.
+   *
+   * <p>Returns the captured referencers so a delete hook can call {@link
+   * #invalidateCachesForReferencedEntities} again from {@code DeleteLifecycle.close()} — the close
+   * runs after the row-removal transaction commits, so a second eviction there drops any stale
+   * snapshot a concurrent reader reloaded from the still-visible row during the delete window.
+   * Without that second pass a delete that outlasts the fixed {@link
+   * EntityCacheRepair#REPAIR_DELAY_MS} (e.g. a recursive team delete) can leave a stale reference
+   * cached until the entity TTL; the rename/{@code postUpdate} path discards the return value
+   * because its first eviction is already deferred to its {@code flushInOneTransaction} drain,
+   * which runs post-commit.
    */
-  public static void invalidateCacheForReferencersOf(
+  public static List<CoreRelationshipDAOs.EntityRelationshipRecord> invalidateCacheForReferencersOf(
       UUID fromId, String fromEntity, Relationship relationship) {
+    List<CoreRelationshipDAOs.EntityRelationshipRecord> referencers = List.of();
     if (fromId != null && fromEntity != null && relationship != null) {
       CollectionDAO collectionDAO = Entity.getCollectionDAO();
       if (collectionDAO != null) {
@@ -4470,19 +4481,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         // {@link #invalidateCacheForEntity}. {@link #invalidateCacheForReferencedEntity} also
         // schedules a delayed {@link EntityCacheRepair} pass that re-evicts any reader that
         // re-populated the cache from the still-visible DB row during the delete window.
-        fanOutReferencerCaches(collectionDAO, fromId, fromEntity, relationship);
+        referencers = fanOutReferencerCaches(collectionDAO, fromId, fromEntity, relationship);
       }
     }
+    return referencers;
   }
 
-  private static void fanOutReferencerCaches(
+  private static List<CoreRelationshipDAOs.EntityRelationshipRecord> fanOutReferencerCaches(
       CollectionDAO collectionDAO, UUID fromId, String fromEntity, Relationship relationship) {
+    List<CoreRelationshipDAOs.EntityRelationshipRecord> referencers = List.of();
     try {
-      List<CoreRelationshipDAOs.EntityRelationshipRecord> referencers =
+      referencers =
           collectionDAO.relationshipDAO().findTo(fromId, fromEntity, relationship.ordinal());
-      for (CoreRelationshipDAOs.EntityRelationshipRecord record : referencers) {
-        invalidateCacheForReferencedEntity(record);
-      }
+      invalidateCachesForReferencedEntities(referencers);
       if (!referencers.isEmpty()) {
         LOG.debug(
             "Fanned out cache invalidation to {} referencer(s) of {} {} ({})",
@@ -4498,6 +4509,26 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           fromId,
           relationship,
           e);
+    }
+    return referencers;
+  }
+
+  /**
+   * Re-run the per-referencer cache eviction over a list captured by {@link
+   * #invalidateCacheForReferencersOf}. Used from {@code DeleteLifecycle.close()} to evict again
+   * <em>after</em> the delete transaction commits — a reader that slipped in after the first
+   * eviction (or after the fixed-delay {@link EntityCacheRepair} backstop fired) could have
+   * re-populated the cache from the still-visible DB row; clearing once more, now that the DB no
+   * longer returns the deleted owner/domain, guarantees the next read rebuilds from fresh state.
+   * Mirrors the post-commit re-{@code invalidate(entityInterface)} in {@link #cleanup(String,
+   * EntityInterface)}.
+   */
+  public static void invalidateCachesForReferencedEntities(
+      List<CoreRelationshipDAOs.EntityRelationshipRecord> referencers) {
+    if (referencers != null && !referencers.isEmpty()) {
+      for (CoreRelationshipDAOs.EntityRelationshipRecord record : referencers) {
+        invalidateCacheForReferencedEntity(record);
+      }
     }
   }
 
