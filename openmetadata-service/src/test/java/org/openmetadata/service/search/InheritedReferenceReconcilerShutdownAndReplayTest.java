@@ -152,8 +152,13 @@ class InheritedReferenceReconcilerShutdownAndReplayTest
           }
 
           @Override
-          public void missed() {
+          public void missed(String reason) {
             missed.add(fqn);
+          }
+
+          @Override
+          public void requeue() {
+            throw new AssertionError("Unexpected chunk retry");
           }
         });
   }

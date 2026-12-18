@@ -19,6 +19,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -83,18 +86,25 @@ public class SearchIndexRetryWorker implements Managed {
   private final Object candidateTypesLock = new Object();
   private final Object staleRecoveryLock = new Object();
 
+  private final long renewalIntervalMillis;
+  private ScheduledExecutorService claimRenewal;
   private volatile long lastStaleRecoveryAt;
   private volatile long candidateTypesLastRefreshAt;
   private volatile List<String> cachedCandidateEntityTypes = Collections.emptyList();
   private final AtomicInteger consecutiveUnavailableCount = new AtomicInteger();
-  // The claims of replays whose queued reconcile has not ended, renewed with the stale recovery so
-  // that another worker does not replay them meanwhile. Each leaves when its reconcile reports, so
-  // the set holds at most the reconcile queue's changes and the one in progress.
+  // Renew queued reconciles independently of the consumers. Each claim leaves the set when its
+  // reconcile reports, so the set holds at most the queued changes and the one in progress.
   private final Set<SearchIndexRetryRecord> heldClaims = ConcurrentHashMap.newKeySet();
 
   public SearchIndexRetryWorker(CollectionDAO collectionDAO, SearchRepository searchRepository) {
+    this(collectionDAO, searchRepository, STALE_RECOVERY_INTERVAL_MS);
+  }
+
+  SearchIndexRetryWorker(
+      CollectionDAO collectionDAO, SearchRepository searchRepository, long renewalIntervalMillis) {
     this.collectionDAO = collectionDAO;
     this.searchRepository = searchRepository;
+    this.renewalIntervalMillis = renewalIntervalMillis;
   }
 
   // ---------------------------------------------------------------------------
@@ -107,6 +117,11 @@ public class SearchIndexRetryWorker implements Managed {
       return;
     }
 
+    claimRenewal =
+        Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().daemon().name("search-index-retry-claim-renewal").factory());
+    claimRenewal.scheduleWithFixedDelay(
+        this::renewHeldClaims, 0, renewalIntervalMillis, TimeUnit.MILLISECONDS);
     for (int i = 0; i < CONSUMER_THREADS; i++) {
       final int workerId = i;
       Thread thread = new Thread(() -> runLoop(workerId), "search-index-retry-worker-" + workerId);
@@ -124,6 +139,7 @@ public class SearchIndexRetryWorker implements Managed {
       return;
     }
 
+    claimRenewal.shutdownNow();
     for (Thread thread : workerThreads) {
       if (thread != null) {
         thread.interrupt();
@@ -272,13 +288,21 @@ public class SearchIndexRetryWorker implements Managed {
         detail);
   }
 
-  // A reconcile the replay queued that did not finish is one more failed attempt of this row, so a
-  // change that keeps failing ends FAILED after the attempt cap instead of starting a new row.
-  void recordReconcileMissed(final SearchIndexRetryRecord record) {
-    final String nextStatus = retryableNextStatus(record.getRetryCount());
-    if (recordRetryFailure(record, InheritedReferenceReconciler.REQUEUE_REASON, nextStatus)
-        && STATUS_FAILED.equals(nextStatus)) {
-      reportExhausted(record, InheritedReferenceReconciler.REQUEUE_REASON);
+  void recordReconcileMissed(final SearchIndexRetryRecord record, final String reason) {
+    if (InheritedReferenceReconciler.FAILED.equals(reason)) {
+      final String nextStatus = retryableNextStatus(record.getRetryCount());
+      if (recordRetryFailure(record, InheritedReferenceReconciler.REQUEUE_REASON, nextStatus)
+          && STATUS_FAILED.equals(nextStatus)) {
+        reportExhausted(record, InheritedReferenceReconciler.REQUEUE_REASON);
+      }
+    } else {
+      int released =
+          collectionDAO
+              .searchIndexRetryQueueDAO()
+              .deferClaim(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
+      if (released == 0) {
+        recordSuperseded(record);
+      }
     }
   }
 
@@ -558,9 +582,9 @@ public class SearchIndexRetryWorker implements Managed {
   /**
    * Replays the record's propagation context. A replay that queues a reconcile of inherited owners
    * and domains leaves the record claimed: the reconcile completes it when it finishes, or counts a
-   * failed attempt on it when it does not, and until then the claim is renewed with the stale
-   * recovery. A server that stops without either leaves the claim to go stale, and another worker
-   * replays it.
+   * failed attempt on it when a page fails. Queue rejection and shutdown defer the row. Until the
+   * reconcile reports, the claim is renewed periodically. A server that dies leaves the claim to
+   * go stale, and another worker replays it.
    *
    * @return whether the record stays claimed for a queued reconcile; when not, the caller
    *     completes it
@@ -600,9 +624,19 @@ public class SearchIndexRetryWorker implements Managed {
     }
 
     @Override
-    public void missed() {
+    public void missed(final String reason) {
       heldClaims.remove(record);
-      recordReconcileMissed(record);
+      recordReconcileMissed(record, reason);
+    }
+
+    @Override
+    public void requeue() {
+      SearchIndexRetryQueue.enqueue(
+          record.getEntityId(),
+          record.getEntityFqn(),
+          record.getEntityType(),
+          SearchIndexRetryQueue.preservePropagationContext(
+              record.getFailureReason(), ChildChunkAccessRefresh.REQUEUE_REASON));
     }
   }
 
@@ -955,7 +989,6 @@ public class SearchIndexRetryWorker implements Managed {
       lastStaleRecoveryAt = currentTime;
 
       try {
-        renewHeldClaims();
         java.sql.Timestamp cutoff = new java.sql.Timestamp(currentTime - STALE_THRESHOLD_MS);
         int recovered = collectionDAO.searchIndexRetryQueueDAO().recoverStaleInProgress(cutoff);
         if (recovered > 0) {
@@ -968,11 +1001,15 @@ public class SearchIndexRetryWorker implements Managed {
     }
   }
 
-  private void renewHeldClaims() {
-    final List<String> claimTokens =
-        heldClaims.stream().map(SearchIndexRetryRecord::getClaimToken).toList();
-    if (!claimTokens.isEmpty()) {
-      collectionDAO.searchIndexRetryQueueDAO().renewClaims(claimTokens);
+  void renewHeldClaims() {
+    try {
+      final List<String> claimTokens =
+          heldClaims.stream().map(SearchIndexRetryRecord::getClaimToken).toList();
+      if (!claimTokens.isEmpty()) {
+        collectionDAO.searchIndexRetryQueueDAO().renewClaims(claimTokens);
+      }
+    } catch (RuntimeException e) {
+      LOG.warn("Failed to renew held search retry claims: {}", e.getMessage());
     }
   }
 

@@ -1188,6 +1188,7 @@ public interface SearchReindexDAOs {
                 + "entityType = EXCLUDED.entityType, retryCount = 0, claimedAt = NULL, "
                 + "claimToken = NULL",
         connectionType = POSTGRES)
+    // Legacy upsert retained for retry-queue test setup.
     void upsert(
         @Bind("entityId") String entityId,
         @Bind("entityFqn") String entityFqn,
@@ -1199,6 +1200,7 @@ public interface SearchReindexDAOs {
         "SELECT entityId, entityFqn, failureReason, status, entityType, retryCount, claimedAt, claimToken "
             + "FROM search_index_retry_queue WHERE entityId = :entityId AND entityFqn = :entityFqn")
     @RegisterRowMapper(SearchIndexRetryRecordMapper.class)
+    // Used by retry-queue tests to inspect the persisted row.
     SearchIndexRetryRecord findByEntity(
         @Bind("entityId") String entityId, @Bind("entityFqn") String entityFqn);
 
@@ -1247,6 +1249,7 @@ public interface SearchReindexDAOs {
         @Bind("entityType") String entityType,
         @Bind("failureReason") String failureReason);
 
+    /** Enqueue in a standalone transaction so a transient database failure can be retried. */
     @Transaction
     default void enqueue(
         String entityId,
@@ -1261,6 +1264,18 @@ public interface SearchReindexDAOs {
           entityType,
           reasonForRow.apply(readLockedRecord(entityId, entityFqn)));
     }
+
+    /** Releases a replay rejected by the reconcile queue without consuming an attempt. */
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET status = CASE WHEN retryCount >= 2 "
+            + "THEN 'PENDING_RETRY_2' ELSE 'PENDING_RETRY_1' END, claimedAt = NOW(), claimToken = NULL "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn AND status IN "
+            + ACTIVE_CLAIM_STATUSES
+            + " AND claimToken = :claimToken")
+    int deferClaim(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("claimToken") String claimToken);
 
     @SqlUpdate(
         "UPDATE search_index_retry_queue SET status = 'PENDING', claimedAt = NULL, claimToken = NULL "

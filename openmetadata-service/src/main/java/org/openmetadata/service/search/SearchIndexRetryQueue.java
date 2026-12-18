@@ -4,6 +4,7 @@ import io.micrometer.core.instrument.Metrics;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -12,11 +13,14 @@ import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.ChangeSummaryMap;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.change.ChangeSummary;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.DeadlockRetry;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 
 @Slf4j
@@ -30,6 +34,7 @@ public final class SearchIndexRetryQueue {
   public static final String STATUS_FAILED = "FAILED";
 
   private static final int MAX_REASON_LENGTH = 8192;
+  private static final String RETRY_FIELD_VERSION = "searchRetryPreviousVersion";
 
   // The retry table is already deployed without a payload column. Keep the durable context in its
   // TEXT failureReason while hiding this suffix from the queue API.
@@ -107,15 +112,18 @@ public final class SearchIndexRetryQueue {
 
     try {
       String reason = truncate(failureReason);
-      collectionDAO
-          .searchIndexRetryQueueDAO()
-          .enqueue(
-              normalizedEntityId,
-              normalizedEntityFqn,
-              normalizedEntityType,
-              current -> reasonForRow(current, reason));
+      DeadlockRetry.run(
+          () ->
+              collectionDAO
+                  .searchIndexRetryQueueDAO()
+                  .enqueue(
+                      normalizedEntityId,
+                      normalizedEntityFqn,
+                      normalizedEntityType,
+                      current -> reasonForRow(current, reason)));
       Metrics.counter("search.retry.enqueued").increment();
-    } catch (Exception e) {
+    } catch (RuntimeException e) {
+      Metrics.counter("search.retry.enqueue_failed").increment();
       LOG.warn(
           "Failed to record search retry queue row for entityId={} entityFqn={}: {}",
           normalizedEntityId,
@@ -191,48 +199,99 @@ public final class SearchIndexRetryQueue {
     return markerIndex < 0 ? failureReason : failureReason.substring(0, markerIndex);
   }
 
-  /**
-   * The incoming reason, with its propagation change joined to the one the stored reason carries.
-   * A field both changes name is taken from the incoming, newer change, except tags: each change
-   * carries a tag delta, and the replay keeps of each delta only what still holds on the parent
-   * (an added tag still there, a removed tag still gone), so both deltas are kept. The replay
-   * likewise drops a queued value the parent no longer has, so joining an older change cannot put
-   * an older value back. The previous version is the stored change's, where the joined change
-   * starts. Without a readable stored change the incoming reason is returned as it is.
-   */
+  /** Joins queued field changes in catalog version order, retaining every tag delta for replay. */
   static String mergePropagationContext(String storedReason, String incomingReason) {
     ChangeDescription stored = getPropagationContextOrNull(storedReason);
     ChangeDescription incoming = getPropagationContextOrNull(incomingReason);
     String merged = incomingReason;
     if (stored != null && incoming != null) {
-      Set<String> newer =
-          Stream.of(
-                  incoming.getFieldsAdded(),
-                  incoming.getFieldsUpdated(),
-                  incoming.getFieldsDeleted())
-              .flatMap(SearchIndexRetryQueue::changesOf)
-              .map(FieldChange::getName)
-              .filter(name -> !Entity.FIELD_TAGS.equals(name))
-              .collect(Collectors.toSet());
-      Predicate<FieldChange> kept = change -> !newer.contains(change.getName());
-      ChangeDescription joined =
-          new ChangeDescription()
-              .withPreviousVersion(
-                  stored.getPreviousVersion() != null
-                      ? stored.getPreviousVersion()
-                      : incoming.getPreviousVersion())
-              .withFieldsAdded(join(stored.getFieldsAdded(), incoming.getFieldsAdded(), kept))
-              .withFieldsUpdated(join(stored.getFieldsUpdated(), incoming.getFieldsUpdated(), kept))
-              .withFieldsDeleted(
-                  join(stored.getFieldsDeleted(), incoming.getFieldsDeleted(), kept));
-      merged = withPropagationContext(visibleFailureReason(incomingReason), joined);
+      merged =
+          withPropagationContext(
+              visibleFailureReason(incomingReason), joinContexts(stored, incoming));
     }
     return merged;
   }
 
+  private static ChangeDescription joinContexts(
+      ChangeDescription stored, ChangeDescription incoming) {
+    Set<String> storedNames = fieldNames(stored);
+    Set<String> incomingNames = fieldNames(incoming);
+    Predicate<String> incomingWins =
+        name ->
+            incomingNames.contains(name)
+                && (!storedNames.contains(name)
+                    || versionOf(incoming, name) >= versionOf(stored, name));
+    Predicate<FieldChange> keepStored =
+        field -> Entity.FIELD_TAGS.equals(field.getName()) || !incomingWins.test(field.getName());
+    Predicate<FieldChange> keepIncoming =
+        field -> Entity.FIELD_TAGS.equals(field.getName()) || incomingWins.test(field.getName());
+    ChangeDescription joined =
+        new ChangeDescription()
+            .withPreviousVersion(
+                stored.getPreviousVersion() != null
+                    ? stored.getPreviousVersion()
+                    : incoming.getPreviousVersion())
+            .withFieldsAdded(
+                join(stored.getFieldsAdded(), incoming.getFieldsAdded(), keepStored, keepIncoming))
+            .withFieldsUpdated(
+                join(
+                    stored.getFieldsUpdated(),
+                    incoming.getFieldsUpdated(),
+                    keepStored,
+                    keepIncoming))
+            .withFieldsDeleted(
+                join(
+                    stored.getFieldsDeleted(),
+                    incoming.getFieldsDeleted(),
+                    keepStored,
+                    keepIncoming));
+    // Change summaries allow per-field metadata, keeping the durable payload readable by older
+    // workers and preserving the selected versions through later replay copies.
+    ChangeSummaryMap summary = new ChangeSummaryMap();
+    fieldNames(joined)
+        .forEach(
+            name ->
+                summary.withAdditionalProperty(
+                    name,
+                    new ChangeSummary()
+                        .withAdditionalProperty(
+                            RETRY_FIELD_VERSION,
+                            incomingWins.test(name)
+                                ? versionOf(incoming, name)
+                                : versionOf(stored, name))));
+    return joined.withChangeSummary(summary);
+  }
+
+  private static double versionOf(ChangeDescription change, String name) {
+    Object fieldVersion =
+        Optional.ofNullable(change.getChangeSummary())
+            .map(ChangeSummaryMap::getAdditionalProperties)
+            .map(summaries -> summaries.get(name))
+            .map(ChangeSummary::getAdditionalProperties)
+            .map(properties -> properties.get(RETRY_FIELD_VERSION))
+            .orElse(null);
+    Double previousVersion = change.getPreviousVersion();
+    return fieldVersion instanceof Number number
+        ? number.doubleValue()
+        : previousVersion == null ? 0.0 : previousVersion;
+  }
+
+  private static Set<String> fieldNames(ChangeDescription change) {
+    return Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
+        .flatMap(SearchIndexRetryQueue::changesOf)
+        .map(FieldChange::getName)
+        .collect(Collectors.toSet());
+  }
+
   private static List<FieldChange> join(
-      List<FieldChange> stored, List<FieldChange> incoming, Predicate<FieldChange> kept) {
-    return Stream.concat(changesOf(stored).filter(kept), changesOf(incoming)).distinct().toList();
+      List<FieldChange> stored,
+      List<FieldChange> incoming,
+      Predicate<FieldChange> keepStored,
+      Predicate<FieldChange> keepIncoming) {
+    return Stream.concat(
+            changesOf(stored).filter(keepStored), changesOf(incoming).filter(keepIncoming))
+        .distinct()
+        .toList();
   }
 
   private static Stream<FieldChange> changesOf(List<FieldChange> changes) {

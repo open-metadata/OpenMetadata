@@ -568,13 +568,12 @@ class SearchIndexRetryWorkerTest {
 
     assertTrue(retryWorker.propagateAfterRetry(entity(false), record));
     verify(queue, never()).deleteClaimed(anyString(), anyString(), anyString());
-    retryWorker.recoverStaleInProgressIfNeeded();
+    retryWorker.renewHeldClaims();
     verify(queue).renewClaims(List.of(REPLAY_CLAIM));
 
     claim.get().finished();
     verify(queue).deleteClaimed(record.getEntityId(), record.getEntityFqn(), REPLAY_CLAIM);
-    setField(retryWorker, "lastStaleRecoveryAt", 0L);
-    retryWorker.recoverStaleInProgressIfNeeded();
+    retryWorker.renewHeldClaims();
     verify(queue, times(1)).renewClaims(anyList());
   }
 
@@ -605,7 +604,7 @@ class SearchIndexRetryWorkerTest {
     for (final int attempts : List.of(0, 2)) {
       retryWorker.propagateAfterRetry(entity(false), replayRecord(attempts));
     }
-    claims.forEach(InheritedReferenceReconciler.ReplayClaim::missed);
+    claims.forEach(claim -> claim.missed(InheritedReferenceReconciler.FAILED));
 
     final ArgumentCaptor<String> statuses = ArgumentCaptor.forClass(String.class);
     verify(queue, times(2))
@@ -613,6 +612,114 @@ class SearchIndexRetryWorkerTest {
             anyString(), anyString(), any(), statuses.capture(), eq(REPLAY_CLAIM));
     assertEquals(List.of(STATUS_PENDING_RETRY_1, STATUS_FAILED), statuses.getAllValues());
     verify(queue, never()).upsert(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void aHeldClaimIsRenewedWhileAllConsumersAreBusy() throws Exception {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    final SearchRepository repository = mock(SearchRepository.class);
+    final SearchClient client = mock(SearchClient.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(repository.getSearchClient()).thenReturn(client);
+    when(client.isClientAvailable()).thenReturn(true);
+    when(repository.propagateEntityAfterRetry(any(), any(), any())).thenReturn(true);
+    final CountDownLatch consumersBusy = new CountDownLatch(4);
+    final CountDownLatch release = new CountDownLatch(1);
+    final CountDownLatch renewed = new CountDownLatch(1);
+    when(queue.claimPending(anyInt(), anyInt(), anyInt()))
+        .thenAnswer(
+            ignored -> {
+              consumersBusy.countDown();
+              release.await(10, TimeUnit.SECONDS);
+              return List.of();
+            });
+    when(queue.renewClaims(List.of(REPLAY_CLAIM)))
+        .thenAnswer(
+            ignored -> {
+              renewed.countDown();
+              return 1;
+            });
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, repository, 10);
+    retryWorker.start();
+    try {
+      assertTrue(consumersBusy.await(10, TimeUnit.SECONDS));
+      assertTrue(retryWorker.propagateAfterRetry(entity(false), replayRecord(0)));
+      assertTrue(renewed.await(5, TimeUnit.SECONDS));
+    } finally {
+      release.countDown();
+      retryWorker.stop();
+    }
+  }
+
+  @Test
+  void queueFullAndStopDeferAReplayWithoutConsumingAttempts() throws Exception {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.deferClaim(anyString(), anyString(), anyString())).thenReturn(1);
+    final SearchRepository repository = mock(SearchRepository.class);
+    final AtomicReference<InheritedReferenceReconciler.ReplayClaim> claim = new AtomicReference<>();
+    when(repository.propagateEntityAfterRetry(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              claim.set(invocation.getArgument(2));
+              return true;
+            });
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, repository);
+    final SearchIndexRetryRecord record = replayRecord(2);
+    for (final String reason :
+        List.of(
+            InheritedReferenceReconciler.QUEUE_FULL,
+            InheritedReferenceReconciler.QUEUE_FULL,
+            InheritedReferenceReconciler.QUEUE_FULL,
+            InheritedReferenceReconciler.STOPPED)) {
+      retryWorker.propagateAfterRetry(entity(false), record);
+      claim.get().missed(reason);
+    }
+    verify(queue, times(4)).deferClaim(record.getEntityId(), record.getEntityFqn(), REPLAY_CLAIM);
+    verify(queue, never()).updateFailureAndRetryCount(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void aChunkRefreshFailureEnqueuesIndependentlyBeforeAndAfterReplayCompletion() throws Exception {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
+    final SearchRepository repository = mock(SearchRepository.class);
+    final AtomicReference<InheritedReferenceReconciler.ReplayClaim> claim = new AtomicReference<>();
+    when(repository.propagateEntityAfterRetry(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              claim.set(invocation.getArgument(2));
+              return true;
+            });
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, repository);
+    final SearchIndexRetryRecord record = replayRecord(0);
+    retryWorker.propagateAfterRetry(entity(false), record);
+    final InheritedReferenceReconciler.Parent parent =
+        InheritedReferenceReconciler.Parent.replayed(record.getEntityFqn(), claim.get());
+    final InheritedReferenceReconciler.Reconcile reconcile =
+        new InheritedReferenceReconciler.Reconcile(
+            Entity.GLOSSARY_TERM, List.of(parent), Set.of(Entity.FIELD_DOMAINS), Set.of());
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class)) {
+      entities.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      reconcile.requeue();
+      retryWorker.renewHeldClaims();
+      verify(queue).renewClaims(List.of(REPLAY_CLAIM));
+      verify(queue, never()).deleteClaimed(any(), any(), any());
+      claim.get().finished();
+      reconcile.requeue();
+    }
+    verify(queue, times(2))
+        .enqueue(
+            eq(record.getEntityId()), eq(record.getEntityFqn()), eq(record.getEntityType()), any());
+    verify(queue).deleteClaimed(record.getEntityId(), record.getEntityFqn(), REPLAY_CLAIM);
+    verify(queue, never()).updateFailureAndRetryCount(any(), any(), any(), any(), any());
   }
 
   private static SearchIndexRetryRecord replayRecord(final int retryCount) {
@@ -640,13 +747,6 @@ class SearchIndexRetryWorkerTest {
         0,
         null,
         REPLAY_CLAIM);
-  }
-
-  private static void setField(final Object target, final String name, final Object value)
-      throws ReflectiveOperationException {
-    final var field = SearchIndexRetryWorker.class.getDeclaredField(name);
-    field.setAccessible(true);
-    field.set(target, value);
   }
 
   private SearchIndexRetryRecord retryRecordWithClaimToken(String claimToken) {

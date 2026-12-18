@@ -3876,8 +3876,13 @@ class SearchRepositoryBehaviorTest {
     }
 
     @Override
-    public void missed() {
+    public void missed(String reason) {
       missed.incrementAndGet();
+    }
+
+    @Override
+    public void requeue() {
+      throw new AssertionError("Unexpected chunk retry");
     }
   }
 

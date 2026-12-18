@@ -4,7 +4,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -12,7 +23,10 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
 
 class SearchIndexRetryQueueTest {
 
@@ -135,6 +149,63 @@ class SearchIndexRetryQueueTest {
   }
 
   @Test
+  void lateFailureCannotReplaceNewerDisplayNameAfterJoiningAnUnrelatedField() {
+    final String first =
+        SearchIndexRetryQueue.withPropagationContext(
+            "first", change(1.0, added(Entity.FIELD_DOMAINS, "domain")));
+    final String newer =
+        SearchIndexRetryQueue.withPropagationContext(
+            "newer", change(1.2, added(Entity.FIELD_DISPLAY_NAME, "C")));
+    final String late =
+        SearchIndexRetryQueue.withPropagationContext(
+            "late", change(1.1, added(Entity.FIELD_DISPLAY_NAME, "B")));
+    final ChangeDescription merged =
+        SearchIndexRetryQueue.getPropagationContext(
+            SearchIndexRetryQueue.mergePropagationContext(
+                SearchIndexRetryQueue.mergePropagationContext(first, newer), late));
+    assertEquals(
+        "C",
+        merged.getFieldsAdded().stream()
+            .filter(field -> Entity.FIELD_DISPLAY_NAME.equals(field.getName()))
+            .findFirst()
+            .orElseThrow()
+            .getNewValue());
+  }
+
+  @Test
+  void aDeferredReplayPreservesTheVersionsOfItsIndividualFields() {
+    final String first =
+        SearchIndexRetryQueue.withPropagationContext(
+            "first", change(1.0, added(Entity.FIELD_DOMAINS, "domain")));
+    final String newer =
+        SearchIndexRetryQueue.withPropagationContext(
+            "newer", displayNameChange().withPreviousVersion(1.2));
+    final ChangeDescription replayed =
+        JsonUtils.deepCopy(
+            SearchIndexRetryQueue.getPropagationContext(
+                SearchIndexRetryQueue.mergePropagationContext(first, newer)),
+            ChangeDescription.class);
+    replayed.setFieldsAdded(List.of());
+    final String deferred = SearchIndexRetryQueue.withPropagationContext("deferred", replayed);
+    final String intermediate =
+        SearchIndexRetryQueue.withPropagationContext(
+            "intermediate",
+            displayNameChange()
+                .withPreviousVersion(1.1)
+                .withFieldsUpdated(
+                    List.of(
+                        new FieldChange()
+                            .withName(Entity.FIELD_DISPLAY_NAME)
+                            .withOldValue("A")
+                            .withNewValue("B"))));
+    final ChangeDescription merged =
+        SearchIndexRetryQueue.getPropagationContext(
+            SearchIndexRetryQueue.mergePropagationContext(intermediate, deferred));
+    assertEquals("New Service", merged.getFieldsUpdated().getFirst().getNewValue());
+    assertTrue(merged.getFieldsAdded().isEmpty());
+  }
+
+  @Test
   void aReasonIsQueuedUnmergedWhenTheStoredRowCarriesNoReadableChange() {
     final String incoming =
         SearchIndexRetryQueue.withPropagationContext(
@@ -145,6 +216,31 @@ class SearchIndexRetryQueueTest {
         incoming,
         SearchIndexRetryQueue.mergePropagationContext(
             "failure\n__OPENMETADATA_SEARCH_PROPAGATION_V1__:not-base64", incoming));
+  }
+
+  @Test
+  void enqueueRetriesDeadlocksAndCountsOnlyFinalDrops() {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    final RuntimeException deadlock = new RuntimeException(new SQLException("deadlock", "40001"));
+    doThrow(deadlock).doNothing().when(queue).enqueue(eq("id"), eq("fqn"), eq("table"), any());
+    final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    Metrics.addRegistry(registry);
+    final double drops = registry.counter("search.retry.enqueue_failed").count();
+    try (var entities = mockStatic(Entity.class)) {
+      entities.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      SearchIndexRetryQueue.enqueue("id", "fqn", "table", "reason");
+      verify(queue, times(2)).enqueue(eq("id"), eq("fqn"), eq("table"), any());
+      assertEquals(drops, registry.counter("search.retry.enqueue_failed").count());
+      doThrow(deadlock).when(queue).enqueue(eq("id"), eq("fqn"), eq("table"), any());
+      SearchIndexRetryQueue.enqueue("id", "fqn", "table", "reason");
+      verify(queue, times(6)).enqueue(eq("id"), eq("fqn"), eq("table"), any());
+      assertEquals(drops + 1, registry.counter("search.retry.enqueue_failed").count());
+    } finally {
+      Metrics.removeRegistry(registry);
+      registry.close();
+    }
   }
 
   private static ChangeDescription change(

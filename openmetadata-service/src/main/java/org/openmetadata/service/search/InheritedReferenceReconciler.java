@@ -33,6 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -87,14 +88,15 @@ final class InheritedReferenceReconciler {
 
   /**
    * The search retry row a replayed change was read from. The row stays claimed until the
-   * reconcile the replay queued ends: {@link #finished} completes it, {@link #missed} counts a
-   * failed attempt on it, so a change that keeps failing reaches the retry worker's attempt cap
-   * rather than starting a new row at every failure.
+   * reconcile the replay queued ends: {@link #finished} completes it, {@link #missed} reports
+   * why it did not finish, and {@link #requeue} independently queues a failed chunk refresh.
    */
   interface ReplayClaim {
     void finished();
 
-    void missed();
+    void missed(String reason);
+
+    void requeue();
   }
 
   /**
@@ -110,17 +112,19 @@ final class InheritedReferenceReconciler {
    * parent's descendants.
    *
    * <p>{@code finished} runs once the parent's descendants are written; a parent that does not
-   * finish runs {@code requeue} instead.
+   * finish reports {@code missed} instead. The {@code requeue} callback independently enqueues a
+   * failed chunk refresh.
    */
-  record Parent(String fqn, UUID id, Runnable requeue, Runnable finished) {
+  record Parent(String fqn, UUID id, Runnable requeue, Runnable finished, Consumer<String> missed) {
     Parent {
       Objects.requireNonNull(fqn, "fqn");
       Objects.requireNonNull(requeue, "requeue");
       Objects.requireNonNull(finished, "finished");
+      Objects.requireNonNull(missed, "missed");
     }
 
     Parent(final String fqn, final UUID id, final Runnable requeue) {
-      this(fqn, id, requeue, NOTHING_TO_REPORT);
+      this(fqn, id, requeue, NOTHING_TO_REPORT, reason -> requeue.run());
     }
 
     /** A parent whose descendants only are written. */
@@ -130,7 +134,7 @@ final class InheritedReferenceReconciler {
 
     /** A parent replayed from the search retry queue, which reports to the row it came from. */
     static Parent replayed(final String fqn, final ReplayClaim claim) {
-      return new Parent(fqn, null, claim::missed, claim::finished);
+      return new Parent(fqn, null, claim::requeue, claim::finished, claim::missed);
     }
 
     boolean writesItself() {
@@ -185,7 +189,7 @@ final class InheritedReferenceReconciler {
 
     /** Puts the change of each of its parents on the search retry queue. */
     void requeue() {
-      parents.forEach(InheritedReferenceReconciler::requeueOne);
+      parents.forEach(parent -> requeueOne(parent, parent.requeue()));
     }
 
     private Reconcile withParents(final List<Parent> others) {
@@ -502,7 +506,9 @@ final class InheritedReferenceReconciler {
     Metrics.counter(MISSED_METRIC, "reason", reason).increment(reconcile.parents().size());
     final boolean interrupted = Thread.interrupted();
     try {
-      reconcile.requeue();
+      reconcile
+          .parents()
+          .forEach(parent -> requeueOne(parent, () -> parent.missed().accept(reason)));
     } finally {
       if (interrupted) {
         Thread.currentThread().interrupt();
@@ -510,9 +516,9 @@ final class InheritedReferenceReconciler {
     }
   }
 
-  private static void requeueOne(final Parent parent) {
+  private static void requeueOne(final Parent parent, final Runnable callback) {
     try {
-      parent.requeue().run();
+      callback.run();
     } catch (RuntimeException e) {
       LOG.warn(
           "Could not queue a retry of the reconcile of the descendants of {}: {}",
