@@ -70,6 +70,7 @@ describe('Landing page deferred widgets', suiteTimeout(120_000), () => {
     // viewport and fetches. A card that keeps top/left has nothing to slide.
     const cell = kpiSlot().element().closest<HTMLElement>('.react-grid-item');
 
+    expect(cell).toBeInstanceOf(HTMLElement);
     expect(cell?.style.transform).toBe('');
     expect(
       getComputedStyle(cell as HTMLElement).transitionProperty
