@@ -116,7 +116,14 @@ class NotificationTemplateSandboxTest {
         "{{#partial \"name\"}}x{{/partial}}",
         "{{log \"note\"}}",
         "{{#if (unknownHelper entity)}}x{{/if}}",
-        "{{entity.name \"argument\"}}"
+        "{{entity.name \"argument\"}}",
+        "{{~> templatesandbox/fragment}}",
+        "{{~#> templatesandbox/fragment}}fallback{{/templatesandbox/fragment}}",
+        "{{< templatesandbox/fragment}}x{{/templatesandbox/fragment}}",
+        "{{$ block}}x{{/block}}",
+        "{{~unknownHelper entity~}}",
+        "{{~log \"note\"}}",
+        "{{{unknownHelper entity}}}"
       })
   void constructsOutsideTheSandboxAreRefused(String template) {
     NotificationTemplateValidationRequest request =

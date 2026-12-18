@@ -18,6 +18,8 @@ import {
   getSystemProfileList,
   getTableProfilesList,
 } from '../../../../../rest/tableAPI';
+import { showErrorToast } from '../../../../../utils/ToastUtils';
+import ProfilerDetailsCard from '../../ProfilerDetailsCard/ProfilerDetailsCard';
 import TableProfilerChart from './TableProfilerChart';
 
 import { Table, TableType } from '../../../../../generated/entity/data/table';
@@ -88,6 +90,10 @@ jest.mock('../../../../../rest/tableAPI', () => ({
     .fn()
     .mockResolvedValue({ data: [{ timestamp: Date.now() }] }),
   getTableProfilesList: jest.fn().mockResolvedValue({ data: [] }),
+}));
+
+jest.mock('../../../../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
 }));
 
 jest.mock('../../../../../utils/RouterUtils', () => ({
@@ -294,6 +300,142 @@ describe('TableProfilerChart component test', () => {
       mockUseLocation.mockReturnValue(defaultLocation);
     }
   );
+
+  it('ignores slower table and system profile responses for the previous date range', async () => {
+    const mockUseLocation = jest.mocked(useLocation);
+    const defaultLocation = mockUseLocation();
+    const profileFrom = (tableName: string) => ({
+      data: [
+        {
+          timestamp: MOCK_START_TS,
+          rowCount: 2,
+          executionSource: {
+            databaseName: 'db',
+            schemaName: 'schema',
+            tableName,
+          },
+        },
+      ],
+      paging: { total: 1 },
+    });
+    let resolvePreviousTableProfile: (value: unknown) => void = jest.fn();
+    let resolvePreviousSystemProfile: (value: unknown) => void = jest.fn();
+    jest
+      .mocked(getTableProfilesList)
+      .mockImplementationOnce(
+        () =>
+          new Promise(
+            (resolve) =>
+              (resolvePreviousTableProfile = resolve as (
+                value: unknown
+              ) => void)
+          )
+      )
+      .mockResolvedValueOnce(profileFrom('current_range_source'));
+    jest
+      .mocked(getSystemProfileList)
+      .mockImplementationOnce(
+        () =>
+          new Promise(
+            (resolve) =>
+              (resolvePreviousSystemProfile = resolve as (
+                value: unknown
+              ) => void)
+          )
+      )
+      .mockResolvedValueOnce({ data: [], paging: { total: 0 } });
+
+    const { rerender } = render(<TableProfilerChart />);
+
+    mockUseLocation.mockReturnValue({
+      ...defaultLocation,
+      search: `?startTs=${MOCK_END_TS}&endTs=${MOCK_END_TS + 1}`,
+    });
+    await act(async () => {
+      rerender(<TableProfilerChart />);
+    });
+
+    expect(
+      await screen.findByText(/db.schema.current_range_source/)
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      resolvePreviousTableProfile(profileFrom('previous_range_source'));
+      resolvePreviousSystemProfile({
+        data: [{ timestamp: MOCK_START_TS }],
+        paging: { total: 1 },
+      });
+    });
+
+    expect(
+      screen.getByText(/db.schema.current_range_source/)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/db.schema.previous_range_source/)
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('operation-metrics')).not.toBeInTheDocument();
+
+    mockUseLocation.mockReturnValue(defaultLocation);
+  });
+
+  it('keeps loading and shows no toast when the previous date range requests fail after a range change', async () => {
+    const mockUseLocation = jest.mocked(useLocation);
+    const defaultLocation = mockUseLocation();
+    const isRowCountLoading = () =>
+      jest.mocked(ProfilerDetailsCard).mock.lastCall?.[0].isLoading;
+    const held = <T,>() => {
+      let settle: {
+        resolve: (value: T) => void;
+        reject: (reason: unknown) => void;
+      } = {
+        resolve: jest.fn(),
+        reject: jest.fn(),
+      };
+      const promise = new Promise<T>((resolve, reject) => {
+        settle = { resolve, reject };
+      });
+
+      return { promise, settle: () => settle };
+    };
+    const previousTable = held<unknown>();
+    const previousSystem = held<unknown>();
+    const currentTable = held<unknown>();
+    jest
+      .mocked(getTableProfilesList)
+      .mockImplementationOnce(() => previousTable.promise as never)
+      .mockImplementationOnce(() => currentTable.promise as never);
+    jest
+      .mocked(getSystemProfileList)
+      .mockImplementationOnce(() => previousSystem.promise as never)
+      .mockResolvedValueOnce({ data: [], paging: { total: 0 } });
+    jest.mocked(showErrorToast).mockClear();
+
+    const { rerender } = render(<TableProfilerChart />);
+
+    mockUseLocation.mockReturnValue({
+      ...defaultLocation,
+      search: `?startTs=${MOCK_END_TS}&endTs=${MOCK_END_TS + 1}`,
+    });
+    await act(async () => {
+      rerender(<TableProfilerChart />);
+    });
+
+    await act(async () => {
+      previousTable.settle().reject(new Error('Previous range failed'));
+      previousSystem.settle().reject(new Error('Previous range failed'));
+    });
+
+    expect(showErrorToast).not.toHaveBeenCalled();
+    expect(isRowCountLoading()).toBe(true);
+
+    await act(async () => {
+      currentTable.settle().resolve({ data: [], paging: { total: 0 } });
+    });
+
+    expect(isRowCountLoading()).toBe(false);
+
+    mockUseLocation.mockReturnValue(defaultLocation);
+  });
 });
 
 it.each([TableType.Regular, TableType.Sharded])(
