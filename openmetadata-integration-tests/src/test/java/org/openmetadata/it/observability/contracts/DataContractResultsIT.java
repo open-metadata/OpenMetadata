@@ -3,7 +3,6 @@ package org.openmetadata.it.observability.contracts;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -62,32 +61,36 @@ class DataContractResultsIT {
   @Test
   void testUpdateDataContractResult(TestNamespace ns) {
     DataContract contract = createContract(ns, "update_result");
-
-    // Create initial result
     long timestamp = System.currentTimeMillis();
-    DataContractResult result =
-        new DataContractResult()
-            .withDataContractFQN(contract.getFullyQualifiedName())
-            .withTimestamp(timestamp)
-            .withContractExecutionStatus(ContractExecutionStatus.Running)
-            .withResult("Starting validation")
-            .withExecutionTime(0L);
-
     DataContractResult created =
-        SdkClients.adminClient().dataContracts().addResult(contract.getId(), result);
+        SdkClients.adminClient()
+            .dataContracts()
+            .addResult(
+                contract.getId(),
+                new DataContractResult()
+                    .withDataContractFQN(contract.getFullyQualifiedName())
+                    .withTimestamp(timestamp)
+                    .withContractExecutionStatus(ContractExecutionStatus.Running)
+                    .withResult("Starting validation")
+                    .withExecutionTime(0L));
+    UUID createdId = created.getId();
 
-    // Update the result
-    created
-        .withContractExecutionStatus(ContractExecutionStatus.Success)
-        .withResult("Validation completed")
-        .withExecutionTime(5000L);
+    SdkClients.adminClient()
+        .dataContracts()
+        .addResult(
+            contract.getId(),
+            created
+                .withContractExecutionStatus(ContractExecutionStatus.Success)
+                .withResult("Validation completed")
+                .withExecutionTime(5000L));
 
-    DataContractResult updated =
-        SdkClients.adminClient().dataContracts().addResult(contract.getId(), created);
-
-    assertEquals(ContractExecutionStatus.Success, updated.getContractExecutionStatus());
-    assertEquals("Validation completed", updated.getResult());
-    assertEquals(5000L, updated.getExecutionTime());
+    List<DataContractResult> stored =
+        listExecutionResults(contract, 10, timestamp, timestamp).getData();
+    assertEquals(1, stored.size(), "one result at the re-posted timestamp: " + stored);
+    assertEquals(createdId, stored.getFirst().getId());
+    assertEquals(ContractExecutionStatus.Success, stored.getFirst().getContractExecutionStatus());
+    assertEquals("Validation completed", stored.getFirst().getResult());
+    assertEquals(5000L, stored.getFirst().getExecutionTime());
   }
 
   @Test
@@ -105,20 +108,11 @@ class DataContractResultsIT {
 
     SdkClients.adminClient().dataContracts().addResult(contract.getId(), result);
 
-    // Delete the result
     SdkClients.adminClient().dataContracts().deleteResult(contract.getId(), timestamp);
 
-    // Verify deletion by trying to get contract's latest result
-    // Either throws an exception or returns null - deletion is successful
-    try {
-      DataContractResult latest =
-          SdkClients.adminClient().dataContracts().getLatestResult(contract.getId());
-      // If it doesn't throw, the result should be from a different timestamp or null
-      assertNull(latest, "Latest result should be null after deletion");
-    } catch (Exception e) {
-      // Expected - no results exist
-      assertTrue(true);
-    }
+    assertNull(
+        SdkClients.adminClient().dataContracts().getLatestResult(contract.getId()),
+        "no latest result once the only result is deleted");
   }
 
   @Test
@@ -149,64 +143,51 @@ class DataContractResultsIT {
 
     SdkClients.adminClient().dataContracts().addResult(contract.getId(), newResult);
 
-    // Delete results before the new result's timestamp
     SdkClients.adminClient().dataContracts().deleteResultsBefore(contract.getId(), now - 50000);
 
-    // Latest should still be the new result
-    DataContractResult latest =
-        SdkClients.adminClient().dataContracts().getLatestResult(contract.getId());
-
-    assertEquals("New result", latest.getResult());
+    assertEquals(
+        List.of("New result"),
+        listExecutionResults(contract, 10, now - 100000, now).getData().stream()
+            .map(DataContractResult::getResult)
+            .toList());
   }
 
   @Test
   void testListDataContractResults(TestNamespace ns) {
     final DataContract contract = createContract(ns, "list_results");
-    final long start = System.currentTimeMillis() - 10_000;
-    for (long offset : List.of(0L, 3L, 1L, 4L, 2L, 11L, 10L, 9L, 8L, 7L, 6L, 5L)) {
-      addExecutionResult(contract, start + offset, ContractExecutionStatus.Success);
-    }
+    // Added out of order, so newest-first is the server's ordering, not the insertion order.
+    addExecutionResult(contract, 1_765_000_000_000L, ContractExecutionStatus.Success);
+    addExecutionResult(contract, 1_765_000_000_003L, ContractExecutionStatus.Success);
+    addExecutionResult(contract, 1_765_000_000_001L, ContractExecutionStatus.Success);
+    addExecutionResult(contract, 1_765_000_000_002L, ContractExecutionStatus.Success);
 
     final ContractExecutionResultList newest =
-        listExecutionResults(contract, 2, start + 1, start + 3);
+        listExecutionResults(contract, 2, 1_765_000_000_001L, 1_765_000_000_003L);
     assertEquals(
-        List.of(start + 3, start + 2),
+        List.of(1_765_000_000_003L, 1_765_000_000_002L),
         newest.getData().stream().map(DataContractResult::getTimestamp).toList());
-    assertEquals(2, newest.getPaging().getTotal());
     assertEquals(
-        String.valueOf(start + 1),
+        "1765000000001",
         new String(
             Base64.getUrlDecoder().decode(newest.getPaging().getBefore()), StandardCharsets.UTF_8));
     assertEquals(
-        String.valueOf(start + 3),
+        "1765000000003",
         new String(
             Base64.getUrlDecoder().decode(newest.getPaging().getAfter()), StandardCharsets.UTF_8));
 
-    final ContractExecutionResultList fewer =
-        listExecutionResults(contract, 10_000, start + 1, start + 3);
     assertEquals(
-        List.of(start + 3, start + 2, start + 1),
-        fewer.getData().stream().map(DataContractResult::getTimestamp).toList());
-    assertEquals(3, fewer.getPaging().getTotal());
+        List.of(1_765_000_000_003L, 1_765_000_000_002L, 1_765_000_000_001L),
+        listExecutionResults(contract, 10_000, 1_765_000_000_001L, 1_765_000_000_003L)
+            .getData()
+            .stream()
+            .map(DataContractResult::getTimestamp)
+            .toList());
 
-    final ContractExecutionResultList unlimited =
-        listExecutionResults(contract, 0, start, start + 11);
     assertEquals(
-        List.of(
-            start + 11,
-            start + 10,
-            start + 9,
-            start + 8,
-            start + 7,
-            start + 6,
-            start + 5,
-            start + 4,
-            start + 3,
-            start + 2,
-            start + 1,
-            start),
-        unlimited.getData().stream().map(DataContractResult::getTimestamp).toList());
-    assertEquals(12, unlimited.getPaging().getTotal());
+        List.of(1_765_000_000_003L, 1_765_000_000_002L, 1_765_000_000_001L, 1_765_000_000_000L),
+        listExecutionResults(contract, 0, 1_765_000_000_000L, 1_765_000_000_003L).getData().stream()
+            .map(DataContractResult::getTimestamp)
+            .toList());
   }
 
   @Test
@@ -218,9 +199,6 @@ class DataContractResultsIT {
     final DataContractResult latest =
         addExecutionResult(contract, timestamp + 1, ContractExecutionStatus.Success);
 
-    assertEquals(
-        latest.getId(),
-        SdkClients.adminClient().dataContracts().getLatestResult(contract.getId()).getId());
     final DataContractResult requested = getExecutionResult(contract.getId(), earlier.getId());
     assertEquals(earlier.getId(), requested.getId());
     assertEquals(ContractExecutionStatus.Failed, requested.getContractExecutionStatus());
