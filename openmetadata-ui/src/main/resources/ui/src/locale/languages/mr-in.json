@@ -5386,6 +5386,7 @@
     "enter-test-suite-name": "चाचणी संचाचे नाव प्रविष्ट करा",
     "enter-text-to-display-for-link": "दुव्यासाठी दर्शवायचा मजकूर प्रविष्ट करा. उदाहरणार्थ, \"कंपनी दस्तऐवज\".",
     "enter-title-here": "येथे शीर्षक प्रविष्ट करा",
+    "enter-value-example-and-press-enter": "मूल्य प्रविष्ट करा (उदा. {{value}}) आणि Enter दाबा",
     "enter-your-registered-email": "पासवर्ड रीसेट लिंक प्राप्त करण्यासाठी तुमचा नोंदणीकृत ईमेल प्रविष्ट करा",
     "entities-matching-this-filter-will-not-trigger": "या फिल्टरशी जुळणारे घटक वर्कफ्लो ट्रिगर करणार नाहीत.",
     "entity-already-exists": "{{entity}} आधीच अस्तित्वात आहे.",

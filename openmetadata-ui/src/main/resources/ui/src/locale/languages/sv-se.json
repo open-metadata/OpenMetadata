@@ -5386,6 +5386,7 @@
     "enter-test-suite-name": "Ange testsvitsnamn",
     "enter-text-to-display-for-link": "Ange texten som ska visas för länken. Till exempel \"Företagsdokument\".",
     "enter-title-here": "Ange titel här",
+    "enter-value-example-and-press-enter": "Ange ett värde (t.ex. {{value}}) och tryck på Enter",
     "enter-your-registered-email": "Ange din registrerade e-postadress för att få en länk för återställning av lösenord.",
     "entities-matching-this-filter-will-not-trigger": "Entiteter som matchar detta filter utlöser inte arbetsflödet.",
     "entity-already-exists": "{{entity}} finns redan.",

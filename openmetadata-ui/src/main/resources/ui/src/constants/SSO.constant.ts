@@ -108,20 +108,31 @@ export const SSO_PROVIDER_PLACEHOLDERS: Record<
   },
 };
 
+const getExamplePlaceholder = (value: string) =>
+  i18next.t('message.example-value', { value });
+
 // Public clients show publicKeyUrls and authority, which confidential clients get from discovery
+// Without an example, the array field falls back to its own "press Enter" hint.
 export const getPublicClientUISchema = (provider: string) => {
   const examples = SSO_PROVIDER_PLACEHOLDERS[provider];
 
   return {
     publicKeyUrls: {
       'ui:title': 'Public Key URLs',
-      'ui:placeholder': examples
-        ? `Enter value (e.g. ${examples.publicKeyUrl}) and press ENTER`
-        : 'Enter a URL and press ENTER',
+      ...(examples && {
+        'ui:placeholder': i18next.t(
+          'message.enter-value-example-and-press-enter',
+          {
+            value: examples.publicKeyUrl,
+          }
+        ),
+      }),
     },
     authority: {
       'ui:title': 'Authority',
-      ...(examples && { 'ui:placeholder': `e.g. ${examples.authority}` }),
+      ...(examples && {
+        'ui:placeholder': getExamplePlaceholder(examples.authority),
+      }),
     },
   };
 };
@@ -222,7 +233,6 @@ export const COMMON_UI_FIELDS = {
   },
   publicKeyUrls: {
     'ui:title': 'Public Key URLs',
-    'ui:placeholder': 'Enter a URL and press ENTER',
   },
 };
 
@@ -794,7 +804,10 @@ export const AUTHORIZER_FIELD_TITLES = {
   },
   principalDomain: {
     'ui:title': 'Principal Domain',
-    'ui:placeholder': 'e.g. company.com',
+    // Read when the form schema is built, so it follows the current language
+    get 'ui:placeholder'() {
+      return getExamplePlaceholder('company.com');
+    },
   },
   enforcePrincipalDomain: { 'ui:title': 'Enforce Principal Domain' },
   enableSecureSocketConnection: {
@@ -943,21 +956,23 @@ export const getSSOUISchema = (
   const examplePlaceholders = examples && {
     authority: {
       ...COMMON_FIELD_TITLES.authority,
-      'ui:placeholder': `e.g. ${examples.authority}`,
+      'ui:placeholder': getExamplePlaceholder(examples.authority),
     },
     clientId: {
       ...COMMON_UI_FIELDS.clientId,
-      'ui:placeholder': `e.g. ${examples.clientId}`,
+      'ui:placeholder': getExamplePlaceholder(examples.clientId),
     },
+    // Custom OIDC has no provider schema, so the section title comes from here
     oidcConfiguration: {
+      ...COMMON_UI_FIELDS.oidcConfiguration,
       ...(providerSchema.oidcConfiguration as UISchemaObject | undefined),
       id: {
         ...COMMON_UI_FIELDS.oidcClientId,
-        'ui:placeholder': `e.g. ${examples.clientId}`,
+        'ui:placeholder': getExamplePlaceholder(examples.clientId),
       },
       discoveryUri: {
         ...COMMON_UI_FIELDS.oidcDiscoveryUri,
-        'ui:placeholder': `e.g. ${examples.discoveryUri}`,
+        'ui:placeholder': getExamplePlaceholder(examples.discoveryUri),
       },
     },
   };

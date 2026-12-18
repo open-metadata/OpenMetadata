@@ -13,6 +13,13 @@
 
 import { getPublicClientUISchema, getSSOUISchema } from './SSO.constant';
 
+jest.mock('../utils/i18next/LocalUtil', () => ({
+  __esModule: true,
+  default: {
+    t: (key: string, params?: { value: string }) => `${key}:${params?.value}`,
+  },
+}));
+
 type Schema = Record<string, Record<string, Record<string, string>>>;
 
 describe('SSO placeholders', () => {
@@ -20,7 +27,7 @@ describe('SSO placeholders', () => {
     const { authorizerConfiguration } = getSSOUISchema('azure') as Schema;
 
     expect(authorizerConfiguration.principalDomain['ui:placeholder']).toBe(
-      'e.g. company.com'
+      'message.example-value:company.com'
     );
   });
 
@@ -44,16 +51,27 @@ describe('SSO placeholders', () => {
     const { authenticationConfiguration } = getSSOUISchema('google') as Schema;
 
     expect(authenticationConfiguration.authority['ui:placeholder']).toBe(
-      'e.g. https://accounts.google.com'
+      'message.example-value:https://accounts.google.com'
     );
     expect(
       getPublicClientUISchema('google').publicKeyUrls['ui:placeholder']
     ).toContain('googleapis.com');
   });
 
+  it('keeps the OIDC section title for Custom OIDC', () => {
+    const { authenticationConfiguration } = getSSOUISchema(
+      'custom-oidc'
+    ) as Schema;
+
+    expect(authenticationConfiguration.oidcConfiguration['ui:title']).toBe(
+      'OIDC Configuration'
+    );
+  });
+
   it('shows no provider example for providers without one', () => {
-    expect(
-      getPublicClientUISchema('saml').authority['ui:placeholder' as never]
-    ).toBeUndefined();
+    const { authority, publicKeyUrls } = getPublicClientUISchema('saml');
+
+    expect(authority['ui:placeholder' as never]).toBeUndefined();
+    expect(publicKeyUrls['ui:placeholder' as never]).toBeUndefined();
   });
 });

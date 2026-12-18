@@ -5386,6 +5386,7 @@
     "enter-test-suite-name": "Insira o nome do conjunto de testes",
     "enter-text-to-display-for-link": "Introduza o texto a apresentar para a ligação. Por exemplo, \"Documentos da empresa\".",
     "enter-title-here": "Introduza o título aqui",
+    "enter-value-example-and-press-enter": "Introduza um valor (ex. {{value}}) e prima Enter",
     "enter-your-registered-email": "Insira seu -mail registado para receber o link de redefinição de senha",
     "entities-matching-this-filter-will-not-trigger": "As entidades que correspondem a este filtro não acionarão o fluxo de trabalho.",
     "entity-already-exists": "{{entity}} já existe.",
