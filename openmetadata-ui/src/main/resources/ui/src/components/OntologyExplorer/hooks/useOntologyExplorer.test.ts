@@ -18,6 +18,7 @@ import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
 import { Paging } from '../../../generated/type/paging';
 import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import {
+  getGlossariesById,
   getGlossariesList,
   getGlossaryTermAssets,
   getGlossaryTerms,
@@ -25,6 +26,7 @@ import {
   getGlossaryTermsByIds,
   getOntologyDataGraph,
   getOntologySummary,
+  getRelationPage,
 } from '../../../rest/glossaryAPI';
 import { getMetrics } from '../../../rest/metricsAPI';
 import { listRelationshipTypes } from '../../../rest/ontologyAPI';
@@ -157,6 +159,71 @@ describe('useOntologyExplorer', () => {
       data: [loadedGlossary, filteredGlossary],
       paging: { total: 2 },
     });
+  });
+
+  it('keeps saved edits across overlapping pages and branches until refresh', async () => {
+    (getGlossariesById as jest.Mock).mockResolvedValue(filteredGlossary);
+    const term = { ...filteredTerm, displayName: 'Old name' };
+    const page = { nodes: [term], edges: [], paging: { after: 'next' } };
+    (getRelationPage as jest.Mock)
+      .mockResolvedValueOnce(page)
+      .mockResolvedValueOnce({
+        ...page,
+        nodes: [term, { ...term, id: 'second' }],
+      })
+      .mockResolvedValueOnce({
+        ...page,
+        edges: [
+          { id: 'edge', from: term.id, to: 'second', relationType: 'related' },
+        ],
+      })
+      .mockResolvedValueOnce({
+        ...page,
+        nodes: [{ ...term, displayName: 'Refreshed' }],
+      });
+    const { result } = renderHook(() =>
+      useOntologyExplorer({
+        scope: 'glossary',
+        glossaryId: filteredGlossary.id,
+      })
+    );
+    const currentTerm = () =>
+      result.current.combinedGraphData?.nodes.find(
+        (node) => node.id === term.id
+      );
+    await waitFor(() => expect(currentTerm()?.label).toBe('Old name'));
+
+    await act(async () => {
+      const pending = result.current.relationPages.more();
+      result.current.handleNodeDataUpdate(term.id, {
+        ...term,
+        displayName: 'Saved',
+        description: 'Edited',
+      });
+      await pending;
+    });
+
+    expect(currentTerm()).toMatchObject({
+      label: 'Saved',
+      description: 'Edited',
+    });
+
+    await act(async () => result.current.relationPages.expand(term.id));
+
+    expect(currentTerm()).toMatchObject({
+      label: 'Saved',
+      type: 'glossaryTerm',
+    });
+
+    act(() => result.current.relationPages.collapse(term.id));
+
+    expect(currentTerm()).toMatchObject({
+      label: 'Saved',
+      type: 'glossaryTermIsolated',
+    });
+
+    act(() => result.current.relationPages.refresh());
+    await waitFor(() => expect(currentTerm()?.label).toBe('Refreshed'));
   });
 
   it('loads a filtered glossary after the latest global request settles', async () => {
