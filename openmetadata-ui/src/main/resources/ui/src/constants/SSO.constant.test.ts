@@ -11,7 +11,11 @@
  *  limitations under the License.
  */
 
-import { getPublicClientUISchema, getSSOUISchema } from './SSO.constant';
+import {
+  getPublicClientUISchema,
+  getSSOUISchema,
+  PROVIDER_UI_SCHEMAS,
+} from './SSO.constant';
 
 jest.mock('../utils/i18next/LocalUtil', () => ({
   __esModule: true,
@@ -24,7 +28,9 @@ type Schema = Record<string, Record<string, Record<string, string>>>;
 
 describe('SSO placeholders', () => {
   it('shows a domain, not a URL, as the principal domain example', () => {
-    const { authorizerConfiguration } = getSSOUISchema('azure') as Schema;
+    const { authorizerConfiguration } = getSSOUISchema(
+      'azure'
+    ) as unknown as Schema;
 
     expect(authorizerConfiguration.principalDomain['ui:placeholder']).toBe(
       'message.example-value:company.com'
@@ -32,7 +38,9 @@ describe('SSO placeholders', () => {
   });
 
   it("shows the selected provider's examples", () => {
-    const { authenticationConfiguration } = getSSOUISchema('azure') as Schema;
+    const { authenticationConfiguration } = getSSOUISchema(
+      'azure'
+    ) as unknown as Schema;
     const oidc =
       authenticationConfiguration.oidcConfiguration as unknown as Schema[string];
 
@@ -48,7 +56,9 @@ describe('SSO placeholders', () => {
   });
 
   it('keeps Google examples for Google', () => {
-    const { authenticationConfiguration } = getSSOUISchema('google') as Schema;
+    const { authenticationConfiguration } = getSSOUISchema(
+      'google'
+    ) as unknown as Schema;
 
     expect(authenticationConfiguration.authority['ui:placeholder']).toBe(
       'message.example-value:https://accounts.google.com'
@@ -61,11 +71,48 @@ describe('SSO placeholders', () => {
   it('keeps the OIDC section title for Custom OIDC', () => {
     const { authenticationConfiguration } = getSSOUISchema(
       'custom-oidc'
-    ) as Schema;
+    ) as unknown as Schema;
 
     expect(authenticationConfiguration.oidcConfiguration['ui:title']).toBe(
       'OIDC Configuration'
     );
+  });
+
+  it("keeps the provider's own settings on fields that get an example", () => {
+    const hidden = { 'ui:widget': 'hidden', 'ui:hideError': true };
+    const azureSchema = PROVIDER_UI_SCHEMAS.azure;
+    PROVIDER_UI_SCHEMAS.azure = {
+      ...azureSchema,
+      authority: hidden,
+      clientId: hidden,
+      oidcConfiguration: {
+        ...(azureSchema.oidcConfiguration as object),
+        id: hidden,
+        discoveryUri: hidden,
+      },
+    };
+
+    try {
+      const { authenticationConfiguration } = getSSOUISchema(
+        'azure'
+      ) as unknown as Schema;
+      const oidc =
+        authenticationConfiguration.oidcConfiguration as unknown as Schema[string];
+
+      for (const field of [
+        authenticationConfiguration.authority,
+        authenticationConfiguration.clientId,
+        oidc.id,
+        oidc.discoveryUri,
+      ]) {
+        expect(field['ui:widget']).toBe('hidden');
+      }
+
+      // the provider's other OIDC fields are kept too
+      expect(oidc.tenant['ui:title']).toBe('OIDC Tenant');
+    } finally {
+      PROVIDER_UI_SCHEMAS.azure = azureSchema;
+    }
   });
 
   it('shows no provider example for providers without one', () => {
