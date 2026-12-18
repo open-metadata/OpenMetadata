@@ -183,7 +183,7 @@ const DimensionForm = ({ hookForm, isEditing }: DimensionFormProps) => {
                     aria-checked={color === swatch}
                     aria-label={t(labelKey)}
                     className={classNames(
-                      'dimension-color-swatch tw:size-6 tw:cursor-pointer tw:rounded-full tw:border-2 tw:border-transparent tw:p-0',
+                      'tw:size-6 tw:cursor-pointer tw:rounded-full tw:border-2 tw:border-transparent tw:p-0',
                       {
                         'selected tw:outline-2 tw:outline-offset-2 tw:outline-current':
                           color === swatch,

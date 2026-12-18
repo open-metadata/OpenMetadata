@@ -233,7 +233,7 @@ const TASK_TITLE_BUTTON_CLASS = classNames(
   'tw:*:data-text:items-center'
 );
 const ACTION_REQUIRED_CARD_CLASS = classNames(
-  'action-required-card d-flex flex-wrap justify-between items-center',
+  'd-flex flex-wrap justify-between items-center',
   'tw:my-6 tw:rounded-xl tw:border-[0.5px]',
   'tw:border-utility-gray-blue-100 tw:bg-linear-270',
   'tw:from-utility-blue-400/20 tw:from-[0.56%] tw:via-utility-blue-400/20',
@@ -1320,7 +1320,6 @@ export const TaskTabNew = ({
       return (
         <Box align="end" data-testid="task-cta-buttons" gap={2} justify="end">
           <Button
-            className="task-action-button"
             color="primary"
             data-testid="workflow-task-action-primary"
             isDisabled={!hasWorkflowAccess}
@@ -1602,7 +1601,6 @@ export const TaskTabNew = ({
   const renderAssigneeEditor = () => (
     <div className="w-full tw:mb-6" data-testid="assignees">
       <InlineEdit
-        className="assignees-edit-input"
         direction="horizontal"
         isLoading={isAssigneeLoading}
         onCancel={() => {
@@ -1769,7 +1767,7 @@ export const TaskTabNew = ({
       <div className={ACTION_REQUIRED_CARD_CLASS}>
         <div>
           <Typography
-            className="action-required-text tw:grow tw:text-secondary"
+            className="tw:grow tw:text-secondary"
             size="text-sm"
             weight="medium">
             {t('label.action-required')}
@@ -1934,7 +1932,7 @@ export const TaskTabNew = ({
               {t('message.proposed-changes-incomplete')}
             </Typography>
           )}
-          <div className="task-proposed-changes-fields tw:flex tw:flex-col tw:gap-2">
+          <div className="tw:flex tw:flex-col tw:gap-2">
             {Object.entries(proposedChanges ?? NO_PROPOSED_CHANGES).map(
               ([field, { added, removed }]) => {
                 const getUrl = FIELD_ROUTE_MAP[field];
@@ -1948,9 +1946,7 @@ export const TaskTabNew = ({
                   );
 
                 return (
-                  <div
-                    className="task-proposed-changes-field-row tw:flex tw:items-start tw:gap-2"
-                    key={field}>
+                  <div className="tw:flex tw:items-start tw:gap-2" key={field}>
                     <Typography
                       className="task-proposed-changes-field-name tw:min-w-[100px] tw:pt-0.5 tw:text-(length:--tw-text-xs)"
                       color="secondary"
@@ -1969,7 +1965,7 @@ export const TaskTabNew = ({
                         )}
                       </Typography>
                     ) : (
-                      <div className="task-proposed-changes-chips tw:flex tw:flex-wrap tw:gap-1">
+                      <div className="tw:flex tw:flex-wrap tw:gap-1">
                         {removed.map((val) =>
                           getUrl ? (
                             <Link

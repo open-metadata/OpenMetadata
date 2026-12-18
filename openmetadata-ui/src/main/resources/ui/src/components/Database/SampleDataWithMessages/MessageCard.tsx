@@ -65,10 +65,7 @@ const MessageCard = ({ message }: { message: string }) => {
   }, [isExpanded]);
 
   return (
-    <Accordion
-      allowsMultipleExpanded
-      className="message-card-collapse"
-      onExpandedChange={toggleExpanded}>
+    <Accordion allowsMultipleExpanded onExpandedChange={toggleExpanded}>
       <AccordionItem data-testid="message-card" id="1" key="1">
         <AccordionHeader className="tw:flex-row-reverse">
           {header}

@@ -159,7 +159,7 @@ const ProfilerSettings: FC<ProfilerSettingsProps> = ({
                 focusOnFirstError
                 noHtml5Validate
                 className={classNames(
-                  'rjsf no-header profiler-settings-form',
+                  'rjsf no-header',
                   // The dialog footer submits; hide RJSF's own button and the
                   // first group's divider row.
                   'tw:[&_button[type=submit]]:hidden tw:[&_.form-group:first-child]:mt-0 tw:[&_.form-group:first-child>.layout-space-horizontal]:hidden'

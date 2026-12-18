@@ -158,7 +158,7 @@ const ContractSchemaTable: React.FC<{
                 return (
                   <StatusIcon
                     className={classNames(
-                      'column-status-icon tw:text-md',
+                      'tw:text-md',
                       iconClass,
                       isColumnFailed
                         ? 'tw:text-utility-error-600'
@@ -177,9 +177,7 @@ const ContractSchemaTable: React.FC<{
   );
 
   return (
-    <Grid
-      className="layout-row layout-grid contract-schema-component-container"
-      style={{ ...getLayoutGutter(20) }}>
+    <Grid className="layout-row layout-grid" style={{ ...getLayoutGutter(20) }}>
       <Grid.Item className="layout-column" span={12}>
         <Table
           columns={schemaColumns}

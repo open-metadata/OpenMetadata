@@ -108,7 +108,7 @@ const DimensionalityHeatmap = ({
 
   if (!data || data.length === 0) {
     return (
-      <div className="dimensionality-heatmap__empty tw:flex tw:items-center tw:justify-center tw:p-10 tw:text-center">
+      <div className="tw:flex tw:items-center tw:justify-center tw:p-10 tw:text-center">
         <Typography as="span" className="tw:text-body tw:text-tertiary">
           {t('message.no-data-available')}
         </Typography>
@@ -117,12 +117,10 @@ const DimensionalityHeatmap = ({
   }
 
   return (
-    <div
-      aria-label={t('label.dimensionality')}
-      className="dimensionality-heatmap tw:w-full">
-      <div className="dimensionality-heatmap__layout tw:flex">
-        <div className="dimensionality-heatmap__labels-column tw:w-37.5 tw:shrink-0">
-          <div className="dimensionality-heatmap__header-corner tw:flex tw:h-7.5 tw:items-end tw:pb-0.5" />
+    <div aria-label={t('label.dimensionality')} className="tw:w-full">
+      <div className="tw:flex">
+        <div className="tw:w-37.5 tw:shrink-0">
+          <div className="tw:flex tw:h-7.5 tw:items-end tw:pb-0.5" />
           {heatmapData.map((row) => (
             <Tooltip
               arrow
@@ -130,7 +128,7 @@ const DimensionalityHeatmap = ({
               key={row.dimensionValue}
               title={row.dimensionValue}
               triggerClassName="tw:flex">
-              <div className="dimensionality-heatmap__dimension-label tw:mb-1 tw:block tw:h-5 tw:cursor-default tw:truncate tw:pr-5 tw:text-xs tw:leading-5 tw:font-medium tw:text-primary">
+              <div className="tw:mb-1 tw:block tw:h-5 tw:cursor-default tw:truncate tw:pr-5 tw:text-xs tw:leading-5 tw:font-medium tw:text-primary">
                 {row.dimensionValue}
               </div>
             </Tooltip>
@@ -138,15 +136,12 @@ const DimensionalityHeatmap = ({
         </div>
 
         <div
-          className={classNames(
-            'dimensionality-heatmap__scroll-wrapper tw:relative tw:flex-1 tw:overflow-hidden',
-            {
-              'tw:[--heatmap-fade-left:calc(var(--tw-spacing)*15)]':
-                showLeftIndicator,
-              'tw:[--heatmap-fade-right:calc(var(--tw-spacing)*15)]':
-                showRightIndicator,
-            }
-          )}>
+          className={classNames('tw:relative tw:flex-1 tw:overflow-hidden', {
+            'tw:[--heatmap-fade-left:calc(var(--tw-spacing)*15)]':
+              showLeftIndicator,
+            'tw:[--heatmap-fade-right:calc(var(--tw-spacing)*15)]':
+              showRightIndicator,
+          })}>
           {showLeftIndicator && (
             <div
               className={classNames(
@@ -169,7 +164,7 @@ const DimensionalityHeatmap = ({
               SCROLL_MASK_CLASS
             )}
             ref={containerRef}>
-            <div className="dimensionality-heatmap__header-row tw:mb-1 tw:flex tw:gap-1">
+            <div className="tw:mb-1 tw:flex tw:gap-1">
               {dateRange.map((date) => (
                 <div
                   aria-label={getDateLabel(date)}
@@ -182,7 +177,7 @@ const DimensionalityHeatmap = ({
 
             {heatmapData.map((row) => (
               <div
-                className="dimensionality-heatmap__data-row tw:mb-1 tw:flex tw:gap-1 tw:last:mb-0"
+                className="tw:mb-1 tw:flex tw:gap-1 tw:last:mb-0"
                 key={`row-${row.dimensionValue}`}>
                 {row.cells.map((cell) => (
                   <Tooltip
@@ -226,10 +221,10 @@ const DimensionalityHeatmap = ({
         </div>
       </div>
 
-      <div className="dimensionality-heatmap__legend tw:mt-4 tw:ml-38.5 tw:flex tw:flex-wrap tw:items-center tw:gap-6">
+      <div className="tw:mt-4 tw:ml-38.5 tw:flex tw:flex-wrap tw:items-center tw:gap-6">
         {LEGEND.map(({ status, label }) => (
           <div
-            className="dimensionality-heatmap__legend-item tw:flex tw:items-center tw:gap-1.5 tw:text-xs tw:font-medium tw:text-secondary"
+            className="tw:flex tw:items-center tw:gap-1.5 tw:text-xs tw:font-medium tw:text-secondary"
             key={status}>
             <div
               className={classNames(
