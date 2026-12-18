@@ -11,10 +11,10 @@
  *  limitations under the License.
  */
 import { AxiosError } from 'axios';
+import { applyPatch, deepClone } from 'fast-json-patch';
 import { TFunction } from 'i18next';
 import { EntityType } from '../enums/entity.enum';
 import { TagLabel } from '../generated/type/tagLabel';
-import { applyPatch, deepClone } from 'fast-json-patch';
 import {
   compareGuardingTags,
   mergeEntityStateUpdate,
@@ -276,6 +276,8 @@ describe('EntityUpdateUtils', () => {
       id: '1',
       tags: fqns.map(label),
     });
+    // An entity whose tags may be gone, as after removing the whole list.
+    type Untagged = { id: string; tags?: TagLabel[] };
     const tryApply =
       (
         document: ReturnType<typeof entity>,
@@ -344,7 +346,7 @@ describe('EntityUpdateUtils', () => {
 
     it('removes only the labels it saw when the whole list is removed', () => {
       const original = entity('A.PII');
-      const patch = compareGuardingTags(original, { id: '1' });
+      const patch = compareGuardingTags<Untagged>(original, { id: '1' });
 
       expect(
         applyPatch(deepClone(original), patch, true).newDocument.tags
@@ -356,7 +358,9 @@ describe('EntityUpdateUtils', () => {
     });
 
     it('is refused when a label the whole-list removal saw has changed', () => {
-      const patch = compareGuardingTags(entity('A.PII'), { id: '1' });
+      const patch = compareGuardingTags<Untagged>(entity('A.PII'), {
+        id: '1',
+      });
 
       expect(tryApply(entity('A.Public', 'A.PII'), patch)).toThrow();
     });
@@ -387,12 +391,14 @@ describe('EntityUpdateUtils', () => {
       });
     });
 
-    it('adds no test for a `tags` member that is not a tag list', () => {
-      const original = { id: '1', extension: { tags: 'old' } };
+    // A custom property named `tags` is not a tag list: clearing it must remove it, not empty it.
+    it('leaves a custom property named `tags` alone', () => {
+      const patch = compareGuardingTags(
+        { id: '1', extension: { tags: ['a', 'b'], team: 'x' } },
+        { id: '1', extension: { team: 'x' } }
+      );
 
-      expect(
-        compareGuardingTags(original, { id: '1', extension: { tags: 'new' } })
-      ).toEqual([{ op: 'replace', path: '/extension/tags', value: 'new' }]);
+      expect(patch).toEqual([{ op: 'remove', path: '/extension/tags' }]);
     });
   });
 

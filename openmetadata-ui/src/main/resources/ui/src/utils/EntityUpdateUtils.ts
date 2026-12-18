@@ -35,8 +35,12 @@ interface UpdateEntityFieldResult<T> {
   data?: T;
 }
 
-// A JSON patch op on a tag list, the entity's or a column's: `/tags`, `/columns/3/tags/2/style`.
-const TAG_LIST_PATH = /^(.*\/tags)(?:\/(\d+))?(?:\/|$)/;
+// A JSON patch op on the entity's tag list or a column's, nested columns included: `/tags`,
+// `/columns/3/tags/2/style`, `/columns/1/children/0/tags/1`. Other members named `tags`, such as a
+// custom property, are not tag lists.
+const TAG_LIST = '(?:/columns/\\d+(?:/children/\\d+)*)?/tags';
+const TAG_LIST_PATH = new RegExp(`^(${TAG_LIST})(?:/(\\d+))?(?:/|$)`);
+const WHOLE_TAG_LIST_PATH = new RegExp(`^${TAG_LIST}$`);
 
 const valueAt = (document: unknown, pointer: string): unknown =>
   pointer
@@ -61,7 +65,7 @@ const asTagList = (value: unknown): TagLabel[] | undefined =>
  * The tests make the server refuse such a patch instead, and the refusal reads as "changed
  * elsewhere, refresh and retry" (#40290).
  */
-export const compareGuardingTags = <T extends { tags?: TagLabel[] }>(
+export const compareGuardingTags = <T extends object>(
   original: T,
   updated: T
 ): Operation[] => {
@@ -69,7 +73,7 @@ export const compareGuardingTags = <T extends { tags?: TagLabel[] }>(
   // labels this copy holds can catch: remove the labels this copy holds, one by one, instead.
   const patch = compare(original, updated).flatMap((operation): Operation[] => {
     const list =
-      operation.op === 'remove' && /\/tags$/.test(operation.path)
+      operation.op === 'remove' && WHOLE_TAG_LIST_PATH.test(operation.path)
         ? asTagList(valueAt(original, operation.path))
         : undefined;
 
