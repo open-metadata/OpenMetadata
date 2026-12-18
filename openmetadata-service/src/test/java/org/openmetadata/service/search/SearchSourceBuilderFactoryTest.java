@@ -696,6 +696,21 @@ public class SearchSourceBuilderFactoryTest {
   }
 
   @Test
+  public void testQuerySqlTextRanksWithDescriptions() {
+    // A saved query's SQL text ranks in the description stage (#29853). It is indexed as `query`,
+    // so that field must not fall through to the structural stage.
+    OpenSearchSourceBuilderFactory factory =
+        new OpenSearchSourceBuilderFactory(shippedSearchSettings);
+    String queryJson =
+        serializeOpenSearchRequest(factory.getSearchSourceBuilderV2(Entity.QUERY, "orders", 0, 15));
+
+    String descriptionStage = clauseContaining(queryJson, "ranking:descriptionContext:text");
+    String structuralStage = clauseContaining(queryJson, "ranking:structuralContext");
+    assertTrue(descriptionStage.contains("\"query^"), descriptionStage);
+    assertFalse(structuralStage.contains("\"query^"), structuralStage);
+  }
+
+  @Test
   public void testCompositeStageWeightsSurviveTheCrossEntityMerge() {
     // all/dataAsset merges every entity type's searchFields into one stage. While weights were
     // normalised against the merged maximum, one entity type boosting a niche field set the ceiling

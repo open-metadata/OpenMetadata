@@ -583,7 +583,7 @@ public final class SearchRankingHelper {
   private static boolean isDescriptionContextField(String field) {
     String lowerField = field.toLowerCase(Locale.ROOT);
     return lowerField.contains("description")
-        || lowerField.equals("querytext")
+        || lowerField.equals("query")
         || lowerField.equals("extractedtext");
   }
 
