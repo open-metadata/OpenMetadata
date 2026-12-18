@@ -18,6 +18,9 @@ import os
 from unittest import TestCase
 
 import pytest
+from sqlalchemy import Column, MetaData, Table
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.schema import CreateTable
 
 from metadata.generated.schema.entity.data.table import DataType
 from metadata.ingestion.source.dashboard.superset.mixin import SupersetSourceMixin
@@ -289,3 +292,39 @@ def test_create_sqlalchemy_type_accepts_reflection_arguments():
 
     table = Table("b", MetaData(), Column("id", Integer), Column("g", reflected), schema="public")
     assert "g GEOMETRY" in str(CreateTable(table))
+
+
+class TestCreateSqlalchemyType:
+    """Placeholder types must accept reflected arguments without changing their bare rendering."""
+
+    def test_reflected_arguments_are_accepted_and_rendered(self):
+        geometry = create_sqlalchemy_type("GEOMETRY")
+
+        assert str(geometry("Point", "4326")) == "GEOMETRY(Point,4326)"
+
+    def test_keyword_arguments_are_accepted(self):
+        geometry = create_sqlalchemy_type("GEOMETRY")
+
+        assert str(geometry(timezone=True)) == "GEOMETRY"
+
+    @pytest.mark.parametrize(
+        "name,rendered",
+        [("GEOMETRY", "GEOMETRY"), ("TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITH TIME ZONE"), ("Map", "Map()")],
+    )
+    def test_a_bare_type_renders_as_before(self, name, rendered):
+        sqlalchemy_type = create_sqlalchemy_type(name)()
+
+        assert (str(sqlalchemy_type), repr(sqlalchemy_type)) == (rendered, f"{name}()")
+
+    def test_arguments_do_not_change_the_mapped_type(self):
+        geometry = create_sqlalchemy_type("GEOMETRY")
+
+        assert ColumnTypeParser.get_column_type(geometry("Point", "4326")) == ColumnTypeParser.get_column_type(
+            geometry()
+        )
+
+    def test_create_table_compiles_with_the_postgres_dialect(self):
+        geometry = create_sqlalchemy_type("GEOMETRY")
+        table = Table("places", MetaData(), Column("location", geometry("Point", "4326")))
+
+        assert "location GEOMETRY(Point,4326)" in str(CreateTable(table).compile(dialect=postgresql.dialect()))
