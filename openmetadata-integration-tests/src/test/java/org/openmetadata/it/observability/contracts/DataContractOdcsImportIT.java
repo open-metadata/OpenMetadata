@@ -651,19 +651,20 @@ public class DataContractOdcsImportIT {
         "An explicitly empty odcsElementExtensions did not clear the stored extensions");
   }
 
+  /** Malformed YAML is rejected before the target entity is looked up. */
   @Test
-  void testImportFromODCSYamlInvalid(TestNamespace ns) {
-    Table table = createTable(ns);
-
+  void testImportFromODCSYamlInvalid() {
     String invalidYaml = "this is not valid yaml: [[[";
 
-    assertThrows(
-        Exception.class,
-        () ->
-            SdkClients.adminClient()
-                .dataContracts()
-                .importFromODCSYaml(invalidYaml, table.getId(), "table"),
-        "Import should fail for invalid YAML content");
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .dataContracts()
+                    .importFromODCSYaml(invalidYaml, UUID.randomUUID(), "table"));
+
+    assertEquals(400, error.getStatusCode(), error::getMessage);
   }
 
   @Test
