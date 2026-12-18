@@ -15,7 +15,6 @@ import { DateRangeObject } from 'Models';
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { WILD_CARD_CHAR } from '../../../constants/char.constants';
 import { PAGE_SIZE_BASE } from '../../../constants/constants';
-import { INITIAL_CHART_FILTER } from '../../../constants/DataInsight.constants';
 import {
   DEFAULT_RANGE_DATA,
   DEFAULT_SELECTED_RANGE,
@@ -32,6 +31,10 @@ import { getListKPIs } from '../../../rest/KpiAPI';
 import { searchQuery } from '../../../rest/searchAPI';
 import { getTags } from '../../../rest/tagAPI';
 import advancedSearchClassBase from '../../../utils/AdvancedSearchClassBase';
+import {
+  getCurrentMillis,
+  getEpochMillisForPastDays,
+} from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import Loader from '../../common/Loader/Loader';
 import { SearchDropdownOption } from '../../SearchDropdown/SearchDropdown.interface';
@@ -65,8 +68,12 @@ const DataInsightProvider = ({ children }: DataInsightProviderProps) => {
     Record<SystemChartType, DataInsightCustomChartResult>
   >({} as Record<SystemChartType, DataInsightCustomChartResult>);
 
-  const [chartFilter, setChartFilter] =
-    useState<ChartFilter>(INITIAL_CHART_FILTER);
+  // Computed on mount, not at import, so the default range follows the
+  // current day when the app stays open past midnight.
+  const [chartFilter, setChartFilter] = useState<ChartFilter>(() => ({
+    startTs: getEpochMillisForPastDays(DEFAULT_SELECTED_RANGE.days),
+    endTs: getCurrentMillis(),
+  }));
   const [kpiList, setKpiList] = useState<Array<Kpi>>([]);
   const [isKpiLoading, setIsKpiLoading] = useState(true);
   const [selectedDaysFilter, setSelectedDaysFilter] = useState(
@@ -303,7 +310,6 @@ const DataInsightProvider = ({ children }: DataInsightProviderProps) => {
     getTierTag();
     fetchDefaultTeamOptions();
     fetchKpiList();
-    setChartFilter(INITIAL_CHART_FILTER);
   }, []);
 
   return (
