@@ -153,8 +153,11 @@ Revisit if domain-scoped graph loads become a latency complaint.
 - Searching and revealing nodes in large lineages avoid full-index leading-wildcard scans, redundant
   `".*"` terms regex compilation, and repeated multi-hop walks when `LineageGraphCache` is enabled.
 - Because `displayName` is included in the cached slim walk and `LineageGraphCache` is currently
-  invalidated on lineage edge mutations rather than entity metadata edits, deployments with
-  `enableCaching=true` accept up to the configured `cacheTTLSeconds` (default 300s) of staleness for
-  `displayName`-based lineage search matches after an entity rename, and in-memory matching uses
-  `Locale.ROOT` case folding rather than ES/OS analyzer folding. Revisit if entity-rename
-  invalidation on `LineageGraphCache` is needed when caching is enabled by default.
+  invalidated on lineage edge mutations rather than entity metadata edits, deployments where
+  `lineageSettings.graphPerformanceConfig.enableCaching` is `true` (the schema default in
+  `lineageSettings.json` and fallback in `LineageGraphConfiguration`, whereas fresh installs
+  currently seed `false` in `SettingsCache`) accept up to `cacheTTLSeconds` (default 300s) of
+  staleness for `displayName`-based lineage search matches after an entity rename, and in-memory
+  matching uses `Locale.ROOT` case folding rather than ES/OS analyzer folding. Revisit by wiring
+  `LineageGraphCache` invalidation on entity `displayName` updates if post-rename staleness becomes
+  a user complaint.
