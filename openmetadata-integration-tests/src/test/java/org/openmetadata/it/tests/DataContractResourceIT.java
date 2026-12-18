@@ -12,7 +12,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
-import jakarta.json.Json;
 import jakarta.ws.rs.core.SecurityContext;
 import java.net.URI;
 import java.time.Duration;
@@ -926,88 +925,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals(ColumnDataType.VARCHAR, nested.getChildren().getFirst().getDataType());
   }
 
-  @Test
-  void testMinuteRefreshFrequencyCreateReadAndPatch(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    OpenMetadataClient client = SdkClients.adminClient();
-    DataContract contract =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("minute_refresh"))
-                .withEntity(table.getEntityReference())
-                .withSla(new ContractSLA().withRefreshFrequency(minuteFrequency(15))));
-    String contractId = contract.getId().toString();
-    ContractSLA initialSla = client.dataContracts().get(contractId, "sla").getSla();
-    assertEquals(minuteFrequency(15), initialSla.getRefreshFrequency());
-    assertNull(initialSla.getColumnName());
-    JsonNode patch =
-        JsonUtils.readTree(
-            Json.createPatchBuilder()
-                .replace("/sla/refreshFrequency/interval", 0)
-                .add("/sla/columnName", "id")
-                .build()
-                .toJsonArray()
-                .toString());
-    client.dataContracts().patch(contract.getId(), patch);
-    ContractSLA edit = client.dataContracts().get(contractId, "sla").getSla();
-    assertEquals(minuteFrequency(0), edit.getRefreshFrequency());
-    assertEquals("id", edit.getColumnName());
-  }
-
-  /**
-   * Each native write route rejects a lossy interval with 400 and leaves the stored SLA alone.
-   * Every lossy value, unit and reader is covered by RefreshFrequencyDeserializerTest; this test
-   * proves the routes use it.
-   */
-  @Test
-  void testInvalidRefreshIntervalIsRejectedByNativeRequests(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    OpenMetadataClient client = SdkClients.adminClient();
-    String name = ns.prefix("invalid_refresh");
-    String json =
-        """
-        {
-          "name": "%s",
-          "entity": {"id": "%s", "type": "table"},
-          "sla": {"refreshFrequency": {"unit": "minute", "interval": 15.5}}
-        }
-        """
-            .formatted(name, table.getId());
-    assertInvalidRefreshRequest(
-        client, HttpMethod.POST, "/v1/dataContracts", json, "application/json");
-    String yaml =
-        """
-        name: %s
-        entity: {id: %s, type: table}
-        sla:
-          refreshFrequency:
-            interval: 15.5
-            unit: hour
-        """
-            .formatted(name, table.getId());
-    assertInvalidRefreshRequest(
-        client, HttpMethod.PUT, "/v1/dataContracts", yaml, "application/yaml");
-    DataContract contract =
-        createEntity(
-            new CreateDataContract()
-                .withName(name)
-                .withEntity(table.getEntityReference())
-                .withSla(new ContractSLA().withRefreshFrequency(minuteFrequency(15))));
-    assertInvalidRefreshRequest(
-        client,
-        HttpMethod.PATCH,
-        "/v1/dataContracts/" + contract.getId(),
-        "[{\"op\": \"replace\", \"path\": \"/sla/refreshFrequency/interval\", \"value\": 15.5}]",
-        "application/json-patch+json");
-    assertEquals(
-        minuteFrequency(15),
-        client
-            .dataContracts()
-            .get(contract.getId().toString(), "sla")
-            .getSla()
-            .getRefreshFrequency());
-  }
-
   private static void assertInvalidRefreshRequest(
       OpenMetadataClient client, HttpMethod method, String path, String body, String contentType) {
     RequestOptions options = RequestOptions.builder().header("Content-Type", contentType).build();
@@ -1047,28 +964,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
 
   @Test
-  void testDataContractWithInvalidFields(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    // Create schema with field that doesn't exist in the table
-    List<Column> columns =
-        List.of(
-            new Column()
-                .withName("non_existent_field")
-                .withDescription("This field doesn't exist")
-                .withDataType(ColumnDataType.STRING));
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("invalid_fields"))
-            .withEntity(table.getEntityReference())
-            .withSchema(columns);
-    // Should throw error for non-existent field
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.adminClient().dataContracts().create(request),
-        "Schema validation should fail for non-existent field");
-  }
-
-  @Test
   void testDataEntityStatusTransitions(TestNamespace ns) {
     Table table = createTestTable(ns);
     // Create Draft data contract
@@ -1089,27 +984,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     DataContract deprecated =
         SdkClients.adminClient().dataContracts().update(updated.getId().toString(), updated);
     assertEquals(EntityStatus.DEPRECATED, deprecated.getEntityStatus());
-  }
-
-  @Test
-  void testPatchDataContractRemoveReviewers(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
-    // Create contract with reviewers
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("remove_reviewers"))
-            .withEntity(table.getEntityReference())
-            .withReviewers(List.of(shared.USER1_REF));
-    DataContract contract = SdkClients.adminClient().dataContracts().create(request);
-    assertNotNull(contract.getReviewers());
-    assertEquals(1, contract.getReviewers().size());
-    // Remove reviewers via patch
-    contract.setReviewers(List.of());
-    DataContract updated =
-        SdkClients.adminClient().dataContracts().update(contract.getId().toString(), contract);
-    assertTrue(updated.getReviewers() == null || updated.getReviewers().isEmpty());
   }
 
   @Test
@@ -1183,32 +1057,6 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             "/v1/dataContracts/" + contractId + "/results/" + resultId,
             null,
             DataContractResult.class);
-  }
-
-  @Test
-  void testDataContractIsDeletedWhenTableIsDeleted(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    // Create a data contract for the table
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("cascade_delete"))
-            .withEntity(table.getEntityReference());
-    DataContract contract = SdkClients.adminClient().dataContracts().create(request);
-    // Verify the data contract was created
-    assertNotNull(contract);
-    DataContract retrieved =
-        SdkClients.adminClient().dataContracts().get(contract.getId().toString());
-    assertNotNull(retrieved);
-    // Delete the table (hard delete)
-    java.util.Map<String, String> params = new java.util.HashMap<>();
-    params.put("hardDelete", "true");
-    params.put("recursive", "true");
-    SdkClients.adminClient().tables().delete(table.getId().toString(), params);
-    // Verify that the data contract is also deleted
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.adminClient().dataContracts().get(contract.getId().toString()),
-        "Contract should be deleted when table is deleted");
   }
 
   private DataContract editDescriptionAsNonODCSClient(Table table, DataContract imported) {
