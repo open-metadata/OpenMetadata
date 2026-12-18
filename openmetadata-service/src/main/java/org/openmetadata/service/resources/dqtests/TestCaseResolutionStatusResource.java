@@ -183,7 +183,9 @@ public class TestCaseResolutionStatusResource
       @Parameter(
               description =
                   "1-based page to return instead of a cursor: the page that starts at "
-                      + "`(page - 1) * limit`. Takes precedence over `offset`.",
+                      + "`(page - 1) * limit`. Takes precedence over `offset`. "
+                      + "For permission-scoped results, follow `paging.after` if the scan "
+                      + "needs more than one batch to reach this page.",
               schema = @Schema(type = "integer"))
           @QueryParam("page")
           @Min(value = 1, message = "must be greater than or equal to 1")

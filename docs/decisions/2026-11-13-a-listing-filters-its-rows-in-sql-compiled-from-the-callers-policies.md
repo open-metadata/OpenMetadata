@@ -94,3 +94,7 @@ a short or empty page. The total counts the readable rows seen so far and is a l
 more candidates remain. The Incident Manager uses the continuation for forward navigation through
 individual incidents. This keeps permission checks bounded and lets the caller reach readable
 incidents beyond the first batch.
+
+A numbered page that exceeds the scan window keeps its requested readable offset in the
+continuation. Permission decisions are cached for at most 1,000 test cases within a request.
+Permission-scoped test result searches apply the same check within the 10,000-hit search window.

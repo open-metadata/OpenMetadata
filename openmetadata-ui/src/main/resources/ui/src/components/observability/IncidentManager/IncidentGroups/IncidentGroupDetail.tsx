@@ -69,6 +69,7 @@ const IncidentGroupDetail = ({
     isError,
     handlePageChange,
     handlePageSizeChange,
+    retry,
     refresh,
   } = useIncidentGroupIncidents({
     group,
@@ -174,7 +175,7 @@ const IncidentGroupDetail = ({
         {isError ? (
           <IncidentGroupsLoadError
             data-testid="incident-group-incidents-error"
-            onRetry={refresh}
+            onRetry={retry}
           />
         ) : (
           <IncidentList

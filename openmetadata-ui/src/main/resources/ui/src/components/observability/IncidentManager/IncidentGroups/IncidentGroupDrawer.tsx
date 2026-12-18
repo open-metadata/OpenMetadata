@@ -102,6 +102,7 @@ const IncidentGroupDrawer = ({
     isError,
     handlePageChange,
     handlePageSizeChange,
+    retry,
     refresh,
   } = useIncidentGroupIncidents({
     group,
@@ -229,7 +230,7 @@ const IncidentGroupDrawer = ({
                     {isError ? (
                       <IncidentGroupsLoadError
                         data-testid="incident-group-incidents-error"
-                        onRetry={refresh}
+                        onRetry={retry}
                       />
                     ) : (
                       <IncidentList

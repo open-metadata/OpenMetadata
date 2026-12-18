@@ -7,10 +7,11 @@ import static org.openmetadata.service.util.jdbi.JdbiUtils.getOffset;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import jakarta.ws.rs.core.SecurityContext;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -111,30 +112,35 @@ final class TestCaseRowAuthorization {
       final Function<R, String> testCaseFqn,
       final ResultList<R> batch) {
     final Predicate<R> canRead = readableRows(securityContext, testCaseFqn);
-    final List<R> data = new ArrayList<>();
-    final long endOffset = (long) start.requestedOffset() + limit;
-    int total = start.readableBefore();
-    int rowOffset = start.rowOffset();
+    final List<R> candidates = batch.getData();
+    final int[] readable =
+        IntStream.range(0, candidates.size())
+            .filter(index -> canRead.test(candidates.get(index)))
+            .toArray();
+    final int first = Math.min(start.requestedOffset() - start.readableBefore(), readable.length);
+    final int end = (int) Math.min((long) first + limit, readable.length);
+    final List<R> data = Arrays.stream(readable, first, end).mapToObj(candidates::get).toList();
+    final ScanPosition next =
+        nextPosition(start, limit, readable, end, batch.getPaging().getAfter());
+    return new VisiblePage<>(data, start.readableBefore() + readable.length, next);
+  }
+
+  private static ScanPosition nextPosition(
+      final ScanPosition start,
+      final int limit,
+      final int[] readable,
+      final int end,
+      final String nextBatchCursor) {
     ScanPosition next = null;
-    for (final R row : batch.getData()) {
-      if (canRead.test(row)) {
-        if (total >= start.requestedOffset() && total < endOffset) {
-          data.add(row);
-        } else if (limit > 0 && total >= endOffset && next == null) {
-          next = new ScanPosition(rowOffset, total, total);
-        }
-        total++;
-      }
-      rowOffset++;
-    }
-    if (limit > 0 && next == null && batch.getPaging().getAfter() != null) {
+    final int seen = start.readableBefore() + end;
+    if (limit > 0 && end < readable.length) {
+      next = new ScanPosition(start.rowOffset() + readable[end], seen, seen);
+    } else if (limit > 0 && nextBatchCursor != null) {
       next =
           new ScanPosition(
-              getOffset(batch.getPaging().getAfter()),
-              total,
-              Math.max(start.requestedOffset(), total));
+              getOffset(nextBatchCursor), seen, Math.max(start.requestedOffset(), seen));
     }
-    return new VisiblePage<>(List.copyOf(data), total, next);
+    return next;
   }
 
   private <R> Predicate<R> readableRows(

@@ -11,22 +11,22 @@
  *  limitations under the License.
  */
 
-import { skipToken, useQuery } from '@tanstack/react-query';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 import { DEFAULT_DOMAIN_VALUE } from '../../../../constants/constants';
 import { TestCaseIncidentGroup } from '../../../../generated/tests/testCaseIncidentGroup';
 import { TestCaseResolutionStatus } from '../../../../generated/tests/testCaseResolutionStatus';
-import { Paging } from '../../../../generated/type/paging';
 import { usePageSizeState } from '../../../../hooks/paging/usePageSizeState';
 import { useDomainStore } from '../../../../hooks/useDomainStore';
-import {
-  getListTestCaseIncidentStatus,
-  IncidentCursor,
-} from '../../../../rest/incidentManagerAPI';
+import { getListTestCaseIncidentStatus } from '../../../../rest/incidentManagerAPI';
 import { incidentGroupIncidentsQueryKey } from '../../../../rest/queries/incidentGroupsQuery';
-import { computeTotalPages } from '../../../../utils/PaginationUtils';
-import { getIncidentGroupIncidentsQuery } from './IncidentGroupIncidents.utils';
-import { IncidentGroupFilters } from './IncidentGroups.types';
+import {
+  getAdjacentIncidentPage,
+  getIncidentGroupIncidentsQuery,
+  getIncidentPageCount,
+  getNextIncidentPage,
+} from './IncidentGroupIncidents.utils';
+import { IncidentGroupFilters, IncidentPage } from './IncidentGroups.types';
 import { getIncidentGroupKey } from './IncidentGroups.utils';
 
 interface UseIncidentGroupIncidentsProps {
@@ -38,12 +38,6 @@ interface UseIncidentGroupIncidentsProps {
 
 const NO_INCIDENTS: TestCaseResolutionStatus[] = [];
 
-interface IncidentPage {
-  number: number;
-  offset?: IncidentCursor;
-  previous?: IncidentPage;
-}
-
 interface IncidentNavigation {
   scope: string;
   page: IncidentPage;
@@ -51,27 +45,6 @@ interface IncidentNavigation {
 }
 
 const FIRST_PAGE: IncidentPage = { number: 1 };
-
-const getNextPage = (
-  page: IncidentPage,
-  paging?: Paging
-): IncidentPage | undefined => {
-  const after = paging?.after;
-
-  return after && after !== page.offset
-    ? { number: page.number + 1, offset: after, previous: page }
-    : undefined;
-};
-
-const getTotalPages = (
-  page: IncidentPage,
-  pageSize: number,
-  next?: IncidentPage,
-  paging?: Paging
-) =>
-  next
-    ? Math.max(next.number, computeTotalPages(pageSize, paging?.total ?? 0))
-    : page.number;
 
 /**
  * The incidents of one group, a page at a time. Nothing is read without a
@@ -84,6 +57,7 @@ export const useIncidentGroupIncidents = ({
   group,
   filters,
 }: UseIncidentGroupIncidentsProps) => {
+  const queryClient = useQueryClient();
   const { activeDomain } = useDomainStore();
   const domain =
     activeDomain === DEFAULT_DOMAIN_VALUE ? undefined : activeDomain;
@@ -129,18 +103,19 @@ export const useIncidentGroupIncidents = ({
   });
 
   const { refetch } = incidentsQuery;
+  const retry = useCallback(() => {
+    void refetch();
+  }, [refetch]);
   const refresh = useCallback(() => {
-    void refetch().then(({ data }) => {
-      const previous = page.previous;
-      if (previous && data && data.data.length === 0 && !data.paging.after) {
-        setNavigation((current) =>
-          current?.scope === scope && current.page === page
-            ? { ...current, page: previous }
-            : current
-        );
-      }
+    // A status update can land after the time range used by the current cursor.
+    setNavigation((current) =>
+      current?.scope === scope ? undefined : current
+    );
+    void queryClient.invalidateQueries({
+      queryKey: incidentGroupIncidentsQueryKey({ scope }),
+      exact: true,
     });
-  }, [page, refetch, scope]);
+  }, [queryClient, scope]);
 
   const {
     data: shown,
@@ -151,10 +126,13 @@ export const useIncidentGroupIncidents = ({
   const hasError = isError && !isFetching;
   const response = hasError ? undefined : shown;
   const paging = response?.paging;
-  const next = getNextPage(page, isPlaceholderData ? undefined : paging);
+  const next = getNextIncidentPage(
+    page,
+    isPlaceholderData ? undefined : paging
+  );
 
   const handlePageChange = (nextPage: number) => {
-    const target = nextPage < page.number ? page.previous : next;
+    const target = getAdjacentIncidentPage(page, nextPage, next);
     const upperBound = endTs ?? shown?.upperBound;
     if (
       target &&
@@ -170,13 +148,14 @@ export const useIncidentGroupIncidents = ({
     incidents: response?.data ?? NO_INCIDENTS,
     paging,
     currentPage: page.number,
-    totalPages: getTotalPages(page, pageSize, next, paging),
+    totalPages: getIncidentPageCount(page, pageSize, next, paging),
     pageSize,
     isLoading: isFetching,
     // A retry clears the error while it runs, so the list shows it working.
     isError: hasError,
     handlePageChange,
     handlePageSizeChange: setPageSize,
+    retry,
     refresh,
   };
 };
