@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -190,7 +189,7 @@ class DataContractTestSuiteIT {
    * Pre-fix the PATCH returned HTTP 500; with the fix it returns 200 and the suite is restored.
    */
   @Test
-  void testUpdateContractAfterTestSuiteSoftDeleted(TestNamespace ns) throws Exception {
+  void testUpdateContractAfterTestSuiteSoftDeleted(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTable(ns);
 
@@ -338,7 +337,7 @@ class DataContractTestSuiteIT {
    * suite and re-link the contract, rather than crashing on the missing row.
    */
   @Test
-  void testUpdateContractAfterTestSuiteHardDeleted(TestNamespace ns) throws Exception {
+  void testUpdateContractAfterTestSuiteHardDeleted(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTable(ns);
 
@@ -365,21 +364,21 @@ class DataContractTestSuiteIT {
 
     // Hard-delete the suite through the DQ DELETE endpoint (recursive hard-delete, since a logical
     // suite does not own the test cases it aggregates).
-    Map<String, String> hardDeleteParams = new HashMap<>();
-    hardDeleteParams.put("hardDelete", "true");
-    client.testSuites().delete(suiteId.toString(), hardDeleteParams);
+    client.testSuites().delete(suiteId.toString(), Map.of("hardDelete", "true"));
 
     // The row is gone, but the contract still references it.
-    assertThrows(
-        OpenMetadataException.class,
-        () -> client.testSuites().get(suiteId.toString(), "tests,pipelines"),
+    assertEquals(
+        404,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> client.testSuites().get(suiteId.toString(), "tests,pipelines"))
+            .getStatusCode(),
         "Hard-deleted suite must be gone entirely");
-    DataContract preUpdate = client.dataContracts().get(contract.getId().toString());
-    assertNotNull(preUpdate.getTestSuite(), "The contract still carries the dangling reference");
+    DataContract toPatch = client.dataContracts().get(contract.getId().toString());
+    assertNotNull(toPatch.getTestSuite(), "The contract still carries the dangling reference");
 
     // The fix must mint a brand-new suite (no fqnHash collision because the row is gone) and
     // re-link the contract to it. Update must not crash.
-    DataContract toPatch = client.dataContracts().get(contract.getId().toString());
     toPatch.setDisplayName("Updated after suite hard-delete");
     DataContract updated = client.dataContracts().update(contract.getId().toString(), toPatch);
     assertEquals("Updated after suite hard-delete", updated.getDisplayName());
