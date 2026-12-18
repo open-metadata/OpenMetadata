@@ -13,22 +13,9 @@
 import {
   getNodeOptionSubtitle,
   getVisibleOptions,
-  splitFqnParts,
 } from './LineageSearchSelect.utils';
 
 describe('LineageSearchSelect.utils', () => {
-  describe('splitFqnParts', () => {
-    it('splits dot-separated segments while keeping quoted dots intact', () => {
-      expect(
-        splitFqnParts('"Prod.Data".db_main.schema_1.view_dim_countries')
-      ).toEqual(['Prod.Data', 'db_main', 'schema_1', 'view_dim_countries']);
-    });
-
-    it('returns an empty list for an empty FQN', () => {
-      expect(splitFqnParts('')).toEqual([]);
-    });
-  });
-
   describe('getNodeOptionSubtitle', () => {
     it('shows parent hierarchy when displayName matches name', () => {
       expect(
@@ -48,6 +35,15 @@ describe('LineageSearchSelect.utils', () => {
           displayName: 'view_dim_countries_entities',
         })
       ).toBe('Looker › model › finance_view_dim_countries_entities_view');
+    });
+
+    it('keeps quoted dotted segments whole', () => {
+      expect(
+        getNodeOptionSubtitle({
+          fullyQualifiedName: '"Prod.Data".db_main.schema_1.view_dim_countries',
+          name: 'view_dim_countries',
+        })
+      ).toBe('Prod.Data › db_main › schema_1');
     });
 
     it('returns undefined for a single-segment FQN without distinct displayName', () => {

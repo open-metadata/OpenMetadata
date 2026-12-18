@@ -495,15 +495,8 @@ const LineageSearchSelect = () => {
   }
 
   const searchingIndicator = (
-    <Box
-      align="center"
-      data-testid="lineage-search-loading"
-      gap={2}
-      justify="center">
-      <Loader size="x-small" />
-      <Typography color="secondary" size="text-sm">
-        {t('label.searching')}
-      </Typography>
+    <Box className="tw:py-2" justify="center">
+      <Loader dataTestId="lineage-search-loading" size="x-small" />
     </Box>
   );
 
@@ -541,9 +534,7 @@ const LineageSearchSelect = () => {
         <ListBoxLoadMoreItem
           isLoading={isSearching && displayedOptions.length > 0}
           onLoadMore={loadMoreData}>
-          <Box className="tw:py-2" justify="center">
-            {searchingIndicator}
-          </Box>
+          {searchingIndicator}
         </ListBoxLoadMoreItem>
       </Select.ComboBox>
       {isRevealing && (

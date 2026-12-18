@@ -333,7 +333,7 @@ describe('LineageSearchSelect', () => {
     expect(screen.getAllByTestId('option-test1')).toHaveLength(1);
   });
 
-  it('shows Searching instead of No data while a remote search is in flight', async () => {
+  it('shows a loader instead of No data while a remote search is in flight', async () => {
     let resolveSearch: (value: unknown[]) => void = () => {};
     (searchLineageNodes as jest.Mock).mockImplementation(
       () =>
@@ -533,7 +533,7 @@ describe('LineageSearchSelect', () => {
           },
           position: { x: 0, y: 0 },
         },
-      ],
+      ] as typeof mockedNodes,
     });
     render(<LineageSearchSelect />);
     await openDropdown();

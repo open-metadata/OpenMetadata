@@ -12,38 +12,9 @@
  */
 import { INITIAL_NODE_ITEMS_LENGTH } from '../../../../constants/Lineage.constants';
 import type { LineageSearchMatch } from '../../../../interface/lineage.interface';
+import Fqn from '../../../../utils/Fqn';
 
 const SUBTITLE_SEPARATOR = ' › ';
-
-/** Splits a dot-separated FQN while keeping quoted segments intact. */
-export const splitFqnParts = (fqn: string): string[] => {
-  if (!fqn) {
-    return [];
-  }
-  const parts: string[] = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < fqn.length; i++) {
-    const ch = fqn[i];
-    if (ch === '"') {
-      if (inQuotes && fqn[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === '.' && !inQuotes) {
-      parts.push(current);
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-  parts.push(current);
-
-  return parts.filter(Boolean);
-};
 
 /**
  * Secondary path label shown under a lineage search option so distinct assets
@@ -53,7 +24,8 @@ export const splitFqnParts = (fqn: string): string[] => {
 export const getNodeOptionSubtitle = (
   match: Pick<LineageSearchMatch, 'fullyQualifiedName' | 'name' | 'displayName'>
 ): string | undefined => {
-  const parts = splitFqnParts(match.fullyQualifiedName ?? '');
+  const fqn = match.fullyQualifiedName ?? '';
+  const parts = fqn ? Fqn.split(fqn).map((part) => Fqn.unquoteName(part)) : [];
   if (parts.length === 0) {
     return undefined;
   }
