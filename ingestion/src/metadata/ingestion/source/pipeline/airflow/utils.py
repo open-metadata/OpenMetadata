@@ -56,10 +56,13 @@ def get_schedule_interval(pipeline_data: dict[str, Any]) -> str | None:  # noqa:
                             return timetable_class().summary
                         except (TypeError, AttributeError):
                             return "Cron Based"
-                    if "NullTimetable" in expression_class:
+                    if expression_class == "airflow.timetables.simple.NullTimetable":
                         # Airflow 3.x serializes `schedule=None` DAGs as a
                         # NullTimetable. Its `.summary` is the literal string
                         # "None", so return Python None instead of that string.
+                        # Match the exact serialized type so a custom timetable
+                        # whose name contains "NullTimetable" (e.g.
+                        # `demo_timetables.NonNullTimetable`) is not caught here.
                         return None
                     # Try to instantiate with no arguments
                     try:

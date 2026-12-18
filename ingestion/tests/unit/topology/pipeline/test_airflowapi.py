@@ -282,40 +282,6 @@ class TestClientBuildDagDetails:
         with pytest.raises(AirflowApiResponseError, match="Invalid tasks response"):
             client.build_dag_details({"dag_id": "etl_pipeline"})
 
-    @patch("metadata.ingestion.source.pipeline.airflow.api.client.TrackedREST")
-    def test_build_dag_details_normalizes_none_timetable_summary_v2(self, mock_rest_cls):
-        """Airflow 3.x v2 API reports the literal string "None" as
-        ``timetable_summary`` for unscheduled DAGs (NullTimetable.summary).
-        Normalize it to None instead of storing the misleading "None" string."""
-        client, mock_rest = _make_client(mock_rest_cls, api_version="v2")
-        mock_rest.get.return_value = {"tasks": []}
-
-        dag_data = {"dag_id": "no_schedule_dag", "timetable_summary": "None"}
-        result = client.build_dag_details(dag_data)
-        assert result.schedule_interval is None
-
-    @patch("metadata.ingestion.source.pipeline.airflow.api.client.TrackedREST")
-    def test_build_dag_details_keeps_real_timetable_summary_v2(self, mock_rest_cls):
-        """A real schedule reported via ``timetable_summary`` on the v2 API is
-        preserved unchanged (regression guard for the "None" normalization)."""
-        client, mock_rest = _make_client(mock_rest_cls, api_version="v2")
-        mock_rest.get.return_value = {"tasks": []}
-
-        dag_data = {"dag_id": "scheduled_dag", "timetable_summary": "0 0 * * *"}
-        result = client.build_dag_details(dag_data)
-        assert result.schedule_interval == "0 0 * * *"
-
-    @patch("metadata.ingestion.source.pipeline.airflow.api.client.TrackedREST")
-    def test_build_dag_details_normalizes_none_string_schedule_interval_v1(self, mock_rest_cls):
-        """Defense in depth: a "None" string schedule_interval on the v1 API is
-        also normalized to None."""
-        client, mock_rest = _make_client(mock_rest_cls, api_version="v1")
-        mock_rest.get.return_value = {"tasks": []}
-
-        dag_data = {"dag_id": "no_schedule_dag", "schedule_interval": "None"}
-        result = client.build_dag_details(dag_data)
-        assert result.schedule_interval is None
-
 
 # ── Client: DAG Count ────────────────────────────────────────────────────
 

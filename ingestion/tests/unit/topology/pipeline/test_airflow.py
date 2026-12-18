@@ -626,6 +626,32 @@ class TestAirflow(TestCase):
             }
             self.assertEqual(get_schedule_interval(pipeline_data), "@hourly")
 
+    def test_get_schedule_interval_preserves_custom_non_null_timetable(self):
+        """
+        Regression: a custom timetable whose class name contains
+        ``NullTimetable`` (e.g. ``demo_timetables.NonNullTimetable``) but
+        whose ``.summary`` is a real schedule must NOT be caught by the
+        ``airflow.timetables.simple.NullTimetable`` short-circuit. The
+        ``__type`` is matched exactly, so the custom summary is preserved.
+        """
+
+        class _NonNullTimetable:
+            @property
+            def summary(self) -> str:
+                return "0 9 * * MON"
+
+        with patch(
+            "metadata.ingestion.source.pipeline.airflow.utils.import_from_module",
+            return_value=_NonNullTimetable,
+        ):
+            pipeline_data = {
+                "timetable": {
+                    "__type": "demo_timetables.NonNullTimetable",
+                    "__var": {},
+                }
+            }
+            self.assertEqual(get_schedule_interval(pipeline_data), "0 9 * * MON")
+
     @patch("metadata.ingestion.source.pipeline.airflow.metadata.create_and_bind_session")
     def test_get_pipelines_list_reads_pause_state_without_per_dag_queries(self, mock_session):
         rows = [
