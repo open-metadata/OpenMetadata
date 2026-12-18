@@ -230,7 +230,7 @@ jobs:
         run: |
           python3 -m venv env
           source env/bin/activate
-          make install_all install_apis
+          make install_apis
 
       - name: Restore openmetadata-ui dist cache
         uses: ./.github/actions/cache-ui-dist
