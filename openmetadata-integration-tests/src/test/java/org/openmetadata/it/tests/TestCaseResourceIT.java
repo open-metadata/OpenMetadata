@@ -22,6 +22,7 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import io.github.resilience4j.core.IntervalFunction;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
+import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -36,6 +37,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVParser;
+import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -8371,5 +8375,54 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   private void refreshSearchIndex(Rest5Client searchClient, String indexName) throws Exception {
     Request request = new Request("POST", "/" + indexName + "/_refresh");
     searchClient.performRequest(request);
+  }
+
+  @Test
+  void csvExportImport_roundTripKeepsOwnTagsWithoutPinningInheritedOnes(TestNamespace ns)
+      throws IOException {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    List<TagLabel> ownLabels =
+        List.of(shared.PII_SENSITIVE_TAG_LABEL, shared.GLOSSARY1_TERM1_LABEL);
+    Table table = createTable(ns, List.of(shared.PERSONAL_DATA_TAG_LABEL));
+    String fqn = table.getFullyQualifiedName();
+    CreateTestCase tableTest =
+        new CreateTestCase()
+            .withName(ns.prefix("csv_tags_table"))
+            .withEntityLink("<#E::table::" + fqn + ">")
+            .withTestDefinition("tableRowCountToEqual")
+            .withParameterValues(
+                List.of(new TestCaseParameterValue().withName("value").withValue("100")));
+    CreateTestCase columnTest =
+        new CreateTestCase()
+            .withName(ns.prefix("csv_tags_column"))
+            .withEntityLink("<#E::table::" + fqn + "::columns::id>")
+            .withTestDefinition("columnValuesToBeNotNull");
+    List<String> names =
+        List.of(tableTest, columnTest).stream()
+            .map(request -> admin.testCases().create(request.withTags(ownLabels)).getName())
+            .toList();
+
+    String exported = admin.testCases().exportCsv(fqn);
+    assertExportedOwnLabels(exported, names, ownLabels);
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            admin.testCases().importCsv(fqn, exported, false, "table"), CsvImportResult.class);
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    assertExportedOwnLabels(admin.testCases().exportCsv(fqn), names, ownLabels);
+  }
+
+  /** The table's PersonalData tag must not appear: a test case only reads it back as inherited. */
+  private static void assertExportedOwnLabels(
+      String csv, List<String> names, List<TagLabel> ownLabels) throws IOException {
+    Map<String, CSVRecord> rows = new HashMap<>();
+    CSVParser.parse(csv, CSVFormat.DEFAULT).forEach(row -> rows.put(row.get(0), row));
+    for (String name : names) {
+      CSVRecord row = rows.get(name);
+      assertNotNull(row, () -> name + " missing from export:\n" + csv);
+      assertEquals(ownLabels.get(0).getTagFQN(), row.get(10), name + " tags");
+      assertEquals(ownLabels.get(1).getTagFQN(), row.get(11), name + " glossaryTerms");
+    }
   }
 }

@@ -2292,10 +2292,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   public String exportToCsv(
       String name, String user, boolean recursive, CsvExportProgressCallback callback)
       throws IOException {
-    List<TestCase> testCases = getTestCasesForExport(name, recursive);
-    List<TestCase> visibleTestCases =
-        DomainAccessFilter.retainAccessible(testCases, SubjectContext.getSubjectContext(user));
-    return new TestCaseCsv(user, null).exportCsv(visibleTestCases, callback);
+    return exportCsv(getTestCasesForExport(name, recursive), user, callback);
   }
 
   /**
@@ -2311,13 +2308,29 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       CsvAsyncJobArgs.TestCaseExportArgs exportArgs,
       CsvExportProgressCallback callback)
       throws IOException {
-    if (!hasExportCriteria(exportArgs)) {
-      return exportToCsv(name, user, false, callback);
-    }
-    List<TestCase> testCases = getFilteredTestCasesForExport(name, exportArgs);
+    return hasExportCriteria(exportArgs)
+        ? exportCsv(getFilteredTestCasesForExport(name, exportArgs), user, callback)
+        : exportToCsv(name, user, false, callback);
+  }
+
+  private String exportCsv(
+      List<TestCase> testCases, String user, CsvExportProgressCallback callback)
+      throws IOException {
     List<TestCase> visibleTestCases =
         DomainAccessFilter.retainAccessible(testCases, SubjectContext.getSubjectContext(user));
+    setOwnTagsForExport(visibleTestCases);
     return new TestCaseCsv(user, null).exportCsv(visibleTestCases, callback);
+  }
+
+  /**
+   * An import replaces a test case's tags with its row's, so the row must carry them. They are read
+   * without the {@code tags} field: that merges in the linked table's and column's tags under their
+   * own label type, which a re-import would then store as the test case's own.
+   */
+  private void setOwnTagsForExport(List<TestCase> testCases) {
+    Map<String, List<TagLabel>> ownTags =
+        batchFetchTags(testCases.stream().map(TestCase::getFullyQualifiedName).toList());
+    testCases.forEach(testCase -> testCase.setTags(ownTags.get(testCase.getFullyQualifiedName())));
   }
 
   private static boolean hasExportCriteria(CsvAsyncJobArgs.TestCaseExportArgs exportArgs) {
