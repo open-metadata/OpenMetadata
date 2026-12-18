@@ -105,6 +105,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.function.UnaryOperator;
 
 
 /**
@@ -650,6 +651,68 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   // ===================================================================
   // SEMANTICS TESTS
   // ===================================================================
+
+  /** One contract field a PATCH sets, and what a fresh GET must then read back. */
+  private record PatchedField(
+      String name,
+      UnaryOperator<DataContract> change,
+      Function<DataContract, Object> stored,
+      Object expected) {
+    @Override
+    public String toString() {
+      return name;
+    }
+  }
+
+  static Stream<PatchedField> patchedFields() {
+    return Stream.of(
+        new PatchedField(
+            "semantics",
+            contract ->
+                contract.withSemantics(
+                    List.of(
+                        new SemanticsRule()
+                            .withName("Owner Required")
+                            .withDescription("Entity must have an owner")
+                            .withRule("{ \"!!\": { \"var\": \"owner\" } }"))),
+            contract -> contract.getSemantics().stream().map(SemanticsRule::getName).toList(),
+            List.of("Owner Required")),
+        new PatchedField(
+            "schema",
+            contract ->
+                contract.withSchema(
+                    List.of(
+                        new Column().withName("id").withDataType(ColumnDataType.BIGINT),
+                        new Column().withName("name").withDataType(ColumnDataType.VARCHAR),
+                        new Column().withName("email").withDataType(ColumnDataType.VARCHAR))),
+            contract -> contract.getSchema().stream().map(Column::getName).toList(),
+            List.of("id", "name", "email")),
+        new PatchedField(
+            "reviewers",
+            contract -> contract.withReviewers(List.of(SharedEntities.get().USER1_REF)),
+            contract -> contract.getReviewers().stream().map(EntityReference::getName).toList(),
+            List.of("shared_user1")),
+        new PatchedField(
+            "sla",
+            contract -> contract.withSla(new ContractSLA().withAvailabilityTime("10:00 UTC")),
+            contract -> contract.getSla().getAvailabilityTime(),
+            "10:00 UTC"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("patchedFields")
+  void testPatchStoresContractField(PatchedField field, TestNamespace ns) {
+    DataContract contract =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("patch_" + field.name()))
+                .withEntity(createTestTable(ns).getEntityReference()));
+    patchEntity(contract.getId().toString(), field.change().apply(contract));
+    assertEquals(
+        field.expected(),
+        field.stored().apply(getEntityWithFields(contract.getId().toString(), "reviewers")),
+        "the stored " + field.name());
+  }
 
   @Test
   void testPatchDataContractAddSemantics(TestNamespace ns) {
