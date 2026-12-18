@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ch.qos.logback.classic.Logger;
@@ -29,6 +30,7 @@ import java.net.ServerSocket;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -36,6 +38,8 @@ import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -376,6 +380,29 @@ class JenaFusekiDatasetAdminTest {
       optionsHeaders = Map.of(FusekiWriteCapabilities.POLICY_AST, "1");
       assertTrue(storage.refreshPolicyAstSupport());
       assertTrue(storage.supportsPolicyAst());
+    }
+  }
+
+  @Test
+  void interactiveCapabilityProbeTimesOutWhileTheStoreIsStalled() {
+    final CountDownLatch release = new CountDownLatch(1);
+    try (JenaFusekiStorage storage = storage()) {
+      bodyForPath =
+          (method, path) -> {
+            if (method.equals("OPTIONS")) {
+              try {
+                release.await(15, TimeUnit.SECONDS);
+              } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+              }
+            }
+            return "";
+          };
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(7),
+          () -> assertThrows(IllegalStateException.class, storage::refreshPolicyAstSupport));
+    } finally {
+      release.countDown();
     }
   }
 

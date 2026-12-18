@@ -21,13 +21,20 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.configuration.RbacPreferences;
 import org.openmetadata.schema.system.StepValidation;
 import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
+import org.slf4j.LoggerFactory;
 
 /**
  * The policy filter checks take the serving repository they are given; they look nothing up
@@ -77,7 +84,7 @@ class KnowledgeGraphAccessTest {
     final RdfRepository repository = servingRepository();
     when(repository.refreshPolicyAstSupport()).thenReturn(true);
 
-    final StepValidation entry = KnowledgeGraphAccess.policyFilterValidation(repository);
+    final StepValidation entry = healthEntry(repository, true);
 
     assertTrue(entry.getPassed());
     assertEquals(KnowledgeGraphAccess.POLICY_FILTER_PASSED_MESSAGE, entry.getMessage());
@@ -89,7 +96,7 @@ class KnowledgeGraphAccessTest {
     final RdfRepository repository = servingRepository();
     when(repository.refreshPolicyAstSupport()).thenReturn(false);
 
-    final StepValidation entry = KnowledgeGraphAccess.policyFilterValidation(repository);
+    final StepValidation entry = healthEntry(repository, true);
 
     assertFalse(entry.getPassed());
     assertEquals(RdfPolicyFilterUnavailableException.FUSEKI_MESSAGE, entry.getMessage());
@@ -102,7 +109,7 @@ class KnowledgeGraphAccessTest {
         .thenReturn(new RdfConfiguration().withStorageType(RdfConfiguration.StorageType.QLEVER));
     when(repository.refreshPolicyAstSupport()).thenReturn(false);
 
-    final StepValidation entry = KnowledgeGraphAccess.policyFilterValidation(repository);
+    final StepValidation entry = healthEntry(repository, true);
 
     assertFalse(entry.getPassed());
     assertEquals(RdfPolicyFilterUnavailableException.STORE_MESSAGE, entry.getMessage());
@@ -114,7 +121,7 @@ class KnowledgeGraphAccessTest {
     when(repository.refreshPolicyAstSupport())
         .thenThrow(new IllegalStateException("Could not verify Fuseki dataset configuration"));
 
-    final StepValidation entry = KnowledgeGraphAccess.policyFilterValidation(repository);
+    final StepValidation entry = healthEntry(repository, true);
 
     assertFalse(entry.getPassed());
     assertEquals(KnowledgeGraphAccess.POLICY_FILTER_UNCONFIRMED_MESSAGE, entry.getMessage());
@@ -127,9 +134,57 @@ class KnowledgeGraphAccessTest {
 
     KnowledgeGraphAccess.enablementWarnings(
         repository, graphEnforcement(false), graphEnforcement(true));
-    KnowledgeGraphAccess.policyFilterValidation(repository);
+    healthEntry(repository, true);
 
     verify(repository, times(2)).refreshPolicyAstSupport();
+  }
+
+  @Test
+  void theHealthEntryPassesWithGuidanceWhenEnforcementIsOff() {
+    final RdfRepository repository = servingRepository();
+    when(repository.refreshPolicyAstSupport())
+        .thenReturn(false)
+        .thenThrow(new IllegalStateException("Could not verify Fuseki dataset configuration"));
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final StepValidation entry = healthEntry(repository, false);
+      assertTrue(entry.getPassed());
+      assertTrue(entry.getMessage().contains("before enabling"), entry.getMessage());
+    }
+  }
+
+  @Test
+  void anUnconfirmedEnablementWarningIsLoggedOnce() {
+    final RdfRepository repository = servingRepository();
+    when(repository.refreshPolicyAstSupport()).thenThrow(new IllegalStateException("Unavailable"));
+    final Logger logger = (Logger) LoggerFactory.getLogger(KnowledgeGraphAccess.class);
+    final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      final List<String> warnings =
+          KnowledgeGraphAccess.enablementWarnings(
+              repository, graphEnforcement(false), graphEnforcement(true));
+      assertEquals(List.of(KnowledgeGraphAccess.UNVERIFIED_FILTER_WARNING), warnings);
+      assertEquals(
+          1,
+          appender.list.stream()
+              .filter(event -> event.getLevel() == Level.WARN)
+              .filter(event -> warnings.contains(event.getFormattedMessage()))
+              .count());
+    } finally {
+      logger.detachAppender(appender);
+      appender.stop();
+    }
+  }
+
+  private static StepValidation healthEntry(RdfRepository repository, boolean enforced) {
+    try (MockedStatic<PolicyEnforcement> ignored =
+        enforced
+            ? PolicyEnforcementStubs.enforcing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH)
+            : PolicyEnforcementStubs.enforcing()) {
+      return KnowledgeGraphAccess.policyFilterValidation(repository);
+    }
   }
 
   private static RdfRepository servingRepository() {

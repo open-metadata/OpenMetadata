@@ -315,12 +315,8 @@ public interface RdfStorageInterface extends AutoCloseable {
    */
   default void ensureStorageReady() {}
 
-  default boolean supportsPolicyAst() {
-    return false;
-  }
-
   default boolean refreshPolicyAstSupport() {
-    return supportsPolicyAst();
+    return false;
   }
 
   /**

@@ -311,6 +311,8 @@ public class JenaFusekiStorage implements RdfStorageInterface {
    */
   static final Duration CAPABILITIES_REFRESH_INTERVAL = Duration.ofMinutes(5);
 
+  private static final long INTERACTIVE_CAPABILITY_PROBE_TIMEOUT_MS = 3000;
+
   /**
    * A Fuseki that still advertises version 2 can keep refusing the leaf, for a header still over
    * its size limit; after one re-probe, further refusals re-probe at most this often instead of on
@@ -343,8 +345,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   }
 
   /** Whether the serving dataset advertises the policy filter, as of the last probe. */
-  @Override
-  public boolean supportsPolicyAst() {
+  boolean supportsPolicyAst() {
     boolean supported;
     try {
       supported = writeCapabilities().policyAstSupported();
@@ -360,12 +361,17 @@ public class JenaFusekiStorage implements RdfStorageInterface {
    */
   @Override
   public boolean refreshPolicyAstSupport() {
-    reprobeLock.lock();
+    if (!reprobeLock.tryLock()) {
+      throw new IllegalStateException("Fuseki capability probe already in progress");
+    }
     try {
       final ProbedCapabilities current = writeCapabilities.get();
       boolean supported;
       try {
-        final ProbedCapabilities refreshed = probed(probeDataset(endpoint));
+        final ProbedCapabilities refreshed =
+            probed(
+                probeDataset(
+                    endpoint, Math.min(requestTimeoutMs, INTERACTIVE_CAPABILITY_PROBE_TIMEOUT_MS)));
         storeIfUnchanged(current, refreshed);
         supported = refreshed.capabilities().policyAstSupported();
       } catch (RdfStorageUnsupportedException withoutTheExtension) {
@@ -441,6 +447,10 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   }
 
   private FusekiWriteCapabilities probeDataset(final String datasetEndpoint) {
+    return probeDataset(datasetEndpoint, requestTimeoutMs);
+  }
+
+  private FusekiWriteCapabilities probeDataset(final String datasetEndpoint, long timeoutMs) {
     try {
       final DatasetEndpoint info = requireDatasetEndpoint(datasetEndpoint);
       final HttpRequest.Builder request =
@@ -448,7 +458,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
               .uri(
                   URI.create(
                       info.serverBaseUrl() + "/" + encodePathSegment(info.datasetName()) + "/data"))
-              .timeout(Duration.ofMillis(requestTimeoutMs))
+              .timeout(Duration.ofMillis(timeoutMs))
               .method("OPTIONS", HttpRequest.BodyPublishers.noBody());
       addBasicAuth(request, username, password, info.userInfo());
       final HttpResponse<Void> response =

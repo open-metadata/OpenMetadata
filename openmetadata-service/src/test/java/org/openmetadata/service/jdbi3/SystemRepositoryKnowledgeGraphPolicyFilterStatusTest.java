@@ -23,11 +23,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.system.StepValidation;
 import org.openmetadata.schema.system.ValidationResponse;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 
 /**
  * The Health Check page reports whether the Knowledge Graph store applies the policy filter, and
@@ -110,7 +113,10 @@ class SystemRepositoryKnowledgeGraphPolicyFilterStatusTest {
 
   private static StepValidation entryFor(RdfRepository repository) {
     ValidationResponse validation = new ValidationResponse();
-    SystemRepository.addKnowledgeGraphPolicyFilterValidation(validation, repository);
+    try (MockedStatic<PolicyEnforcement> ignored =
+        PolicyEnforcementStubs.enforcing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH)) {
+      SystemRepository.addKnowledgeGraphPolicyFilterValidation(validation, repository);
+    }
     return assertInstanceOf(StepValidation.class, validation.getAdditionalProperties().get(ENTRY));
   }
 }

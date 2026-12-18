@@ -34,8 +34,10 @@ public final class KnowledgeGraphAccess {
   static final String POLICY_FILTER_PASSED_MESSAGE =
       "The RDF store advertises the Knowledge Graph policy filter.";
   static final String POLICY_FILTER_UNCONFIRMED_MESSAGE =
-      "Could not confirm the Knowledge Graph policy filter because the RDF store did not answer."
+      "Could not confirm the Knowledge Graph policy filter."
           + " Check that the RDF store is running and reachable, then refresh.";
+  static final String POLICY_FILTER_ENFORCEMENT_OFF_HINT =
+      " The policy filter is needed before enabling Knowledge Graph enforcement.";
   static final String MISSING_FILTER_WARNING =
       "Knowledge Graph enforcement is saved and on, but %s Until then, knowledge graph reads by"
           + " users who are not administrators answer 503.";
@@ -78,18 +80,23 @@ public final class KnowledgeGraphAccess {
 
   /**
    * The Health page entry for the policy filter: passed when the serving store advertises it,
-   * failed with what to install when it does not, and failed with "could not confirm" when the
-   * store did not answer.
+   * failed with guidance when it is missing or unconfirmed while enforcement is on. When
+   * enforcement is off the step passes with a reminder about the prerequisite.
    */
   public static StepValidation policyFilterValidation(final RdfRepository repository) {
     final StepValidation validation =
         new StepValidation().withDescription(POLICY_FILTER_DESCRIPTION);
+    final boolean enforced =
+        PolicyEnforcement.isEnforced(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH);
     switch (checkPolicyFilter(repository)) {
       case AVAILABLE -> validation.withPassed(true).withMessage(POLICY_FILTER_PASSED_MESSAGE);
-      case MISSING -> validation.withPassed(false).withMessage(missingFilter(repository));
+      case MISSING -> validation.withPassed(!enforced).withMessage(missingFilter(repository));
       case UNCONFIRMED -> validation
-          .withPassed(false)
+          .withPassed(!enforced)
           .withMessage(POLICY_FILTER_UNCONFIRMED_MESSAGE);
+    }
+    if (!enforced) {
+      validation.setMessage(validation.getMessage() + POLICY_FILTER_ENFORCEMENT_OFF_HINT);
     }
     return validation;
   }
@@ -124,7 +131,10 @@ public final class KnowledgeGraphAccess {
         warning = String.format(MISSING_FILTER_WARNING, missingFilter(repository));
         LOG.warn(warning);
       }
-      case UNCONFIRMED -> warning = UNVERIFIED_FILTER_WARNING;
+      case UNCONFIRMED -> {
+        warning = UNVERIFIED_FILTER_WARNING;
+        LOG.warn(warning);
+      }
       case AVAILABLE -> {}
     }
     return warning;
