@@ -11,18 +11,26 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDataContract;
+import org.openmetadata.schema.api.data.CreateDatabase;
+import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.DataContract;
+import org.openmetadata.schema.entity.data.Database;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.fluent.DatabaseServices;
 
 /**
  * Integration tests for DataContract permission and security operations.
@@ -40,32 +48,25 @@ public class DataContractPermissionIT {
   private Table createTestTable(TestNamespace ns, String tableName) {
     String shortId = ns.shortPrefix();
 
-    org.openmetadata.schema.services.connections.database.PostgresConnection conn =
-        org.openmetadata.sdk.fluent.DatabaseServices.postgresConnection()
-            .hostPort("localhost:5432")
-            .username("test")
-            .build();
+    PostgresConnection conn =
+        DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
 
-    org.openmetadata.schema.entity.services.DatabaseService service =
-        org.openmetadata.sdk.fluent.DatabaseServices.builder()
+    DatabaseService service =
+        DatabaseServices.builder()
             .name("dc_perm_svc_" + shortId)
             .connection(conn)
             .description("Test Postgres service for data contract permissions")
             .create();
 
-    org.openmetadata.schema.api.data.CreateDatabase dbReq =
-        new org.openmetadata.schema.api.data.CreateDatabase();
+    CreateDatabase dbReq = new CreateDatabase();
     dbReq.setName("dc_perm_db_" + shortId);
     dbReq.setService(service.getFullyQualifiedName());
-    org.openmetadata.schema.entity.data.Database database =
-        SdkClients.adminClient().databases().create(dbReq);
+    Database database = SdkClients.adminClient().databases().create(dbReq);
 
-    org.openmetadata.schema.api.data.CreateDatabaseSchema schemaReq =
-        new org.openmetadata.schema.api.data.CreateDatabaseSchema();
+    CreateDatabaseSchema schemaReq = new CreateDatabaseSchema();
     schemaReq.setName("dc_perm_schema_" + shortId);
     schemaReq.setDatabase(database.getFullyQualifiedName());
-    org.openmetadata.schema.entity.data.DatabaseSchema schema =
-        SdkClients.adminClient().databaseSchemas().create(schemaReq);
+    DatabaseSchema schema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName(tableName);
@@ -89,8 +90,7 @@ public class DataContractPermissionIT {
 
   @Test
   void testAllUsersCanReadDataContracts(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
     Table table = createTestTable(ns, ns.prefix("read_test_table"));
 
     CreateDataContract request =
@@ -117,8 +117,7 @@ public class DataContractPermissionIT {
 
   @Test
   void testTableOwnerCanCreateDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName(ns.prefix("owner_table"));
@@ -151,8 +150,7 @@ public class DataContractPermissionIT {
 
   @Test
   void testTableOwnerCanDeleteTheirDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName(ns.prefix("delete_owner_table"));
@@ -187,8 +185,7 @@ public class DataContractPermissionIT {
 
   @Test
   void testTableOwnerCanPatchTheirDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName(ns.prefix("patch_owner_table"));
@@ -224,8 +221,7 @@ public class DataContractPermissionIT {
 
   @Test
   void testTableOwnerCanUpdateTheirDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName(ns.prefix("update_owner_table"));
@@ -337,8 +333,7 @@ public class DataContractPermissionIT {
 
   @Test
   void testUserWithCreateDataContractPermissionCanCreate(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName(ns.prefix("permission_table"));

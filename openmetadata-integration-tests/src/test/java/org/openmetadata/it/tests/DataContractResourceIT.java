@@ -7,8 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -31,6 +33,7 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.ContractSLA;
 import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.data.CreateDataContract;
+import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.DataContract;
@@ -39,6 +42,7 @@ import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.Column;
@@ -53,6 +57,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.fluent.DatabaseServices;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
@@ -130,19 +135,15 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   private Table createTestTable(TestNamespace ns, List<Column> columns) {
     String shortId = ns.uniqueShortId();
-    org.openmetadata.schema.services.connections.database.PostgresConnection conn =
-        org.openmetadata.sdk.fluent.DatabaseServices.postgresConnection()
-            .hostPort("localhost:5432")
-            .username("test")
-            .build();
+    PostgresConnection conn =
+        DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
     DatabaseService service =
-        org.openmetadata.sdk.fluent.DatabaseServices.builder()
+        DatabaseServices.builder()
             .name("dc_svc_" + shortId)
             .connection(conn)
             .description("Test Postgres service for data contract")
             .create();
-    org.openmetadata.schema.api.data.CreateDatabase dbReq =
-        new org.openmetadata.schema.api.data.CreateDatabase();
+    CreateDatabase dbReq = new CreateDatabase();
     dbReq.setName("dc_db_" + shortId);
     dbReq.setService(service.getFullyQualifiedName());
     Database database = SdkClients.adminClient().databases().create(dbReq);
@@ -189,7 +190,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Override
   protected void hardDeleteEntity(String id) {
-    java.util.Map<String, String> params = new java.util.HashMap<>();
+    Map<String, String> params = new HashMap<>();
     params.put("hardDelete", "true");
     SdkClients.adminClient().dataContracts().delete(id, params);
   }
@@ -622,8 +623,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   @Test
   void testDataContractWithAllFields(TestNamespace ns) {
     Table table = createTestTable(ns);
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
     List<SemanticsRule> semanticsRules =
         List.of(
             new SemanticsRule()

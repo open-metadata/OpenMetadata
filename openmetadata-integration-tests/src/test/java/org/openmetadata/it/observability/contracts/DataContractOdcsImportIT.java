@@ -36,6 +36,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.ContractSLA;
 import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.data.MaxLatency;
 import org.openmetadata.schema.api.data.RefreshFrequency;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
@@ -1010,16 +1011,14 @@ public class DataContractOdcsImportIT {
     imported.setSchema(updatedSchema);
 
     ContractSLA sla = new ContractSLA();
-    org.openmetadata.schema.api.data.RefreshFrequency rf =
-        new org.openmetadata.schema.api.data.RefreshFrequency();
+    RefreshFrequency rf = new RefreshFrequency();
     rf.setInterval(24);
-    rf.setUnit(org.openmetadata.schema.api.data.RefreshFrequency.Unit.HOUR);
+    rf.setUnit(RefreshFrequency.Unit.HOUR);
     sla.setRefreshFrequency(rf);
 
-    org.openmetadata.schema.api.data.MaxLatency ml =
-        new org.openmetadata.schema.api.data.MaxLatency();
+    MaxLatency ml = new MaxLatency();
     ml.setValue(2);
-    ml.setUnit(org.openmetadata.schema.api.data.MaxLatency.Unit.HOUR);
+    ml.setUnit(MaxLatency.Unit.HOUR);
     sla.setMaxLatency(ml);
     imported.setSla(sla);
 
