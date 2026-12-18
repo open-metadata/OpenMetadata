@@ -3511,19 +3511,12 @@ public class SearchRepository {
   @SuppressWarnings("unchecked")
   private List<EntityInterface<?>> withEveryIndexedField(
       String entityType, List<EntityInterface<?>> entities) {
-    List<EntityInterface<?>> result;
-    if (searchIndexFactory.getReindexFieldsFor(entityType).isEmpty()) {
-      result = withFieldsLoadedOnWrite(entityType, entities);
-    } else {
-      EntityRepository<EntityInterface<?>> repository =
-          (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(entityType);
-      result =
-          repository.loadUnsetFieldsForSearchIndex(
-                  entities, searchIndexFactory.getFieldsLoadedOnWriteFor(entityType))
-              ? entities
-              : withEveryFieldReloaded(repository, entities);
-    }
-    return result;
+    EntityRepository<EntityInterface<?>> repository =
+        (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(entityType);
+    return repository.loadUnsetFieldsForSearchIndex(
+            entities, searchIndexFactory.getFieldsLoadedOnWriteFor(entityType))
+        ? entities
+        : withEveryFieldReloaded(repository, entities);
   }
 
   private static List<EntityInterface<?>> withEveryFieldReloaded(
