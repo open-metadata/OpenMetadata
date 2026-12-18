@@ -44,21 +44,27 @@ public final class SearchGateway {
   private final SearchEngine engine;
   private final ReadPolicyFactory policies;
   private final DisabledIndexGuard disabledIndexes;
+  private final ContextMemorySearchEvidence memoryEvidence;
   private final MeterRegistry meterRegistry;
 
   SearchGateway(
-      SearchEngine engine, ReadPolicyFactory policies, DisabledIndexGuard disabledIndexes) {
-    this(engine, policies, disabledIndexes, Metrics.globalRegistry);
+      SearchEngine engine,
+      ReadPolicyFactory policies,
+      DisabledIndexGuard disabledIndexes,
+      ContextMemorySearchEvidence memoryEvidence) {
+    this(engine, policies, disabledIndexes, memoryEvidence, Metrics.globalRegistry);
   }
 
   SearchGateway(
       SearchEngine engine,
       ReadPolicyFactory policies,
       DisabledIndexGuard disabledIndexes,
+      ContextMemorySearchEvidence memoryEvidence,
       MeterRegistry meterRegistry) {
     this.engine = Objects.requireNonNull(engine, "engine");
     this.policies = Objects.requireNonNull(policies, "policies");
     this.disabledIndexes = Objects.requireNonNull(disabledIndexes, "disabledIndexes");
+    this.memoryEvidence = Objects.requireNonNull(memoryEvidence, "memoryEvidence");
     this.meterRegistry = Objects.requireNonNull(meterRegistry, "meterRegistry");
   }
 
@@ -159,7 +165,7 @@ public final class SearchGateway {
 
   private Response executeForHits(ReadOperation<Response> operation, AccessScope scope)
       throws IOException {
-    return ContextMemorySearchEvidence.redact(execute(operation, scope), scope.subjectOrNull());
+    return memoryEvidence.redact(execute(operation, scope), scope.subjectOrNull());
   }
 
   public JsonObject aggregate(

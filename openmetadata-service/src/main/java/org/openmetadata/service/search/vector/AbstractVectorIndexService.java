@@ -85,6 +85,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   private final Function<VectorSearchParameters, Set<String>> readableAnchors;
   private final Function<VectorSearchParameters, String> rbacFilter;
   private final VectorMemoryAdmission memoryAdmission = new VectorMemoryAdmission();
+  private final ContextMemorySearchEvidence memoryEvidence;
   private final Clock clock;
   private final ChunkIndexCleanup cleanup;
   private final AtomicBoolean cleanupWatched = new AtomicBoolean();
@@ -124,6 +125,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     this.embeddingClient = embeddingClient;
     this.readableAnchors = readableAnchors;
     this.rbacFilter = rbacFilter;
+    this.memoryEvidence = new ContextMemorySearchEvidence(Entity::getAuthorizer);
     this.clock = clock;
     this.cleanup = cleanup;
   }
@@ -2192,8 +2194,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         }
 
         boolean hasMore = byParent.size() > (from + parentCount);
-        ContextMemorySearchEvidence.redactVectorHits(
-            results, parameters.subjectContext(), fileMemories);
+        memoryEvidence.redactVectorHits(results, parameters.subjectContext(), fileMemories);
         long tookMillis = System.currentTimeMillis() - start;
         // A filled page can leave unchecked candidates behind, so the exact total is unknown.
         Long currentTotal = totalHits >= 0 && !rejectedMemoryCandidates ? totalHits : null;

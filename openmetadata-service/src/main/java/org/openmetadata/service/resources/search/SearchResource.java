@@ -118,10 +118,12 @@ public class SearchResource {
   private static final String MUST_BE_NON_NEGATIVE = "must be greater than or equal to 0";
   private final SearchRepository searchRepository;
   private final Authorizer authorizer;
+  private final ContextMemorySearchEvidence memoryEvidence;
 
   public SearchResource(Authorizer authorizer) {
     this.searchRepository = Entity.getSearchRepository();
     this.authorizer = authorizer;
+    this.memoryEvidence = new ContextMemorySearchEvidence(Entity::getAuthorizer);
   }
 
   @GET
@@ -284,8 +286,7 @@ public class SearchResource {
 
     final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        ContextMemorySearchEvidence.redact(
-            cachedSearch(request, subjectContext, decision), subjectContext),
+        memoryEvidence.redact(cachedSearch(request, subjectContext, decision), subjectContext),
         securityContext,
         request,
         subjectContext,
@@ -349,8 +350,7 @@ public class SearchResource {
             .withIncludeAggregations(body.getIncludeAggregations());
     final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        ContextMemorySearchEvidence.redact(
-            cachedSearch(request, subjectContext, decision), subjectContext),
+        memoryEvidence.redact(cachedSearch(request, subjectContext, decision), subjectContext),
         securityContext,
         request,
         subjectContext,

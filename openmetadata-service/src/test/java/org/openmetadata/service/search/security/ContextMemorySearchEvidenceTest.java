@@ -47,6 +47,9 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 class ContextMemorySearchEvidenceTest {
   private static final SubjectContext READER =
       new SubjectContext(new User().withName("reader").withEmail("reader@example.test"), null);
+  private final Authorizer authorizer = mock(Authorizer.class);
+  private final ContextMemorySearchEvidence memoryEvidence =
+      new ContextMemorySearchEvidence(() -> authorizer);
 
   @Test
   void projectedMemoryReferencesAreHandledInBothOrdinaryAndTopHits() {
@@ -68,14 +71,13 @@ class ContextMemorySearchEvidenceTest {
                 """)
             .build();
 
-    final String result =
-        ContextMemorySearchEvidence.redact(searchPage, READER).getEntity().toString();
+    final String result = memoryEvidence.redact(searchPage, READER).getEntity().toString();
 
     assertFalse(result.contains("projected reference"));
     assertEquals(
         "a page reference",
         JsonUtils.readTree(result).at("/hits/hits/1/_source/relatedEntities/0/name").asText());
-    assertSame(searchPage, ContextMemorySearchEvidence.redact(searchPage, null));
+    assertSame(searchPage, memoryEvidence.redact(searchPage, null));
   }
 
   @Test
@@ -93,7 +95,7 @@ class ContextMemorySearchEvidenceTest {
             .build();
 
     final var result =
-        JsonUtils.readTree(ContextMemorySearchEvidence.redact(page, READER).getEntity().toString());
+        JsonUtils.readTree(memoryEvidence.redact(page, READER).getEntity().toString());
     final var hit = result.at("/hits/hits/0/inner_hits/evidence/hits/hits/0");
 
     assertEquals(JsonUtils.readTree("{\"type\":\"query\"}"), hit.path("_source"));
@@ -105,11 +107,17 @@ class ContextMemorySearchEvidenceTest {
   void vectorHitsUseTheSameProjection() {
     final Map<String, Object> memory = new LinkedHashMap<>();
     memory.put("entityType", Entity.CONTEXT_MEMORY);
-    memory.put("relatedEntities", List.of(Map.of("type", Entity.QUERY, "name", "example")));
+    memory.put(
+        "relatedEntities",
+        List.of(
+            Map.of("type", Entity.QUERY, "name", "projected reference"),
+            Map.of("type", Entity.QUERY, "id", "invalid-id", "name", "malformed reference")));
 
-    ContextMemorySearchEvidence.redactVectorHits(List.of(memory), READER, false);
+    memoryEvidence.redactVectorHits(List.of(memory), READER, false);
 
-    assertEquals(List.of(Map.of("type", Entity.QUERY)), memory.get("relatedEntities"));
+    assertEquals(
+        List.of(Map.of("type", Entity.QUERY), Map.of("type", Entity.QUERY, "id", "invalid-id")),
+        memory.get("relatedEntities"));
   }
 
   @Test
@@ -117,7 +125,6 @@ class ContextMemorySearchEvidenceTest {
     final Query shared = storedQuery("shared query");
     final Query restricted = storedQuery("restricted query");
     final QueryRepository queries = mock(QueryRepository.class);
-    final Authorizer authorizer = mock(Authorizer.class);
     final List<UUID> ids = List.of(shared.getId(), restricted.getId());
     when(queries.get(isNull(), eq(ids), any(), eq(Include.ALL)))
         .thenReturn(List.of(shared, restricted));
@@ -146,9 +153,7 @@ class ContextMemorySearchEvidenceTest {
 
     try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
       entity.when(() -> Entity.getEntityRepository(Entity.QUERY)).thenReturn(queries);
-      entity.when(Entity::getAuthorizer).thenReturn(authorizer);
-
-      ContextMemorySearchEvidence.redactVectorHits(List.of(memory), READER, false);
+      memoryEvidence.redactVectorHits(List.of(memory), READER, false);
     }
 
     assertEquals(

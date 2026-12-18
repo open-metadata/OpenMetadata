@@ -87,16 +87,7 @@ public final class ContextMemoryEvidenceAccess {
 
   static boolean redactSearchReferences(
       List<ArrayNode> groups, Function<List<EntityReference>, Set<UUID>> visible) {
-    final List<EntityReference> references =
-        groups.stream()
-            .flatMap(ArrayNode::valueStream)
-            .filter(reference -> Entity.QUERY.equals(reference.path("type").asText()))
-            .map(ContextMemoryEvidenceAccess::searchReferenceId)
-            .filter(Objects::nonNull)
-            .distinct()
-            .limit(MAX_QUERY_DECISIONS)
-            .map(id -> new EntityReference().withId(id).withType(Entity.QUERY))
-            .toList();
+    final List<EntityReference> references = distinctSearchQueries(groups);
     final Set<UUID> viewable = references.isEmpty() ? Set.of() : visible.apply(references);
     boolean changed = false;
     for (final ArrayNode group : groups) {
@@ -108,6 +99,18 @@ public final class ContextMemoryEvidenceAccess {
       }
     }
     return changed;
+  }
+
+  private static List<EntityReference> distinctSearchQueries(List<ArrayNode> groups) {
+    return groups.stream()
+        .flatMap(ArrayNode::valueStream)
+        .filter(reference -> Entity.QUERY.equals(reference.path("type").asText()))
+        .map(ContextMemoryEvidenceAccess::searchReferenceId)
+        .filter(Objects::nonNull)
+        .distinct()
+        .limit(MAX_QUERY_DECISIONS)
+        .map(id -> new EntityReference().withId(id).withType(Entity.QUERY))
+        .toList();
   }
 
   private static boolean hidesSearchReference(ObjectNode reference, Set<UUID> viewable) {
@@ -122,8 +125,8 @@ public final class ContextMemoryEvidenceAccess {
     if (reference.path("id").isTextual()) {
       try {
         id = UUID.fromString(reference.path("id").asText());
-      } catch (IllegalArgumentException ignored) {
-        // A malformed indexed reference is treated as unviewable.
+      } catch (IllegalArgumentException e) {
+        LOG.debug("Malformed UUID in an indexed memory evidence reference");
       }
     }
     return id;

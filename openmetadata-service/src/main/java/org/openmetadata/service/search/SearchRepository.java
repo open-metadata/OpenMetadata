@@ -228,6 +228,7 @@ public class SearchRepository {
 
   private volatile SearchClient searchClient;
   private volatile GatewayBinding gatewayBinding;
+  private final ContextMemorySearchEvidence memoryEvidence;
 
   private record GatewayBinding(SearchClient client, SearchGateway gateway) {}
 
@@ -637,6 +638,7 @@ public class SearchRepository {
   private volatile boolean vectorServiceInitialized = false;
 
   public SearchRepository(ElasticSearchConfiguration config, int maxDBConnections) {
+    memoryEvidence = new ContextMemorySearchEvidence(Entity::getAuthorizer);
     this.maxDBConnections = maxDBConnections;
     searchConfiguration = config;
     searchClient = buildSearchClient(searchConfiguration);
@@ -5434,14 +5436,18 @@ public class SearchRepository {
       binding =
           new GatewayBinding(
               client,
-              new SearchGateway(client.searchEngine(), policies, this::targetsDisabledColumnIndex));
+              new SearchGateway(
+                  client.searchEngine(),
+                  policies,
+                  this::targetsDisabledColumnIndex,
+                  memoryEvidence));
       gatewayBinding = binding;
     }
     return binding.gateway();
   }
 
   public Response search(SearchRequest request, SubjectContext subjectContext) throws IOException {
-    return ContextMemorySearchEvidence.redact(
+    return memoryEvidence.redact(
         getSearchGateway().search(request, AccessScope.forUser(subjectContext)), subjectContext);
   }
 
@@ -5451,7 +5457,7 @@ public class SearchRepository {
       SubjectContext subjectContext,
       SearchAccessDecision searchAccessDecision)
       throws IOException {
-    return ContextMemorySearchEvidence.redact(
+    return memoryEvidence.redact(
         getSearchGateway()
             .search(request, AccessScope.forUser(subjectContext), searchAccessDecision),
         subjectContext);
@@ -5640,13 +5646,13 @@ public class SearchRepository {
     if (targetsDisabledColumnIndex(request.getIndex())) {
       return emptySearchResponse();
     }
-    return ContextMemorySearchEvidence.redact(
+    return memoryEvidence.redact(
         searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext)), subjectContext);
   }
 
   public Response searchWithDirectQuery(SearchRequest request, SubjectContext subjectContext)
       throws IOException {
-    return ContextMemorySearchEvidence.redact(
+    return memoryEvidence.redact(
         searchClient.searchWithDirectQuery(request, AccessScope.forUser(subjectContext)),
         subjectContext);
   }

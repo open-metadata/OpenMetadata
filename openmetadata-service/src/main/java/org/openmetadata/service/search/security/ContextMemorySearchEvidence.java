@@ -23,10 +23,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.context.ContextMemoryEvidenceAccess;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
+import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.CatalogPrincipal;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -36,9 +38,14 @@ public final class ContextMemorySearchEvidence {
   private static final String SOURCE = "_source";
   private static final String ENTITY_TYPE = "entityType";
 
-  private ContextMemorySearchEvidence() {}
+  private final Supplier<Authorizer> authorizer;
 
-  public static Response redact(Response response, SubjectContext subject) {
+  /** Search readers can outlive the authorizer installed at startup. */
+  public ContextMemorySearchEvidence(Supplier<Authorizer> authorizer) {
+    this.authorizer = authorizer;
+  }
+
+  public Response redact(Response response, SubjectContext subject) {
     final Object body = response.getEntity();
     Response result = response;
     if (subject != null
@@ -58,7 +65,7 @@ public final class ContextMemorySearchEvidence {
     return result;
   }
 
-  public static void redactVectorHits(
+  public void redactVectorHits(
       List<Map<String, Object>> hits, SubjectContext subject, boolean fileMemories) {
     if (subject != null && !subject.isAdmin()) {
       final List<VectorReferences> groups = new ArrayList<>();
@@ -122,7 +129,7 @@ public final class ContextMemorySearchEvidence {
         : body != null;
   }
 
-  private static boolean redact(List<ArrayNode> groups, SubjectContext subject) {
+  private boolean redact(List<ArrayNode> groups, SubjectContext subject) {
     boolean changed = false;
     if (!groups.isEmpty()) {
       final SecurityContext securityContext =
@@ -136,7 +143,7 @@ public final class ContextMemorySearchEvidence {
               subject.requestedPersona());
       changed =
           ContextMemoryEvidenceAccess.redactSearchReferences(
-              groups, Entity.getAuthorizer(), securityContext);
+              groups, authorizer.get(), securityContext);
     }
     return changed;
   }
