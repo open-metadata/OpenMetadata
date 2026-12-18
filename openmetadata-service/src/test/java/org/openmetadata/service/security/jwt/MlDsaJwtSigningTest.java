@@ -80,45 +80,61 @@ class MlDsaJwtSigningTest {
 
   @ParameterizedTest
   @EnumSource(Variant.class)
-  void mlDsaTokensSignPublishRfc9964JwksAndVerifyThroughJwtFilter(Variant variant)
+  void mlDsaTokensSignPublishRfc9964JwksAndVerifyThroughJwtFilter(final Variant variant)
       throws Exception {
-    KeyPair pair = generateMlDsaKeyPair(variant);
-    Path privatePath =
+    final String expectedKid = "mldsa-" + variant.jwsName();
+    final AuthenticationConfiguration authConfig = initMlDsaGenerator(variant, expectedKid);
+    final JWTTokenGenerator generator = JWTTokenGenerator.getInstance();
+
+    assertEquals(variant.jwsName(), generator.getSigningAlgorithm());
+    assertNull(generator.getPublicKey());
+    assertNotNull(generator.getSigningPublicKey());
+    assertAkpJwks(generator.getJWKSResponse(), variant, expectedKid);
+    assertMlDsaTokenVerifies(generator, authConfig, variant, expectedKid);
+  }
+
+  private AuthenticationConfiguration initMlDsaGenerator(final Variant variant, final String kid)
+      throws Exception {
+    final KeyPair pair = generateMlDsaKeyPair(variant);
+    final Path privatePath =
         Files.write(
             tempDir.resolve(variant.jwsName() + ".priv.der"), pair.getPrivate().getEncoded());
-    Path publicPath =
+    final Path publicPath =
         Files.write(tempDir.resolve(variant.jwsName() + ".pub.der"), pair.getPublic().getEncoded());
-
-    JWTTokenConfiguration config =
+    final JWTTokenConfiguration config =
         new JWTTokenConfiguration()
             .withPrivateKeyFilePath(privatePath.toString())
             .withPublicKeyFilePath(publicPath.toString())
             .withJwtissuer("open-metadata.org")
-            .withKeyId("mldsa-" + variant.jwsName());
-    AuthenticationConfiguration authConfig =
+            .withKeyId(kid);
+    final AuthenticationConfiguration authConfig =
         new AuthenticationConfiguration()
             .withPublicKeyUrls(List.of())
             .withTokenValidationAlgorithm(
                 AuthenticationConfiguration.TokenValidationAlgorithm.RS_256)
             .withJwtPrincipalClaims(List.of("email", "preferred_username", "sub"));
-    JWTTokenGenerator generator = JWTTokenGenerator.getInstance();
-    generator.init(authConfig, config);
+    JWTTokenGenerator.getInstance().init(authConfig, config);
+    return authConfig;
+  }
 
-    assertEquals(variant.jwsName(), generator.getSigningAlgorithm());
-    assertNull(generator.getPublicKey());
-    assertNotNull(generator.getSigningPublicKey());
-
-    JWKSResponse jwks = generator.getJWKSResponse();
+  private static void assertAkpJwks(
+      final JWKSResponse jwks, final Variant variant, final String expectedKid) {
     assertEquals(1, jwks.getJwsKeys().size());
-    JsonNode jwkJson = JsonUtils.readTree(JsonUtils.pojoToJson(jwks)).path("keys").get(0);
+    final JsonNode jwkJson = JsonUtils.readTree(JsonUtils.pojoToJson(jwks)).path("keys").get(0);
     assertEquals(JwtSigningKey.AKP_KEY_TYPE, jwkJson.path("kty").asText());
     assertEquals(variant.jwsName(), jwkJson.path("alg").asText());
-    assertEquals("mldsa-" + variant.jwsName(), jwkJson.path("kid").asText());
-    assertFalse(jwkJson.path("pub").asText().isEmpty());
+    assertEquals(expectedKid, jwkJson.path("kid").asText());
+    assertFalse(jwkJson.path(JwtSigningKey.AKP_PUBLIC_KEY_PARAM).asText().isEmpty());
     assertTrue(jwkJson.path("n").isMissingNode());
     assertTrue(jwkJson.path("e").isMissingNode());
+  }
 
-    String token =
+  private static void assertMlDsaTokenVerifies(
+      final JWTTokenGenerator generator,
+      final AuthenticationConfiguration authConfig,
+      final Variant variant,
+      final String expectedKid) {
+    final String token =
         generator
             .generateJWTToken(
                 "alice",
@@ -129,13 +145,12 @@ class MlDsaJwtSigningTest {
                 false,
                 ServiceTokenType.OM_USER)
             .getJWTToken();
-
-    DecodedJWT decoded = JWT.decode(token);
+    final DecodedJWT decoded = JWT.decode(token);
     assertEquals(variant.jwsName(), decoded.getAlgorithm());
-    assertEquals("mldsa-" + variant.jwsName(), decoded.getKeyId());
+    assertEquals(expectedKid, decoded.getKeyId());
 
-    JwtFilter filter = new JwtFilter(authConfig, new AuthorizerConfiguration());
-    Map<String, Claim> verified = filter.verifySignatureOnly(token);
+    final JwtFilter filter = new JwtFilter(authConfig, new AuthorizerConfiguration());
+    final Map<String, Claim> verified = filter.verifySignatureOnly(token);
     assertEquals("alice", verified.get("sub").asString());
   }
 

@@ -62,79 +62,92 @@ public class PersonalAccessTokenRegenerator {
 
   public record TokenResult(String userName, String tokenName, Outcome outcome, String detail) {}
 
+  record SigningContext(JWTTokenGenerator generator, Clock clock, Supplier<UUID> tokenIdGenerator) {
+    SigningContext {
+      Objects.requireNonNull(generator, "generator");
+      Objects.requireNonNull(clock, "clock");
+      Objects.requireNonNull(tokenIdGenerator, "tokenIdGenerator");
+    }
+  }
+
   static final int PAGE_SIZE = 200;
   static final String TOKEN_EXPIRED = "Token expired";
   static final String USER_NOT_FOUND = "User not found or deleted";
   static final String BOT_USER = "Bot user";
   static final String CHANGED_CONCURRENTLY = "changed concurrently, re-run";
   static final String KEY_PAIR_MISMATCH = "Private key does not match the public key";
+  private static final String USER_FIELDS = "roles,email,isBot";
+  private static final String TOKEN_ALREADY_CURRENT = "Token already current";
+  private static final String TOKEN_REGENERATED = "Token regenerated";
 
   private final TokenRepository tokenRepository;
   private final UserRepository userRepository;
-  private final JWTTokenGenerator generator;
-  private final Clock clock;
-  private final Supplier<UUID> tokenIdGenerator;
+  private final SigningContext signingContext;
 
   public PersonalAccessTokenRegenerator(
-      TokenRepository tokenRepository, UserRepository userRepository) {
+      final TokenRepository tokenRepository, final UserRepository userRepository) {
     this(
         tokenRepository,
         userRepository,
-        JWTTokenGenerator.getInstance(),
-        Clock.systemUTC(),
-        UUID::randomUUID);
+        new SigningContext(JWTTokenGenerator.getInstance(), Clock.systemUTC(), UUID::randomUUID));
   }
 
   PersonalAccessTokenRegenerator(
-      TokenRepository tokenRepository,
-      UserRepository userRepository,
-      JWTTokenGenerator generator,
-      Clock clock) {
-    this(tokenRepository, userRepository, generator, clock, UUID::randomUUID);
+      final TokenRepository tokenRepository,
+      final UserRepository userRepository,
+      final JWTTokenGenerator generator,
+      final Clock clock) {
+    this(tokenRepository, userRepository, new SigningContext(generator, clock, UUID::randomUUID));
   }
 
   PersonalAccessTokenRegenerator(
-      TokenRepository tokenRepository,
-      UserRepository userRepository,
-      JWTTokenGenerator generator,
-      Clock clock,
-      Supplier<UUID> tokenIdGenerator) {
+      final TokenRepository tokenRepository,
+      final UserRepository userRepository,
+      final SigningContext signingContext) {
     this.tokenRepository = Objects.requireNonNull(tokenRepository, "tokenRepository");
     this.userRepository = Objects.requireNonNull(userRepository, "userRepository");
-    this.generator = Objects.requireNonNull(generator, "generator");
-    this.clock = Objects.requireNonNull(clock, "clock");
-    this.tokenIdGenerator = Objects.requireNonNull(tokenIdGenerator, "tokenIdGenerator");
+    this.signingContext = Objects.requireNonNull(signingContext, "signingContext");
   }
 
-  public List<TokenResult> regenerateAll(Scope scope) {
+  public List<TokenResult> regenerateAll(final Scope scope) {
     Objects.requireNonNull(scope, "scope");
-    List<TokenResult> results = new ArrayList<>();
-    Set<UUID> newlyIssuedTokenIds = new HashSet<>();
-    String afterToken = "";
-    List<TokenInterface> page =
-        tokenRepository.findPageByType(
-            TokenType.PERSONAL_ACCESS_TOKEN.value(), afterToken, PAGE_SIZE);
+    final List<TokenResult> results = new ArrayList<>();
+    final Set<UUID> newlyIssuedTokenIds = new HashSet<>();
+    List<TokenInterface> page = fetchPage("");
     while (!page.isEmpty()) {
-      for (TokenInterface entry : page) {
-        if (entry instanceof PersonalAccessToken pat
-            && !newlyIssuedTokenIds.remove(pat.getToken())) {
-          results.add(regenerateOne(pat, scope, newlyIssuedTokenIds));
-        }
-      }
-      afterToken = page.getLast().getToken().toString();
-      page =
-          page.size() < PAGE_SIZE
-              ? List.of()
-              : tokenRepository.findPageByType(
-                  TokenType.PERSONAL_ACCESS_TOKEN.value(), afterToken, PAGE_SIZE);
+      processPage(page, scope, newlyIssuedTokenIds, results);
+      page = fetchNextPage(page);
     }
     return List.copyOf(results);
   }
 
+  private void processPage(
+      final List<TokenInterface> page,
+      final Scope scope,
+      final Set<UUID> newlyIssuedTokenIds,
+      final List<TokenResult> results) {
+    for (final TokenInterface entry : page) {
+      if (entry instanceof PersonalAccessToken pat && !newlyIssuedTokenIds.remove(pat.getToken())) {
+        results.add(regenerateOne(pat, scope, newlyIssuedTokenIds));
+      }
+    }
+  }
+
+  private List<TokenInterface> fetchNextPage(final List<TokenInterface> previousPage) {
+    return previousPage.size() < PAGE_SIZE
+        ? List.of()
+        : fetchPage(previousPage.getLast().getToken().toString());
+  }
+
+  private List<TokenInterface> fetchPage(final String afterToken) {
+    return tokenRepository.findPageByType(
+        TokenType.PERSONAL_ACCESS_TOKEN.value(), afterToken, PAGE_SIZE);
+  }
+
   private TokenResult regenerateOne(
-      PersonalAccessToken pat, Scope scope, Set<UUID> newlyIssuedTokenIds) {
+      final PersonalAccessToken pat, final Scope scope, final Set<UUID> newlyIssuedTokenIds) {
     TokenResult result;
-    String tokenLabel =
+    final String tokenLabel =
         pat.getTokenName() != null ? pat.getTokenName() : String.valueOf(pat.getToken());
     try {
       result = regenerateToken(pat, tokenLabel, scope, newlyIssuedTokenIds);
@@ -151,9 +164,12 @@ public class PersonalAccessTokenRegenerator {
   }
 
   private TokenResult regenerateToken(
-      PersonalAccessToken pat, String tokenLabel, Scope scope, Set<UUID> newlyIssuedTokenIds) {
-    Optional<User> user = findActiveUser(pat.getUserId());
-    TokenResult result;
+      final PersonalAccessToken pat,
+      final String tokenLabel,
+      final Scope scope,
+      final Set<UUID> newlyIssuedTokenIds) {
+    final Optional<User> user = findActiveUser(pat.getUserId());
+    final TokenResult result;
     if (user.isEmpty()) {
       result =
           new TokenResult(
@@ -165,14 +181,14 @@ public class PersonalAccessTokenRegenerator {
     } else if (scope == Scope.STALE && isCurrent(pat.getJwtToken())) {
       result =
           new TokenResult(
-              user.get().getName(), tokenLabel, Outcome.ALREADY_CURRENT, "Token already current");
+              user.get().getName(), tokenLabel, Outcome.ALREADY_CURRENT, TOKEN_ALREADY_CURRENT);
     } else {
       result = replaceToken(user.get(), pat, tokenLabel, newlyIssuedTokenIds);
     }
     return result;
   }
 
-  private Optional<User> findActiveUser(UUID userId) {
+  private Optional<User> findActiveUser(final UUID userId) {
     Optional<User> found;
     if (userId == null) {
       found = Optional.empty();
@@ -183,7 +199,7 @@ public class PersonalAccessTokenRegenerator {
                 userRepository.get(
                     null,
                     userId,
-                    userRepository.getFields("roles,email,isBot"),
+                    userRepository.getFields(USER_FIELDS),
                     Include.NON_DELETED,
                     false));
       } catch (EntityNotFoundException e) {
@@ -193,34 +209,26 @@ public class PersonalAccessTokenRegenerator {
     return found;
   }
 
-  private boolean isExpired(PersonalAccessToken pat) {
-    Long expiryDate = pat.getExpiryDate();
+  private boolean isExpired(final PersonalAccessToken pat) {
+    final Long expiryDate = pat.getExpiryDate();
     return expiryDate != null
         && expiryDate > 0
-        && Math.floorDiv(expiryDate, 1000L) <= clock.instant().getEpochSecond();
+        && Math.floorDiv(expiryDate, 1000L) <= signingContext.clock().instant().getEpochSecond();
   }
 
   private TokenResult replaceToken(
-      User user, PersonalAccessToken pat, String tokenLabel, Set<UUID> newlyIssuedTokenIds) {
-    Long expiryDate = pat.getExpiryDate();
-    Date expires = expiryDate != null && expiryDate > 0 ? new Date(expiryDate) : null;
-    JWTAuthMechanism authMechanism =
-        generator.getJwtAuthMechanism(
-            user.getName(),
-            getRoleListFromUser(user),
-            Boolean.TRUE.equals(user.getIsAdmin()),
-            user.getEmail(),
-            false,
-            ServiceTokenType.PERSONAL_ACCESS,
-            expires,
-            null);
-    TokenResult result;
-    if (!isCurrent(authMechanism.getJWTToken())) {
+      final User user,
+      final PersonalAccessToken pat,
+      final String tokenLabel,
+      final Set<UUID> newlyIssuedTokenIds) {
+    final String replacementJwt = mintReplacement(user, pat);
+    final TokenResult result;
+    if (!isCurrent(replacementJwt)) {
       result = new TokenResult(user.getName(), tokenLabel, Outcome.FAILED, KEY_PAIR_MISMATCH);
     } else {
-      PersonalAccessToken updated =
-          copyWithJwt(pat, tokenIdGenerator.get(), authMechanism.getJWTToken());
-      boolean replaced =
+      final PersonalAccessToken updated =
+          copyWithJwt(pat, signingContext.tokenIdGenerator().get(), replacementJwt);
+      final boolean replaced =
           tokenRepository.replacePersonalAccessToken(
               user.getName(), pat.getToken().toString(), updated);
       if (replaced) {
@@ -228,16 +236,33 @@ public class PersonalAccessTokenRegenerator {
       }
       result =
           replaced
-              ? new TokenResult(
-                  user.getName(), tokenLabel, Outcome.REGENERATED, "Token regenerated")
+              ? new TokenResult(user.getName(), tokenLabel, Outcome.REGENERATED, TOKEN_REGENERATED)
               : new TokenResult(user.getName(), tokenLabel, Outcome.FAILED, CHANGED_CONCURRENTLY);
     }
     return result;
   }
 
+  private String mintReplacement(final User user, final PersonalAccessToken pat) {
+    final Long expiryDate = pat.getExpiryDate();
+    final Date expires = expiryDate != null && expiryDate > 0 ? new Date(expiryDate) : null;
+    final JWTAuthMechanism authMechanism =
+        signingContext
+            .generator()
+            .getJwtAuthMechanism(
+                user.getName(),
+                getRoleListFromUser(user),
+                Boolean.TRUE.equals(user.getIsAdmin()),
+                user.getEmail(),
+                false,
+                ServiceTokenType.PERSONAL_ACCESS,
+                expires,
+                null);
+    return authMechanism.getJWTToken();
+  }
+
   private static PersonalAccessToken copyWithJwt(
-      PersonalAccessToken source, UUID replacementTokenId, String jwtToken) {
-    PersonalAccessToken updated = new PersonalAccessToken();
+      final PersonalAccessToken source, final UUID replacementTokenId, final String jwtToken) {
+    final PersonalAccessToken updated = new PersonalAccessToken();
     updated.setToken(Objects.requireNonNull(replacementTokenId, "replacementTokenId"));
     updated.setTokenName(source.getTokenName());
     updated.setUserId(source.getUserId());
@@ -247,17 +272,19 @@ public class PersonalAccessTokenRegenerator {
     return updated;
   }
 
-  boolean isCurrent(String token) {
+  boolean isCurrent(final String token) {
     boolean current = false;
     if (token != null && !token.isBlank()) {
       try {
-        DecodedJWT decoded = JWT.decode(token);
-        Algorithm algorithm =
+        final DecodedJWT decoded = JWT.decode(token);
+        final Algorithm algorithm =
             JWTTokenGenerator.ownTokenVerificationAlgorithm(
-                decoded.getAlgorithm(), generator.getSigningPublicKey());
-        DecodedJWT verified =
-            ((JWTVerifier.BaseVerification) JWT.require(algorithm)).build(clock).verify(token);
-        current = Objects.equals(generator.getKid(), verified.getKeyId());
+                decoded.getAlgorithm(), signingContext.generator().getSigningPublicKey());
+        final DecodedJWT verified =
+            ((JWTVerifier.BaseVerification) JWT.require(algorithm))
+                .build(signingContext.clock())
+                .verify(token);
+        current = Objects.equals(signingContext.generator().getKid(), verified.getKeyId());
       } catch (JWTVerificationException | AuthenticationException e) {
         current = false;
       }

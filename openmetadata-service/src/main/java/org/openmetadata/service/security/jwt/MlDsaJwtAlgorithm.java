@@ -35,6 +35,12 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider;
 public final class MlDsaJwtAlgorithm extends Algorithm {
   static final Provider BC_PROVIDER = new BouncyCastleProvider();
   private static final byte HEADER_PAYLOAD_SEPARATOR = (byte) '.';
+  private static final String DOT_SEPARATOR = ".";
+
+  @FunctionalInterface
+  private interface SignerInput {
+    void update(Signature signer) throws GeneralSecurityException;
+  }
 
   public enum Variant {
     ML_DSA_44("ML-DSA-44", NISTObjectIdentifiers.id_ml_dsa_44),
@@ -55,7 +61,7 @@ public final class MlDsaJwtAlgorithm extends Algorithm {
     private final String jwsName;
     private final ASN1ObjectIdentifier oid;
 
-    Variant(String jwsName, ASN1ObjectIdentifier oid) {
+    Variant(final String jwsName, final ASN1ObjectIdentifier oid) {
       this.jwsName = jwsName;
       this.oid = oid;
     }
@@ -68,11 +74,11 @@ public final class MlDsaJwtAlgorithm extends Algorithm {
       return oid;
     }
 
-    public static Optional<Variant> fromJwsName(String jwsName) {
+    public static Optional<Variant> fromJwsName(final String jwsName) {
       return Optional.ofNullable(jwsName == null ? null : BY_JWS_NAME.get(jwsName));
     }
 
-    public static Optional<Variant> fromOid(ASN1ObjectIdentifier oid) {
+    public static Optional<Variant> fromOid(final ASN1ObjectIdentifier oid) {
       return Optional.ofNullable(oid == null ? null : BY_OID.get(oid));
     }
   }
@@ -81,31 +87,33 @@ public final class MlDsaJwtAlgorithm extends Algorithm {
   private final PublicKey publicKey;
   private final PrivateKey privateKey;
 
-  private MlDsaJwtAlgorithm(Variant variant, PublicKey publicKey, PrivateKey privateKey) {
+  private MlDsaJwtAlgorithm(
+      final Variant variant, final PublicKey publicKey, final PrivateKey privateKey) {
     super(variant.jwsName(), variant.jwsName());
     this.variant = Objects.requireNonNull(variant, "variant");
     this.publicKey = publicKey;
     this.privateKey = privateKey;
   }
 
-  public static MlDsaJwtAlgorithm forSigning(Variant variant, PrivateKey privateKey) {
+  public static MlDsaJwtAlgorithm forSigning(final Variant variant, final PrivateKey privateKey) {
     return new MlDsaJwtAlgorithm(variant, null, Objects.requireNonNull(privateKey, "privateKey"));
   }
 
-  public static MlDsaJwtAlgorithm forVerification(Variant variant, PublicKey publicKey) {
+  public static MlDsaJwtAlgorithm forVerification(
+      final Variant variant, final PublicKey publicKey) {
     return new MlDsaJwtAlgorithm(variant, Objects.requireNonNull(publicKey, "publicKey"), null);
   }
 
   @Override
-  public void verify(DecodedJWT jwt) throws SignatureVerificationException {
+  public void verify(final DecodedJWT jwt) throws SignatureVerificationException {
     if (publicKey == null) {
       throw new SignatureVerificationException(this);
     }
     try {
-      byte[] signingInput =
-          (jwt.getHeader() + "." + jwt.getPayload()).getBytes(StandardCharsets.UTF_8);
-      byte[] signatureBytes = Base64.getUrlDecoder().decode(jwt.getSignature());
-      Signature verifier = Signature.getInstance(variant.jwsName(), BC_PROVIDER);
+      final byte[] signingInput =
+          (jwt.getHeader() + DOT_SEPARATOR + jwt.getPayload()).getBytes(StandardCharsets.UTF_8);
+      final byte[] signatureBytes = Base64.getUrlDecoder().decode(jwt.getSignature());
+      final Signature verifier = Signature.getInstance(variant.jwsName(), BC_PROVIDER);
       verifier.initVerify(publicKey);
       verifier.update(signingInput);
       if (!verifier.verify(signatureBytes)) {
@@ -117,36 +125,35 @@ public final class MlDsaJwtAlgorithm extends Algorithm {
   }
 
   @Override
-  public byte[] sign(byte[] headerBytes, byte[] payloadBytes) throws SignatureGenerationException {
-    if (privateKey == null) {
-      throw new SignatureGenerationException(
-          this, new IllegalStateException("Private key is required for signing"));
-    }
-    try {
-      Signature signer = Signature.getInstance(variant.jwsName(), BC_PROVIDER);
-      signer.initSign(privateKey);
-      signer.update(headerBytes);
-      signer.update(HEADER_PAYLOAD_SEPARATOR);
-      signer.update(payloadBytes);
-      return signer.sign();
-    } catch (GeneralSecurityException e) {
-      throw new SignatureGenerationException(this, e);
-    }
+  public byte[] sign(final byte[] headerBytes, final byte[] payloadBytes)
+      throws SignatureGenerationException {
+    return signWith(
+        signer -> {
+          signer.update(headerBytes);
+          signer.update(HEADER_PAYLOAD_SEPARATOR);
+          signer.update(payloadBytes);
+        });
   }
 
   @Override
-  public byte[] sign(byte[] contentBytes) throws SignatureGenerationException {
+  public byte[] sign(final byte[] contentBytes) throws SignatureGenerationException {
+    return signWith(signer -> signer.update(contentBytes));
+  }
+
+  private byte[] signWith(final SignerInput input) throws SignatureGenerationException {
     if (privateKey == null) {
       throw new SignatureGenerationException(
           this, new IllegalStateException("Private key is required for signing"));
     }
+    final byte[] signature;
     try {
-      Signature signer = Signature.getInstance(variant.jwsName(), BC_PROVIDER);
+      final Signature signer = Signature.getInstance(variant.jwsName(), BC_PROVIDER);
       signer.initSign(privateKey);
-      signer.update(contentBytes);
-      return signer.sign();
+      input.update(signer);
+      signature = signer.sign();
     } catch (GeneralSecurityException e) {
       throw new SignatureGenerationException(this, e);
     }
+    return signature;
   }
 }

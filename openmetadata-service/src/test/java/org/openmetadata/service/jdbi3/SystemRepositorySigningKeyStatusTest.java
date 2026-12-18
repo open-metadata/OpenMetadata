@@ -32,68 +32,80 @@ import org.openmetadata.schema.api.security.jwt.JWTTokenConfiguration;
 import org.openmetadata.schema.system.StepValidation;
 import org.openmetadata.schema.system.ValidationResponse;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
+import org.openmetadata.service.security.jwt.MlDsaJwtAlgorithm.Variant;
 
 class SystemRepositorySigningKeyStatusTest {
   private static final String SIGNING_KEY = "Signing Key";
+  private static final String DEFAULT_KEY_MESSAGE_FRAGMENT = "default JWT signing key";
+  private static final String ML_DSA_KEY_ALGORITHM = "ML-DSA";
+  private static final String ISSUER = "open-metadata.org";
+  private static final String RESTORED_KEY_ID = "restored-key";
+  private static final String DEFAULT_KEY_ID = "default-key";
+  private static final String OWN_ML_DSA_KEY_ID = "own-mldsa-65";
+  private static final String PRIVATE_KEY_FILE = "private_key.der";
+  private static final String PUBLIC_KEY_FILE = "public_key.der";
+
   @TempDir Path tempDir;
 
   @AfterEach
   void restoreTestKey() throws Exception {
-    Path priv =
+    final Path priv =
         Path.of(
-            Thread.currentThread().getContextClassLoader().getResource("private_key.der").toURI());
-    Path pub =
+            Thread.currentThread().getContextClassLoader().getResource(PRIVATE_KEY_FILE).toURI());
+    final Path pub =
         Path.of(
-            Thread.currentThread().getContextClassLoader().getResource("public_key.der").toURI());
-    initWith(priv, pub, "restored-key");
+            Thread.currentThread().getContextClassLoader().getResource(PUBLIC_KEY_FILE).toURI());
+    initWith(priv, pub, RESTORED_KEY_ID);
   }
 
   @Test
   void failsWhenUsingShippedDefaultKey() {
-    Path shippedPrivate = resolveConfFile("private_key.der");
-    Path shippedPublic = resolveConfFile("public_key.der");
-    initWith(shippedPrivate, shippedPublic, "default-key");
+    final Path shippedPrivate = resolveConfFile(PRIVATE_KEY_FILE);
+    final Path shippedPublic = resolveConfFile(PUBLIC_KEY_FILE);
+    initWith(shippedPrivate, shippedPublic, DEFAULT_KEY_ID);
 
-    StepValidation entry = signingKeyEntry();
+    final StepValidation entry = signingKeyEntry();
 
     assertFalse(entry.getPassed());
-    assertTrue(entry.getMessage().contains("default JWT signing key"));
+    assertTrue(entry.getMessage().contains(DEFAULT_KEY_MESSAGE_FRAGMENT));
     assertNotNull(entry.getDescription());
   }
 
   @Test
   void passesWithOwnMlDsa65Key() throws Exception {
-    KeyPairGenerator generator = KeyPairGenerator.getInstance("ML-DSA", new BouncyCastleProvider());
+    final KeyPairGenerator generator =
+        KeyPairGenerator.getInstance(ML_DSA_KEY_ALGORITHM, new BouncyCastleProvider());
     generator.initialize(MLDSAParameterSpec.ml_dsa_65);
-    KeyPair pair = generator.generateKeyPair();
-    Path priv = Files.write(tempDir.resolve("mldsa.priv.der"), pair.getPrivate().getEncoded());
-    Path pub = Files.write(tempDir.resolve("mldsa.pub.der"), pair.getPublic().getEncoded());
-    initWith(priv, pub, "own-mldsa-65");
+    final KeyPair pair = generator.generateKeyPair();
+    final Path priv =
+        Files.write(tempDir.resolve("mldsa.priv.der"), pair.getPrivate().getEncoded());
+    final Path pub = Files.write(tempDir.resolve("mldsa.pub.der"), pair.getPublic().getEncoded());
+    initWith(priv, pub, OWN_ML_DSA_KEY_ID);
 
-    StepValidation entry = signingKeyEntry();
+    final StepValidation entry = signingKeyEntry();
 
     assertTrue(entry.getPassed());
-    assertTrue(entry.getMessage().contains("ML-DSA-65"));
+    assertTrue(entry.getMessage().contains(Variant.ML_DSA_65.jwsName()));
   }
 
-  private static void initWith(Path priv, Path pub, String kid) {
+  private static void initWith(final Path priv, final Path pub, final String kid) {
     JWTTokenGenerator.getInstance()
         .init(
             new AuthenticationConfiguration(),
             new JWTTokenConfiguration()
                 .withPrivateKeyFilePath(priv.toString())
                 .withPublicKeyFilePath(pub.toString())
-                .withJwtissuer("open-metadata.org")
+                .withJwtissuer(ISSUER)
                 .withKeyId(kid));
   }
 
-  private static Path resolveConfFile(String name) {
-    Path parentConf = Path.of("../conf/" + name);
+  private static Path resolveConfFile(final String name) {
+    final Path parentConf = Path.of("../conf/" + name);
     return Files.exists(parentConf) ? parentConf : Path.of("conf/" + name);
   }
 
   private static StepValidation signingKeyEntry() {
-    ValidationResponse validation = new ValidationResponse();
+    final ValidationResponse validation = new ValidationResponse();
     SystemRepository.addSigningKeyValidation(validation);
     return assertInstanceOf(
         StepValidation.class, validation.getAdditionalProperties().get(SIGNING_KEY));

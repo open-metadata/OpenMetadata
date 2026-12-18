@@ -61,6 +61,12 @@ public final class JwtSigningKey {
 
   private static final String ML_DSA_KEY_FACTORY = "ML-DSA";
   private static final String RSA_KEY_FACTORY = "RSA";
+  private static final String JWK_KID_PARAM = "kid";
+  private static final String JWK_KTY_PARAM = "kty";
+  private static final String JWK_ALG_PARAM = "alg";
+  private static final String JWK_MODULUS_PARAM = "n";
+  private static final String JWK_EXPONENT_PARAM = "e";
+  private static final String SHA_256 = "SHA-256";
   private static final Set<String> OWN_RSA_ALGORITHMS =
       Set.of(
           AuthenticationConfiguration.TokenValidationAlgorithm.RS_256.value(),
@@ -90,26 +96,26 @@ public final class JwtSigningKey {
 
   private JwtSigningKey() {}
 
-  public static String resolvePrivateKeyPath(JWTTokenConfiguration configuration) {
+  public static String resolvePrivateKeyPath(final JWTTokenConfiguration configuration) {
     return !nullOrEmpty(configuration.getPrivateKeyFilePath())
         ? configuration.getPrivateKeyFilePath()
         : configuration.getRsaprivateKeyFilePath();
   }
 
-  public static String resolvePublicKeyPath(JWTTokenConfiguration configuration) {
+  public static String resolvePublicKeyPath(final JWTTokenConfiguration configuration) {
     return !nullOrEmpty(configuration.getPublicKeyFilePath())
         ? configuration.getPublicKeyFilePath()
         : configuration.getRsapublicKeyFilePath();
   }
 
-  public static KeyPairBundle loadFromFiles(String privateKeyPath, String publicKeyPath)
+  public static KeyPairBundle loadFromFiles(final String privateKeyPath, final String publicKeyPath)
       throws IOException, GeneralSecurityException {
-    byte[] privateBytes = Files.readAllBytes(Paths.get(privateKeyPath));
-    byte[] publicBytes = Files.readAllBytes(Paths.get(publicKeyPath));
-    PrivateKey privateKey = parsePrivateKey(privateBytes);
-    PublicKey publicKey = parsePublicKey(publicBytes);
-    String privateAlgorithm = signingAlgorithmOf(privateKey);
-    String publicAlgorithm = signingAlgorithmOf(publicKey);
+    final byte[] privateBytes = Files.readAllBytes(Paths.get(privateKeyPath));
+    final byte[] publicBytes = Files.readAllBytes(Paths.get(publicKeyPath));
+    final PrivateKey privateKey = parsePrivateKey(privateBytes);
+    final PublicKey publicKey = parsePublicKey(publicBytes);
+    final String privateAlgorithm = signingAlgorithmOf(privateKey);
+    final String publicAlgorithm = signingAlgorithmOf(publicKey);
     if (!privateAlgorithm.equals(publicAlgorithm)) {
       throw new IllegalArgumentException(
           String.format(
@@ -119,23 +125,23 @@ public final class JwtSigningKey {
     return new KeyPairBundle(privateKey, publicKey, publicAlgorithm);
   }
 
-  public static PrivateKey parsePrivateKey(byte[] pkcs8Der) throws GeneralSecurityException {
-    PrivateKeyInfo keyInfo = PrivateKeyInfo.getInstance(pkcs8Der);
-    ASN1ObjectIdentifier oid = keyInfo.getPrivateKeyAlgorithm().getAlgorithm();
-    PKCS8EncodedKeySpec spec = new PKCS8EncodedKeySpec(pkcs8Der);
+  public static PrivateKey parsePrivateKey(final byte[] pkcs8Der) throws GeneralSecurityException {
+    final PrivateKeyInfo keyInfo = PrivateKeyInfo.getInstance(pkcs8Der);
+    final ASN1ObjectIdentifier oid = keyInfo.getPrivateKeyAlgorithm().getAlgorithm();
+    final PKCS8EncodedKeySpec spec = new PKCS8EncodedKeySpec(pkcs8Der);
     return keyFactoryForOid(oid).generatePrivate(spec);
   }
 
-  public static PublicKey parsePublicKey(byte[] spkiDer) throws GeneralSecurityException {
-    SubjectPublicKeyInfo keyInfo = SubjectPublicKeyInfo.getInstance(spkiDer);
-    ASN1ObjectIdentifier oid = keyInfo.getAlgorithm().getAlgorithm();
-    X509EncodedKeySpec spec = new X509EncodedKeySpec(spkiDer);
+  public static PublicKey parsePublicKey(final byte[] spkiDer) throws GeneralSecurityException {
+    final SubjectPublicKeyInfo keyInfo = SubjectPublicKeyInfo.getInstance(spkiDer);
+    final ASN1ObjectIdentifier oid = keyInfo.getAlgorithm().getAlgorithm();
+    final X509EncodedKeySpec spec = new X509EncodedKeySpec(spkiDer);
     return keyFactoryForOid(oid).generatePublic(spec);
   }
 
-  private static KeyFactory keyFactoryForOid(ASN1ObjectIdentifier oid)
+  private static KeyFactory keyFactoryForOid(final ASN1ObjectIdentifier oid)
       throws GeneralSecurityException {
-    KeyFactory factory;
+    final KeyFactory factory;
     if (PKCSObjectIdentifiers.rsaEncryption.equals(oid)) {
       factory = KeyFactory.getInstance(RSA_KEY_FACTORY);
     } else if (Variant.fromOid(oid).isPresent()) {
@@ -146,8 +152,8 @@ public final class JwtSigningKey {
     return factory;
   }
 
-  public static String signingAlgorithmOf(PrivateKey privateKey) {
-    String algorithm;
+  public static String signingAlgorithmOf(final PrivateKey privateKey) {
+    final String algorithm;
     if (privateKey instanceof RSAPrivateKey) {
       algorithm = JWTTokenGenerator.SIGNING_ALGORITHM.value();
     } else {
@@ -156,8 +162,8 @@ public final class JwtSigningKey {
     return algorithm;
   }
 
-  public static String signingAlgorithmOf(PublicKey publicKey) {
-    String algorithm;
+  public static String signingAlgorithmOf(final PublicKey publicKey) {
+    final String algorithm;
     if (publicKey instanceof RSAPublicKey) {
       algorithm = JWTTokenGenerator.SIGNING_ALGORITHM.value();
     } else {
@@ -166,8 +172,8 @@ public final class JwtSigningKey {
     return algorithm;
   }
 
-  public static Algorithm signingAlgorithm(PrivateKey privateKey) {
-    Algorithm algorithm;
+  public static Algorithm signingAlgorithm(final PrivateKey privateKey) {
+    final Algorithm algorithm;
     if (privateKey instanceof RSAPrivateKey rsaPrivateKey) {
       algorithm = Algorithm.RSA256(null, rsaPrivateKey);
     } else {
@@ -176,8 +182,8 @@ public final class JwtSigningKey {
     return algorithm;
   }
 
-  public static Algorithm verificationAlgorithm(PublicKey publicKey) {
-    Algorithm algorithm;
+  public static Algorithm verificationAlgorithm(final PublicKey publicKey) {
+    final Algorithm algorithm;
     if (publicKey instanceof RSAPublicKey rsaPublicKey) {
       algorithm = Algorithm.RSA256(rsaPublicKey, null);
     } else {
@@ -187,12 +193,12 @@ public final class JwtSigningKey {
   }
 
   public static Algorithm ownTokenVerificationAlgorithm(
-      String headerAlgorithm, PublicKey ownPublicKey) {
-    Algorithm algorithm;
+      final String headerAlgorithm, final PublicKey ownPublicKey) {
+    final Algorithm algorithm;
     if (ownPublicKey instanceof RSAPublicKey) {
       algorithm = rsaVerificationAlgorithm(headerAlgorithm, ownPublicKey);
     } else {
-      Variant expectedVariant = mlDsaVariantOf(ownPublicKey);
+      final Variant expectedVariant = mlDsaVariantOf(ownPublicKey);
       if (!expectedVariant.jwsName().equals(headerAlgorithm)) {
         throw AuthenticationException.getInvalidTokenException(
             "Invalid token. Unsupported signing algorithm.");
@@ -203,7 +209,7 @@ public final class JwtSigningKey {
   }
 
   private static Algorithm rsaVerificationAlgorithm(
-      String headerAlgorithm, PublicKey ownPublicKey) {
+      final String headerAlgorithm, final PublicKey ownPublicKey) {
     if (headerAlgorithm == null || !OWN_RSA_ALGORITHMS.contains(headerAlgorithm)) {
       throw AuthenticationException.getInvalidTokenException(
           "Invalid token. Unsupported signing algorithm.");
@@ -213,8 +219,8 @@ public final class JwtSigningKey {
         ownPublicKey);
   }
 
-  public static JWKSKey toJwksKey(String kid, PublicKey publicKey) {
-    JWKSKey jwksKey = new JWKSKey();
+  public static JWKSKey toJwksKey(final String kid, final PublicKey publicKey) {
+    final JWKSKey jwksKey = new JWKSKey();
     if (publicKey instanceof RSAPublicKey rsaPublicKey) {
       jwksKey.setKid(kid);
       jwksKey.setKty(rsaPublicKey.getAlgorithm());
@@ -223,7 +229,7 @@ public final class JwtSigningKey {
       jwksKey.setE(
           Base64.getUrlEncoder().encodeToString(rsaPublicKey.getPublicExponent().toByteArray()));
     } else if (publicKey != null) {
-      Variant variant = mlDsaVariantOf(publicKey);
+      final Variant variant = mlDsaVariantOf(publicKey);
       jwksKey.setKid(kid);
       jwksKey.setKty(AKP_KEY_TYPE);
       jwksKey.setAlg(variant.jwsName());
@@ -233,8 +239,8 @@ public final class JwtSigningKey {
     return jwksKey;
   }
 
-  public static PublicKey publicKeyFromJwk(Jwk jwk) throws InvalidPublicKeyException {
-    PublicKey key;
+  public static PublicKey publicKeyFromJwk(final Jwk jwk) throws InvalidPublicKeyException {
+    final PublicKey key;
     if (AKP_KEY_TYPE.equals(jwk.getType())) {
       key = parseAkpJwk(jwk);
     } else {
@@ -243,30 +249,33 @@ public final class JwtSigningKey {
     return key;
   }
 
-  private static PublicKey parseAkpJwk(Jwk jwk) throws InvalidPublicKeyException {
-    Variant variant =
+  private static PublicKey parseAkpJwk(final Jwk jwk) throws InvalidPublicKeyException {
+    final Variant variant =
         Variant.fromJwsName(jwk.getAlgorithm())
             .orElseThrow(
                 () ->
                     new InvalidPublicKeyException(
                         "Unsupported AKP JWK algorithm: " + jwk.getAlgorithm(), null));
-    Object rawPub = jwk.getAdditionalAttributes().get(AKP_PUBLIC_KEY_PARAM);
+    final Object rawPub = jwk.getAdditionalAttributes().get(AKP_PUBLIC_KEY_PARAM);
     if (!(rawPub instanceof String encodedPub) || encodedPub.isBlank()) {
       throw new InvalidPublicKeyException("AKP JWK is missing required 'pub' parameter", null);
     }
+    final PublicKey parsedKey;
     try {
-      byte[] publicKeyBytes = Base64.getUrlDecoder().decode(encodedPub);
-      SubjectPublicKeyInfo spki =
+      final byte[] publicKeyBytes = Base64.getUrlDecoder().decode(encodedPub);
+      final SubjectPublicKeyInfo spki =
           new SubjectPublicKeyInfo(new AlgorithmIdentifier(variant.oid()), publicKeyBytes);
-      return parsePublicKey(spki.getEncoded());
+      parsedKey = parsePublicKey(spki.getEncoded());
     } catch (IOException | GeneralSecurityException | IllegalArgumentException e) {
       throw new InvalidPublicKeyException("Failed to decode AKP ML-DSA public key", e);
     }
+    return parsedKey;
   }
 
-  public static boolean jwksEntryMatches(JsonNode jwk, String kid, PublicKey expectedKey) {
+  public static boolean jwksEntryMatches(
+      final JsonNode jwk, final String kid, final PublicKey expectedKey) {
     boolean matches = false;
-    if (kid != null && kid.equals(jwk.path("kid").asText())) {
+    if (kid != null && kid.equals(jwk.path(JWK_KID_PARAM).asText())) {
       if (expectedKey instanceof RSAPublicKey rsaKey) {
         matches = rsaJwkMatches(jwk, rsaKey);
       } else if (expectedKey != null) {
@@ -276,21 +285,21 @@ public final class JwtSigningKey {
     return matches;
   }
 
-  private static boolean rsaJwkMatches(JsonNode jwk, RSAPublicKey rsaKey) {
-    String n = jwk.path("n").asText("");
-    String e = jwk.path("e").asText("");
-    return !n.isEmpty()
-        && !e.isEmpty()
-        && rsaKey.getModulus().equals(decodeJwkNumber(n))
-        && rsaKey.getPublicExponent().equals(decodeJwkNumber(e));
+  private static boolean rsaJwkMatches(final JsonNode jwk, final RSAPublicKey rsaKey) {
+    final String modulus = jwk.path(JWK_MODULUS_PARAM).asText("");
+    final String exponent = jwk.path(JWK_EXPONENT_PARAM).asText("");
+    return !modulus.isEmpty()
+        && !exponent.isEmpty()
+        && rsaKey.getModulus().equals(decodeJwkNumber(modulus))
+        && rsaKey.getPublicExponent().equals(decodeJwkNumber(exponent));
   }
 
-  private static boolean akpJwkMatches(JsonNode jwk, PublicKey expectedKey) {
-    Variant variant = mlDsaVariantOf(expectedKey);
-    String pub = jwk.path(AKP_PUBLIC_KEY_PARAM).asText("");
+  private static boolean akpJwkMatches(final JsonNode jwk, final PublicKey expectedKey) {
+    final Variant variant = mlDsaVariantOf(expectedKey);
+    final String pub = jwk.path(AKP_PUBLIC_KEY_PARAM).asText("");
     boolean matches = false;
-    if (AKP_KEY_TYPE.equals(jwk.path("kty").asText())
-        && variant.jwsName().equals(jwk.path("alg").asText())
+    if (AKP_KEY_TYPE.equals(jwk.path(JWK_KTY_PARAM).asText())
+        && variant.jwsName().equals(jwk.path(JWK_ALG_PARAM).asText())
         && !pub.isEmpty()) {
       try {
         matches = Arrays.equals(rawMlDsaPublicKey(expectedKey), Base64.getUrlDecoder().decode(pub));
@@ -301,8 +310,8 @@ public final class JwtSigningKey {
     return matches;
   }
 
-  public static KeyHealth evaluateHealth(PublicKey publicKey) {
-    KeyHealth health;
+  public static KeyHealth evaluateHealth(final PublicKey publicKey) {
+    final KeyHealth health;
     if (publicKey == null) {
       health = new KeyHealth(false, NO_KEY_MESSAGE, NO_KEY_MESSAGE, true);
     } else if (isShippedDefaultKey(publicKey)) {
@@ -310,7 +319,7 @@ public final class JwtSigningKey {
     } else if (publicKey instanceof RSAPublicKey rsaPublicKey) {
       health = evaluateRsaHealth(rsaPublicKey);
     } else {
-      String alg = signingAlgorithmOf(publicKey);
+      final String alg = signingAlgorithmOf(publicKey);
       health =
           new KeyHealth(
               true,
@@ -321,11 +330,11 @@ public final class JwtSigningKey {
     return health;
   }
 
-  private static KeyHealth evaluateRsaHealth(RSAPublicKey rsaPublicKey) {
-    int bits = rsaPublicKey.getModulus().bitLength();
-    KeyHealth health;
+  private static KeyHealth evaluateRsaHealth(final RSAPublicKey rsaPublicKey) {
+    final int bits = rsaPublicKey.getModulus().bitLength();
+    final KeyHealth health;
     if (bits < MINIMUM_RECOMMENDED_RSA_BITS) {
-      String notice =
+      final String notice =
           String.format(
               "Tokens are signed with an RSA-%d key of this deployment's own. Consider rotating"
                   + " to ML-DSA-65 or RSA-3072+ (see docs/jwt-signing-key-rotation.md).",
@@ -342,40 +351,42 @@ public final class JwtSigningKey {
     return health;
   }
 
-  public static boolean isShippedDefaultKey(PublicKey publicKey) {
+  public static boolean isShippedDefaultKey(final PublicKey publicKey) {
     return publicKey != null
         && SHIPPED_DEFAULT_PUBLIC_KEY_SHA256.equals(sha256Hex(publicKey.getEncoded()));
   }
 
-  static Variant mlDsaVariantOf(PrivateKey privateKey) {
-    ASN1ObjectIdentifier oid =
+  static Variant mlDsaVariantOf(final PrivateKey privateKey) {
+    final ASN1ObjectIdentifier oid =
         PrivateKeyInfo.getInstance(privateKey.getEncoded()).getPrivateKeyAlgorithm().getAlgorithm();
     return Variant.fromOid(oid)
         .orElseThrow(
             () -> new IllegalArgumentException("Unsupported private key algorithm OID: " + oid));
   }
 
-  static Variant mlDsaVariantOf(PublicKey publicKey) {
-    ASN1ObjectIdentifier oid =
+  static Variant mlDsaVariantOf(final PublicKey publicKey) {
+    final ASN1ObjectIdentifier oid =
         SubjectPublicKeyInfo.getInstance(publicKey.getEncoded()).getAlgorithm().getAlgorithm();
     return Variant.fromOid(oid)
         .orElseThrow(
             () -> new IllegalArgumentException("Unsupported public key algorithm OID: " + oid));
   }
 
-  static byte[] rawMlDsaPublicKey(PublicKey publicKey) {
+  static byte[] rawMlDsaPublicKey(final PublicKey publicKey) {
     return SubjectPublicKeyInfo.getInstance(publicKey.getEncoded()).getPublicKeyData().getBytes();
   }
 
-  private static BigInteger decodeJwkNumber(String encoded) {
+  private static BigInteger decodeJwkNumber(final String encoded) {
     return new BigInteger(1, Base64.getUrlDecoder().decode(encoded));
   }
 
-  private static String sha256Hex(byte[] bytes) {
+  private static String sha256Hex(final byte[] bytes) {
+    final String digest;
     try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+      digest = HexFormat.of().formatHex(MessageDigest.getInstance(SHA_256).digest(bytes));
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-256 unavailable", e);
     }
+    return digest;
   }
 }

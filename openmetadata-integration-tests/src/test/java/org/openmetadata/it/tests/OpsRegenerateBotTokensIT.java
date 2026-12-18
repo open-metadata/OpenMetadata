@@ -220,11 +220,15 @@ class OpsRegenerateBotTokensIT {
     assertEquals(before, storedToken(bot), "no token the servers would reject was stored");
   }
 
+  private static final String CURRENT_PAT_NAME = "current-pat";
+  private static final String STALE_PAT_NAME = "stale-pat";
+  private static final String LEAKED_PAT_NAME = "leaked-pat";
+
   @Test
   void includeUserTokensReplacesRetiredPatAndHonorsSkipCurrent(TestNamespace ns) {
-    User owner = CredentialFixtures.createUser(ns, "patowner");
-    PersonalAccessToken currentPat = CredentialFixtures.createPat(owner, "current-pat");
-    PersonalAccessToken stalePat = patWithRetiredKey(owner, "stale-pat");
+    final User owner = CredentialFixtures.createUser(ns, "patowner");
+    final PersonalAccessToken currentPat = CredentialFixtures.createPat(owner, CURRENT_PAT_NAME);
+    final PersonalAccessToken stalePat = patWithRetiredKey(owner, STALE_PAT_NAME);
     assertEquals(
         401,
         CredentialFixtures.status(LOGGED_IN_USER, stalePat.getJwtToken()),
@@ -234,21 +238,13 @@ class OpsRegenerateBotTokensIT {
         CredentialFixtures.status(LOGGED_IN_USER, currentPat.getJwtToken()),
         "current PAT works before run");
 
-    int exitCode =
+    final int exitCode =
         ForkedOperations.run("regenerate-bot-tokens", "--skip-current", "--include-user-tokens");
 
     assertEquals(0, exitCode, "see forked-ops logs");
-    List<PersonalAccessToken> afterRun = storedPats(owner);
-    PersonalAccessToken updatedCurrent =
-        afterRun.stream()
-            .filter(p -> "current-pat".equals(p.getTokenName()))
-            .findFirst()
-            .orElseThrow();
-    PersonalAccessToken updatedStale =
-        afterRun.stream()
-            .filter(p -> "stale-pat".equals(p.getTokenName()))
-            .findFirst()
-            .orElseThrow();
+    final List<PersonalAccessToken> afterRun = storedPats(owner);
+    final PersonalAccessToken updatedCurrent = findPatByName(afterRun, CURRENT_PAT_NAME);
+    final PersonalAccessToken updatedStale = findPatByName(afterRun, STALE_PAT_NAME);
     assertEquals(currentPat.getJwtToken(), updatedCurrent.getJwtToken(), "current PAT left alone");
     assertNotEquals(stalePat.getJwtToken(), updatedStale.getJwtToken(), "stale PAT rotated");
     assertNotEquals(stalePat.getToken(), updatedStale.getToken(), "row UUID rotated for verifier");
@@ -261,26 +257,22 @@ class OpsRegenerateBotTokensIT {
 
   @Test
   void includeUserTokensInvalidatesReplacedPatWithinMaxStaleness(TestNamespace ns) {
-    User owner = CredentialFixtures.createUser(ns, "leakedpatowner");
-    PersonalAccessToken leakedPat = CredentialFixtures.createPat(owner, "leaked-pat");
+    final User owner = CredentialFixtures.createUser(ns, "leakedpatowner");
+    final PersonalAccessToken leakedPat = CredentialFixtures.createPat(owner, LEAKED_PAT_NAME);
     assertEquals(
         200,
         CredentialFixtures.status(LOGGED_IN_USER, leakedPat.getJwtToken()),
         "PAT accepted before rotation");
 
-    int exitCode = ForkedOperations.run("regenerate-bot-tokens", "--include-user-tokens");
+    final int exitCode = ForkedOperations.run("regenerate-bot-tokens", "--include-user-tokens");
 
     assertEquals(0, exitCode, "see forked-ops logs");
-    PersonalAccessToken rotated =
-        storedPats(owner).stream()
-            .filter(p -> "leaked-pat".equals(p.getTokenName()))
-            .findFirst()
-            .orElseThrow();
+    final PersonalAccessToken rotated = findPatByName(storedPats(owner), LEAKED_PAT_NAME);
     assertNotEquals(leakedPat.getJwtToken(), rotated.getJwtToken(), "PAT JWT replaced");
     assertNotEquals(leakedPat.getToken(), rotated.getToken(), "PAT row UUID rotated");
     // Poll ONLY the old token before presenting the replacement so an unknown-token reload on the
     // replacement cannot mask whether the fingerprint sweep enforces maxStaleness on a warm cache.
-    Duration bound = CredentialSourceTestSupport.serverMaxStaleness();
+    final Duration bound = CredentialSourceTestSupport.serverMaxStaleness();
     Awaitility.await("replaced PAT answers 401 within maxStaleness " + bound)
         .atMost(bound.plusSeconds(1).toMillis(), TimeUnit.MILLISECONDS)
         .pollInterval(25, TimeUnit.MILLISECONDS)
@@ -292,6 +284,14 @@ class OpsRegenerateBotTokensIT {
         200,
         CredentialFixtures.status(LOGGED_IN_USER, rotated.getJwtToken()),
         "replacement PAT works after old token is rejected");
+  }
+
+  private static PersonalAccessToken findPatByName(
+      final List<PersonalAccessToken> pats, final String tokenName) {
+    return pats.stream()
+        .filter(pat -> tokenName.equals(pat.getTokenName()))
+        .findFirst()
+        .orElseThrow();
   }
 
   private static PersonalAccessToken patWithRetiredKey(User owner, String tokenName) {

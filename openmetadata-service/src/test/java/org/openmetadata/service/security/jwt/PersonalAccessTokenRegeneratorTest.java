@@ -235,17 +235,43 @@ class PersonalAccessTokenRegeneratorTest {
       throws Exception {
     final int totalOriginalPats = PersonalAccessTokenRegenerator.PAGE_SIZE + 5;
     configure(rsaPair, "rsa-old");
-    User alice = user("alice", "alice@example.com", false);
-    long futureExpiryMs = NOW.plusSeconds(86400 * 7).toEpochMilli();
+    final User alice = user("alice", "alice@example.com", false);
+    final NavigableMap<String, PersonalAccessToken> table = new TreeMap<>();
+    final Set<UUID> originalIds = new HashSet<>();
+    final Set<String> expectedNames = new HashSet<>();
+    seedOriginalPats(alice, totalOriginalPats, table, originalIds, expectedNames);
 
-    NavigableMap<String, PersonalAccessToken> table = new TreeMap<>();
-    Set<UUID> originalIds = new HashSet<>();
-    Set<String> expectedNames = new HashSet<>();
-    for (int i = 1; i <= totalOriginalPats; i++) {
+    configure(mlDsaPair, "mldsa-new");
+    final AtomicInteger replaceCalls = new AtomicInteger(0);
+    final AtomicInteger pageCalls = new AtomicInteger(0);
+    wirePaginatedRepository(alice, table, pageCalls, replaceCalls);
+    final PersonalAccessTokenRegenerator paginatedRegenerator = newRegeneratorWithSplitCursorIds();
+
+    final List<TokenResult> results = paginatedRegenerator.regenerateAll(Scope.ALL);
+
+    assertAllOriginalPatsRotatedOnce(
+        totalOriginalPats,
+        pageCalls.get(),
+        replaceCalls.get(),
+        results,
+        table,
+        originalIds,
+        expectedNames,
+        paginatedRegenerator);
+  }
+
+  private void seedOriginalPats(
+      final User owner,
+      final int count,
+      final NavigableMap<String, PersonalAccessToken> table,
+      final Set<UUID> originalIds,
+      final Set<String> expectedNames) {
+    final long futureExpiryMs = NOW.plusSeconds(86400 * 7).toEpochMilli();
+    for (int i = 1; i <= count; i++) {
       // Originals live in the middle prefix "5000..." so replacements can land strictly before
       // ("1000...") or strictly after ("f000...") the page-1 cursor.
-      UUID originalId = UUID.fromString(String.format("50000000-0000-0000-0000-%012d", i));
-      String name = "pat-" + i;
+      final UUID originalId = UUID.fromString(String.format("50000000-0000-0000-0000-%012d", i));
+      final String name = "pat-" + i;
       originalIds.add(originalId);
       expectedNames.add(name);
       table.put(
@@ -253,73 +279,84 @@ class PersonalAccessTokenRegeneratorTest {
           pat(
               originalId,
               name,
-              alice.getId(),
-              mintPat(alice, new Date(futureExpiryMs)),
+              owner.getId(),
+              mintPat(owner, new Date(futureExpiryMs)),
               futureExpiryMs));
     }
+  }
 
-    configure(mlDsaPair, "mldsa-new");
-    AtomicInteger replacementSeq = new AtomicInteger(0);
-    AtomicInteger replaceCalls = new AtomicInteger(0);
-    AtomicInteger pageCalls = new AtomicInteger(0);
-
-    when(userRepository.get(any(), eq(alice.getId()), any(), eq(Include.NON_DELETED), anyBoolean()))
-        .thenReturn(alice);
+  private void wirePaginatedRepository(
+      final User owner,
+      final NavigableMap<String, PersonalAccessToken> table,
+      final AtomicInteger pageCalls,
+      final AtomicInteger replaceCalls) {
+    when(userRepository.get(any(), eq(owner.getId()), any(), eq(Include.NON_DELETED), anyBoolean()))
+        .thenReturn(owner);
     when(tokenRepository.findPageByType(
             eq(TokenType.PERSONAL_ACCESS_TOKEN.value()), anyString(), anyInt()))
         .thenAnswer(
             invocation -> {
               pageCalls.incrementAndGet();
-              String after = invocation.getArgument(1);
-              int limit = invocation.getArgument(2);
+              final String after = invocation.getArgument(1);
+              final int limit = invocation.getArgument(2);
               return table.tailMap(after, false).values().stream()
                   .limit(limit)
                   .map(TokenInterface.class::cast)
                   .toList();
             });
-    when(tokenRepository.replacePersonalAccessToken(eq("alice"), anyString(), any()))
+    when(tokenRepository.replacePersonalAccessToken(eq(owner.getName()), anyString(), any()))
         .thenAnswer(
             invocation -> {
               replaceCalls.incrementAndGet();
-              String oldId = invocation.getArgument(1);
-              PersonalAccessToken replacement = invocation.getArgument(2);
-              PersonalAccessToken removed = table.remove(oldId);
-              if (removed == null) {
-                return false;
+              final String oldId = invocation.getArgument(1);
+              final PersonalAccessToken replacement = invocation.getArgument(2);
+              final PersonalAccessToken removed = table.remove(oldId);
+              final boolean updated = removed != null;
+              if (updated) {
+                table.put(replacement.getToken().toString(), replacement);
               }
-              table.put(replacement.getToken().toString(), replacement);
-              return true;
+              return updated;
             });
+  }
 
-    PersonalAccessTokenRegenerator paginatedRegenerator =
-        new PersonalAccessTokenRegenerator(
-            tokenRepository,
-            userRepository,
+  private PersonalAccessTokenRegenerator newRegeneratorWithSplitCursorIds() {
+    final AtomicInteger replacementSeq = new AtomicInteger(0);
+    final PersonalAccessTokenRegenerator.SigningContext context =
+        new PersonalAccessTokenRegenerator.SigningContext(
             generator,
             FIXED_CLOCK,
             () -> {
-              int n = replacementSeq.incrementAndGet();
+              final int seq = replacementSeq.incrementAndGet();
               // Even replacements sort after the page-1 cursor ("f000...") and appear on later
               // pages; odd replacements sort before ("1000...").
-              String prefix = (n % 2 == 0) ? "f0000000" : "10000000";
-              return UUID.fromString(String.format("%s-0000-0000-0000-%012d", prefix, n));
+              final String prefix = (seq % 2 == 0) ? "f0000000" : "10000000";
+              return UUID.fromString(String.format("%s-0000-0000-0000-%012d", prefix, seq));
             });
+    return new PersonalAccessTokenRegenerator(tokenRepository, userRepository, context);
+  }
 
-    List<TokenResult> results = paginatedRegenerator.regenerateAll(Scope.ALL);
-
-    assertTrue(pageCalls.get() >= 2, "must traverse multiple keyset pages");
-    assertEquals(totalOriginalPats, results.size(), "each original PAT appears once in results");
+  private static void assertAllOriginalPatsRotatedOnce(
+      final int expectedCount,
+      final int pageCalls,
+      final int replaceCalls,
+      final List<TokenResult> results,
+      final NavigableMap<String, PersonalAccessToken> table,
+      final Set<UUID> originalIds,
+      final Set<String> expectedNames,
+      final PersonalAccessTokenRegenerator regenerator) {
+    assertTrue(pageCalls >= 2, "must traverse multiple keyset pages");
+    assertEquals(expectedCount, results.size(), "each original PAT appears once in results");
     assertEquals(
-        totalOriginalPats,
-        replaceCalls.get(),
-        "replacement rows must never be rotated a second time");
+        expectedCount, replaceCalls, "replacement rows must never be rotated a second time");
     assertTrue(results.stream().allMatch(r -> r.outcome() == Outcome.REGENERATED));
-    assertEquals(totalOriginalPats, table.size());
-    Set<String> finalNames = new HashSet<>();
-    for (PersonalAccessToken finalPat : table.values()) {
+    assertEquals(expectedCount, table.size());
+    final Set<String> finalNames = new HashSet<>();
+    for (final PersonalAccessToken finalPat : table.values()) {
       assertTrue(!originalIds.contains(finalPat.getToken()), "all original row UUIDs replaced");
-      assertTrue(paginatedRegenerator.isCurrent(finalPat.getJwtToken()));
-      assertEquals("ML-DSA-65", JWT.decode(finalPat.getJwtToken()).getAlgorithm());
+      assertTrue(regenerator.isCurrent(finalPat.getJwtToken()));
+      assertEquals(
+          MlDsaJwtAlgorithm.Variant.ML_DSA_65.jwsName(),
+          JWT.decode(finalPat.getJwtToken()).getAlgorithm());
       finalNames.add(finalPat.getTokenName());
     }
     assertEquals(expectedNames, finalNames);
