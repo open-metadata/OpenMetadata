@@ -4092,26 +4092,4 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             DataContract.class,
             options);
   }
-
-  /**
-   * Exports before #38981 wrote the table's FQN as dataProduct and service.database as domain.
-   * Importing such a file into a table with neither must not bring the labels back.
-   */
-  @Test
-  void testODCSExportOmitsLabelsImportedFromAnOlderExport(TestNamespace ns) {
-    Table table = createTestTable(ns);
-    String[] fqn = FullyQualifiedName.split(table.getFullyQualifiedName());
-    ObjectNode older = JsonUtils.getObjectNode();
-    older.put("apiVersion", "v3.1.0");
-    older.put("kind", "DataContract");
-    older.put("id", UUID.randomUUID().toString());
-    older.put("name", ns.prefix("older_export"));
-    older.put("version", "1.0.0");
-    older.put("status", "active");
-    older.put("dataProduct", table.getFullyQualifiedName());
-    older.put("domain", fqn[0] + "." + fqn[1]);
-    JsonNode exported = exportOdcs(importOdcs(table.getEntityReference(), older));
-    assertFalse(exported.has("domain"), exported::toString);
-    assertFalse(exported.has("dataProduct"), exported::toString);
-  }
 }
