@@ -267,7 +267,7 @@ export const ComboBox = ({
   shortcutClassName,
   emptyState,
   entityLabel,
-  isLoading = false,
+  isLoading,
   ...otherProps
 }: ComboBoxProps) => {
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -326,10 +326,11 @@ export const ComboBox = ({
         menuTrigger="focus"
         {...otherProps}
         // Without this react-aria keeps an empty list closed, so neither loading nor
-        // the named empty state would show.
+        // the empty state would show. Passing isLoading at all marks an async caller,
+        // whose list must stay open once a search comes back empty.
         allowsEmptyCollection={
           otherProps.allowsEmptyCollection ??
-          (isLoading || entityLabel !== undefined)
+          (isLoading !== undefined || entityLabel !== undefined)
         }
         onInputChange={handleInputChange}
         onOpenChange={handleOpenChange}>
