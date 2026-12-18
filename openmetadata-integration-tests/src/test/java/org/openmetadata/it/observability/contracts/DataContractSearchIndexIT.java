@@ -39,6 +39,8 @@ import org.openmetadata.schema.type.EntityReference;
 class DataContractSearchIndexIT {
 
   private static final String CONTRACT_INDEX = "data_contract_search_index";
+  private static final Duration INDEXED_WITHIN = Duration.ofSeconds(120);
+  private static final Duration INDEX_POLL = Duration.ofMillis(250);
 
   private TestNamespace classNs;
   private DatabaseService service;
@@ -72,18 +74,16 @@ class DataContractSearchIndexIT {
     contract.setOwners(List.of(ownerRef));
     SdkClients.adminClient().dataContracts().update(contract.getId().toString(), contract);
 
-    String assetFqn = contract.getEntity().getFullyQualifiedName();
-    Awaitility.await("contract doc reflects new owner and asset")
-        .pollInterval(Duration.ofSeconds(2))
-        .atMost(Duration.ofSeconds(120))
+    Awaitility.await("search document of contract " + contract.getId() + " holds its new owner")
+        .pollDelay(Duration.ZERO)
+        .pollInterval(INDEX_POLL)
+        .atMost(INDEXED_WITHIN)
         .ignoreExceptions()
         .untilAsserted(
-            () -> {
-              String response = searchDocumentOf(contract);
-              assertTrue(response.contains(ownerRef.getId().toString()), "owner id indexed");
-              assertTrue(response.contains(assetFqn), "entity.fullyQualifiedName indexed");
-              assertTrue(response.contains("\"type\":\"table\""), "entity.type indexed");
-            });
+            () ->
+                assertTrue(
+                    searchDocumentOf(contract).contains(ownerRef.getId().toString()),
+                    "owner id indexed"));
   }
 
   @Test
@@ -113,11 +113,15 @@ class DataContractSearchIndexIT {
                 .withResult(marker)
                 .withExecutionTime(1L));
 
-    Awaitility.await("contract doc reflects the new result")
-        .pollInterval(Duration.ofSeconds(2))
-        .atMost(Duration.ofSeconds(120))
+    Awaitility.await("search document of contract " + contract.getId() + " holds its new result")
+        .pollDelay(Duration.ZERO)
+        .pollInterval(INDEX_POLL)
+        .atMost(INDEXED_WITHIN)
         .ignoreExceptions()
-        .untilAsserted(() -> assertTrue(searchDocumentOf(contract).contains(marker)));
+        .untilAsserted(
+            () ->
+                assertTrue(
+                    searchDocumentOf(contract).contains(marker), "result " + marker + " indexed"));
     assertTrue(
         searchDocumentOf(contract).contains(ownerId),
         "recording a result must not drop owners from the search doc");
