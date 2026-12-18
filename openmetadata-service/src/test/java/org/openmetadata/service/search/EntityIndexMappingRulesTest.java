@@ -26,9 +26,11 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.IndexMappingLanguage;
 
 /**
- * Rules of the entity search mappings that can be read from the mapping files, so they are checked
- * here rather than by writing large documents to a search engine ({@code EntityShapeScaleIT}
- * measures the engine side).
+ * Rules of the entity search mappings that can be read from the mapping files, checked for every
+ * entity type and language. A shape that only matters because of its size (thousands of custom
+ * properties, owners or nested columns) is caught here by the mapping rule that makes the size safe,
+ * instead of by writing that many elements to a search engine. {@code EntityShapeIT} checks, on a
+ * real engine, that one document per entity type fits its mapping.
  */
 class EntityIndexMappingRulesTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -151,6 +153,24 @@ class EntityIndexMappingRulesTest {
   }
 
   /**
+   * Struct columns and schema fields nest without bound, and every level of a mapped {@code
+   * children} object adds a level of mapping depth, which the engine caps at {@code
+   * index.mapping.depth.limit} (20 by default). So a {@code children} property below the root is
+   * never mapped: a 25-level struct column must still index. Root-level {@code children} lists hold
+   * entity references, whose depth is fixed.
+   */
+  @ParameterizedTest(name = "{0} {1}")
+  @MethodSource("entityMappings")
+  void nestedChildrenAreNotMapped(final String entityType, final String mappingPath) {
+    final List<String> mapped = new ArrayList<>();
+    properties(mappingPath)
+        .properties()
+        .forEach(root -> collectMappedChildren(root.getKey(), root.getValue(), mapped));
+    assertEquals(
+        List.of(), mapped, mappingPath + " maps nested children, which deepens the mapping");
+  }
+
+  /**
    * A nested field costs one hidden document per element, and the engine refuses a document with
    * more than {@code index.mapping.nested_objects.limit} (10,000 by default) of them in total, so a
    * nested collection caps how many elements an entity can have and still be searchable.
@@ -173,6 +193,25 @@ class EntityIndexMappingRulesTest {
     final Set<String> withCustomProperties = entityTypesWithCustomProperties();
     return entityMappings()
         .filter(a -> withCustomProperties.contains(((String) a.get()[0]).toLowerCase(Locale.ROOT)));
+  }
+
+  private static void collectMappedChildren(
+      final String path, final JsonNode field, final List<String> mapped) {
+    field
+        .path("properties")
+        .properties()
+        .forEach(
+            child -> {
+              final String childPath = path + "." + child.getKey();
+              final JsonNode value = child.getValue();
+              final boolean unmapped =
+                  "flattened".equals(value.path("type").asText())
+                      || value.path("enabled").isBoolean() && !value.path("enabled").asBoolean();
+              if ("children".equals(child.getKey()) && !unmapped) {
+                mapped.add(childPath);
+              }
+              collectMappedChildren(childPath, value, mapped);
+            });
   }
 
   private static Set<String> unmappedSearchFields(
