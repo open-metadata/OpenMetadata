@@ -968,13 +968,10 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         SdkClients.adminClient().dataContracts().create(createMinimalRequest(ns));
     final long start = System.currentTimeMillis() - 10_000;
     addExecutionResult(contract, start + 1, ContractExecutionStatus.Success);
-    // An older invalid payload exposes reads that deserialize beyond the requested SQL page.
-    final var dao = Entity.getCollectionDAO().entityExtensionTimeSeriesDao();
-    dao.insert(
-        contract.getFullyQualifiedName(),
-        DataContractRepository.RESULT_EXTENSION,
-        DataContractRepository.RESULT_SCHEMA,
-        "{\"timestamp\":" + start + ",\"executionTime\":\"invalid\"}");
+    // An older invalid payload exposes reads that deserialize beyond the requested SQL page. The
+    // results API rejects a non-numeric executionTime, so only SQL can store this row.
+    insertContractResultRow(
+        contract, "{\"timestamp\":" + start + ",\"executionTime\":\"invalid\"}");
     try {
       final ContractExecutionResultList result =
           listExecutionResults(contract, 1, start, start + 1);
@@ -989,9 +986,41 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                   () -> listExecutionResults(contract, 0, start, start + 1))
               .getStatusCode());
     } finally {
-      dao.deleteAtTimestamp(
-          contract.getFullyQualifiedName(), DataContractRepository.RESULT_EXTENSION, start);
+      deleteContractResultRow(contract, start);
     }
+  }
+
+  private static final String RESULT_EXTENSION = "dataContract.dataContractResult";
+
+  private static void insertContractResultRow(DataContract contract, String json) {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                handle
+                    .createUpdate(
+                        "INSERT INTO entity_extension_time_series"
+                            + " (entityFQNHash, extension, jsonSchema, json)"
+                            + " VALUES (:fqnHash, :extension, 'dataContractResult', "
+                            + jsonValue()
+                            + ")")
+                    .bind("fqnHash", FullyQualifiedName.buildHash(contract.getFullyQualifiedName()))
+                    .bind("extension", RESULT_EXTENSION)
+                    .bind("json", json)
+                    .execute());
+  }
+
+  private static void deleteContractResultRow(DataContract contract, long timestamp) {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                handle
+                    .createUpdate(
+                        "DELETE FROM entity_extension_time_series WHERE entityFQNHash = :fqnHash"
+                            + " AND extension = :extension AND timestamp = :timestamp")
+                    .bind("fqnHash", FullyQualifiedName.buildHash(contract.getFullyQualifiedName()))
+                    .bind("extension", RESULT_EXTENSION)
+                    .bind("timestamp", timestamp)
+                    .execute());
   }
 
   private ContractExecutionResultList listExecutionResults(
