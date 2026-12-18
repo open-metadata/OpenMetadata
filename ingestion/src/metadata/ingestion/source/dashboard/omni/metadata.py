@@ -51,6 +51,7 @@ from metadata.generated.schema.type.entityReferenceList import EntityReferenceLi
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.models.barrier import Barrier
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.dashboard.dashboard_service import DashboardServiceSource
@@ -170,6 +171,13 @@ class OmniSource(DashboardServiceSource):
                     self._topic_name_index[key].append(topic)
                 for key in self._topic_alias_keys(topic):
                     self._topic_alias_index[key].append(topic)
+        # A per-kind ``modelKind`` request that failed (e.g. ``SHARED_EXTENSION``)
+        # leaves the seen-set partial. Mark the listing failed so
+        # ``mark_datamodels_as_deleted`` skips the soft-delete step -- otherwise the
+        # missing extension models would be deleted even though they still exist
+        # on the server. ``getattr`` keeps tests that stub ``client`` working.
+        if getattr(self.client, "models_listing_failed", False):
+            self.datamodel_listing.mark_failed()
         logger.info("Fetched %d Omni topics across models", len(self.topics))
         if self.source_config.includeOwners:
             self._load_owner_emails()
@@ -215,6 +223,20 @@ class OmniSource(DashboardServiceSource):
         # the instance has no dashboards).
         yield from self.topics
         yield _DATAMODEL_LINEAGE_SENTINEL
+
+    def mark_datamodels_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
+        """Skip stale data-model deletion when the semantic-model listing was incomplete.
+
+        A failed per-kind ``modelKind`` request (e.g. ``SHARED_EXTENSION``) yields a
+        partial seen-set. With ``markDeletedDataModels`` on, the server would
+        soft-delete every extension model not in the seen-set, even though they
+        still exist -- so we skip the delete step entirely in that case (mirroring
+        Looker and SSRS). The successful models already fetched are still ingested.
+        """
+        if self.source_config.markDeletedDataModels and self.datamodel_listing.has_failed:
+            logger.warning("Omni semantic-model listing was incomplete; not marking stale data models deleted.")
+            return
+        yield from super().mark_datamodels_as_deleted()
 
     @staticmethod
     def _datamodel_name(topic: OmniTopic) -> str:

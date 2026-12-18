@@ -1382,6 +1382,8 @@ def test_get_models_requests_each_semantic_kind_as_a_single_valued_param():
     assert kinds == ["SHARED", "SHARED_EXTENSION"]
     # The param is single-valued for each call -- no CSV-joined value on the wire.
     assert all("," not in kind for kind in kinds)
+    # Both per-kind requests succeeded: the listing is not flagged as failed.
+    assert client.models_listing_failed is False
 
 
 def test_get_models_paginates_each_kind_to_completion():
@@ -1440,6 +1442,31 @@ def test_get_models_failure_for_one_kind_preserves_models_already_fetched(caplog
     assert [m.id for m in models] == ["m-shared"]
     errors = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
     assert any("SHARED_EXTENSION" in msg and "boom" in msg for msg in errors)
+    # The per-kind failure is surfaced so the source can skip stale data-model
+    # deletion (the SHARED models already fetched would otherwise leave the
+    # unseen SHARED_EXTENSION models in scope to be soft-deleted).
+    assert client.models_listing_failed is True
+
+
+def test_get_models_resets_listing_failed_on_each_call():
+    """A previous failure must not stay flagged forever: a retry that succeeds
+    clears the flag so the source can safely run stale deletion again."""
+    client = _omni_api_client()
+    # First call: SHARED succeeds, SHARED_EXTENSION raises.
+    client.client.get.side_effect = [
+        _models_page({"id": "m-shared", "name": "shared", "modelKind": "SHARED"}),
+        RuntimeError("boom"),
+    ]
+    client.get_models()
+    assert client.models_listing_failed is True
+    # Second call: both kinds succeed. Reset ``side_effect`` so the previous
+    # exhausted iterator is not reused.
+    client.client.get.side_effect = [
+        _models_page({"id": "m-shared", "name": "shared", "modelKind": "SHARED"}),
+        _models_page({"id": "m-ext", "name": "ext", "modelKind": "SHARED_EXTENSION"}),
+    ]
+    client.get_models()
+    assert client.models_listing_failed is False
 
 
 def test_get_models_dedupes_models_returned_twice_when_server_ignores_modellkind():
@@ -1562,3 +1589,82 @@ def test_extension_topic_collides_with_parent_shared_model_topic_stays_ambiguous
     assert warnings == [
         "Ambiguous tile reference 'orders' matches data models sales.orders, sales_ext.orders; skipping lineage"
     ]
+
+
+# ---------------------------------------------------------------------------
+# Stale data-model deletion is skipped when the model listing was incomplete
+# ---------------------------------------------------------------------------
+
+
+def test_prepare_marks_datamodel_listing_failed_when_client_signals_failure(omni_source):
+    """When ``OmniApiClient.models_listing_failed`` is set (a per-kind request
+    failed), ``prepare()`` propagates it to ``datamodel_listing`` so the stale
+    delete step knows to skip. The successful models already fetched are still
+    ingested as data models -- only the deletion step is suppressed."""
+    shared_model = OmniModel(id="m-shared", name="sales", modelKind="SHARED")
+    shared_topic = OmniTopic(
+        model_id="m-shared",
+        model_name="sales",
+        name="orders",
+        base_view="orders",
+        base_schema="ANALYTICS",
+        base_table="ORDERS",
+    )
+    omni_source.client.get_models = lambda *_: [shared_model]
+    omni_source.client.get_model_topics = lambda *_: [shared_topic]
+    # Simulate the SHARED_EXTENSION request having failed inside the client.
+    omni_source.client.models_listing_failed = True
+    assert omni_source.datamodel_listing.has_failed is False
+
+    omni_source.prepare()
+
+    # The SHARED model's topic is still ingested...
+    assert [t.name for t in omni_source.topics] == ["orders"]
+    # ...but the listing is marked failed so the missing extension models are not
+    # later soft-deleted by ``mark_datamodels_as_deleted``.
+    assert omni_source.datamodel_listing.has_failed is True
+
+
+def test_prepare_leaves_datamodel_listing_clean_when_client_listing_succeeded(omni_source):
+    """When the client listing succeeded (``models_listing_failed`` is False,
+    including when the stub client simply does not set it), ``prepare()`` does
+    not mark the listing failed -- stale deletion proceeds normally."""
+    omni_source.client.get_models = lambda *_: [OmniModel(id="m1", name="sales")]
+    omni_source.client.get_model_topics = lambda *_: [MOCK_TOPIC]
+    # Stub client does not expose ``models_listing_failed``; ``getattr`` defaults
+    # it to False.
+    omni_source.prepare()
+
+    assert omni_source.datamodel_listing.has_failed is False
+
+
+def test_mark_datamodels_as_deleted_skipped_when_listing_failed(omni_source):
+    """A partial listing must not soft-delete data models that still exist on
+    the server: when ``datamodel_listing.has_failed`` is True and
+    ``markDeletedDataModels`` is on, ``mark_datamodels_as_deleted`` yields nothing
+    -- even though this run produced data models (a non-empty seen-set that the
+    server would otherwise diff against)."""
+    omni_source.source_config.markDeletedDataModels = True
+    # Pretend the run produced a data model FQN (a non-empty seen-set).
+    omni_source.datamodel_source_state.add("mock_omni.sales.orders")
+    omni_source.datamodel_listing.mark_failed()
+
+    # Yields nothing -- the override short-circuits before reaching the server.
+    assert list(omni_source.mark_datamodels_as_deleted()) == []
+
+
+def test_mark_datamodels_as_deleted_runs_when_listing_succeeded(omni_source):
+    """When the listing did not fail, ``mark_datamodels_as_deleted`` delegates
+    to the base class and runs the stale-delete step (here, patched to assert
+    it was reached with the run's seen-set)."""
+    omni_source.source_config.markDeletedDataModels = True
+    omni_source.datamodel_listing.mark_complete()
+    omni_source.datamodel_source_state.add("mock_omni.sales.orders")
+
+    with patch("metadata.ingestion.source.dashboard.dashboard_service.delete_entity_from_source") as patched:
+        patched.return_value = iter([])
+        list(omni_source.mark_datamodels_as_deleted())
+
+    assert patched.called
+    _, kwargs = patched.call_args
+    assert kwargs["entity_source_state"] == {"mock_omni.sales.orders"}

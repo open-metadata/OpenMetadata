@@ -98,6 +98,11 @@ class OmniApiClient:
         base_url = f"{base_url}/api"
         self.client = TrackedREST(self._client_config(base_url, "v1", verify_ssl), source_name="omni")
         self.scim_client = TrackedREST(self._client_config(base_url, SCIM_API_VERSION, verify_ssl), source_name="omni")
+        # True after ``get_models`` if any per-kind listing request failed. The
+        # source reads this to mark ``datamodel_listing`` failed, which skips
+        # stale data-model deletion: a partial seen-set would otherwise soft-delete
+        # extension models that still exist on the server.
+        self.models_listing_failed: bool = False
 
     def _client_config(self, base_url: str, api_version: str, verify_ssl: bool | str | None) -> ClientConfig:
         return ClientConfig(
@@ -165,19 +170,25 @@ class OmniApiClient:
         reported and skipped. A duplicate model returned when a server ignores
         the ``modelKind`` filter is de-duped by id so topics are not indexed
         twice and dashboard lineage is not dropped as ambiguous.
+
+        A per-kind failure is surfaced via ``self.models_listing_failed`` so the
+        source can mark ``datamodel_listing`` failed and skip stale data-model
+        deletion (a partial seen-set would otherwise soft-delete previously
+        ingested extension models that still exist on the server).
         """
         # Keep the server-side param and the client-side guard in sync by deriving
         # both from SEMANTIC_MODEL_KINDS.
         requested_kinds = sorted(SEMANTIC_MODEL_KINDS)
         models: list[OmniModel] = []
-        failed_kinds: list[str] = []
+        # Reset on every call so a retry that succeeds does not stay "failed".
+        self.models_listing_failed = False
         for kind in requested_kinds:
             try:
                 models.extend(self._paginate("/models", ModelsResponse, params={"modelKind": kind}))
             except Exception as exc:  # pylint: disable=broad-except
                 logger.debug(traceback.format_exc())
                 logger.error("Error fetching Omni models of kind %s: %s", kind, exc)
-                failed_kinds.append(kind)
+                self.models_listing_failed = True
         # If a server ignores the ``modelKind`` filter, the same model can come
         # back for more than one request. Indexing the same model twice in
         # ``prepare()`` would fetch its YAML twice and trip
