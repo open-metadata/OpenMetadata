@@ -10,9 +10,16 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { APIRequestContext, expect, Page, Response } from '@playwright/test';
+import {
+  APIRequestContext,
+  expect,
+  Locator,
+  Page,
+  Response,
+} from '@playwright/test';
 import { get, isEmpty, isUndefined } from 'lodash';
 import { ACTION_TIMEOUT } from '../constant/common';
+import { LONG_DESCRIPTION_END_TEXT } from '../constant/domain';
 import { DataProduct } from '../support/domain/DataProduct';
 import { Domain } from '../support/domain/Domain';
 import { SubDomain } from '../support/domain/SubDomain';
@@ -921,6 +928,21 @@ export const selectDomainFromNavbar = async (
 
   // The label confirms the domain filter applied.
   await expect(domainDropdown).toContainText(searchTerm);
+};
+
+export const verifyEndOfDescriptionReachable = async (
+  container: Locator,
+  page: Page
+) => {
+  const lateContent = container.getByText(LONG_DESCRIPTION_END_TEXT);
+
+  await expect(lateContent).toBeAttached();
+
+  await lateContent.scrollIntoViewIfNeeded();
+  // eslint-disable-next-line playwright/no-wait-for-timeout -- scroll animation settling time
+  await page.waitForTimeout(300);
+
+  await expect(lateContent).toBeInViewport();
 };
 
 const parseRequestBody = (postData: string | null | undefined) => {

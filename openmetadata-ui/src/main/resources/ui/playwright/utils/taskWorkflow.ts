@@ -11,7 +11,13 @@
  *  limitations under the License.
  */
 import { expect, Locator, Page } from '@playwright/test';
-import { clickOutside, descriptionBox } from './common';
+import {
+  clickOutside,
+  descriptionBox,
+  fillDescriptionBox,
+  getDescriptionBox,
+} from './common';
+import { waitForAllLoadersToDisappear } from './entity';
 import { waitForPageLoaded } from './polling';
 import {
   waitForTaskActionResponse,
@@ -266,6 +272,32 @@ export const selectAssignee = async (page: Page, assigneeName: string) => {
   await expect(assigneeOption).toBeVisible();
   await assigneeOption.click();
   await clickOutside(page);
+};
+
+export const createDescriptionTaskFromForm = async ({
+  page,
+  assigneeName,
+  description,
+}: {
+  page: Page;
+  assigneeName: string;
+  description?: string;
+}): Promise<CreatedTask> => {
+  await selectAssignee(page, assigneeName);
+
+  if (description) {
+    await getDescriptionBox(page).clear();
+    await fillDescriptionBox(page, description);
+  }
+
+  const taskCreateResponse = waitForTaskCreateResponse(page);
+  await page.getByTestId('submit-btn').click();
+  const response = await taskCreateResponse;
+
+  await waitForPageLoaded(page);
+  await waitForAllLoadersToDisappear(page);
+
+  return (await response.json()) as CreatedTask;
 };
 
 export const addTagSuggestion = async ({

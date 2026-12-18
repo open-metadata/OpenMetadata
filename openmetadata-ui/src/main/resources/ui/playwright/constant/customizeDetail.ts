@@ -10,6 +10,29 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+export enum ECustomizedDataAssets {
+  TABLE = 'Table',
+  TOPIC = 'Topic',
+  DASHBOARD = 'Dashboard',
+  ML_MODEL = 'Ml Model',
+  PIPELINE = 'Pipeline',
+  DASHBOARD_DATA_MODEL = 'Dashboard Data Model',
+  API_COLLECTION = 'API Collection',
+  SEARCH_INDEX = 'Search Index',
+  CONTAINER = 'Container',
+  DATABASE = 'Database',
+  DATABASE_SCHEMA = 'Database Schema',
+  STORED_PROCEDURE = 'Stored Procedure',
+  API_ENDPOINT = 'API Endpoint',
+}
+
+export enum ECustomizedGovernance {
+  DOMAIN = 'Domain',
+  DATA_PRODUCT = 'Data Product',
+  GLOSSARY = 'Glossary',
+  GLOSSARY_TERM = 'Glossary Term',
+}
+
 export enum EntityTabs {
   SCHEMA = 'schema',
   SCHEMAS = 'schemas',

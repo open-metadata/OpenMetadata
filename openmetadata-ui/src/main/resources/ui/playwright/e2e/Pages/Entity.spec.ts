@@ -11,6 +11,8 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { COMMON_TIER_TAG } from '../../constant/common';
+import { EntityDataClass } from '../../support/entity/EntityDataClass';
 import { DatabaseServiceClass } from '../../support/entity/service/DatabaseServiceClass';
 import { TableClass } from '../../support/entity/TableClass';
 import { test as base } from '../../support/fixtures/base';
@@ -22,17 +24,34 @@ import {
   redirectToHomePage,
 } from '../../utils/common';
 
-const adminUser = new UserClass();
-// softDeleteEntity counts and clicks the deleted table in its schema's
-// listing, so that table must be alone in its own schema.
-const deleteEntity = new TableClass({ service: new DatabaseServiceClass() });
+/**
+ * Real-server write flows on one asset type. The other types call the same
+ * EntityClass methods; their page half is the per-type
+ * `src/test/browser/entity-matrix/EntityDataSteward.*` / `EntityAdmin.*`
+ * browser tests and their server half EntityPageSearchIT
+ * (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
+ */
 
-const test = base.extend<{ page: Page }>({
+const adminUser = new UserClass();
+const dataConsumerUser = new UserClass();
+const user = new UserClass();
+const tableEntity = new TableClass();
+
+const test = base.extend<{
+  page: Page;
+  dataConsumerPage: Page;
+}>({
   page: async ({ browser }, use) => {
     const adminPage = await browser.newPage({ storageState: undefined });
     await adminUser.signIn(adminPage);
     await use(adminPage);
     await adminPage.close();
+  },
+  dataConsumerPage: async ({ browser }, use) => {
+    const page = await browser.newPage({ storageState: undefined });
+    await dataConsumerUser.signIn(page);
+    await use(page);
+    await page.close();
   },
 });
 
@@ -40,21 +59,123 @@ test.beforeAll('Setup pre-requests', async () => {
   const { apiContext, afterAction } = await createAdminApiContext();
   await adminUser.create(apiContext);
   await adminUser.setAdminRole(apiContext);
+  await dataConsumerUser.create(apiContext);
+  await user.create(apiContext);
+  await tableEntity.create(apiContext);
   await afterAction();
 });
 
 test.afterAll('Cleanup shared entities', async () => {
   const { apiContext, afterAction } = await createAdminApiContext();
+  await tableEntity.delete(apiContext);
+  await user.delete(apiContext);
+  await dataConsumerUser.delete(apiContext);
   await adminUser.delete(apiContext);
   await afterAction();
 });
 
+const entity = new TableClass();
+// softDeleteEntity counts and clicks the deleted table in its schema's
+// listing, so that table must be alone in its own schema.
+const deleteEntity = new TableClass({ service: new DatabaseServiceClass() });
+
+test.describe('Table', () => {
+  test.describe.configure({ mode: 'default' });
+
+  test.beforeAll('Setup pre-requests', async () => {
+    const { apiContext, afterAction } = await createAdminApiContext();
+
+    await entity.create(apiContext);
+    await afterAction();
+  });
+
+  test.afterAll('Cleanup entity', async () => {
+    const { apiContext, afterAction } = await createAdminApiContext();
+    await entity.delete(apiContext);
+    await afterAction();
+  });
+
+  test.beforeEach('Visit entity details page', async ({ page }) => {
+    await entity.visitEntityPage(page);
+  });
+
+  /**
+   * Tests tier management on entities
+   * @description Tests assigning a tier to an entity, updating it to a different tier, and removing the tier
+   */
+  test('Tier Add, Update and Remove', async ({ page }) => {
+    await entity.tier(
+      page,
+      'Tier1',
+      COMMON_TIER_TAG[4].name,
+      COMMON_TIER_TAG[4].fullyQualifiedName,
+      entity
+    );
+  });
+
+  /**
+   * Tests certification management on entities
+   * @description Tests adding a certification badge to an entity, updating it to a different certification, and removing it
+   */
+  test('Certification Add Remove', async ({ page }) => {
+    await entity.certification(
+      page,
+      EntityDataClass.certificationTag1,
+      EntityDataClass.certificationTag2,
+      entity
+    );
+  });
+
+  /**
+   * Tests tag management on entities
+   * @description Tests adding tags to an entity, updating the tag selection, and removing tags
+   */
+  test('Tag Add, Update and Remove', async ({ page }) => {
+    test.slow(true);
+
+    await entity.tag(
+      page,
+      'PersonalData.Personal',
+      EntityDataClass.tag1.responseData.displayName,
+      entity,
+      EntityDataClass.tag1.responseData.fullyQualifiedName
+    );
+  });
+
+  /**
+   * Tests glossary term management on entities
+   * @description Tests assigning glossary terms to an entity, updating term selection, and removing glossary terms
+   */
+  test('Glossary Term Add, Update and Remove', async ({ page }) => {
+    test.slow(true);
+
+    await entity.glossaryTerm(
+      page,
+      EntityDataClass.glossaryTerm1.responseData,
+      EntityDataClass.glossaryTerm2.responseData,
+      entity
+    );
+  });
+
+  /**
+   * Tests entity following functionality
+   * @description Tests following an entity and unfollowing it, verifying follow state changes
+   */
+  test(`Follow & Un-follow entity`, async ({ page }) => {
+    test.slow(true);
+
+    const entityName =
+      entity.entityResponseData?.['displayName'] ?? entity.entity.name;
+    await entity.followUnfollowEntity(page, entityName);
+  });
+});
+
 /**
- * Tests entity deletion (soft and hard delete) on a real server: soft
- * deleting a table, then hard deleting it to remove it from the system. The
- * other entity types' deletes are BaseEntityIT#delete_async_soft_delete.
+ * Tests entity deletion (soft and hard delete)
+ * @description Tests soft deleting an entity and then hard deleting it to completely remove it from the system
+
  */
-test('Delete Table', async ({ page }) => {
+test(`Delete Table`, async ({ page }) => {
   // increase timeout as it using single test for multiple steps
   test.slow(true);
 

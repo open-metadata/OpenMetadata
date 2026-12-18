@@ -156,6 +156,7 @@
       "specs": [
         "playwright/e2e/Pages/Entity*.spec.ts",
         "playwright/e2e/Pages/ServiceEntity.spec.ts",
+        "playwright/e2e/Pages/DescriptionVisibility.spec.ts",
         "playwright/e2e/Pages/Table*.spec.ts",
         "playwright/e2e/Features/Container.spec.ts",
         "playwright/e2e/Features/Topic.spec.ts",
@@ -166,12 +167,15 @@
         "playwright/e2e/Features/StoredProcedureServiceBulkFetch.spec.ts",
         "playwright/e2e/Features/QueryEntity.spec.ts",
         "playwright/e2e/Features/Entity*.spec.ts",
+        "playwright/e2e/Features/DescriptionSuggestion.spec.ts",
         "playwright/e2e/Features/TagsSuggestion.spec.ts",
         "playwright/e2e/Features/MultipleRename.spec.ts",
         "playwright/e2e/Features/Dashboards.spec.ts",
         "playwright/e2e/Features/Permissions/ServiceEntityPermissions.spec.ts",
         "playwright/e2e/Features/Permissions/TableQueriesTabPermissions.spec.ts",
         "playwright/e2e/Flow/SchemaTable.spec.ts",
+        "playwright/e2e/Flow/NestedChildrenUpdates.spec.ts",
+        "playwright/e2e/VersionPages/EntityVersionPages.spec.ts",
         "playwright/e2e/VersionPages/ServiceEntityVersionPage.spec.ts",
         "playwright/e2e/Features/DataAssetRules*.spec.ts"
       ]
@@ -394,6 +398,7 @@
       "specs": [
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
         "playwright/e2e/Pages/Task*.spec.ts",
+        "playwright/e2e/Features/BlockEditor*.spec.ts",
         "playwright/e2e/Features/AIMode/EntityActivityFeed.spec.ts",
         "playwright/e2e/Features/AIMode/Inbox*.spec.ts"
       ]
@@ -580,10 +585,13 @@
       "specs": [
         "playwright/e2e/Features/AppMode/**/*.spec.ts",
         "playwright/e2e/Features/Settings*.spec.ts",
+        "playwright/e2e/Features/McpAdministration.spec.ts",
         "playwright/e2e/Features/Pagination.spec.ts",
         "playwright/e2e/Features/Customize*.spec.ts",
         "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts",
         "playwright/e2e/Features/WelcomeScreen.spec.ts",
+        "playwright/e2e/Features/NavigationBlocker.spec.ts",
+        "playwright/e2e/Features/RTL.spec.ts",
         "playwright/e2e/Features/LanguageOverride.spec.ts",
         "playwright/e2e/Features/AIMode/CustomPropertiesPanel.spec.ts",
         "playwright/e2e/Features/AIMode/ProfileNotificationTab.spec.ts",
@@ -787,7 +795,7 @@
       ]
     },
     {
-      "_comment": "MCP administrator controls and client revocation. Mapped to no specs: their Playwright checks moved to src/test/browser/settings/McpAdministration.browser.test.tsx, which runs outside this suite.",
+      "_comment": "MCP administrator controls and client revocation.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/platform/settings/mcp/**",
         "openmetadata-ui/src/main/resources/ui/src/components/Settings/Applications/McpApplicationConfiguration/**",
@@ -795,7 +803,7 @@
         "openmetadata-ui/src/main/resources/ui/src/utils/ApplicationSchemas/McpApplication.json"
       ],
       "projects": ["chromium"],
-      "specs": []
+      "specs": ["playwright/e2e/Features/McpAdministration.spec.ts"]
     },
     {
       "_comment": "QueryViewer renders the topic Config, search index Settings, table dbt and View Definition tabs and the incident SQL Query tab.",
@@ -1480,6 +1488,7 @@
       "projects": ["chromium", "Data Insight", "Basic"],
       "specs": [
         "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts",
+        "playwright/e2e/Features/NavigationBlocker.spec.ts",
         "playwright/e2e/Features/SettingsNavigationPage.spec.ts",
         "playwright/e2e/Flow/PersonaFlow.spec.ts",
         "playwright/e2e/Pages/DataInsight.spec.ts"
@@ -1576,14 +1585,13 @@
       ]
     },
     {
-      "_comment": "The ColumnBulkOperations page and columnAPI. Mapped to no specs: their Playwright checks moved to src/test/browser/entity-features/ColumnBulkOperations.browser.test.tsx and ColumnSorting.browser.test.tsx, which run outside this suite.",
+      "_comment": "The ColumnBulkOperations page and columnAPI. Mapped to no specs: their Playwright checks moved to browser tests under src/test/browser/, which run outside this suite.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/pages/ColumnBulkOperations/**",
         "openmetadata-ui/src/main/resources/ui/src/rest/columnAPI.ts"
       ],
       "projects": ["chromium"],
-      "specs": [
-      ]
+      "specs": []
     },
     {
       "_comment": "Customize pages (Details and AppMode sidebar) plus the customizable-widgets component tree feed the CustomizeDetailPage and CustomizeNavigation specs. Data Insight is included because the customize flow ships a data-insight preview.",
@@ -2169,7 +2177,7 @@
       ]
     },
     {
-      "_comment": "The shared page pagers. Pagination.spec.ts drives Next/Previous and the page size across list pages (the global page size moved to src/test/browser/explore/GlobalPageSize.browser.test.tsx); the components' importers map them further.",
+      "_comment": "The shared page pagers. Pagination.spec.ts drives Next/Previous across list pages; the components' importers map them further.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/common/NextPrevious/**",
         "openmetadata-ui/src/main/resources/ui/src/components/common/NextPreviousWithOffset/**"

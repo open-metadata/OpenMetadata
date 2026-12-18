@@ -72,6 +72,11 @@
       "count": 1
     }
   },
+  "playwright/e2e/Features/EntitySummaryPanel.spec.ts": {
+    "om-playwright/no-positional-locator": {
+      "count": 1
+    }
+  },
   "playwright/e2e/Features/Glossary/GlossaryWorkflow.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
@@ -242,6 +247,11 @@
       "count": 1
     }
   },
+  "playwright/e2e/VersionPages/EntityVersionPages.spec.ts": {
+    "om-playwright/no-positional-locator": {
+      "count": 1
+    }
+  },
   "playwright/e2e/nightly/ContextCenter.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
@@ -372,6 +382,11 @@
   "playwright/utils/lineage.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
+    }
+  },
+  "playwright/utils/logsViewer.ts": {
+    "om-playwright/no-positional-locator": {
+      "count": 3
     }
   },
   "playwright/utils/reviewerWorkflow.utils.ts": {

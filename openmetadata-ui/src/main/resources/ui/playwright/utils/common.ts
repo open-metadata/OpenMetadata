@@ -992,6 +992,12 @@ export const closeFirstPopupAlert = async (page: Page) => {
   }
 };
 
+export const reloadAndWaitForNetworkIdle = async (page: Page) => {
+  await page.reload();
+
+  await waitForAllLoadersToDisappear(page);
+};
+
 /**
  * Utility function to handle API calls with retry logic for connection-related errors.
  * This is particularly useful for cleanup operations that might fail due to network issues.
