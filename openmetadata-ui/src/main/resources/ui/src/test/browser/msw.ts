@@ -13,6 +13,7 @@
 import { http, HttpResponse } from 'msw';
 import { setupWorker } from 'msw/browser';
 import { ResourceEntity } from '../../enums/permissions.enum';
+import { ResourcePermissionsByNameRequest } from '../../generated/api/policies/resourcePermissionsByNameRequest';
 import {
   LineageLayer,
   PipelineViewMode,
@@ -20,6 +21,7 @@ import {
 } from '../../generated/configuration/lineageSettings';
 import { Operation } from '../../generated/entity/policies/policy';
 import { SettingType } from '../../generated/settings/settings';
+import { getEncodedFqn } from '../../utils/StringUtils';
 
 /** What the server answers for an admin: every operation allowed. */
 export const allowAll = (resource = 'all') => ({
@@ -67,6 +69,32 @@ export const defaultHandlers = [
     HttpResponse.json({ data: Object.values(ResourceEntity).map(allowAll) })
   ),
   http.get('/api/v1/permissions/*', () => HttpResponse.json(allowAll())),
+  // useBulkEntityPermissions asks for a list's rows in one call. Each name is
+  // answered by the per-name lookup, so whatever a test or persona serves for
+  // `GET /permissions/:resource/name/:fqn` also decides the batched rows.
+  http.post(
+    '/api/v1/permissions/:resource/names',
+    async ({ params, request }) => {
+      const { names } =
+        (await request.json()) as ResourcePermissionsByNameRequest;
+      const data = await Promise.all(
+        names.map(async (name) => {
+          const response = await fetch(
+            `/api/v1/permissions/${params.resource}/name/${getEncodedFqn(
+              name
+            )}`,
+            { headers: request.headers }
+          );
+
+          return response.ok
+            ? { name, permission: await response.json() }
+            : { name, error: `HTTP ${response.status}` };
+        })
+      );
+
+      return HttpResponse.json({ data });
+    }
+  ),
   http.get('/api/v1/learning/resources', () =>
     HttpResponse.json({ data: [], paging: { total: 0 } })
   ),

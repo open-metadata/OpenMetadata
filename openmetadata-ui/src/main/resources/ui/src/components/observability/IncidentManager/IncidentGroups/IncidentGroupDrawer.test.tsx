@@ -36,14 +36,23 @@ jest.mock('../../../../rest/incidentManagerAPI', () => ({
   updateTestCaseIncidentById: jest.fn().mockResolvedValue({}),
 }));
 
-jest.mock('../../../../rest/permissionAPI', () => ({
-  getEntityPermissionByFqn: jest.fn().mockResolvedValue({
+jest.mock('../../../../rest/permissionAPI', () => {
+  const editable = {
+    resource: 'testCase',
     permissions: ['EditStatus', 'EditAll', 'ViewAll'].map((operation) => ({
       operation,
       access: 'allow',
     })),
-  }),
-}));
+  };
+
+  return {
+    getEntityPermissionsByFqns: jest.fn(
+      async (_resource: string, names: string[]) => ({
+        data: names.map((name) => ({ name, permission: editable })),
+      })
+    ),
+  };
+});
 
 jest.mock(
   '../../../DataQuality/IncidentManager/Severity/InlineSeverity.component',
