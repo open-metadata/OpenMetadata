@@ -342,15 +342,57 @@ describe('EntityUpdateUtils', () => {
       ).toThrow();
     });
 
-    it('guards every label when the whole list is removed', () => {
-      const patch = compareGuardingTags(entity('A.PII', 'B.Name'), {
+    it('removes only the labels it saw when the whole list is removed', () => {
+      const original = entity('A.PII');
+      const patch = compareGuardingTags(original, { id: '1' });
+
+      expect(
+        applyPatch(deepClone(original), patch, true).newDocument.tags
+      ).toEqual([]);
+      expect(
+        applyPatch(deepClone(entity('A.PII', 'B.Name')), patch, true)
+          .newDocument.tags
+      ).toEqual([label('B.Name')]);
+    });
+
+    it('is refused when a label the whole-list removal saw has changed', () => {
+      const patch = compareGuardingTags(entity('A.PII'), { id: '1' });
+
+      expect(tryApply(entity('A.Public', 'A.PII'), patch)).toThrow();
+    });
+
+    describe('on column tags', () => {
+      const table = (...fqns: string[]) => ({
         id: '1',
+        columns: [{ name: 'id' }, { name: 'email', tags: fqns.map(label) }],
       });
 
-      expect(patch.filter(({ op }) => op === 'test')).toEqual([
-        { op: 'test', path: '/tags/0/tagFQN', value: 'A.PII' },
-        { op: 'test', path: '/tags/1/tagFQN', value: 'B.Name' },
-      ]);
+      it('is refused when another writer changed the column tags', () => {
+        const patch = compareGuardingTags(
+          table('A.Internal', 'A.PII'),
+          table('A.PII')
+        );
+
+        expect(
+          applyPatch(deepClone(table('A.Internal', 'A.PII')), patch, true)
+            .newDocument
+        ).toEqual(table('A.PII'));
+        expect(() =>
+          applyPatch(
+            deepClone(table('A.Internal', 'A.Public', 'A.PII')),
+            patch,
+            true
+          )
+        ).toThrow();
+      });
+    });
+
+    it('adds no test for a `tags` member that is not a tag list', () => {
+      const original = { id: '1', extension: { tags: 'old' } };
+
+      expect(
+        compareGuardingTags(original, { id: '1', extension: { tags: 'new' } })
+      ).toEqual([{ op: 'replace', path: '/extension/tags', value: 'new' }]);
     });
   });
 
