@@ -94,7 +94,7 @@ public final class RunWait {
       try {
         requireWait(execution);
         record(variables, pass(execution, variables));
-      } catch (Exception exc) {
+      } catch (RuntimeException exc) {
         LOG.error(
             "[{}] Failure: ",
             getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),

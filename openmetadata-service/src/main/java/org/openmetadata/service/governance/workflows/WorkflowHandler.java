@@ -1421,74 +1421,92 @@ public class WorkflowHandler {
 
   private TaskResolutionOutcome resolveTaskWithFreshReads(
       UUID customTaskId, Map<String, Object> variables, boolean inspectProcess) {
-    TaskService taskService = processEngine.getTaskService();
     LOG.debug("[WorkflowTask] RESOLVE: customTaskId='{}' variables={}", customTaskId, variables);
     // No catch: a failed engine command fails the whole attempt, which the boundary rolls back
     // (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction). A missing task is checked.
-    Optional<Task> oTask = Optional.ofNullable(getTaskFromCustomTaskId(customTaskId));
-    if (oTask.isPresent()) {
-      Task task = oTask.get();
-      LOG.debug(
-          "[WorkflowTask] Found task: flowableTaskId='{}' processInstanceId='{}' name='{}'",
-          task.getId(),
-          task.getProcessInstanceId(),
-          task.getName());
-
-      // Check if this is a multi-approval task
-      Integer approvalThreshold =
-          parseThresholdValue(taskService.getVariable(task.getId(), "approvalThreshold"));
-      Integer rejectionThreshold =
-          parseThresholdValue(taskService.getVariable(task.getId(), "rejectionThreshold"));
-      if ((approvalThreshold != null && approvalThreshold > 1)
-          || (rejectionThreshold != null && rejectionThreshold > 1)) {
-        // This is a multi-reviewer approval task
-        boolean taskCompleted =
-            processEngine
-                .getManagementService()
-                .executeCommand(
-                    context ->
-                        handleMultiApproval(
-                            customTaskId,
-                            task,
-                            new HashMap<>(variables),
-                            approvalThreshold,
-                            rejectionThreshold));
-        if (taskCompleted) {
-          LOG.debug(
-              "[WorkflowTask] SUCCESS: Multi-approval task '{}' completed with threshold met",
-              customTaskId);
-        } else {
-          LOG.debug(
-              "[WorkflowTask] SUCCESS: Multi-approval task '{}' recorded vote, waiting for more votes",
-              customTaskId);
-          removeTaskFromVoterFeedForTaskEntity(task, customTaskId, variables);
-          return TaskResolutionOutcome.WAITING_FOR_VOTES;
-        }
-      } else {
-        // Single approval - original behavior
-        Optional.ofNullable(variables)
-            .ifPresentOrElse(
-                variablesValue -> {
-                  LOG.debug(
-                      "[WorkflowTask] Completing with variables: taskId='{}' vars={}",
-                      task.getId(),
-                      variablesValue);
-                  taskService.complete(task.getId(), variablesValue);
-                },
-                () -> {
-                  LOG.debug(
-                      "[WorkflowTask] Completing without variables: taskId='{}'", task.getId());
-                  taskService.complete(task.getId());
-                });
-        LOG.debug("[WorkflowTask] SUCCESS: Task '{}' resolved", customTaskId);
-      }
-      return inspectProcess
-          ? taskResolutionOutcome(task.getProcessInstanceId())
-          : TaskResolutionOutcome.COMPLETED;
-    } else {
+    Task task = getTaskFromCustomTaskId(customTaskId);
+    TaskResolutionOutcome outcome = TaskResolutionOutcome.RESOLUTION_FAILED;
+    if (task == null) {
       LOG.warn("[WorkflowTask] NOT_FOUND: No Flowable task for customTaskId='{}'", customTaskId);
-      return TaskResolutionOutcome.RESOLUTION_FAILED;
+    } else {
+      outcome = resolveFoundTask(customTaskId, task, variables, inspectProcess);
     }
+    return outcome;
+  }
+
+  private TaskResolutionOutcome resolveFoundTask(
+      UUID customTaskId, Task task, Map<String, Object> variables, boolean inspectProcess) {
+    LOG.debug(
+        "[WorkflowTask] Found task: flowableTaskId='{}' processInstanceId='{}' name='{}'",
+        task.getId(),
+        task.getProcessInstanceId(),
+        task.getName());
+    TaskService taskService = processEngine.getTaskService();
+    Integer approvalThreshold =
+        parseThresholdValue(taskService.getVariable(task.getId(), "approvalThreshold"));
+    Integer rejectionThreshold =
+        parseThresholdValue(taskService.getVariable(task.getId(), "rejectionThreshold"));
+    boolean multiApproval =
+        (approvalThreshold != null && approvalThreshold > 1)
+            || (rejectionThreshold != null && rejectionThreshold > 1);
+    boolean completed = true;
+    if (multiApproval) {
+      completed =
+          voteOnMultiApproval(customTaskId, task, variables, approvalThreshold, rejectionThreshold);
+    } else {
+      completeTask(customTaskId, task, variables);
+    }
+    TaskResolutionOutcome outcome = TaskResolutionOutcome.WAITING_FOR_VOTES;
+    if (completed) {
+      outcome =
+          inspectProcess
+              ? taskResolutionOutcome(task.getProcessInstanceId())
+              : TaskResolutionOutcome.COMPLETED;
+    }
+    return outcome;
+  }
+
+  private boolean voteOnMultiApproval(
+      UUID customTaskId,
+      Task task,
+      Map<String, Object> variables,
+      Integer approvalThreshold,
+      Integer rejectionThreshold) {
+    boolean taskCompleted =
+        processEngine
+            .getManagementService()
+            .executeCommand(
+                context ->
+                    handleMultiApproval(
+                        customTaskId,
+                        task,
+                        new HashMap<>(variables),
+                        approvalThreshold,
+                        rejectionThreshold));
+    if (taskCompleted) {
+      LOG.debug(
+          "[WorkflowTask] SUCCESS: Multi-approval task '{}' completed with threshold met",
+          customTaskId);
+    } else {
+      LOG.debug(
+          "[WorkflowTask] SUCCESS: Multi-approval task '{}' recorded vote, waiting for more votes",
+          customTaskId);
+      removeTaskFromVoterFeedForTaskEntity(task, customTaskId, variables);
+    }
+    return taskCompleted;
+  }
+
+  private void completeTask(UUID customTaskId, Task task, Map<String, Object> variables) {
+    TaskService taskService = processEngine.getTaskService();
+    if (variables == null) {
+      LOG.debug("[WorkflowTask] Completing without variables: taskId='{}'", task.getId());
+      taskService.complete(task.getId());
+    } else {
+      LOG.debug(
+          "[WorkflowTask] Completing with variables: taskId='{}' vars={}", task.getId(), variables);
+      taskService.complete(task.getId(), variables);
+    }
+    LOG.debug("[WorkflowTask] SUCCESS: Task '{}' resolved", customTaskId);
   }
 
   public TaskResolutionOutcome taskResolutionOutcome(final String processInstanceId) {
