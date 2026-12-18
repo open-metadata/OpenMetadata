@@ -1663,6 +1663,89 @@ def test_get_dashboard_document_carries_query_model_id_through():
     assert [tile.query.table for tile in doc.queryPresentations] == ["orders", "orders"]
 
 
+def test_resolve_base_model_id_resolves_workbook_through_base_model_id():
+    """A workbook model id resolves through ``baseModelId`` to the base
+    semantic model; a semantic model id resolves to itself; a fetch failure
+    returns the original id (best-effort, never None)."""
+    from metadata.generated.schema.entity.services.connections.dashboard.omniConnection import (
+        OmniConnection as OmniConnectionConfig,
+    )
+    from metadata.ingestion.source.dashboard.omni.client import OmniApiClient
+
+    client = OmniApiClient(OmniConnectionConfig(hostPort="https://acme.omniapp.co", token="t"))
+    client.client = MagicMock()
+    client.client.get.side_effect = lambda path, **kw: (
+        {"id": "m-shared", "name": "sales", "modelKind": "SHARED"}
+        if path == "/models/m-shared"
+        else {"id": "wb-1", "name": "Q1", "modelKind": "WORKBOOK", "baseModelId": "m-shared"}
+        if path == "/models/wb-1"
+        else None
+    )
+    # A semantic model resolves to itself.
+    assert client.resolve_base_model_id("m-shared") == "m-shared"
+    # A workbook resolves through baseModelId to the shared model.
+    assert client.resolve_base_model_id("wb-1") == "m-shared"
+    # Cached: no further fetches for wb-1.
+    call_count = client.client.get.call_count
+    client.resolve_base_model_id("wb-1")
+    assert client.client.get.call_count == call_count
+    # A fetch failure returns the original id (never None).
+    client.client.get.side_effect = Exception("boom")
+    assert client.resolve_base_model_id("wb-2") == "wb-2"
+
+
+def test_tile_with_workbook_model_id_resolves_to_base_model(omni_source):
+    """Regression: a tile's ``query.modelId`` can be a WORKBOOK id while the
+    ingested topics carry the SHARED/SHARED_EXTENSION model id. The workbook id
+    must be resolved through ``baseModelId`` before filtering or the lineage
+    edge is silently dropped (``main`` emitted it before the model-id filter)."""
+    shared_topic = OmniTopic(
+        model_id="m-shared",
+        model_name="sales",
+        name="orders",
+        base_view="orders",
+        base_schema="ANALYTICS",
+        base_table="ORDERS",
+    )
+    omni_source.client.get_models = lambda *_: [OmniModel(id="m-shared", name="sales", modelKind="SHARED")]
+    omni_source.client.get_model_topics = lambda *_: [shared_topic]
+    omni_source.prepare()
+
+    # The workbook resolves through baseModelId to the shared model.
+    omni_source.client.resolve_base_model_id = lambda model_id: "m-shared" if model_id == "wb-1" else model_id
+
+    datamodel_entity = DashboardDataModel(
+        id="550e8400-e29b-41d4-a716-446655440090",
+        name="sales.orders",
+        dataModelType="OmniDataModel",
+        columns=[],
+    )
+    omni_source._get_datamodel_entity = lambda topic: datamodel_entity if topic.model_id == "m-shared" else None
+    dashboard_entity = Dashboard(
+        id="550e8400-e29b-41d4-a716-446655440091",
+        name="doc-1",
+        service=EntityReference(id="550e8400-e29b-41d4-a716-446655440092", type="dashboardService"),
+    )
+    omni_source.metadata.get_by_name = MagicMock(return_value=dashboard_entity)
+
+    details = OmniDashboardDetails(
+        document=MOCK_DOCUMENT,
+        dashboard=OmniDashboardDocument(
+            identifier="doc-1",
+            queryPresentations=[
+                QueryPresentation(name="Tile", modelId="wb-1", query=OmniQuery(table="orders")),
+            ],
+        ),
+    )
+
+    edges = [
+        r for r in _rights(omni_source.yield_dashboard_lineage_details(details)) if isinstance(r, AddLineageRequest)
+    ]
+    # The workbook model id resolved to the shared model, so the edge fires.
+    assert len(edges) == 1
+    assert str(edges[0].edge.fromEntity.id) == str(datamodel_entity.id)
+
+
 # ---------------------------------------------------------------------------
 # Stale data-model deletion is skipped when the model listing was incomplete
 # ---------------------------------------------------------------------------

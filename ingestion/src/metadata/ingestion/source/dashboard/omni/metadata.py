@@ -593,13 +593,25 @@ class OmniSource(DashboardServiceSource):
         """
         if not tile.query:
             return
+        # ``query.modelId`` can be a WORKBOOK id, while the ingested topics
+        # carry their SHARED/SHARED_EXTENSION model id. Resolve through
+        # ``baseModelId`` before filtering so a tile that names a workbook
+        # still links to its base model's data model (``getattr`` keeps tests
+        # that stub ``client`` working).
+        model_id = tile.modelId
+        if model_id is not None:
+            resolver = getattr(self.client, "resolve_base_model_id", None)
+            if callable(resolver):
+                resolved = resolver(model_id)
+                if isinstance(resolved, str):
+                    model_id = resolved
         refs = [tile.query.table]
         refs.extend(field.split(".")[0] for field in tile.query.fields or [] if "." in field)
         # Distinct references can resolve to the same data model (a bare view name
         # and its schema-qualified handle), so dedupe on what they resolve to.
         seen: set[str] = set()
         for ref in refs:
-            topic = self._resolve_topic(ref, model_id=tile.modelId) if ref else None
+            topic = self._resolve_topic(ref, model_id=model_id) if ref else None
             if not topic or self._datamodel_name(topic) in seen:
                 continue
             seen.add(self._datamodel_name(topic))

@@ -103,6 +103,10 @@ class OmniApiClient:
         # stale data-model deletion: a partial seen-set would otherwise soft-delete
         # extension models that still exist on the server.
         self.models_listing_failed: bool = False
+        # Cache of model_id -> resolved base semantic-model id, so a workbook
+        # model id seen on a tile is resolved through ``baseModelId`` at most
+        # once (the Omni API is rate-limited at 60 req/min).
+        self._base_model_id_cache: dict[str, str] = {}
 
     def _client_config(self, base_url: str, api_version: str, verify_ssl: bool | str | None) -> ClientConfig:
         return ClientConfig(
@@ -214,6 +218,38 @@ class OmniApiClient:
                 ", ".join(requested_kinds),
             )
         return semantic_models
+
+    def get_model(self, model_id: str) -> OmniModel | None:
+        """Fetch a single model by id (any kind, including WORKBOOK)."""
+        try:
+            payload = cast("dict | None", self.client.get(f"/models/{model_id}"))
+            return OmniModel.model_validate(payload) if payload else None
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.debug(traceback.format_exc())
+            logger.warning("Error fetching model %s: %s", model_id, exc)
+            return None
+
+    def resolve_base_model_id(self, model_id: str) -> str:
+        """Resolve a (possibly workbook) model id to its base semantic-model id.
+
+        A tile's ``query.modelId`` can be a WORKBOOK id, while the ingested
+        topics carry their SHARED/SHARED_EXTENSION model id. A workbook model's
+        ``baseModelId`` names the semantic model it extends, so we resolve
+        through it before the topic filter. Returns the resolved id, or the
+        original id when the model can't be fetched (a direct semantic-model id
+        is unchanged and a failed lookup still tries the exact-match path).
+        """
+        if model_id in self._base_model_id_cache:
+            return self._base_model_id_cache[model_id]
+        resolved = model_id
+        model = self.get_model(model_id)
+        if model:
+            if model.modelKind in SEMANTIC_MODEL_KINDS:
+                resolved = model.id
+            elif model.baseModelId:
+                resolved = model.baseModelId
+        self._base_model_id_cache[model_id] = resolved
+        return resolved
 
     def get_model_topics(self, model: OmniModel) -> list[OmniTopic]:
         """
