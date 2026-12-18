@@ -43,10 +43,8 @@ const HeaderTheme = ({ selectedColor, setSelectedColor }: HeaderThemeProps) => {
   };
 
   return (
-    <div className="header-theme-settings">
-      <Typography
-        as="h1"
-        className="header-theme-title display-xs font-semibold">
+    <div>
+      <Typography as="h1" className="display-xs font-semibold">
         {t('label.preview-header')}
       </Typography>
       <PageHeader
@@ -68,7 +66,7 @@ const HeaderTheme = ({ selectedColor, setSelectedColor }: HeaderThemeProps) => {
         })}
         variant={tintStyle ? 'flat' : 'gradient'}
       />
-      <div className="select-background-container tw:pt-7">
+      <div className="tw:pt-7">
         <Typography className="display-xs font-semibold">
           {t('label.select-background')}
         </Typography>

@@ -43,7 +43,7 @@ function EmptyWidgetPlaceholder({
 
   return (
     <Card
-      className="empty-widget-placeholder tw:h-full"
+      className="tw:h-full"
       color="secondary"
       data-testid={widgetKey}
       size="lg">

@@ -347,7 +347,7 @@ const renderGlossaryExpandIcon = (
           aria-label={t('label.move-the-entity', {
             entity: t('label.term-lowercase'),
           })}
-          className="glossary-term-drag-handle-hidden tw:hidden"
+          className="tw:hidden"
           slot="drag">
           <span />
         </AriaButton>
@@ -375,7 +375,7 @@ const renderGlossaryExpandIcon = (
     <>
       {dragHandle}
       {isLoading ? (
-        <span className="m-r-xs expand-loader">
+        <span className="m-r-xs">
           <Loader size="x-small" />
         </span>
       ) : (

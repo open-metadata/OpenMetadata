@@ -39,7 +39,7 @@ const HEADER_CLASS =
   'data-products-header tw:flex tw:items-center tw:gap-2 tw:px-3.5 tw:pb-3';
 const CONTENT_CLASS = 'data-products-content tw:px-3.5 tw:pb-4';
 const SHOW_MORE_CLASS = classNames(
-  'show-more-data-products-button tw:flex tw:h-auto tw:w-full tw:cursor-pointer tw:items-center tw:justify-start',
+  'tw:flex tw:h-auto tw:w-full tw:cursor-pointer tw:items-center tw:justify-start',
   'tw:border-none tw:bg-transparent tw:p-0 tw:text-(length:--tw-text-xs) tw:font-normal tw:text-(--theme-primary-7)',
   'tw:transition-all tw:duration-200 tw:ease-[ease] tw:hover:underline'
 );
@@ -197,7 +197,7 @@ const DataProductsSectionV1: React.FC<DataProductsSectionProps> = ({
 
   const dataProductsDisplay = useMemo(
     () => (
-      <div className="data-products-display">
+      <div>
         <div
           className="data-products-list tw:flex tw:flex-wrap tw:gap-2"
           data-testid="data-products-list">

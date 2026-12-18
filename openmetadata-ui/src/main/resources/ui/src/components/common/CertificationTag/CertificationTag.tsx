@@ -79,12 +79,9 @@ const CertificationTag = ({
               // The outer tooltip already shows the full name; a nested one
               // would steal its hover.
               ellipsis
-              className={classNames(
-                'text-sm font-medium certification-text tw:max-w-30',
-                {
-                  [`${actualName.toLowerCase()}`]: Boolean(actualName),
-                }
-              )}>
+              className={classNames('text-sm font-medium tw:max-w-30', {
+                [`${actualName.toLowerCase()}`]: Boolean(actualName),
+              })}>
               {name}
             </Typography>
           )}

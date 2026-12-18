@@ -156,7 +156,7 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
     return (
       <>
         {searchClassBase.getEntityIcon(entityType) && (
-          <span className="w-4 d-inline-flex align-middle entity-type-icon tw:text-quaternary">
+          <span className="w-4 d-inline-flex align-middle tw:text-quaternary">
             {searchClassBase.getEntityIcon(entityType)}
           </span>
         )}
@@ -228,7 +228,7 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
         {filteredLineageItems.length > 0 ? (
           filteredLineageItems.map((item) => (
             <Link
-              className="lineage-item-link no-underline"
+              className="no-underline"
               key={
                 item.entity.id ||
                 item.entity.fullyQualifiedName ||
@@ -256,7 +256,7 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
                         'service-icon-lineage tw:size-3'
                       )}
                     </div>
-                    <div className="item-path-container tw:flex tw:h-4.5 tw:min-w-0 tw:items-center tw:overflow-hidden">
+                    <div className="tw:flex tw:h-4.5 tw:min-w-0 tw:items-center tw:overflow-hidden">
                       {item.path && renderTruncatedPath(item.path)}
                     </div>
                   </div>
@@ -287,7 +287,7 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
                   </Typography>
                   <div className="d-flex align-items-center gap-1 lineage-info-container tw:pt-3">
                     {renderEntityTypeInfo(item.entity.entityType)}
-                    <span className="item-bullet-separator tw:mr-1 tw:content-center tw:leading-4.5 tw:text-fg-quaternary">
+                    <span className="tw:mr-1 tw:content-center tw:leading-4.5 tw:text-fg-quaternary">
                       {BULLET_SEPARATOR}
                     </span>
                     {renderOwnerInfo(item.entity.owners)}

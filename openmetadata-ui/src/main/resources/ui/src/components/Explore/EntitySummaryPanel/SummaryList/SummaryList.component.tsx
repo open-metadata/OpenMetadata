@@ -61,7 +61,7 @@ export default function SummaryList({
             ) : (
               <Accordion
                 allowsMultipleExpanded
-                className="summary-list-collapse w-full"
+                className="w-full"
                 key={`${item.name}-collapse`}>
                 <AccordionItem
                   data-testid={`${item.name}-collapse`}

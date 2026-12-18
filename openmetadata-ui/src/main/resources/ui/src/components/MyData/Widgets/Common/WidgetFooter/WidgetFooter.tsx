@@ -48,7 +48,7 @@ const WidgetFooter = ({
         <>
           <Divider />
           <Button
-            className="footer-view-more-button tw:my-2 tw:h-10 tw:w-full tw:justify-center tw:font-normal"
+            className="tw:my-2 tw:h-10 tw:w-full tw:justify-center tw:font-normal"
             color="link-color"
             href={moreButtonLink}
             iconTrailing={ArrowRight}
