@@ -35,6 +35,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.policyevaluator.CompiledRule;
@@ -208,6 +209,38 @@ class OpenSearchAggregationRbacTest {
     assertTrue(
         query.findValues("query_string").stream().allMatch(clause -> clause.hasNonNull("fields")),
         () -> "Page aggregation must avoid unscoped query_string clauses: " + query);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {".*", ""})
+  void termsAggregationOmitsMatchAllAndEmptyIncludeRegex(String fieldValue) throws Exception {
+    OpenSearchAggregationManager manager = new OpenSearchAggregationManager(client, evaluator);
+    AggregationRequest request = baseRequest().withFieldValue(fieldValue);
+    try (Response response = manager.aggregate(request, domainScopedSubject(true))) {
+      assertEquals(200, response.getStatus());
+    }
+
+    JsonNode terms = json(sent.getFirst()).path("aggregations").path("entityType").path("terms");
+    assertEquals("entityType", terms.path("field").asText());
+    assertFalse(
+        terms.has("include"),
+        () -> "Match-all/empty fieldValue should not emit a terms.include regex: " + terms);
+  }
+
+  @Test
+  void termsAggregationKeepsSelectiveIncludeRegex() throws Exception {
+    OpenSearchAggregationManager manager = new OpenSearchAggregationManager(client, evaluator);
+    AggregationRequest request = baseRequest().withFieldValue("tab");
+    try (Response response = manager.aggregate(request, domainScopedSubject(true))) {
+      assertEquals(200, response.getStatus());
+    }
+
+    JsonNode terms =
+        json(sent.getFirst())
+            .path("aggregations")
+            .path(SearchUtils.exactAggKey("entityType"))
+            .path("terms");
+    assertEquals("tab", terms.path("include").asText());
   }
 
   private AggregationRequest baseRequest() {

@@ -31,8 +31,6 @@ import {
   Connection,
   Edge,
   getConnectedEdges,
-  getIncomers,
-  getOutgoers,
   Node,
   NodeProps,
   ReactFlowInstance,
@@ -141,6 +139,7 @@ import {
   LineageOverlays,
   LineageOverlaysHandlers,
 } from '../LineageOverlays/LineageOverlays';
+import { getTracedNodeIds } from './Lineage.utils';
 import {
   LineageHandlersContext,
   LineageHandlersValue,
@@ -1180,35 +1179,11 @@ export const Lineage = ({
         return;
       }
       const { normalEdge } = getClassifiedEdge(edges);
-      const connectedNodeIds = new Set<string>([selectedNode.id]);
-      const nodesToProcess = [selectedNode];
-      let processIndex = 0;
-
-      while (processIndex < nodesToProcess.length) {
-        const node = nodesToProcess[processIndex++];
-        const incomers = getIncomers(node, nodes, normalEdge);
-        for (const incomer of incomers) {
-          if (!connectedNodeIds.has(incomer.id)) {
-            connectedNodeIds.add(incomer.id);
-            nodesToProcess.push(incomer);
-          }
-        }
-      }
-
-      nodesToProcess.length = 0;
-      nodesToProcess.push(selectedNode);
-      processIndex = 0;
-
-      while (processIndex < nodesToProcess.length) {
-        const node = nodesToProcess[processIndex++];
-        const outgoers = getOutgoers(node, nodes, normalEdge);
-        for (const outgoer of outgoers) {
-          if (!connectedNodeIds.has(outgoer.id)) {
-            connectedNodeIds.add(outgoer.id);
-            nodesToProcess.push(outgoer);
-          }
-        }
-      }
+      const connectedNodeIds = getTracedNodeIds(
+        selectedNode.id,
+        nodes,
+        normalEdge
+      );
 
       setTracedNodes(connectedNodeIds);
       setTracedColumns(new Set());
@@ -1217,9 +1192,9 @@ export const Lineage = ({
       activeNode?.id,
       tracedNodes.size,
       edges,
+      nodes,
       setTracedNodes,
       setTracedColumns,
-      nodes,
     ]
   );
 
