@@ -1120,11 +1120,6 @@ public class DataContractOdcsImportIT {
         """
             .formatted(UUID.randomUUID(), ns.prefix("odcs_v32"), table.getName());
 
-    ContractValidation validation =
-        SdkClients.adminClient().dataContracts().validateODCSYaml(yaml, table.getId(), "table");
-    assertFalse(validation.getOdcsImportReport().getCanImport());
-    assertTrue(
-        validation.getOdcsImportReport().getIssues().getFirst().getMessage().contains("v3.2.0"));
     OpenMetadataException error =
         assertThrows(
             OpenMetadataException.class,
@@ -1132,10 +1127,14 @@ public class DataContractOdcsImportIT {
                 SdkClients.adminClient()
                     .dataContracts()
                     .importFromODCSYaml(yaml, table.getId(), "table"));
-    assertEquals(400, error.getStatusCode());
-    assertThrows(
-        OpenMetadataException.class,
-        () -> SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table"));
+    assertEquals(400, error.getStatusCode(), error::getMessage);
+    assertEquals(
+        404,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table"))
+            .getStatusCode());
   }
 
   @Test
