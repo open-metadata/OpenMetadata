@@ -45,13 +45,6 @@ If the browser test and the IT build the request separately and nothing ties the
 payload, every variant stays in Playwright. A shipped-role check keeps one real-server test per
 role, not one per variant.
 
-- Doesn't fit yet: `Entity.spec.ts` — 16 types call the same `EntityClass` methods and each has
-  its `EntityDataSteward.<Type>` / `EntityAdmin.<Type>` browser test, but those assert the saved
-  state and the number of patches, not the request, and
-  `EntityPageSearchIT#tierTagGlossaryTermAndCertificationEditsMoveTheAssetBetweenQuickFilters`
-  builds its own combined PATCH. Every type's tier, certification, tag, glossary term, follow and
-  delete flow stays until one fixture ties the two to the same payload. The Data Consumer and Data
-  Steward follow and `EntityVersionPages.spec.ts` are the same.
 - Doesn't fit: `DataContractsSemanticRules.spec.ts` — the JsonLogic is per operator and the IT
   builds its own rules with Java helpers, so a shared fixture has to exist first.
   `DataAssetRulesEnabled.spec.ts` — `DataAssetRulesIT` covers only table, topic and a service.
