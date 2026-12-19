@@ -1594,6 +1594,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
         OMJob.OMJobPodSpec.builder()
             .image(k8sConfig.getIngestionImage())
             .imagePullPolicy(k8sConfig.getImagePullPolicy())
+            .imagePullSecrets(
+                k8sConfig.getImagePullSecrets().isEmpty() ? null : k8sConfig.getImagePullSecrets())
             .command(List.of(PYTHON_MAIN_PY, EXIT_HANDLER_PY))
             .env(exitEnv)
             .resources(
@@ -1953,6 +1955,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
         OMJob.OMJobPodSpec.builder()
             .image(k8sConfig.getIngestionImage())
             .imagePullPolicy(k8sConfig.getImagePullPolicy())
+            .imagePullSecrets(
+                k8sConfig.getImagePullSecrets().isEmpty() ? null : k8sConfig.getImagePullSecrets())
             .command(List.of("sh", "-c", "exit 0"))
             .resources(
                 new V1ResourceRequirements()

@@ -1779,6 +1779,80 @@ class K8sPipelineClientTest {
   }
 
   @Test
+  void testRunPipelineWithOMJobOperatorSetsImagePullSecretsOnExitHandler() throws Exception {
+    K8sPipelineClient clientWithOMJob =
+        createClientWithParams(
+            Map.of("useOMJobOperator", "true", "imagePullSecrets", "private-registry-secret"));
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+
+    when(customObjectsApi.createNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(createCustomObjectRequest);
+    when(createCustomObjectRequest.execute()).thenReturn(Map.of("status", "created"));
+
+    PipelineServiceClientResponse response = clientWithOMJob.runPipeline(pipeline, testService);
+
+    assertEquals(200, response.getCode());
+    ArgumentCaptor<Object> omJobCaptor = ArgumentCaptor.forClass(Object.class);
+    verify(customObjectsApi)
+        .createNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("omjobs"),
+            omJobCaptor.capture());
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> omJob = (Map<String, Object>) omJobCaptor.getValue();
+    @SuppressWarnings("unchecked")
+    Map<String, Object> spec = (Map<String, Object>) omJob.get("spec");
+    @SuppressWarnings("unchecked")
+    Map<String, Object> mainPodSpec = (Map<String, Object>) spec.get("mainPodSpec");
+    @SuppressWarnings("unchecked")
+    Map<String, Object> exitHandlerSpec = (Map<String, Object>) spec.get("exitHandlerSpec");
+
+    assertNotNull(mainPodSpec.get("imagePullSecrets"));
+    assertEquals(mainPodSpec.get("imagePullSecrets"), exitHandlerSpec.get("imagePullSecrets"));
+  }
+
+  @Test
+  void testRunApplicationFlowWithOMJobOperatorSetsImagePullSecretsOnExitHandler() throws Exception {
+    K8sPipelineClient clientWithOMJob =
+        createClientWithParams(
+            Map.of("useOMJobOperator", "true", "imagePullSecrets", "private-registry-secret"));
+    App application = createTestApplication("Query Runner");
+
+    when(customObjectsApi.createNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(createCustomObjectRequest);
+    when(createCustomObjectRequest.execute()).thenReturn(Map.of("status", "created"));
+
+    PipelineServiceClientResponse response = clientWithOMJob.runApplicationFlow(application);
+
+    assertEquals(200, response.getCode());
+    ArgumentCaptor<Object> omJobCaptor = ArgumentCaptor.forClass(Object.class);
+    verify(customObjectsApi)
+        .createNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("omjobs"),
+            omJobCaptor.capture());
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> omJob = (Map<String, Object>) omJobCaptor.getValue();
+    @SuppressWarnings("unchecked")
+    Map<String, Object> spec = (Map<String, Object>) omJob.get("spec");
+    @SuppressWarnings("unchecked")
+    Map<String, Object> mainPodSpec = (Map<String, Object>) spec.get("mainPodSpec");
+    @SuppressWarnings("unchecked")
+    Map<String, Object> exitHandlerSpec = (Map<String, Object>) spec.get("exitHandlerSpec");
+
+    assertNotNull(mainPodSpec.get("imagePullSecrets"));
+    assertEquals(mainPodSpec.get("imagePullSecrets"), exitHandlerSpec.get("imagePullSecrets"));
+  }
+
+  @Test
   void testToggleIngestionWithOMJobOperatorUpdatesSuspendFlagWithoutMutatingSource()
       throws Exception {
     K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
