@@ -280,6 +280,58 @@ const hasEditedValues = (r: ColumnGridRowData): boolean =>
 const isGroupParentRow = (row: ColumnGridRowData): boolean =>
   (row.isGroup || row.occurrenceCount > 1) && !row.parentId;
 
+const isRepeatedNameGroup = (row: ColumnGridRowData): boolean =>
+  Boolean(row.isGroup && (row.occurrenceCount ?? 0) > 1);
+
+const addRowTree = (
+  rowId: string,
+  descendantIds: (id: string) => string[],
+  into: Set<string>
+) => {
+  for (const id of descendantIds(rowId)) {
+    into.add(id);
+  }
+};
+
+// Header select-all only sees rows already built. A repeated name is one group
+// row until it is expanded, so the same occurrence ids the group checkbox adds
+// have to be selected here or the drawer count drops that name.
+const applyColumnSelectAll = (
+  entities: ColumnGridRowData[],
+  descendantIds: (rowId: string) => string[],
+  occurrenceIds: (groupId: string) => string[],
+  setExpandedRows: React.Dispatch<React.SetStateAction<Set<string>>>,
+  setSelectedEntities: (ids: string[]) => void
+) => {
+  const selectedIds = new Set<string>();
+  const groupIds: string[] = [];
+
+  for (const entity of entities) {
+    addRowTree(entity.id, descendantIds, selectedIds);
+    if (!isRepeatedNameGroup(entity)) {
+      continue;
+    }
+    groupIds.push(entity.id);
+    for (const childId of occurrenceIds(entity.id)) {
+      addRowTree(childId, descendantIds, selectedIds);
+    }
+  }
+
+  if (groupIds.length > 0) {
+    setExpandedRows((prev) => {
+      const next = new Set(prev);
+
+      for (const id of groupIds) {
+        next.add(id);
+      }
+
+      return next;
+    });
+  }
+
+  setSelectedEntities(Array.from(selectedIds));
+};
+
 const getDescriptionPreview = (description?: string): string => {
   if (!description) {
     return '';
@@ -2213,7 +2265,13 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
   const handleTableSelectionChange = useCallback(
     (keys: Set<string> | 'all') => {
       if (keys === 'all') {
-        columnGridListing.handleSelectAll(true);
+        applyColumnSelectAll(
+          columnGridListing.entities,
+          getAllDescendantIds,
+          computeChildRowIdsFromGridItem,
+          columnGridListing.setExpandedRows,
+          columnGridListing.setSelectedEntities
+        );
 
         return;
       }
@@ -2268,7 +2326,6 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
     [
       columnGridListing.entities,
       columnGridListing.selectedEntities,
-      columnGridListing.handleSelectAll,
       columnGridListing.clearSelection,
       columnGridListing.setExpandedRows,
       columnGridListing.setSelectedEntities,
