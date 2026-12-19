@@ -24,7 +24,7 @@ type Schema = Record<string, Record<string, Record<string, string>>>;
 
 describe('SSO placeholders', () => {
   it('shows a domain, not a URL, as the principal domain example', () => {
-    const { authorizerConfiguration } = getSSOUISchema('azure') as Schema;
+    const { authorizerConfiguration } = getSSOUISchema('azure');
 
     expect(authorizerConfiguration.principalDomain['ui:placeholder']).toBe(
       'message.example-value:company.com'
@@ -32,7 +32,7 @@ describe('SSO placeholders', () => {
   });
 
   it("shows the selected provider's examples", () => {
-    const { authenticationConfiguration } = getSSOUISchema('azure') as Schema;
+    const { authenticationConfiguration } = getSSOUISchema('azure');
     const oidc =
       authenticationConfiguration.oidcConfiguration as unknown as Schema[string];
 
@@ -48,7 +48,7 @@ describe('SSO placeholders', () => {
   });
 
   it('keeps Google examples for Google', () => {
-    const { authenticationConfiguration } = getSSOUISchema('google') as Schema;
+    const { authenticationConfiguration } = getSSOUISchema('google');
 
     expect(authenticationConfiguration.authority['ui:placeholder']).toBe(
       'message.example-value:https://accounts.google.com'
@@ -59,9 +59,7 @@ describe('SSO placeholders', () => {
   });
 
   it('keeps the OIDC section title for Custom OIDC', () => {
-    const { authenticationConfiguration } = getSSOUISchema(
-      'custom-oidc'
-    ) as Schema;
+    const { authenticationConfiguration } = getSSOUISchema('custom-oidc');
 
     expect(authenticationConfiguration.oidcConfiguration['ui:title']).toBe(
       'OIDC Configuration'

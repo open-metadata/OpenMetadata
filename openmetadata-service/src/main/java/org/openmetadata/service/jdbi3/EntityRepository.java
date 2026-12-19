@@ -179,6 +179,8 @@ import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.HandleCallback;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.csv.CsvEntityDiff;
@@ -267,6 +269,7 @@ import org.openmetadata.service.governance.approval.ApprovedApplication;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.approval.StagedChange;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
+import org.openmetadata.service.governance.workflows.LifecycleTransitionRuns;
 import org.openmetadata.service.governance.workflows.StageOwnership;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.ApprovedGlossaryTermGuard.HeldTerm;
@@ -290,6 +293,7 @@ import org.openmetadata.service.search.SearchListFilter;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.secrets.masker.MaskedFields;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -1707,6 +1711,25 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         : List.of();
   }
 
+  /**
+   * Stages a user can request for this entity now: the on-request transitions that leave its stage
+   * in the lifecycle that owns it.
+   */
+  public List<String> getRequestableStages(T entity) {
+    List<String> requestable = List.of();
+    if (supportsEntityStatus && workflowsOwnEntityStatus) {
+      requestable =
+          stageOwnership.requestableStagesOf(
+              entityType, entity, entityLifecycle.adapter().read(entity));
+    }
+    return requestable;
+  }
+
+  /** As {@link #getRequestableStages(EntityInterface)}, read with the fields a trigger filter sees. */
+  public List<String> getRequestableStages(UUID id) {
+    return getRequestableStages(get(null, id, getFields("*")));
+  }
+
   private void validateEntityStatusChange(T current, T change, String from, String to) {
     requireMoveInLifecycle(from, to);
     checkEntityStatusNotOwnedByWorkflow(current, change);
@@ -1846,6 +1869,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (approvalTaskReviewsEntityStatus && updated.getUpdatedBy() != null) {
       approvalTaskClosingComment(entityType, original.getEntityStatus(), updated.getEntityStatus())
           .ifPresent(comment -> closeApprovalTask(updated, comment));
+    }
+  }
+
+  /** A move one of its lifecycle's transitions makes ends that lifecycle's other runs on the entity. */
+  private void endLifecycleRunsOnTransition(T original, T updated) {
+    if (supportsEntityStatus && workflowsOwnEntityStatus) {
+      String from = entityLifecycle.adapter().read(original);
+      String to = entityLifecycle.adapter().read(updated);
+      if (to != null && !to.equals(from)) {
+        LifecycleTransitionRuns.endRuns(updated, entityType, from, to);
+      }
     }
   }
 
@@ -4250,7 +4284,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     for (CacheInvalidationKey write : writes) {
       bumpWriteEpoch(write.entityType, write.id, write.fqn);
       evictLocalCopies(write.entityType, write.id, write.fqn);
-      invalidateDerivedRedisL2(write.entityType, write.id);
+      invalidateDerivedRedisL2(write.entityType, write.id, write.fqn);
       publishRefChange(write.entityType, write.id, write.fqn);
       EntityCacheRepair.scheduleRepair(write.entityType, write.id, write.fqn, null);
     }
@@ -4325,7 +4359,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   static void invalidateRedisL2ForEntity(String entityType, UUID id, String fqn) {
     evictRedisEntityKeys(List.of(new CachedEntityDao.EntityKey(entityType, id, fqn)));
-    invalidateDerivedRedisL2(entityType, id);
+    invalidateDerivedRedisL2(entityType, id, fqn);
     publishRefChange(entityType, id, fqn);
   }
 
@@ -4337,7 +4371,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /** The Redis caches built from the entity: its relationships, read bundle, lineage and tags. */
-  private static void invalidateDerivedRedisL2(String entityType, UUID id) {
+  private static void invalidateDerivedRedisL2(String entityType, UUID id, String fqn) {
     var cachedRelationshipDao = CacheBundle.getCachedRelationshipDao();
     if (cachedRelationshipDao != null) {
       cachedRelationshipDao.invalidateOwners(entityType, id);
@@ -4352,6 +4386,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (cachedLineage != null) {
       cachedLineage.invalidate(id);
     }
+    RedisLineageGraphCache.invalidator().invalidate(entityType, id, fqn);
     var cachedTagUsageDao = CacheBundle.getCachedTagUsageDao();
     if (cachedTagUsageDao != null) {
       cachedTagUsageDao.invalidateTags(entityType, id);
@@ -4374,14 +4409,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * table kept answering {@code deleted=true} and 404ing — see issue #33860.
    */
   private static void deferOrInvalidateRedisL2(String entityType, UUID id, String fqn) {
-    if (!isCacheableEntityType(entityType)) {
-      return;
-    }
-    Map<CacheInvalidationKey, CacheInvalidationKey> deferred = DEFERRED_CACHE_INVALIDATIONS.get();
-    if (deferred != null) {
-      recordCacheInvalidation(deferred, entityType, id, fqn);
-    } else {
-      invalidateRedisL2ForEntity(entityType, id, fqn);
+    if (isCacheableEntityType(entityType)) {
+      Map<CacheInvalidationKey, CacheInvalidationKey> deferred = DEFERRED_CACHE_INVALIDATIONS.get();
+      if (deferred != null) {
+        recordCacheInvalidation(deferred, entityType, id, fqn);
+      } else {
+        invalidateRedisL2ForEntity(entityType, id, fqn);
+      }
+    } else if (fqn != null && !fqn.isEmpty()) {
+      PostCommitActionQueue.runOrDefer(
+          () -> RedisLineageGraphCache.invalidator().invalidate(entityType, id, fqn));
     }
   }
 
@@ -5128,6 +5165,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
     RdfUpdater.updateEntity(updated);
     closeApprovalTaskOnEntityStatusChange(original, updated);
+    endLifecycleRunsOnTransition(original, updated);
     invalidateListCountsOnStageChange(original, updated);
     refreshCountingParentsOnMove(original, updated);
   }
@@ -6811,27 +6849,33 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * drains an empty closure list today. Left in place rather than torn out here — see the PR
    * description for the follow-up to remove it along with {@code ownsRdf}/{@code rdfCheckpoint}.
    */
-  private void runInTransactionWithRetry(Runnable flushBody) {
-    boolean ownsRetry = enterRetryableBoundary();
+  private void runInTransactionWithRetry(final Runnable flushBody) {
+    final TransactionIsolationLevel isolation = transactionIsolation();
+    final boolean ownsRetry = enterRetryableBoundary(isolation);
     try {
       if (!ownsRetry) {
         flushBody.run();
-        return;
+      } else {
+        DeadlockRetry.execute(() -> runJdbiTransactionAttempt(isolation, flushBody));
       }
-      DeadlockRetry.execute(
-          () ->
-              Entity.getJdbi()
-                  .inTransaction(
-                      handle ->
-                          TransactionRollbackTracker.runAttempt(
-                              () -> {
-                                RepositoryTransactionContext.runWith(
-                                    handle.attach(CollectionDAO.class), flushBody);
-                                return null;
-                              })));
     } finally {
       exitRetryableBoundary(ownsRetry);
     }
+  }
+
+  private Void runJdbiTransactionAttempt(
+      final TransactionIsolationLevel isolation, final Runnable flushBody) {
+    final HandleCallback<Void, RuntimeException> attempt =
+        handle ->
+            TransactionRollbackTracker.runAttempt(
+                () -> {
+                  RepositoryTransactionContext.runWith(
+                      handle.attach(CollectionDAO.class), flushBody);
+                  return null;
+                });
+    return isolation == null
+        ? Entity.getJdbi().inTransaction(attempt)
+        : Entity.getJdbi().inTransaction(isolation, attempt);
   }
 
   /**
@@ -6849,19 +6893,43 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   private static final ThreadLocal<Boolean> RETRYABLE_BOUNDARY_OPEN =
       ThreadLocal.withInitial(() -> Boolean.FALSE);
 
+  private static final ThreadLocal<TransactionIsolationLevel> ACTIVE_TRANSACTION_ISOLATION =
+      new ThreadLocal<>();
+
   /** {@code true} when this call opened the outermost boundary and therefore owns the retry. */
   static boolean enterRetryableBoundary() {
+    return enterRetryableBoundary(null);
+  }
+
+  /**
+   * Opens the outermost boundary with {@code isolation}, or joins an open transaction after
+   * verifying that any explicit isolation requirement matches the outer transaction.
+   */
+  static boolean enterRetryableBoundary(final TransactionIsolationLevel isolation) {
+    final boolean ownsRetry;
     if (Boolean.TRUE.equals(RETRYABLE_BOUNDARY_OPEN.get())) {
-      return false;
+      final TransactionIsolationLevel active = ACTIVE_TRANSACTION_ISOLATION.get();
+      if (isolation != null && !Objects.equals(isolation, active)) {
+        throw new IllegalStateException(
+            "Cannot join an open transaction at isolation "
+                + active
+                + " from a repository requiring "
+                + isolation);
+      }
+      ownsRetry = false;
+    } else {
+      RETRYABLE_BOUNDARY_OPEN.set(Boolean.TRUE);
+      ACTIVE_TRANSACTION_ISOLATION.set(isolation);
+      ownsRetry = true;
     }
-    RETRYABLE_BOUNDARY_OPEN.set(Boolean.TRUE);
-    return true;
+    return ownsRetry;
   }
 
   /** Package-private so a test can reset a boundary stranded by an earlier failure. */
   static void exitRetryableBoundary(boolean ownsRetry) {
     if (ownsRetry) {
       RETRYABLE_BOUNDARY_OPEN.remove();
+      ACTIVE_TRANSACTION_ISOLATION.remove();
     }
   }
 
@@ -7060,7 +7128,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   public final <R> R executeInTransaction(final Supplier<R> work) {
     final DeferralScope scope = new DeferralScope();
     boolean committed = false;
-    final boolean ownsRetry = enterRetryableBoundary();
+    final boolean ownsRetry = enterRetryableBoundary(transactionIsolation());
     try {
       final R result =
           ownsRetry ? retryingInTransaction(scope, work) : joinOpenTransaction(scope, work);
@@ -7072,16 +7140,29 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
+  protected TransactionIsolationLevel transactionIsolation() {
+    return null;
+  }
+
   private <R> R retryingInTransaction(final DeferralScope scope, final Supplier<R> work) {
-    return DeadlockRetry.execute(
+    final TransactionIsolationLevel isolation = transactionIsolation();
+    return DeadlockRetry.execute(() -> runAttemptInTransaction(isolation, scope, work));
+  }
+
+  private <R> R runAttemptInTransaction(
+      final TransactionIsolationLevel isolation,
+      final DeferralScope scope,
+      final Supplier<R> work) {
+    final Supplier<R> attempt =
         () ->
-            daoCollection.inTransaction(
-                ignored ->
-                    TransactionRollbackTracker.runAttempt(
-                        () -> {
-                          scope.reopenForAttempt();
-                          return work.get();
-                        })));
+            TransactionRollbackTracker.runAttempt(
+                () -> {
+                  scope.reopenForAttempt();
+                  return work.get();
+                });
+    return isolation == null
+        ? daoCollection.inTransaction(ignored -> attempt.get())
+        : daoCollection.inTransaction(isolation, ignored -> attempt.get());
   }
 
   /** Nested boundary: the outermost one owns the retry, so this only joins its transaction. */
@@ -14144,6 +14225,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
       RequestEntityCache.invalidate(entityType, id, fqn);
       deferCacheBundleInvalidation(entityType, id, fqn);
+      if (originalFqn != null && !originalFqn.equals(fqn)) {
+        deferCacheBundleInvalidation(entityType, id, originalFqn);
+      }
 
       EntityCacheRepair.scheduleRepair(entityType, id, fqn, originalFqn);
 

@@ -300,15 +300,14 @@
   </dependencies>
   <build>
     <plugins>
-      <!-- The parent's surefire includes cover org.openmetadata.service.* packages, where ITs that
-           need package-private access live; they run only in the failsafe lanes. -->
+      <!-- All tests in this module (*IT.java and *Test.java) execute under maven-failsafe-plugin.
+           Skip surefire so mvn verify does not launch a zero-test JUnit session that boots and
+           tears down TestSuiteBootstrap containers before failsafe starts. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
-          <excludes>
-            <exclude>**/*IT.java</exclude>
-          </excludes>
+          <skip>true</skip>
         </configuration>
       </plugin>
       <plugin>

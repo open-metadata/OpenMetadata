@@ -109,6 +109,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -189,6 +190,7 @@ import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.LineageFilterClassifier;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.LineageWalkQueryMatcher;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
@@ -5913,6 +5915,38 @@ public class SearchRepository {
     return pruneByDomain(result, lineageRequest, subjectContext);
   }
 
+  /**
+   * {@code request} walked in its direction to decide what a caller may see of it, as the caller's
+   * domains let them reach it, stopping after the hop at which it holds more than {@code nodeLimit}
+   * nodes. A caller limited by domain is left with fewer nodes than the walk reads, as the domains
+   * are pruned after it, so the walk does not stop for them: a stop on the nodes it read would leave
+   * out nodes of theirs that a limit on the nodes decided would still reach.
+   */
+  public SearchLineageResult walkLineage(
+      SearchLineageRequest request, SubjectContext subjectContext, int nodeLimit)
+      throws IOException {
+    int readLimit = LineageDomainFilter.shouldApply(subjectContext) ? Integer.MAX_VALUE : nodeLimit;
+    return pruneByDomain(searchClient.walkLineage(request, readLimit), request, subjectContext);
+  }
+
+  public LineageVisibility.Graph searchLineageGraph(
+      SearchLineageRequest request,
+      SubjectContext subjectContext,
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility)
+      throws IOException {
+    LineageVisibility.Graph graph;
+    if (subjectContext != null && !subjectContext.isAdmin()) {
+      graph = searchClient.searchScopedLineageGraph(request, resolveVisibility);
+    } else {
+      SearchLineageResult result =
+          request.getDirection() == null
+              ? searchLineage(request, subjectContext)
+              : searchLineageWithDirection(request, subjectContext);
+      graph = new LineageVisibility.Graph(result, LineageVisibility.EVERYTHING);
+    }
+    return graph;
+  }
+
   public SearchLineageResult searchPlatformLineage(
       String alias, String queryFilter, boolean deleted) throws IOException {
     return searchPlatformLineage(alias, queryFilter, deleted, null);
@@ -6148,6 +6182,27 @@ public class SearchRepository {
         rootId);
   }
 
+  /**
+   * The pagination info of the lineage {@code counted} describes (its root, depths, filter and time
+   * window), counting in each direction only the nodes {@code visibility} counts there: what one
+   * caller may see of the lineage.
+   */
+  public LineagePaginationInfo getLineagePaginationInfo(
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException {
+    return visibility.isEverything()
+        ? getLineagePaginationInfo(
+            counted.getFqn(),
+            counted.getUpstreamDepth(),
+            counted.getDownstreamDepth(),
+            counted.getQueryFilter(),
+            Boolean.TRUE.equals(counted.getIncludeDeleted()),
+            counted.getEntityType(),
+            counted.getStartTime(),
+            counted.getEndTime(),
+            counted.getRootId())
+        : searchClient.getLineagePaginationInfo(counted, visibility);
+  }
+
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException {
     return searchLineageByEntityCount(request, null);
@@ -6157,6 +6212,23 @@ public class SearchRepository {
       EntityCountLineageRequest request, SubjectContext subjectContext) throws IOException {
     SearchLineageResult result = searchClient.searchLineageByEntityCount(request);
     return LineageDomainFilter.prune(result, subjectContext, request.getFqn());
+  }
+
+  /**
+   * The entity-count page with its page cut from, and its counts taken over, only the nodes {@code
+   * visibility} counts in each direction: what one caller may see of the lineage. Such a page is not
+   * pruned by the caller's domains again: they narrowed the walk those nodes were decided on, and a
+   * page cut from the middle of a depth need not hold the node that links one of its nodes to the
+   * root.
+   */
+  public SearchLineageResult searchLineageByEntityCount(
+      EntityCountLineageRequest request,
+      SubjectContext subjectContext,
+      LineageVisibility visibility)
+      throws IOException {
+    return visibility.isEverything()
+        ? searchLineageByEntityCount(request, subjectContext)
+        : searchClient.searchLineageByEntityCount(request, visibility);
   }
 
   public Response searchEntityRelationship(
