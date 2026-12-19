@@ -39,7 +39,6 @@ import { ListParams, ListParamsWithOffset } from '../interface/API.interface';
 import { CSVExportResponse } from '../interface/entity/csv.interface';
 import { VotingDataProps } from '../interface/entity/vote.interface';
 import { MoveGlossaryTermResponse } from '../interface/governance/glossary.interface';
-import { getCachedBootstrapRequest } from '../utils/BootstrapRequestCache';
 import { getEntityName } from '../utils/EntityNameUtils';
 import type { GlossaryPropertyOwnerType } from '../utils/governance/glossary/GlossaryTermProperties.types';
 import { getEncodedFqn } from '../utils/StringUtils';
@@ -608,18 +607,13 @@ export const getTermRelationGraph = async (
   return response.data;
 };
 
-export const getGlossaryTermRelationSettings = () =>
-  getCachedBootstrapRequest(
-    'system:settings:glossaryTermRelationSettings',
-    async (signal) => {
-      const response = await APIClient.get(
-        '/system/settings/glossaryTermRelationSettings',
-        { signal }
-      );
-
-      return response.data?.config_value;
-    }
+export const getGlossaryTermRelationSettings = async () => {
+  const response = await APIClient.get(
+    '/system/settings/glossaryTermRelationSettings'
   );
+
+  return response.data?.config_value;
+};
 
 const GLOSSARY_TERM_RELATION_TYPES_URL =
   '/system/settings/glossaryTermRelationSettings/relationTypes';

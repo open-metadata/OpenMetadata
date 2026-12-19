@@ -129,15 +129,12 @@ export const fetchAuthorizerConfig = () =>
     return response.data;
   });
 
-export const getVersion = () =>
-  getCachedBootstrapRequest('system:version', async (signal) => {
-    const response = await APIClient.get<{ version: string }>(
-      '/system/version',
-      { signal }
-    );
+// Not cached: NavBar compares this against the loaded version to detect an upgrade.
+export const getVersion = async () => {
+  const response = await APIClient.get<{ version: string }>('/system/version');
 
-    return response.data;
-  });
+  return response.data;
+};
 
 export const postSamlLogout = async () => {
   const response = await APIClient.get(`/saml/logout`);

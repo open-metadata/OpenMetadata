@@ -31,6 +31,14 @@ type RequestCounts = Record<CachedBootstrapRequestName, number>;
 
 const CACHE_STORAGE_PREFIX = 'openmetadata.bootstrapRequestCache:';
 
+const REFETCHED_ON_RELOAD: CachedBootstrapRequestName[] = [
+  'glossaryTermRelationSettings',
+  'lineageSettings',
+  'loginConfig',
+  'searchSettings',
+  'version',
+];
+
 const REQUEST_NAMES: CachedBootstrapRequestName[] = [
   'authenticationConfig',
   'authorizerConfig',
@@ -163,10 +171,14 @@ test.describe('Bootstrap request cache', () => {
       await waitForAppReload(page);
 
       const repeatedRequests = initiallySeenRequests.filter(
-        (requestName) => reloadCounts[requestName] > 0
+        (requestName) =>
+          !REFETCHED_ON_RELOAD.includes(requestName) &&
+          reloadCounts[requestName] > 0
       );
 
       expect(repeatedRequests).toEqual([]);
+      // Settings are shared within a page load only, so a reload shows changes made elsewhere.
+      expect(reloadCounts.lineageSettings).toBeGreaterThan(0);
     }
   );
 });

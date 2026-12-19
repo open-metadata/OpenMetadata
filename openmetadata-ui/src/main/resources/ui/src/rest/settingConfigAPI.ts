@@ -175,15 +175,13 @@ export const getCustomUiThemePreference = () =>
     }
   );
 
-export const getLoginConfig = () =>
-  getCachedBootstrapRequest('system:config:loginConfig', async (signal) => {
-    const response = await axiosClient.get<LoginConfiguration>(
-      `system/config/loginConfig`,
-      { signal }
-    );
+export const getLoginConfig = async () => {
+  const response = await axiosClient.get<LoginConfiguration>(
+    `system/config/loginConfig`
+  );
 
-    return response.data;
-  });
+  return response.data;
+};
 
 /**
  * Tenant-wide "first impression" app-mode default. DB-backed via the
@@ -234,19 +232,39 @@ export const testEmailConnection = async (data: { email: string }) => {
   return response;
 };
 
+const fetchSettingsByType = async (
+  settingType: SettingType,
+  signal?: AbortSignal
+): Promise<SearchSettings | LineageSettings> => {
+  const response = await axiosClient.get<Settings>(
+    `/system/settings/${settingType}`,
+    { signal }
+  );
+
+  return response.data.config_value as SearchSettings | LineageSettings;
+};
+
+/**
+ * Always reads the server. Settings editors save the whole value they loaded, so they must
+ * never start from a cached copy.
+ */
 export const getSettingsByType = (
+  settingType: SettingType
+): Promise<SearchSettings | LineageSettings> =>
+  fetchSettingsByType(settingType);
+
+/**
+ * For readers that run on every app load. Shared within the page load (one request for
+ * concurrent callers) and never persisted, so a reload always reflects the server.
+ * ADR:2026-12-18-ui-bootstrap-reads-cache-config-across-reloads-and-settings-per-page-load
+ */
+export const getBootstrapSettingsByType = (
   settingType: SettingType
 ): Promise<SearchSettings | LineageSettings> =>
   getCachedBootstrapRequest(
     `system:settings:${settingType}`,
-    async (signal) => {
-      const response = await axiosClient.get<Settings>(
-        `/system/settings/${settingType}`,
-        { signal }
-      );
-
-      return response.data.config_value as SearchSettings | LineageSettings;
-    }
+    (signal) => fetchSettingsByType(settingType, signal),
+    { persist: false, staleWhileRevalidateMs: 0 }
   );
 
 export const restoreSettingsConfig = async (settingType: SettingType) => {
@@ -268,18 +286,13 @@ export const getSystemConfig = () =>
   });
 
 export const getGlossaryTermRelationSettings =
-  (): Promise<GlossaryTermRelationSettings> =>
-    getCachedBootstrapRequest(
-      'system:settings:glossaryTermRelationSettings',
-      async (signal) => {
-        const response = await axiosClient.get<Settings>(
-          `/system/settings/glossaryTermRelationSettings`,
-          { signal }
-        );
-
-        return response.data.config_value as GlossaryTermRelationSettings;
-      }
+  async (): Promise<GlossaryTermRelationSettings> => {
+    const response = await axiosClient.get<Settings>(
+      `/system/settings/glossaryTermRelationSettings`
     );
+
+    return response.data.config_value as GlossaryTermRelationSettings;
+  };
 
 export const updateGlossaryTermRelationSettings = async (
   settings: GlossaryTermRelationSettings

@@ -12,12 +12,11 @@
  */
 
 import {
-  BOOTSTRAP_CACHE_MAX_ENTRIES,
   BootstrapCacheOptions,
+  BOOTSTRAP_CACHE_MAX_ENTRIES,
   clearBootstrapMemoryCacheForTests,
   getCachedBootstrapRequest,
   invalidateBootstrapRequest,
-  stableBootstrapCacheKey,
 } from './BootstrapRequestCache';
 
 // Caches `count` distinct keys, each read one millisecond after the last so that
@@ -148,10 +147,29 @@ describe('BootstrapRequestCache', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  it('builds stable cache keys for object key order', () => {
-    expect(stableBootstrapCacheKey({ a: 1, b: 2 })).toBe(
-      stableBootstrapCacheKey({ b: 2, a: 1 })
-    );
+  it('keeps entries with persist: false out of session storage', async () => {
+    const fetcher = jest.fn().mockResolvedValue({ version: 1 });
+
+    await getCachedBootstrapRequest('settings:lineage', fetcher, {
+      persist: false,
+    });
+    await getCachedBootstrapRequest('settings:lineage', fetcher, {
+      persist: false,
+    });
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(Object.keys(window.sessionStorage)).toEqual([]);
+  });
+
+  it('does not write session storage on a memory hit', async () => {
+    const fetcher = jest.fn().mockResolvedValue({ version: 1 });
+    await getCachedBootstrapRequest('version', fetcher);
+    const setItem = jest.spyOn(Storage.prototype, 'setItem');
+
+    await getCachedBootstrapRequest('version', fetcher);
+
+    expect(setItem).not.toHaveBeenCalled();
+    setItem.mockRestore();
   });
 });
 

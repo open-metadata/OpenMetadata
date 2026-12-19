@@ -13,6 +13,8 @@
 
 export interface BootstrapCacheOptions {
   now?: () => number;
+  // false keeps the entry in memory only, so a page reload always refetches it.
+  persist?: boolean;
   requestTimeoutMs?: number;
   staleWhileRevalidateMs?: number;
   ttlMs?: number;
@@ -53,31 +55,7 @@ const hasCachedValue = <T>(
 ): entry is BootstrapCacheEntry<T> & { value: T } =>
   Object.prototype.hasOwnProperty.call(entry, 'value');
 
-const normalizeForCacheKey = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value.map(normalizeForCacheKey);
-  }
-
-  if (value && typeof value === 'object') {
-    const sortedObject: Record<string, unknown> = {};
-    Object.keys(value as Record<string, unknown>)
-      .sort()
-      .forEach((key) => {
-        sortedObject[key] = normalizeForCacheKey(
-          (value as Record<string, unknown>)[key]
-        );
-      });
-
-    return sortedObject;
-  }
-
-  return value;
-};
-
 const storageKey = (key: string) => `${BOOTSTRAP_CACHE_PREFIX}${key}`;
-
-export const stableBootstrapCacheKey = (parts: unknown): string =>
-  JSON.stringify(normalizeForCacheKey(parts));
 
 const readStoredEntry = <T>(
   key: string,
@@ -202,27 +180,29 @@ const removeStoredEntry = (key: string) => {
   }
 };
 
-const touchEntry = <T>(
-  key: string,
-  entry: BootstrapCacheEntry<T>,
-  options?: BootstrapCacheOptions
-) => {
-  entry.lastAccessedAt = getNow(options);
-  memoryCache.set(key, entry);
-  writeStoredEntry(key, entry);
-};
+const isPersisted = (options?: BootstrapCacheOptions) =>
+  options?.persist !== false;
 
+/**
+ * A memory hit only refreshes lastAccessedAt in memory: rewriting sessionStorage on every hit
+ * costs a serialisation per read and could re-add an item that pruning just removed. The stored
+ * copy is rewritten when it is read back into memory and on every publish.
+ */
 const getCachedEntry = <T>(key: string, options?: BootstrapCacheOptions) => {
   const entry = memoryCache.get(key) as BootstrapCacheEntry<T> | undefined;
   if (entry) {
-    touchEntry(key, entry, options);
+    entry.lastAccessedAt = getNow(options);
 
     return entry;
   }
 
-  const storedEntry = readStoredEntry<T>(key, options);
+  const storedEntry = isPersisted(options)
+    ? readStoredEntry<T>(key, options)
+    : undefined;
   if (storedEntry) {
-    touchEntry(key, storedEntry, options);
+    storedEntry.lastAccessedAt = getNow(options);
+    memoryCache.set(key, storedEntry);
+    writeStoredEntry(key, storedEntry);
   }
 
   return storedEntry;
@@ -367,7 +347,9 @@ const refreshBootstrapRequest = async <T>(
         };
 
         memoryCache.set(key, entry);
-        writeStoredEntry(key, entry);
+        if (isPersisted(options)) {
+          writeStoredEntry(key, entry);
+        }
         evictOverflowEntries();
         pruneStoredEntries(options);
       }

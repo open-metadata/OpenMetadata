@@ -15,7 +15,11 @@ import { SettingType } from '../generated/settings/settings';
 import { invalidateBootstrapRequest } from '../utils/BootstrapRequestCache';
 import axiosClient from './axiosClient';
 import { getVersion } from './miscAPI';
-import { getSettingsByType, updateSettingsConfig } from './settingConfigAPI';
+import {
+  getBootstrapSettingsByType,
+  getSettingsByType,
+  updateSettingsConfig,
+} from './settingConfigAPI';
 import { getLoggedInUser, getUserByName, updateUserDetail } from './userAPI';
 
 jest.mock('../utils/StringUtils', () => ({
@@ -67,13 +71,39 @@ describe('bootstrap API request caching', () => {
     respond = () => ({});
   });
 
-  it('caches version reads across repeated callers', async () => {
+  it('reads the version from the server every time', async () => {
     respond = () => ({ data: { version: '1.2.3' } });
 
-    await expect(getVersion()).resolves.toEqual({ version: '1.2.3' });
-    await expect(getVersion()).resolves.toEqual({ version: '1.2.3' });
+    await getVersion();
+    respond = () => ({ data: { version: '1.2.4' } });
 
-    expect(reads('/system/version')).toHaveLength(1);
+    await expect(getVersion()).resolves.toEqual({ version: '1.2.4' });
+    expect(reads('/system/version')).toHaveLength(2);
+  });
+
+  it('serves settings editors the server value, never a cached one', async () => {
+    respond = () => ({ data: { config_value: { upstreamDepth: 1 } } });
+    await getBootstrapSettingsByType(SettingType.LineageSettings);
+
+    // Changed by another admin: no write passes through this client.
+    respond = () => ({ data: { config_value: { upstreamDepth: 5 } } });
+
+    await expect(
+      getSettingsByType(SettingType.LineageSettings)
+    ).resolves.toEqual({ upstreamDepth: 5 });
+  });
+
+  it('shares bootstrap settings within the page load but never persists them', async () => {
+    respond = () => ({ data: { config_value: { upstreamDepth: 1 } } });
+
+    await Promise.all([
+      getBootstrapSettingsByType(SettingType.LineageSettings),
+      getBootstrapSettingsByType(SettingType.LineageSettings),
+    ]);
+    await getBootstrapSettingsByType(SettingType.LineageSettings);
+
+    expect(reads('/system/settings/lineageSettings')).toHaveLength(1);
+    expect(Object.keys(window.sessionStorage)).toEqual([]);
   });
 
   it('refetches settings after a settings update', async () => {
@@ -86,9 +116,9 @@ describe('bootstrap API request caching', () => {
     });
 
     await expect(
-      getSettingsByType(SettingType.LineageSettings)
+      getBootstrapSettingsByType(SettingType.LineageSettings)
     ).resolves.toEqual({ upstreamDepth: 1 });
-    await getSettingsByType(SettingType.LineageSettings);
+    await getBootstrapSettingsByType(SettingType.LineageSettings);
 
     expect(reads('/system/settings/lineageSettings')).toHaveLength(1);
 
@@ -99,7 +129,7 @@ describe('bootstrap API request caching', () => {
     });
 
     await expect(
-      getSettingsByType(SettingType.LineageSettings)
+      getBootstrapSettingsByType(SettingType.LineageSettings)
     ).resolves.toEqual({ upstreamDepth: 2 });
     expect(reads('/system/settings/lineageSettings')).toHaveLength(2);
   });
@@ -110,7 +140,7 @@ describe('bootstrap API request caching', () => {
         ? { data: { config_value: { upstreamDepth: 1 } } }
         : { status: 500 };
 
-    await getSettingsByType(SettingType.LineageSettings);
+    await getBootstrapSettingsByType(SettingType.LineageSettings);
 
     await expect(
       updateSettingsConfig({
@@ -119,7 +149,7 @@ describe('bootstrap API request caching', () => {
       })
     ).rejects.toThrow('Request failed');
 
-    await getSettingsByType(SettingType.LineageSettings);
+    await getBootstrapSettingsByType(SettingType.LineageSettings);
 
     expect(reads('/system/settings/lineageSettings')).toHaveLength(2);
   });
@@ -127,9 +157,9 @@ describe('bootstrap API request caching', () => {
   it('keeps cached settings when an unrelated resource is written', async () => {
     respond = () => ({ data: { config_value: {} } });
 
-    await getSettingsByType(SettingType.LineageSettings);
+    await getBootstrapSettingsByType(SettingType.LineageSettings);
     await axiosClient.put('/tables', {});
-    await getSettingsByType(SettingType.LineageSettings);
+    await getBootstrapSettingsByType(SettingType.LineageSettings);
 
     expect(reads('/system/settings/lineageSettings')).toHaveLength(1);
   });
