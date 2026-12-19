@@ -57,7 +57,8 @@ class HexByteString(TypeDecorator):
         Returns:
             hex string representation of the byte value
         """
-        if not value:
+        # An empty binary value (Oracle EMPTY_BLOB(), b"") is not NULL.
+        if value is None:
             return None
         self.validate(value)
 
