@@ -80,6 +80,8 @@ java-integration:
   - 'bootstrap/**'
   - '.github/scripts/classify_test_outcome.py'
   - '.github/scripts/configure_docker_storage.sh'
+  - '.github/scripts/select_java_it_shard.py'
+  - '.github/java-tests/it-timings.json'
   - '.github/actions/hydrate-maven-cache/**'
   - '.github/workflows/ci-pr.yml'
   - '.github/workflows/ci-merge-queue.yml'
@@ -247,13 +249,16 @@ ci-rules:
   - ".github/scripts/configure_docker_storage.sh"
   - ".github/scripts/nightly_summary.py"
   - ".github/scripts/prune_ghcr_package.py"
+  - ".github/scripts/select_java_it_shard.py"
   - ".github/scripts/summarize_surefire.py"
   - ".github/scripts/validate_ci_rules.sh"
   - ".github/scripts/tests/test_pr_workflow_security.py"
   - ".github/scripts/tests/test_prune_ghcr_package.py"
+  - ".github/scripts/tests/test_select_java_it_shard.py"
   - ".github/scripts/tests/test_summarize_surefire.py"
   - ".github/scripts/tests/test_validate_json_yaml.py"
   - ".github/scripts/tests/test_ci_speed_*.py"
+  - ".github/java-tests/it-timings.json"
   - "scripts/ci_plan.py"
   - "scripts/python_tools.py"
   - "scripts/validate_json_yaml.*"
