@@ -18,7 +18,7 @@ import traceback
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine, reflection
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import NoReferencedTableError
 from sqlalchemy.schema import CreateTable, MetaData
 
 from metadata.utils.logger import ingestion_logger
@@ -130,34 +130,91 @@ def convert_numpy_to_list(data):
     return data
 
 
+def _rollback(connection) -> None:
+    """Roll back an aborted transaction so the connection stays usable.
+
+    Without this, psycopg2 raises InFailedSqlTransaction on every query that
+    follows (e.g. get_table_comment).
+    """
+    try:  # noqa: SIM105
+        connection.rollback()
+    except Exception:
+        pass
+
+
+def _reflect_schema(inspector, connection, schema_name: str, reflection_options: dict) -> MetaData:
+    """Reflect a whole schema at once, or table by table when that fails.
+
+    One table SQLAlchemy can't reflect, such as one with a column type it can't
+    build, fails the schema-wide call. The per-table pass keeps that from
+    costing every other table in the schema its DDL.
+    """
+    meta = MetaData()
+    try:
+        meta.reflect(bind=connection, schema=schema_name, **reflection_options)
+    except Exception as exc:
+        logger.debug(traceback.format_exc())
+        logger.warning("Failed to reflect schema %s at once, reflecting its tables one by one: %s", schema_name, exc)
+        _rollback(connection)
+    else:
+        return meta
+    meta = MetaData()
+    # resolve_fks=False: following a foreign key would reflect the referenced
+    # table too, so a table pointing at the bad one would fail with it.
+    for table_name in inspector.get_table_names(schema=schema_name):
+        try:
+            meta.reflect(
+                bind=connection,
+                schema=schema_name,
+                only=[table_name],
+                **{**reflection_options, "resolve_fks": False},
+            )
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            logger.warning("Failed to get table ddl for %s.%s: %s", schema_name, table_name, exc)
+            _rollback(connection)
+    _drop_foreign_keys_to_missing_tables(meta)
+    return meta
+
+
+def _drop_foreign_keys_to_missing_tables(meta: MetaData) -> None:
+    """Drop foreign keys to tables that failed to reflect.
+
+    SQLAlchemy can neither sort nor render a table whose foreign key points at a
+    table missing from the metadata, so such a key would cost the table its DDL.
+    """
+    for table in meta.tables.values():
+        for constraint in list(table.foreign_key_constraints):
+            try:
+                constraint.referred_table  # noqa: B018
+            except NoReferencedTableError:
+                table.constraints.discard(constraint)
+                for element in constraint.elements:
+                    element.parent.foreign_keys.discard(element)
+                    table.foreign_keys.discard(element)
+
+
 @reflection.cache
 def get_all_table_ddls(self, connection, query, schema_name, **kw):  # pylint: disable=unused-argument
     """
     Method to fetch ddl of all available tables
     """
+    self.all_table_ddls: dict[tuple[str, str], str] = {}
+    self.current_db: str = schema_name
     try:
-        self.all_table_ddls: dict[tuple[str, str], str] = {}
-        self.current_db: str = schema_name
-        meta = MetaData()
         reflection_options = {name: kw[name] for name in self.dialect.reflection_options if name in kw}
-        meta.reflect(bind=connection, schema=schema_name, **reflection_options)
-        for table in meta.sorted_tables or []:
-            self.all_table_ddls[(table.schema, table.name)] = str(CreateTable(table))
+        meta = _reflect_schema(self, connection, schema_name, reflection_options)
     except Exception as exc:
         logger.debug(traceback.format_exc())
         logger.warning("Failed to get table ddls for %s: %s", schema_name, exc)
-        # Roll back the aborted transaction so the connection remains usable
-        # for subsequent queries (e.g. get_table_comment). Without this,
-        # psycopg2 raises InFailedSqlTransaction on every query that follows.
-        if isinstance(exc, ProgrammingError):
-            try:  # noqa: SIM105
-                connection.rollback()
-            except Exception:
-                pass
-        try:  # noqa: SIM105
-            connection.rollback()
-        except Exception:
-            pass
+        _rollback(connection)
+        return
+    for table in meta.sorted_tables or []:
+        try:
+            self.all_table_ddls[(table.schema, table.name)] = str(CreateTable(table))
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            logger.warning("Failed to render table ddl for %s.%s: %s", schema_name, table.name, exc)
 
 
 def get_table_ddl_wrapper(self, connection, query, table_name, schema=None, **kw):  # pylint: disable=unused-argument
