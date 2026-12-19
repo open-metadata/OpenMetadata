@@ -199,7 +199,7 @@ jobs:
       - name: Run Airflow API tests
         uses: ./.github/actions/python-airflow-apis
         with:
-          python-version: ${{ needs.plan.outputs.python-lowest }}
+          python-version: ${{ needs.plan.outputs.python-highest }}
           use-backend-image: 'true'
           collect-coverage: ${{ github.ref == 'refs/heads/main' }}
 

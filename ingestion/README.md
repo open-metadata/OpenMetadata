@@ -2,18 +2,18 @@
 This guide will help you setup the Ingestion framework and connectors
 ---
 
-![Python version 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
+![Python version 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 
 OpenMetadata Ingestion is a simple framework to build connectors and ingest metadata of various systems through OpenMetadata APIs. It could be used in an orchestration framework(e.g. Apache Airflow) to ingest metadata.
 **Prerequisites**
 
-- Python &gt;= 3.10
+- Python &gt;= 3.11
 
 ### Developing from this checkout
 
 Use the [locked local Python environment guide](https://github.com/open-metadata/OpenMetadata/blob/main/DEVELOPER.md#locked-local-python-environments)
-for setup, profile selection and test commands. The local profiles are validated on Python
-3.10, 3.11 and 3.12. From the repository root, `make install_dev_env` prepares the full test
+for setup, profile selection and test commands. The local test matrix covers Python
+3.11 through 3.14. From the repository root, `make install_dev_env` prepares the full test
 environment in `env/`; `make py_format_check` and `make generate ARGS=--python-only` prepare
 their own tool environments. Native build prerequisites and ANTLR are still required;
 `scripts/dev_setup.sh` prepares the development toolchain.

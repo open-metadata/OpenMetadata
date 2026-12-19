@@ -26,7 +26,7 @@ declare -A python
 python["name"]="Python"
 python["version_command"]="python --version 2>&1 | awk '{print \$2}'"
 python["required_version"]="any"
-python["minimum_version"]="3.10"
+python["minimum_version"]="3.11"
 
 declare -A docker
 docker["name"]="Docker"

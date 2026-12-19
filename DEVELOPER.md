@@ -596,7 +596,7 @@ export PYTHON_VERSIONS=3.11
 ```
 
 Set `PYTHON_VERSIONS` to your environment's version to run one Nox matrix entry.
-Python 3.10–3.12 are validated; newer versions remain available for experimentation
+The test matrix covers Python 3.11–3.14. Newer versions remain available for experimentation
 (`requires-python` has no upper bound). Native build tools and ANTLR are required;
 use `./scripts/dev_setup.sh` for first-time toolchain setup.
 
