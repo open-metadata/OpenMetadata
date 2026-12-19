@@ -139,7 +139,7 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
       return new InheritedFieldResult(results, totalCount);
 
     } catch (Exception e) {
-      LOG.info("Failed to fetch entities for inherited field, using fallback", e);
+      LOG.warn("Failed to fetch entities for inherited field, using fallback", e);
       return fallback.get();
     }
   }
