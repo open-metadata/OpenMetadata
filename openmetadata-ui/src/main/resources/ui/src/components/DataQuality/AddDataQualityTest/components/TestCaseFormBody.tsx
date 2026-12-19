@@ -359,9 +359,7 @@ const TestTypeCard: FC<{
   isDimensionalTest,
   showDynamicParams,
 }) => (
-  <Card
-    className="test-type-card test-type-section tw:mb-5"
-    data-testid="test-type-card">
+  <Card className="test-type-card tw:mb-5" data-testid="test-type-card">
     <Card.Content>
       <Box direction="col" gap={4}>
         {!isEditMode && selectedTestLevel === TestLevel.TABLE && (

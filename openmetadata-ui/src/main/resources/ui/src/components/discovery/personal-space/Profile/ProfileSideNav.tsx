@@ -43,7 +43,7 @@ const NavButton: React.FC<NavButtonProps> = ({ item, isActive, onSelect }) => {
     <button
       aria-current={isActive ? 'page' : undefined}
       className={classNames(
-        'ai-profile-page__nav-item tw:mb-1 tw:flex tw:w-full tw:cursor-pointer tw:items-center tw:gap-2',
+        'tw:mb-1 tw:flex tw:w-full tw:cursor-pointer tw:items-center tw:gap-2',
         'tw:rounded-md tw:px-3 tw:py-2 tw:text-left tw:transition tw:duration-100 tw:hover:bg-utility-gray-200',
         {
           'tw:bg-utility-gray-200': isActive,
@@ -77,7 +77,7 @@ const ProfileSideNav: React.FC<ProfileSideNavProps> = ({
 
   return (
     <Box
-      className="ai-profile-page__sidenav tw:w-66 tw:flex tw:h-full tw:shrink-0 tw:flex-col tw:border-r tw:border-secondary tw:bg-utility-gray-50"
+      className="tw:w-66 tw:flex tw:h-full tw:shrink-0 tw:flex-col tw:border-r tw:border-secondary tw:bg-utility-gray-50"
       data-testid="profile-side-nav"
       direction="col">
       <Box

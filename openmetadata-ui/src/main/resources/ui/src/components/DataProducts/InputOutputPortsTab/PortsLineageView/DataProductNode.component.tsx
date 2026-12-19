@@ -26,7 +26,7 @@ const CENTER_NODE_CLASS = classNames(
   'tw:bg-surface tw:px-6 tw:py-4 tw:shadow-[0_4px_12px_var(--tw-shadow-color)] tw:shadow-utility-brand-700/15'
 );
 const BADGE_CLASS = classNames(
-  'data-product-badge tw:absolute tw:-top-3 tw:left-1/2 tw:flex tw:-translate-x-1/2 tw:items-center tw:gap-1 tw:rounded-lg',
+  'tw:absolute tw:-top-3 tw:left-1/2 tw:flex tw:-translate-x-1/2 tw:items-center tw:gap-1 tw:rounded-lg',
   'tw:bg-brand-solid tw:px-3 tw:py-0.5 tw:text-(length:--tw-text-xs) tw:font-semibold tw:text-primary_on-brand'
 );
 
@@ -56,8 +56,8 @@ const DataProductNode = memo(({ data }: DataProductNodeProps) => {
         {t('label.data-product')}
       </div>
 
-      <div className="data-product-content tw:mt-2 tw:flex tw:flex-col tw:items-center tw:gap-2">
-        <div className="data-product-icon-container tw:flex tw:size-10 tw:items-center tw:justify-center tw:rounded-full tw:bg-utility-brand-100">
+      <div className="tw:mt-2 tw:flex tw:flex-col tw:items-center tw:gap-2">
+        <div className="tw:flex tw:size-10 tw:items-center tw:justify-center tw:rounded-full tw:bg-utility-brand-100">
           <DataProduct size={24} />
         </div>
         <Typography

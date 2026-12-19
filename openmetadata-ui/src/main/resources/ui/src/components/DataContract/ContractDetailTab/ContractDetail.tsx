@@ -307,7 +307,6 @@ const ContractDetail: React.FC<{
           alt={t('label.approved-entity', {
             entity: t('label.contract'),
           })}
-          className="contract-status-img"
           data-testid="contract-approved-stamp"
           height={90}
           src={approvedIcon}

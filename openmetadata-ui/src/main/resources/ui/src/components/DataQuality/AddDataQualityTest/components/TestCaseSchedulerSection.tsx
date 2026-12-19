@@ -151,9 +151,7 @@ const TestCaseSchedulerSection: FC<TestCaseSchedulerSectionProps> = ({
 
   return (
     // The gap matches the 20px (@size-mlg) between the form's other sections.
-    <div
-      className="test-case-scheduler-section tw:flex tw:flex-col tw:gap-5"
-      data-testid="scheduler-card">
+    <div className="tw:flex tw:flex-col tw:gap-5" data-testid="scheduler-card">
       {createPipeline && (
         <Alert closable={false} title="" variant="gray">
           <Transi18next

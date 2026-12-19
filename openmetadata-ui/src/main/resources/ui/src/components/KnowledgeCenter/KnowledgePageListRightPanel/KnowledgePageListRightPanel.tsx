@@ -200,7 +200,7 @@ const KnowledgePageListRightPanel: FC<KnowledgePageListRightPanelProps> = ({
   return (
     <Card className="tw:h-full tw:p-5 tw:overflow-auto">
       <Card.Content
-        className="tw:p-0 knowledge-center-list-right-panel"
+        className="tw:p-0"
         data-testid="knowledge-center-right-panel">
         <Box direction="col" gap={6}>
           <BookMarkWidget

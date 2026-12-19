@@ -79,9 +79,9 @@ const SSODocPanel: FC<SSODocPanelProp> = ({ serviceName, activeField }) => {
 
   return (
     <div className="sso-doc-panel tw:flex tw:flex-col tw:pt-6">
-      <div className="sso-doc-header tw:flex tw:items-center tw:gap-2 tw:px-6 tw:pb-6">
+      <div className="tw:flex tw:items-center tw:gap-2 tw:px-6 tw:pb-6">
         {getProviderIcon(serviceName) && (
-          <div className="sso-provider-icon tw:flex tw:items-center tw:justify-center">
+          <div className="tw:flex tw:items-center tw:justify-center">
             <SsoProviderIcon
               alt={`${serviceName} icon`}
               icon={getProviderIcon(serviceName) as ProviderIcon}

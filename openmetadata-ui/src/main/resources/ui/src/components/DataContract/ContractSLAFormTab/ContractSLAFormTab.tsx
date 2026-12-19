@@ -501,16 +501,16 @@ export const ContractSLAFormTab: React.FC<{
     description: string,
     children: ReactNode
   ) => (
-    <Card className="sla-form-card-container">
+    <Card>
       <Card.Content>
         <Typography
-          className="sla-form-card-title tw:block tw:text-secondary"
+          className="tw:block tw:text-secondary"
           size="text-sm"
           weight="semibold">
           {title}
         </Typography>
         <Typography
-          className="sla-form-card-description tw:mb-6 tw:block"
+          className="tw:mb-6 tw:block"
           color="secondary"
           size="text-sm">
           {description}
@@ -529,7 +529,6 @@ export const ContractSLAFormTab: React.FC<{
 
   return (
     <ContractFormStep
-      className="sla-container"
       description={t('message.data-contract-sla-description')}
       prevLabel={buttonProps.prevLabel}
       title={t('label.sla')}

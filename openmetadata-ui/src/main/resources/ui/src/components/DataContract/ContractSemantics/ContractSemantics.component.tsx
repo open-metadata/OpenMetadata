@@ -139,7 +139,7 @@ const ContractSemantics: React.FC<{
                   }
                 )}
               />
-              <div className="rule-item-content tw:flex tw:flex-col">
+              <div className="tw:flex tw:flex-col">
                 <div className="d-flex items-center gap-1">
                   <Typography
                     className="rule-name"

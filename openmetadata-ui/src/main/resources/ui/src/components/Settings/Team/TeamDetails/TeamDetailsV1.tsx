@@ -1055,7 +1055,6 @@ const TeamDetailsV1 = ({
           <div className="d-flex items-center justify-between p-t-xs">
             <div className="d-flex items-center gap-2 flex-1 w-min-0">
               <Avatar
-                className="teams-profile"
                 contrastBorder={false}
                 placeholder={
                   <>
@@ -1222,16 +1221,14 @@ const TeamDetailsV1 = ({
 
   const tabsChildrenRender = useCallback(
     (key: TeamsPageTab) => (
-      <Grid className="layout-row layout-grid teams-tabs-content-container tw:w-full">
+      <Grid className="layout-row layout-grid tw:w-full">
         <Grid.Item
           className="layout-column teams-scroll-component no-scrollbar tw:max-h-[calc(100vh-120px)] tw:w-full tw:overflow-y-scroll tw:px-5 tw:py-2"
           span={previewAsset ? 18 : 24}>
           {isFetchingAdvancedDetails ? <Loader /> : getTabChildren(key)}
         </Grid.Item>
         {previewAsset && (
-          <Grid.Item
-            className="layout-column border-left team-assets-right-panel"
-            span={6}>
+          <Grid.Item className="layout-column border-left" span={6}>
             <EntitySummaryPanel
               entityDetails={previewAsset}
               handleClosePanel={() => setPreviewAsset(undefined)}
@@ -1332,7 +1329,7 @@ const TeamDetailsV1 = ({
   }
 
   return (
-    <div className="teams-layout tw:-my-3">
+    <div className="tw:-my-3">
       <Box
         className="h-full"
         data-testid="team-details-container"
@@ -1343,11 +1340,7 @@ const TeamDetailsV1 = ({
           </div>
         )}
 
-        <div
-          className="teams-profile-container"
-          data-testid="team-details-collapse">
-          {teamsCollapseHeader}
-        </div>
+        <div data-testid="team-details-collapse">{teamsCollapseHeader}</div>
 
         <Tabs
           className="m-t-sm tw:gap-3"

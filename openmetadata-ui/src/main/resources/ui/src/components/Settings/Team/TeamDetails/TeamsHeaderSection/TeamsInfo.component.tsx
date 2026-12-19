@@ -315,7 +315,7 @@ const TeamsInfo = ({
           className="layout-space layout-space-horizontal d-flex flex-col"
           gap={2}
           itemClassName="layout-space-item">
-          <div className="d-flex  gap-2">
+          <div className="d-flex gap-2">
             <Typography className="text-primary" weight="medium">
               {`${t('label.type')}`}
             </Typography>
@@ -427,7 +427,7 @@ const TeamsInfo = ({
   return (
     <Box
       align="center"
-      className="layout-space layout-space-horizontal teams-info-header-container tw:flex tw:justify-around tw:rounded-xl tw:border-[0.5px] tw:border-primary tw:bg-surface tw:p-5"
+      className="layout-space layout-space-horizontal tw:flex tw:justify-around tw:rounded-xl tw:border-[0.5px] tw:border-primary tw:bg-surface tw:p-5"
       data-testid="teams-info-header"
       gap={0}
       itemClassName="layout-space-item">

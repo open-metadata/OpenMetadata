@@ -744,7 +744,6 @@ const KnowledgePagesHierarchy = forwardRef<
             )}
             <Typography
               ellipsis
-              className="knowledge-hierarchy-page-title"
               size="text-sm"
               weight={isActive ? 'medium' : 'regular'}>
               {displayName}
@@ -942,7 +941,6 @@ const KnowledgePagesHierarchy = forwardRef<
         {!isLoading && !isHierarchyEmpty && (
           <Tree
             aria-label={t('label.article-plural')}
-            className="knowledge-pages-tree"
             data-testid="knowledge-pages-hierarchy"
             expandedKeys={new Set(expandedKeys)}
             selectedKeys={activeKey ? new Set([activeKey]) : new Set<string>()}

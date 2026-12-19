@@ -59,7 +59,7 @@ const AppInstallVerifyCard = ({
         <AppLogo appName={appData?.fullyQualifiedName ?? ''} />
         <Divider
           dashed
-          className="tw:w-44 tw:gap-0 app-card-divider"
+          className="tw:w-44 tw:gap-0"
           label={
             <CheckCircle
               className="tw:shrink-0"
@@ -69,7 +69,7 @@ const AppInstallVerifyCard = ({
           }
         />
         <Avatar
-          className="tw:size-25 app-marketplace-avatar flex-center bg-white border"
+          className="tw:size-25 flex-center bg-white border"
           contrastBorder={false}
           placeholder={
             <BrandImage

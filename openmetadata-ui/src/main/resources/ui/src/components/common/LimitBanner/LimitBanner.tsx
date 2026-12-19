@@ -43,15 +43,11 @@ export const LimitBanner = () => {
           size={24}
         />
         <div className="p-l-sm">
-          <Typography
-            as="p"
-            className="pricing-header"
-            size="text-sm"
-            weight="semibold">
+          <Typography as="p" size="text-sm" weight="semibold">
             {bannerDetails?.header}
           </Typography>
           {/* Plain <p>: Typography's prose wrapper recolours the link inside. */}
-          <p className="pricing-subheader tw:text-xs tw:text-quaternary">
+          <p className="tw:text-xs tw:text-quaternary">
             {bannerDetails?.subheader} {t('message.learn-more-about')}{' '}
             <Link to={getSettingsLink('/settings/billing/plans')}>
               {t('label.plans-and-pricing')}

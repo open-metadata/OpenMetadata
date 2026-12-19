@@ -366,7 +366,7 @@ const UserListPageV1 = () => {
           <Box
             inline
             align="center"
-            className="layout-space layout-space-horizontal w-full justify-center action-icons"
+            className="layout-space layout-space-horizontal w-full justify-center"
             gap={2}
             itemClassName="layout-space-item">
             {showRestore && (
@@ -522,7 +522,7 @@ const UserListPageV1 = () => {
   return (
     <PageLayoutV1 pageTitle={t('label.user-plural')}>
       <Grid
-        className="layout-row layout-grid user-listing p-b-md"
+        className="layout-row layout-grid p-b-md"
         data-testid="user-list-v1-component"
         style={{ ...getLayoutGutter(0, 16) }}>
         <Grid.Item className="layout-column" span={24}>

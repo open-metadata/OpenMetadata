@@ -100,11 +100,11 @@ const SearchBoostsSection = ({
 
   return (
     <Box
-      className="layout-row boosts-section m-t-lg"
+      className="layout-row m-t-lg"
       style={getLayoutGutter(0, 16)}
       wrap="wrap">
-      <Accordion className="w-full search-settings-collapse tw:bg-transparent">
-        <AccordionItem className="term-boost-panel" id="1" key="1">
+      <Accordion className="w-full tw:bg-transparent">
+        <AccordionItem id="1" key="1">
           <Box align="center" className="tw:w-full" gap={2}>
             {/* The core header's flex child is its heading wrapper, so give
                 the wrapper the remaining width and the whole row toggles. */}
@@ -159,7 +159,7 @@ const SearchBoostsSection = ({
             </Grid.Item>
           </AccordionPanel>
         </AccordionItem>
-        <AccordionItem className="field-value-boost-panel" id="2" key="2">
+        <AccordionItem id="2" key="2">
           <Box align="center" className="tw:w-full" gap={2}>
             {/* The core header's flex child is its heading wrapper, so give
                 the wrapper the remaining width and the whole row toggles. */}
@@ -199,7 +199,7 @@ const SearchBoostsSection = ({
           </Box>
           <AccordionPanel>
             <Box className="layout-row p-t-sm w-full" wrap="wrap">
-              <div className="field-value-boost-table-container tw:w-full tw:overflow-x-auto">
+              <div className="tw:w-full tw:overflow-x-auto">
                 <FieldValueBoostList
                   dataTestId="field-value-boost-table"
                   fieldValueBoosts={
@@ -603,11 +603,11 @@ const SearchSettingsPage = () => {
         </Grid.Item>
         <Grid.Item className="layout-column" span={24}>
           <Box
-            className="layout-row p-x-xs global-settings-cards-container tw:-mx-2.5 tw:-mt-2.5 tw:mb-2 tw:gap-5"
+            className="layout-row p-x-xs tw:-mx-2.5 tw:-mt-2.5 tw:mb-2 tw:gap-5"
             wrap="wrap">
             <Box className={GLOBAL_SETTING_CARD_CLASS_NAME}>
               <Typography
-                className="global-setting-card__content tw:mr-4 tw:min-w-0 tw:flex-1"
+                className="tw:mr-4 tw:min-w-0 tw:flex-1"
                 weight="medium">
                 {t('label.enable-entity', {
                   entity: t('label.column-indexing'),
@@ -617,7 +617,7 @@ const SearchSettingsPage = () => {
                 aria-label={t('label.enable-entity', {
                   entity: t('label.column-indexing'),
                 })}
-                className="global-setting-card__action tw:ml-12 tw:shrink-0"
+                className="tw:ml-12 tw:shrink-0"
                 data-testid="enable-column-indexing-switch"
                 isDisabled={isUpdating}
                 isSelected={isColumnIndexingEnabled(searchConfig)}

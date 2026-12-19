@@ -201,8 +201,8 @@ const ContractExecutionChart = ({ contract }: { contract: DataContract }) => {
   }, [dateRangeObject, latestRun]);
 
   return (
-    <div className="contract-execution-chart-container tw:flex tw:flex-col">
-      <div className="contract-execution-data-picker tw:flex tw:justify-end">
+    <div className="tw:flex tw:flex-col">
+      <div className="tw:flex tw:justify-end">
         <DatePickerMenu
           showSelectedCustomRange
           defaultDateRange={pick(defaultRange, ['key', 'title'])}

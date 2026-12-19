@@ -42,7 +42,7 @@ const ProviderSelector: React.FC<ProviderSelectorProps> = ({
 
   return (
     <div className="provider-selector-container">
-      <div className="provider-selector-header tw:mb-6 tw:flex tw:items-center tw:justify-between">
+      <div className="tw:mb-6 tw:flex tw:items-center tw:justify-between">
         <Typography
           as="h5"
           className="not-prose tw:m-0 tw:leading-6 tw:text-secondary"
@@ -76,8 +76,8 @@ const ProviderSelector: React.FC<ProviderSelectorProps> = ({
                 handleCardClick(provider.key);
               }
             }}>
-            <div className="provider-icon tw:flex tw:size-14 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-2xl tw:border tw:border-primary tw:bg-surface">
-              <div className="provider-icon-inner tw:flex tw:size-12 tw:items-center tw:justify-center tw:rounded-xl tw:border tw:border-primary tw:bg-surface tw:shadow-lg">
+            <div className="tw:flex tw:size-14 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-2xl tw:border tw:border-primary tw:bg-surface">
+              <div className="tw:flex tw:size-12 tw:items-center tw:justify-center tw:rounded-xl tw:border tw:border-primary tw:bg-surface tw:shadow-lg">
                 <SsoProviderIcon alt={provider.label} icon={provider.icon} />
               </div>
             </div>
