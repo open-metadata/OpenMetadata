@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../constants/Schedular.constants';
 import type { TFunction } from 'i18next';
 import { compact, pick } from 'lodash';
 import { EntityType } from '../../../enums/entity.enum';
@@ -41,11 +42,15 @@ import {
   ANNOUNCEMENT_STATUS_LABEL_KEYS,
   getAnnouncementStatus,
 } from '../../AnnouncementsUtils';
-import { getAppCronExpression } from '../../ApplicationUtils';
+import {
+  getAppCronExpression,
+  getAppScheduleTimezone,
+} from '../../ApplicationUtils';
 import {
   ensureCronstrueLoaded,
   formatDate,
   getCronDescription,
+  withScheduleTimezone,
   getRelativeTime,
 } from '../../date-time/DateTimeUtils';
 import { getEntityName } from '../../EntityNameUtils';
@@ -179,7 +184,11 @@ export const APP_HOVER_CARD_CONFIG: HoverCardConfig<App> = {
                 toPill(
                   'schedule',
                   t('label.schedule'),
-                  getCronDescription(cron)
+                  withScheduleTimezone(
+                    getCronDescription(cron),
+                    getAppScheduleTimezone(app.appSchedule) ??
+                      DEFAULT_PIPELINE_TIMEZONE
+                  )
                 ),
               ],
             }))

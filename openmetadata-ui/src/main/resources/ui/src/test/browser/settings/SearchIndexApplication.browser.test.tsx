@@ -223,9 +223,11 @@ describe(
 
       await toast('Schedule saved successfully');
 
+      // The zone reads as its offset on the schedule interval; Tokyo has no
+      // daylight saving, so it is always +09:00.
       await expect
-        .element(page.getByTestId('schedule-timezone'))
-        .toHaveTextContent('Asia/Tokyo');
+        .element(page.getByTestId('cron-string'))
+        .toHaveTextContent(/\(UTC\+09:00\)$/);
 
       await userEvent.click(page.getByTestId('edit-button'));
       await userEvent.click(page.getByTestId('schedular-on-demand'));

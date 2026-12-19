@@ -42,7 +42,10 @@ import {
   getStateValue,
   getUpdatedStateFromFormState,
 } from '../../../../../utils/CronExpressionUtils';
-import { getTimezoneOptions } from '../../../../../utils/date-time/DateTimeUtils';
+import {
+  getTimezoneOptions,
+  withScheduleTimezone,
+} from '../../../../../utils/date-time/DateTimeUtils';
 import { getCurrentLocaleForConstrue } from '../../../../../utils/i18next/i18nextUtil';
 import { SelectionOption } from '../../../../common/SelectionCardGroup/SelectionCardGroup.interface';
 import {
@@ -553,10 +556,9 @@ const ScheduleInterval: React.FC<ScheduleIntervalProps> = ({
           value: cronHumanText,
         })
       : t('message.pipeline-will-trigger-manually');
-    const scheduleText =
-      cronString && timezone
-        ? `${cronStringValue} (${timezone})`
-        : cronStringValue;
+    const scheduleText = cronString
+      ? withScheduleTimezone(cronStringValue, timezone)
+      : cronStringValue;
 
     return (
       <Card

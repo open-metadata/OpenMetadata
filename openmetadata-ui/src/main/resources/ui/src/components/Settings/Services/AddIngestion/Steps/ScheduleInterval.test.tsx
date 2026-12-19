@@ -660,8 +660,9 @@ describe('ScheduleInterval', () => {
     });
 
     expect(screen.getByTestId('timezone-select')).toHaveValue('Europe/Tallinn');
+    // Tallinn observes daylight saving: +02:00 in winter, +03:00 in summer.
     expect(screen.getByTestId('schedule-description')).toHaveTextContent(
-      '(Europe/Tallinn)'
+      /\(UTC\+0[23]:00\)$/
     );
   });
 
