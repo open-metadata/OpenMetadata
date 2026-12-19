@@ -577,27 +577,80 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
           relation.toId(),
           metadata.getRelationType());
     }
-    return toOntologySemanticEdge(relation, metadata, relationshipType);
+    return toOntologySemanticEdge(
+        relation, metadata, relationshipType, hasInversePartner(metadata, relationshipTypes));
+  }
+
+  /**
+   * Whether the stored type takes part in a live inverse pair, in either direction. Canonical
+   * storage flips the type to its inverse when it swaps endpoints, so a paired type already reads
+   * correctly as stored. The either-direction check also covers a one-way declaration, where the
+   * stored type declares no inverse but another type declares it as theirs: that row may already
+   * be the flipped form, and flipping it back would break the relation that authored it.
+   */
+  static boolean hasInversePartner(
+      TermRelationMetadata metadata, Map<String, RelationshipType> relationshipTypes) {
+    final RelationshipType storedType = relationshipTypes.get(metadata.getRelationType());
+    final boolean declaresLiveInverse =
+        storedType != null
+            && storedType.getInverse() != null
+            && relationshipTypes.containsKey(storedType.getInverse().getName());
+    final boolean declaredAsInverse =
+        relationshipTypes.values().stream()
+            .anyMatch(
+                type ->
+                    type.getInverse() != null
+                        && metadata.getRelationType().equals(type.getInverse().getName()));
+    return declaresLiveInverse || declaredAsInverse;
   }
 
   static Optional<GlossaryTermRelationGraphEdge> toOntologySemanticEdge(
       OntologyRelationRow relation,
       TermRelationMetadata metadata,
-      RelationshipType relationshipType) {
-    if (relationshipType == null) {
-      return Optional.empty();
+      RelationshipType relationshipType,
+      boolean hasInversePartner) {
+    Optional<GlossaryTermRelationGraphEdge> edge = Optional.empty();
+    if (relationshipType != null) {
+      // Canonical storage sorts endpoints and flips the type to its inverse when it swaps them.
+      // A directed type without an inverse partner keeps its authored type, so a swapped row
+      // would render backwards; metadata still carries the authored source, restore that
+      // direction. Whether storage flipped the type is recorded as authoredRelationType, so
+      // later inverse edits cannot reverse an existing edge either way. Rows written before
+      // that was recorded fall back to the live inverse configuration. Symmetric
+      // (self-inverse) types read correctly in canonical form.
+      final UUID storedFrom = UUID.fromString(relation.fromId());
+      final UUID storedTo = UUID.fromString(relation.toId());
+      final boolean swappedWithoutInverse =
+          storedTo.equals(metadata.getSourceTermId())
+              && storageKeptAuthoredType(metadata, relationshipType, hasInversePartner);
+      edge =
+          Optional.of(
+              new GlossaryTermRelationGraphEdge()
+                  .withId(
+                      Objects.requireNonNullElseGet(
+                          metadata.getId(), () -> ontologyEdgeId(relation)))
+                  .withFrom(swappedWithoutInverse ? storedTo : storedFrom)
+                  .withTo(swappedWithoutInverse ? storedFrom : storedTo)
+                  .withRelationType(metadata.getRelationType())
+                  .withRelationshipType(relationshipType.getEntityReference())
+                  .withProvenance(metadata.getProvenance())
+                  .withStatus(metadata.getStatus())
+                  .withCreatedBy(metadata.getCreatedBy())
+                  .withCreatedAt(metadata.getCreatedAt()));
     }
-    return Optional.of(
-        new GlossaryTermRelationGraphEdge()
-            .withId(Objects.requireNonNullElseGet(metadata.getId(), () -> ontologyEdgeId(relation)))
-            .withFrom(UUID.fromString(relation.fromId()))
-            .withTo(UUID.fromString(relation.toId()))
-            .withRelationType(metadata.getRelationType())
-            .withRelationshipType(relationshipType.getEntityReference())
-            .withProvenance(metadata.getProvenance())
-            .withStatus(metadata.getStatus())
-            .withCreatedBy(metadata.getCreatedBy())
-            .withCreatedAt(metadata.getCreatedAt()));
+    return edge;
+  }
+
+  private static boolean storageKeptAuthoredType(
+      final TermRelationMetadata metadata,
+      final RelationshipType relationshipType,
+      final boolean hasInversePartner) {
+    final boolean selfInverse =
+        relationshipType.getInverse() != null
+            && relationshipType.getName().equals(relationshipType.getInverse().getName());
+    return metadata.getAuthoredRelationType() != null
+        ? !selfInverse && metadata.getAuthoredRelationType().equals(metadata.getRelationType())
+        : !hasInversePartner;
   }
 
   static GlossaryTermRelationGraphEdge toOntologyParentEdge(OntologyRelationRow relation) {
@@ -952,6 +1005,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         termRelationMetadataCodec.create(
             metadata(termRelation, relationTypeName),
             relationshipType,
+            relationTypeName,
             sourceTermId,
             updatedBy,
             System.currentTimeMillis());
@@ -1557,7 +1611,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     String storedType = computeCanonicalRelationType(sourceTermId, targetTermId, authoredType);
     RelationshipType relationshipType = relationshipTypeResolver.require(storedType);
     TermRelationMetadata metadata =
-        storedMetadata(relation, relationshipType, sourceTermId, updatedBy);
+        storedMetadata(relation, relationshipType, authoredType, sourceTermId, updatedBy);
     OntologyRelationshipRow row =
         relationshipRow(sourceTermId, targetTermId, relationshipType, metadata);
     daoCollection.relationshipDAO().insertOntologyRelationship(row);
@@ -1568,11 +1622,17 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   private TermRelationMetadata storedMetadata(
       TermRelation relation,
       RelationshipType relationshipType,
+      String authoredType,
       UUID sourceTermId,
       String updatedBy) {
     TermRelationMetadata requested = metadata(relation, relationshipType.getName());
     return termRelationMetadataCodec.create(
-        requested, relationshipType, sourceTermId, updatedBy, System.currentTimeMillis());
+        requested,
+        relationshipType,
+        authoredType,
+        sourceTermId,
+        updatedBy,
+        System.currentTimeMillis());
   }
 
   private static OntologyRelationshipRow relationshipRow(
