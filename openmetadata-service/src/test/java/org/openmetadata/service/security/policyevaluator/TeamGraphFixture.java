@@ -74,6 +74,7 @@ public final class TeamGraphFixture {
     ROWS.clear();
     REFS.clear();
     QUERIES.set(0);
+    TeamHierarchyResolver.invalidateAll();
     EntityRepository.CACHE_WITH_ID.invalidateAll();
     EntityRepository.CACHE_WITH_NAME.invalidateAll();
     SubjectCache.invalidateAll();
