@@ -77,9 +77,15 @@ public class KubernetesSecretsManager extends ExternalSecretsManager {
   }
 
   @Override
-  protected String buildSecretId(boolean addClusterPrefix, String... secretIdValues) {
-    String secretId = super.buildSecretId(addClusterPrefix, secretIdValues);
+  protected String buildSecretId(
+      SecretNamespace namespace, boolean addClusterPrefix, String... secretIdValues) {
+    String secretId = super.buildSecretId(namespace, addClusterPrefix, secretIdValues);
     return sanitizeForK8s(secretId);
+  }
+
+  @Override
+  protected int maxSecretIdLength() {
+    return K8S_SECRET_NAME_MAX_LENGTH;
   }
 
   @VisibleForTesting

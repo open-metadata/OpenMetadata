@@ -10,36 +10,35 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { MailOutlined } from '@ant-design/icons';
-import { includes, isNil } from 'lodash';
-import { ReactComponent as AdminIcon } from '../assets/svg/admin-colored-icon.svg';
-import { ReactComponent as GChatIcon } from '../assets/svg/gchat.svg';
-import { ReactComponent as MentionIcon } from '../assets/svg/ic-mentions.svg';
-import { ReactComponent as FollowingIcon } from '../assets/svg/ic-star.svg';
-import { ReactComponent as MSTeamsIcon } from '../assets/svg/ms-teams.svg';
-import { ReactComponent as SlackIcon } from '../assets/svg/slack.svg';
-import { ReactComponent as TeamIcon } from '../assets/svg/team-colored-icon.svg';
-import { ReactComponent as UserIcon } from '../assets/svg/user-colored-icon.svg';
 import {
-  ReactComponent as AssigneeIcon,
-  ReactComponent as OwnerIcon,
-} from '../assets/svg/user.svg';
-import { ReactComponent as GenericIcon } from '../assets/svg/webhook.svg';
+  ActivityOwnerChanged,
+  AppMicrosoftTeams,
+  Gchat as GChatIcon,
+  Mail,
+  Slack as SlackIcon,
+  Star01,
+  Teams,
+  TextEditorMention,
+  User01,
+  Webhook,
+} from '@openmetadata/ui-core-components/icons';
+import { includes, isNil } from 'lodash';
+import { MS_TEAMS_ICON_CLASS } from '../constants/Teams.constants';
 import { SubscriptionCategory } from '../generated/events/eventSubscription';
 
 const ALERT_DESTINATION_CATEGORY_ICONS = {
-  Teams: TeamIcon,
-  Users: UserIcon,
-  Admins: AdminIcon,
-  Assignees: AssigneeIcon,
-  Mentions: MentionIcon,
+  Teams: Teams,
+  Users: User01,
+  Admins: ActivityOwnerChanged,
+  Assignees: User01,
+  Mentions: TextEditorMention,
   GChat: GChatIcon,
   Slack: SlackIcon,
-  Email: MailOutlined,
-  MsTeams: MSTeamsIcon,
-  Followers: FollowingIcon,
-  Webhook: GenericIcon,
-  Owners: OwnerIcon,
+  Email: Mail,
+  MsTeams: AppMicrosoftTeams,
+  Followers: Star01,
+  Webhook: Webhook,
+  Owners: User01,
 };
 
 export const getAlertDestinationCategoryIcons = (type: string) => {
@@ -52,7 +51,13 @@ export const getAlertDestinationCategoryIcons = (type: string) => {
     return null;
   }
 
-  return <Icon height={16} width={16} />;
+  return (
+    <Icon
+      className={type === 'MsTeams' ? MS_TEAMS_ICON_CLASS : undefined}
+      height={16}
+      width={16}
+    />
+  );
 };
 
 export const checkIfDestinationIsInternal = (destinationName: string) => {

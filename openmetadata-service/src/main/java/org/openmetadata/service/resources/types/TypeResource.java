@@ -20,6 +20,7 @@ import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -67,6 +68,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.EntityLifecycle;
+import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.WorkflowTriggerFieldsRegistry;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
@@ -168,6 +170,31 @@ public class TypeResource extends EntityResource<Type, TypeRepository> {
   }
 
   @GET
+  @Path("/workflows/approvalEnforcedEntityTypes")
+  @Operation(
+      operationId = "getApprovalEnforcedEntityTypes",
+      summary = "Get entity types whose edits are held for approval",
+      description =
+          "Get the entity types targeted by a governance workflow whose eventBasedEntity "
+              + "trigger runs in Enforce approval mode. Edits to the fields such a workflow watches "
+              + "are held as change requests until a reviewer approves them. A suspended workflow "
+              + "counts, since the requests it holds stay open until it resumes.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Sorted list of entity types",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    array = @ArraySchema(schema = @Schema(type = "string"))))
+      })
+  public List<String> getApprovalEnforcedEntityTypes() {
+    // Not authorized beyond authentication: anyone whose edit can be held needs to know it can,
+    // and a held edit's 202 response reveals the same entity type anyway.
+    return GovernanceApprovalRegistry.enforcedEntityTypes();
+  }
+
+  @GET
   @Path("/lifecycleStages")
   @Operation(
       operationId = "getEntityLifecycleStages",
@@ -219,6 +246,40 @@ public class TypeResource extends EntityResource<Type, TypeRepository> {
                             .withTo(List.copyOf(move.getValue())))
                 .toList())
         .withStageWorkflows(repository.getStageWorkflows());
+  }
+
+  @GET
+  @Path("/lifecycleStages/{entityType}/{id}/requestableStages")
+  @Operation(
+      operationId = "getRequestableStages",
+      summary = "Get the stages a user can request for an entity",
+      description =
+          "Get the stages a user can request for this entity with a status update task: the "
+              + "targets of the on-request transitions that leave the stage it is in, in the "
+              + "lifecycle that owns its stage. Empty when no lifecycle owns its stage or no "
+              + "on-request transition leaves that stage.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Sorted stages the entity can be requested to move to",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    array = @ArraySchema(schema = @Schema(type = "string")))),
+        @ApiResponse(responseCode = "404", description = "Entity not found")
+      })
+  public List<String> getRequestableStages(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Type of the entity", schema = @Schema(type = "string"))
+          @PathParam("entityType")
+          String entityType,
+      @Parameter(description = "Id of the entity", schema = @Schema(type = "UUID")) @PathParam("id")
+          UUID id) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
+        new ResourceContext<>(entityType, id, null));
+    return Entity.getEntityRepository(entityType).getRequestableStages(id);
   }
 
   @GET
@@ -352,8 +413,8 @@ public class TypeResource extends EntityResource<Type, TypeRepository> {
         if (Entity.entityHasField(name, Entity.FIELD_EXTENSION)) {
           OperationContext operationContext =
               new OperationContext(name, MetadataOperation.VIEW_CUSTOM_FIELDS);
-          ResourceContext<?> resourceContext = new ResourceContext<>(name);
-          authorizer.authorize(securityContext, operationContext, resourceContext);
+          authorizer.authorize(
+              securityContext, operationContext, ResourceContext.forEntityType(name));
           return addHref(uriInfo, repository.getByName(uriInfo, name, fields, include, false));
         }
       } catch (EntityNotFoundException e) {
@@ -615,7 +676,7 @@ public class TypeResource extends EntityResource<Type, TypeRepository> {
       @Context SecurityContext securityContext,
       @PathParam("entityType") String entityType,
       @QueryParam("include") @DefaultValue("non-deleted") Include include) {
-
+    authorizeTypeRead(securityContext);
     try {
       Fields fieldsParam = new Fields(Set.of("customProperties"));
       Type typeEntity = repository.getByName(uriInfo, entityType, fieldsParam, include, false);
@@ -640,6 +701,7 @@ public class TypeResource extends EntityResource<Type, TypeRepository> {
   @Produces(MediaType.APPLICATION_JSON)
   public Response getAllCustomPropertiesByEntityType(
       @Context UriInfo uriInfo, @Context SecurityContext securityContext) {
+    authorizeTypeRead(securityContext);
     try {
       SchemaFieldExtractor extractor = new SchemaFieldExtractor();
       Map<String, List<SchemaFieldExtractor.FieldDefinition>> customPropertiesMap =
@@ -686,6 +748,7 @@ public class TypeResource extends EntityResource<Type, TypeRepository> {
           @QueryParam("include")
           @DefaultValue("non-deleted")
           Include include) {
+    authorizeTypeRead(securityContext);
     try {
       Fields fieldsParam = new Fields(Set.of("customProperties"));
       Type typeEntity = repository.getByName(uriInfo, entityType, fieldsParam, include, false);
@@ -697,5 +760,15 @@ public class TypeResource extends EntityResource<Type, TypeRepository> {
           .entity("Entity type '" + entityType + "' not found or has no custom properties")
           .build();
     }
+  }
+
+  // Types describe the shape of every entity, custom properties included, so reading them takes
+  // what listing types takes
+  // (ADR:2026-11-03-read-handlers-authorize-like-the-entity-reads-they-mirror).
+  private void authorizeTypeRead(SecurityContext securityContext) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
+        new ResourceContext<>(entityType));
   }
 }

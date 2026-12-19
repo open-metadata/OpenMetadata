@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { expect, test } from '../../support/fixtures/base';
 import { ClassificationClass } from '../../support/tag/ClassificationClass';
@@ -47,85 +48,101 @@ test.beforeEach(async ({ page }) => {
   await redirectToHomePage(page);
 });
 
-test('Should show loader then render classification content on initial page load', async ({
-  page,
-}) => {
-  const classificationsResponse = page.waitForResponse(
-    '/api/v1/classifications?**'
-  );
-  const tagsResponse = page.waitForResponse('/api/v1/tags*');
-  await sidebarClick(page, SidebarItem.TAGS);
-  await classificationsResponse;
-  await tagsResponse;
+test(
+  'Should show loader then render classification content on initial page load',
+  migratedTo.browser(
+    'src/test/browser/tags/ClassificationPage.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    const classificationsResponse = page.waitForResponse(
+      '/api/v1/classifications?**'
+    );
+    const tagsResponse = page.waitForResponse('/api/v1/tags*');
+    await sidebarClick(page, SidebarItem.TAGS);
+    await classificationsResponse;
+    await tagsResponse;
 
-  await waitForAllLoadersToDisappear(page);
+    await waitForAllLoadersToDisappear(page);
 
-  await expect(page.getByTestId('header')).toBeVisible();
-  await expect(page.getByTestId('description-container')).toBeVisible();
-  await expect(page.getByTestId('table')).toBeVisible();
-  await expect(
-    page.getByTestId('side-panel-classification').filter({ visible: true })
-  ).not.toHaveCount(0);
-});
+    await expect(page.getByTestId('header')).toBeVisible();
+    await expect(page.getByTestId('description-container')).toBeVisible();
+    await expect(page.getByTestId('table')).toBeVisible();
+    await expect(
+      page.getByTestId('side-panel-classification').filter({ visible: true })
+    ).not.toHaveCount(0);
+  }
+);
 
-test('Should render all classification detail sections after loading', async ({
-  page,
-}) => {
-  await classification1.visitPage(page);
+test(
+  'Should render all classification detail sections after loading',
+  migratedTo.browser(
+    'src/test/browser/tags/ClassificationPage.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    await classification1.visitPage(page);
 
-  await expect(page.getByTestId('header')).toBeVisible();
-  await expect(page.getByTestId('description-container')).toBeVisible();
-  await expect(page.getByTestId('table')).toBeVisible();
-  await expect(page.getByTestId('table')).toContainText(tag1.data.name);
-  await expect(page.getByTestId('classification-owner-name')).toBeVisible();
-});
+    await expect(page.getByTestId('header')).toBeVisible();
+    await expect(page.getByTestId('description-container')).toBeVisible();
+    await expect(page.getByTestId('table')).toBeVisible();
+    await expect(page.getByTestId('table')).toContainText(tag1.data.name);
+    await expect(page.getByTestId('classification-owner-name')).toBeVisible();
+  }
+);
 
-test('Should render correct content when switching between classifications', async ({
-  page,
-}) => {
-  await classification1.visitPage(page);
+test(
+  'Should render correct content when switching between classifications',
+  migratedTo.browser(
+    'src/test/browser/tags/ClassificationPage.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    await classification1.visitPage(page);
 
-  await expect(
-    page.locator('[data-testid="tags-left-panel"] [aria-current="page"]')
-  ).toContainText(classification1.data.displayName);
-  await expect(page.getByTestId('table')).toContainText(tag1.data.name);
+    await expect(
+      page.locator('[data-testid="tags-left-panel"] [aria-current="page"]')
+    ).toContainText(classification1.data.displayName);
+    await expect(page.getByTestId('table')).toContainText(tag1.data.name);
 
-  const tagsResponse = page.waitForResponse(
-    `/api/v1/tags?*parent=${classification2.responseData.name}*`
-  );
-  await page
-    .locator('[data-testid="side-panel-classification"]')
-    .filter({ hasText: classification2.responseData.displayName })
-    .click();
-  await tagsResponse;
+    const tagsResponse = page.waitForResponse(
+      `/api/v1/tags?*parent=${classification2.responseData.name}*`
+    );
+    await page
+      .locator('[data-testid="side-panel-classification"]')
+      .filter({ hasText: classification2.responseData.displayName })
+      .click();
+    await tagsResponse;
 
-  await waitForAllLoadersToDisappear(page);
+    await waitForAllLoadersToDisappear(page);
 
-  await expect(
-    page.locator('[data-testid="tags-left-panel"] [aria-current="page"]')
-  ).toContainText(classification2.data.displayName);
-  await expect(page.getByTestId('header')).toBeVisible();
-  await expect(page.getByTestId('table')).toBeVisible();
-  await expect(page.getByTestId('table')).toContainText(tag2.data.name);
-  await expect(page.getByTestId('description-container')).toBeVisible();
-});
+    await expect(
+      page.locator('[data-testid="tags-left-panel"] [aria-current="page"]')
+    ).toContainText(classification2.data.displayName);
+    await expect(page.getByTestId('header')).toBeVisible();
+    await expect(page.getByTestId('table')).toBeVisible();
+    await expect(page.getByTestId('table')).toContainText(tag2.data.name);
+    await expect(page.getByTestId('description-container')).toBeVisible();
+  }
+);
 
-test('Should render classification correctly after page reload', async ({
-  page,
-}) => {
-  await classification1.visitPage(page);
+test(
+  'Should render classification correctly after page reload',
+  migratedTo.browser(
+    'src/test/browser/tags/ClassificationPage.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    await classification1.visitPage(page);
 
-  const classificationsResponse = page.waitForResponse(
-    '/api/v1/classifications?**'
-  );
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await classificationsResponse;
+    const classificationsResponse = page.waitForResponse(
+      '/api/v1/classifications?**'
+    );
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await classificationsResponse;
 
-  await waitForAllLoadersToDisappear(page);
+    await waitForAllLoadersToDisappear(page);
 
-  await expect(
-    page.getByTestId('side-panel-classification').filter({ visible: true })
-  ).not.toHaveCount(0);
-  await expect(page.getByTestId('header')).toBeVisible();
-  await expect(page.getByTestId('table')).toBeVisible();
-});
+    await expect(
+      page.getByTestId('side-panel-classification').filter({ visible: true })
+    ).not.toHaveCount(0);
+    await expect(page.getByTestId('header')).toBeVisible();
+    await expect(page.getByTestId('table')).toBeVisible();
+  }
+);

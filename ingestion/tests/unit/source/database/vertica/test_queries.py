@@ -47,17 +47,18 @@ def test_fallback_template_avoids_the_unsupported_column(unsupported_reference: 
 
 def test_both_column_templates_accept_the_same_parameters():
     """get_columns formats whichever template the probe returns with the same
-    two values, so a missing placeholder would raise only on older servers.
+    schema condition and binds the same table parameter, so a missing
+    placeholder would fail only on older servers.
     """
     rendered = {
-        template.format(table="orders", schema_condition="lower(table_schema) = 'omd_test'")
+        template.format(schema_condition="lower(table_schema) = :schema")
         for template in (VERTICA_GET_COLUMNS, VERTICA_GET_COLUMNS_WITHOUT_COMMENTS)
     }
 
     assert len(rendered) == 2
     for statement in rendered:
-        assert "orders" in statement
-        assert "omd_test" in statement
+        assert statement.count("lower(table_name) = :table") == 2
+        assert statement.count("lower(table_schema) = :schema") == 2
         assert "{" not in statement
 
 

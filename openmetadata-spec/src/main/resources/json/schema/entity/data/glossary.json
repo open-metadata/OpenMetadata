@@ -121,13 +121,18 @@
       "description": "Entity extension data with custom attributes added to the entity.",
       "$ref": "../../type/basic.json#/definitions/entityExtension"
     },
+    "propertyDefinitions": {
+      "description": "Typed properties this glossary declares. They apply to every term in the glossary, at any depth.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/glossaryTermProperty.json"
+      },
+      "maxItems": 50,
+      "default": null
+    },
     "entityStatus": {
       "description": "Status of the Glossary.",
       "$ref": "../../type/status.json"
-    },
-    "ontologyConfiguration": {
-      "description": "Ontology modeling, layering, import, and IRI settings inherited by glossary terms.",
-      "$ref": "../../type/ontologyConfiguration.json"
     },
     "namespaces": {
       "description": "Namespace prefix to IRI mappings for terms imported from an external ontology. Used to render CURIEs and preserve identity when re-exporting the glossary as RDF/OWL.",

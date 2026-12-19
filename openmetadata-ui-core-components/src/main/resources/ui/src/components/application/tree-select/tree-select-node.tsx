@@ -134,6 +134,11 @@ export const TreeSelectTreeItemContent = <T,>({
   // A glossary row cannot be picked but is a live container, not a dead one.
   const isRowBlocked = Boolean(disabled || node.disabled);
   const isRowDisabled = isRowBlocked || !isSelectable;
+  // bg-primary is the page colour in dark mode, so an empty radio or checkbox
+  // would read as a hole in the popover.
+  const emptyControlClassName =
+    isSelected || isRowDisabled ? undefined : 'tw:bg-transparent';
+
   // One choice at a time reads as a radio: a single-select tree otherwise shows
   // no control at all, leaving the rows looking inert.
   const isSingleChoice = !multiple || Boolean(node.isParentMutuallyExclusive);
@@ -173,11 +178,15 @@ export const TreeSelectTreeItemContent = <T,>({
               }`}>
               {isSingleChoice ? (
                 <RadioButtonBase
+                  className={emptyControlClassName}
                   isDisabled={isRowDisabled}
                   isSelected={isSelected}
                 />
               ) : (
                 <CheckboxBase
+                  className={
+                    isIndeterminate ? undefined : emptyControlClassName
+                  }
                   isDisabled={isRowDisabled}
                   isIndeterminate={isIndeterminate}
                   isSelected={isSelected}
@@ -195,17 +204,27 @@ export const TreeSelectTreeItemContent = <T,>({
             </span>
           )}
 
-          <Typography
-            className={cx(
-              'not-prose tw:grow tw:truncate',
-              // Single-choice rows carry no checkbox, so weight is the only
-              // affordance telling the user which row is active.
-              isSelected && 'tw:font-medium tw:text-primary',
-              node.disabled && 'tw:text-disabled'
+          <span className="tw:flex tw:min-w-0 tw:grow tw:flex-col">
+            <Typography
+              className={cx(
+                'not-prose tw:truncate',
+                // Single-choice rows carry no checkbox, so weight is the only
+                // affordance telling the user which row is active.
+                isSelected && 'tw:font-medium tw:text-primary',
+                node.disabled && 'tw:text-disabled'
+              )}
+              title={node.title ?? node.label}>
+              {node.label}
+            </Typography>
+            {node.description !== undefined && (
+              <Typography
+                className="not-prose tw:truncate tw:text-tertiary"
+                data-testid="tree-select-node-description"
+                size="text-xs">
+                {node.description}
+              </Typography>
             )}
-            title={node.label}>
-            {node.label}
-          </Typography>
+          </span>
 
           {node.count !== undefined && node.count > 0 && (
             <Typography

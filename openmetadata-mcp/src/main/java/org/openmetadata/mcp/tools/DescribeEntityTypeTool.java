@@ -117,7 +117,7 @@ public class DescribeEntityTypeTool implements McpTool {
     Map<String, Object> attribute = new LinkedHashMap<>();
     attribute.put("name", property.getName());
     attribute.put("type", typeName(property.getPrimaryType()));
-    if (isRequired(property) && !type.hasMcpDefault(property.getName())) {
+    if (isRequired(type, property)) {
       attribute.put("required", Boolean.TRUE);
     }
     List<String> allowed = allowedValues(property.getPrimaryType());
@@ -178,10 +178,9 @@ public class DescribeEntityTypeTool implements McpTool {
   /** Required caller-owned fields beyond {@code name}. */
   static List<String> requiredFields(EntityCreationSpec type) {
     return bindable(type).stream()
-        .filter(DescribeEntityTypeTool::isRequired)
+        .filter(property -> isRequired(type, property))
         .map(BeanPropertyDefinition::getName)
         .filter(name -> !"name".equals(name))
-        .filter(name -> !type.hasMcpDefault(name))
         .sorted()
         .toList();
   }
@@ -204,9 +203,12 @@ public class DescribeEntityTypeTool implements McpTool {
    * Generated entity classes carry {@code @NotNull} rather than {@code @JsonProperty(required)},
    * so both are consulted - reading only Jackson's flag reports every field as optional.
    */
-  private static boolean isRequired(BeanPropertyDefinition property) {
+  private static boolean isRequired(EntityCreationSpec type, BeanPropertyDefinition property) {
     AnnotatedMember member = property.getPrimaryMember();
-    return property.isRequired() || (member != null && member.hasAnnotation(NotNull.class));
+    return !type.hasMcpDefault(property.getName())
+        && (property.isRequired()
+            || (member != null && member.hasAnnotation(NotNull.class))
+            || type.requiresCreateField(property.getName()));
   }
 
   private static String typeName(JavaType type) {

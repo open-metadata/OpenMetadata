@@ -16,11 +16,15 @@ import { ReactNode } from 'react';
 export interface ConfirmationModalProps {
   className?: string;
   isLoading?: boolean;
+  /** Styles the confirm button as destructive. A "Delete" confirm is always destructive. */
+  isDestructive?: boolean;
   cancelText: string | ReactNode;
   confirmText: string | ReactNode;
   bodyText: string | ReactNode;
   header: string | ReactNode;
   visible: boolean;
+  /** Panel width in pixels; 520 by default. */
+  width?: number;
   headerClassName?: string;
   bodyClassName?: string;
   footerClassName?: string;

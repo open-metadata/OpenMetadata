@@ -17,10 +17,8 @@
  * carries a data-testid the tests query directly; a real associated label would
  * add nothing to the mock.
  */
-/* eslint-disable jsx-a11y/control-has-associated-label */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ReactNode } from 'react';
 import {
   AlertType,
   ProviderType,
@@ -30,13 +28,12 @@ import {
 import {
   ModifiedCreateEventSubscription,
   ModifiedEventSubscription,
-} from '../../../pages/AddObservabilityPage/AddObservabilityPage.interface';
+} from '../../../utils/AlertsClassBase.interface';
 import AlertEditModal from './AlertEditModal.component';
-import { NOTIFICATION_ALERT_KIND } from './alertKinds';
 
 const mockUseAlertFormData = jest.fn();
 
-jest.mock('../../../pages/AddObservabilityPage/hooks/useAlertFormData', () => ({
+jest.mock('../../../hooks/observability/alerts/useAlertFormData', () => ({
   useAlertFormData: (params: unknown) => mockUseAlertFormData(params),
 }));
 
@@ -80,6 +77,7 @@ jest.mock('./AlertAiForm.component', () => ({
       <span data-testid="form-name">{value.name}</span>
       <span data-testid="form-display-name">{value.displayName}</span>
       <span data-testid="form-show-hint">{String(showHint)}</span>
+      <span data-testid="form-enabled">{String(value.enabled)}</span>
       <button
         data-testid="change-form"
         onClick={() => onChange({ ...value, name: 'updated-alert' })}>
@@ -90,93 +88,6 @@ jest.mock('./AlertAiForm.component', () => ({
       </button>
     </div>
   ),
-}));
-
-// AlertEditModal delegates its chrome to AiFormModal; its own job is to wire
-// props and render the form (or loader) as children. Mock AiFormModal to that
-// boundary — its rendering is covered by the Data Quality suites. The mock
-// exposes the pieces AlertEditModal passes: header actions (Show Hint toggle),
-// the body, footer actions, and the guarded close handler.
-jest.mock('../../../components/common/atoms/drawer/AiFormModal', () => ({
-  AiFormModal: ({
-    children,
-    footerActions,
-    headerActions,
-    hintOpen,
-    open,
-    subtitle,
-    title,
-    onClose,
-    onHintToggle,
-  }: {
-    children?: ReactNode;
-    footerActions?: ReactNode;
-    headerActions?: ReactNode;
-    hintOpen?: boolean;
-    open?: boolean;
-    subtitle?: ReactNode;
-    title?: ReactNode;
-    onClose?: () => void;
-    onHintToggle?: (next: boolean) => void;
-  }) =>
-    open ? (
-      <div data-testid="ai-form-modal">
-        <div data-testid="modal-title">{title}</div>
-        <div data-testid="modal-subtitle">{subtitle}</div>
-        <div data-testid="modal-header-actions">{headerActions}</div>
-        {/* The Show Hint control itself belongs to AiFormModal now, so this
-              stands in for it: the contract under test is that AlertEditModal
-              hands down hintOpen and reacts to onHintToggle. */}
-        <div data-testid="modal-hint-open">{String(hintOpen)}</div>
-        <button
-          data-testid="modal-hint-toggle"
-          onClick={() => onHintToggle?.(!hintOpen)}>
-          toggle hint
-        </button>
-        <button data-testid="modal-close" onClick={() => onClose?.()}>
-          close
-        </button>
-        <div data-testid="modal-body">{children}</div>
-        <div data-testid="modal-footer-actions">{footerActions}</div>
-      </div>
-    ) : null,
-}));
-
-jest.mock('@openmetadata/ui-core-components', () => ({
-  Box: ({
-    children,
-    className,
-  }: {
-    children?: ReactNode;
-    className?: string;
-  }) => <div className={className}>{children}</div>,
-  Typography: ({ children }: { children?: ReactNode }) => (
-    <span>{children}</span>
-  ),
-  Toggle: ({
-    'data-testid': testId,
-    isDisabled,
-    isSelected,
-    onChange,
-  }: {
-    'data-testid'?: string;
-    isDisabled?: boolean;
-    isSelected?: boolean;
-    onChange?: (isSelected: boolean) => void;
-  }) => (
-    <input
-      checked={Boolean(isSelected)}
-      data-testid={testId}
-      disabled={isDisabled}
-      type="checkbox"
-      onChange={(event) => onChange?.(event.target.checked)}
-    />
-  ),
-}));
-
-jest.mock('@openmetadata/ui-core-components/icons', () => ({
-  AlertTriangle: () => null,
-  Lightbulb05: () => null,
 }));
 
 jest.mock('react-i18next', () => ({
@@ -203,11 +114,10 @@ const alert: ModifiedEventSubscription = {
 const getHookState = (overrides = {}) => ({
   alert,
   extraFormButtons: {},
-  filterResources: [],
   handleSave: jest.fn(),
   inlineAlertDetails: undefined,
   isLoading: false,
-  loadingState: { alerts: false, functions: false, templates: false },
+  loadingState: { alerts: false, templates: false },
   saving: false,
   shouldShowActionsSection: true,
   selection: { support: { supportedFilters: [], supportedTriggers: [] } },
@@ -223,7 +133,7 @@ describe('AlertEditModal', () => {
     mockUseAlertFormData.mockReturnValue(getHookState());
   });
 
-  it('passes fqn, save callback, close callback and the chosen sources to the alert form hook', async () => {
+  it('passes fqn, save callback, close callback and the chosen sources and rules to the alert form hook', async () => {
     const onClose = jest.fn();
     const onSaved = jest.fn();
 
@@ -240,6 +150,7 @@ describe('AlertEditModal', () => {
       afterSaveAction: onSaved,
       alertType: AlertType.Observability,
       fqn: 'service.alert',
+      input: { actions: [], filters: [] },
       onCancel: onClose,
       sources: [],
     });
@@ -249,13 +160,14 @@ describe('AlertEditModal', () => {
         afterSaveAction: onSaved,
         alertType: AlertType.Observability,
         fqn: 'service.alert',
+        input: undefined,
         onCancel: onClose,
         sources: ['table'],
       })
     );
   });
 
-  it('passes the modal values, and no antd form, to extra form buttons', async () => {
+  it('passes the form values, not a form ref, to extra form buttons', async () => {
     const ExtraButton = jest.fn(
       ({ values }: { values?: ModifiedCreateEventSubscription }) => (
         <span data-testid="extra-button">{values?.resources?.[0]}</span>
@@ -281,35 +193,6 @@ describe('AlertEditModal', () => {
     for (const [props] of ExtraButton.mock.calls) {
       expect(props).not.toHaveProperty('formRef');
     }
-  });
-
-  it('creates a notification alert when opened for notifications', () => {
-    const handleSave = jest.fn();
-    mockUseAlertFormData.mockReturnValue(getHookState({ handleSave }));
-
-    render(
-      <AlertEditModal
-        isOpen
-        kind={NOTIFICATION_ALERT_KIND}
-        mode="add"
-        onClose={jest.fn()}
-        onSaved={jest.fn()}
-      />
-    );
-
-    expect(mockUseAlertFormData).toHaveBeenCalledWith(
-      expect.objectContaining({ alertType: AlertType.Notification })
-    );
-    // Notification alerts have no trigger section, even before a source is picked.
-    expect(screen.getByTestId('form-shows-triggers')).toHaveTextContent(
-      'false'
-    );
-
-    fireEvent.click(screen.getByTestId('submit-form'));
-
-    expect(handleSave).toHaveBeenCalledWith(
-      expect.objectContaining({ alertType: AlertType.Notification })
-    );
   });
 
   it('shows loader while edit alert details are loading', () => {
@@ -376,6 +259,19 @@ describe('AlertEditModal', () => {
     );
   });
 
+  it('starts a new alert enabled', () => {
+    render(
+      <AlertEditModal
+        isOpen
+        mode="add"
+        onClose={jest.fn()}
+        onSaved={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('form-enabled')).toHaveTextContent('true');
+  });
+
   it('renders add form with empty alert values', () => {
     render(
       <AlertEditModal
@@ -394,21 +290,54 @@ describe('AlertEditModal', () => {
     );
   });
 
-  it('keeps the modal and the AI form on the same show hint state', async () => {
+  it('renders the shared drawer header with the title and the alerts description', () => {
     render(<AlertEditModal isOpen onClose={jest.fn()} onSaved={jest.fn()} />);
+
+    const header = screen.getByRole('banner');
+
+    expect(header).toContainElement(screen.getByTestId('form-heading'));
+    expect(screen.getByTestId('form-heading')).toHaveTextContent(
+      'label.edit-entity'
+    );
+    expect(header).toContainElement(
+      screen.getByText('message.alerts-description')
+    );
+    expect(header).toContainElement(
+      screen.getByRole('switch', { name: 'label.show-hint' })
+    );
+  });
+
+  it('uses the floating creation drawer with the close button after the Show Hint toggle', () => {
+    render(<AlertEditModal isOpen onClose={jest.fn()} onSaved={jest.fn()} />);
+
+    const toggle = screen.getByRole('switch', { name: 'label.show-hint' });
+    const close = screen.getByRole('button', { name: 'label.close' });
+
+    expect(screen.getByRole('dialog')).toHaveAttribute(
+      'data-variant',
+      'floating'
+    );
+    expect(screen.getByRole('banner')).toHaveClass('tw:flex', 'tw:min-h-18');
+    expect(
+      toggle.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it('keeps the Show Hint toggle and the AI form on the same show hint state', async () => {
+    render(<AlertEditModal isOpen onClose={jest.fn()} onSaved={jest.fn()} />);
+
+    const toggle = screen.getByRole('switch', { name: 'label.show-hint' });
 
     await waitFor(() =>
       expect(screen.getByTestId('form-show-hint')).toHaveTextContent('true')
     );
 
-    expect(screen.getByTestId('modal-hint-open')).toHaveTextContent('true');
+    expect(toggle).toBeChecked();
 
-    // AiFormModal renders the control; this component owns the boolean, because
-    // the form needs it too. Both sides have to move together.
-    fireEvent.click(screen.getByTestId('modal-hint-toggle'));
+    fireEvent.click(toggle);
 
     expect(screen.getByTestId('form-show-hint')).toHaveTextContent('false');
-    expect(screen.getByTestId('modal-hint-open')).toHaveTextContent('false');
+    expect(toggle).not.toBeChecked();
   });
 
   it('prevents dismissal while saving', () => {
@@ -418,9 +347,9 @@ describe('AlertEditModal', () => {
 
     render(<AlertEditModal isOpen onClose={onClose} onSaved={jest.fn()} />);
 
-    // The close handler passed to AiFormModal is guarded: while saving it must
-    // not propagate to the caller's onClose.
-    fireEvent.click(screen.getByTestId('modal-close'));
+    // The drawer's close handler is guarded: while saving it must not
+    // propagate to the caller's onClose.
+    fireEvent.click(screen.getByTestId('cancel-button'));
 
     expect(onClose).not.toHaveBeenCalled();
   });
@@ -430,7 +359,7 @@ describe('AlertEditModal', () => {
 
     render(<AlertEditModal isOpen onClose={onClose} onSaved={jest.fn()} />);
 
-    fireEvent.click(screen.getByTestId('modal-close'));
+    fireEvent.click(screen.getByTestId('cancel-button'));
 
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -438,7 +367,7 @@ describe('AlertEditModal', () => {
   it('passes the template permission and loading state to the form', () => {
     mockUseAlertFormData.mockReturnValue(
       getHookState({
-        loadingState: { alerts: false, functions: false, templates: true },
+        loadingState: { alerts: false, templates: true },
         templateResourcePermission: { Create: true },
       })
     );

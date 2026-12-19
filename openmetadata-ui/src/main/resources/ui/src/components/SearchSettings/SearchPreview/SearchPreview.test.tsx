@@ -29,7 +29,6 @@ jest.mock('lodash', () => ({
 
 const mockSearchConfig: SearchSettings = {
   globalSettings: {
-    enableAccessControl: true,
     highlightFields: ['description'],
     fieldValueBoosts: [],
   },
@@ -78,10 +77,6 @@ jest.mock('react-i18next', () => ({
 jest.mock('../../../rest/searchAPI', () => ({
   searchPreview: jest.fn(),
 }));
-
-jest.mock('../../common/ErrorWithPlaceholder/ErrorPlaceHolder', () => {
-  return jest.fn().mockImplementation(() => <div>ErrorPlaceHolder</div>);
-});
 
 jest.mock('../../common/NextPrevious/NextPrevious', () => {
   return jest.fn().mockImplementation(() => <div>NextPrevious</div>);

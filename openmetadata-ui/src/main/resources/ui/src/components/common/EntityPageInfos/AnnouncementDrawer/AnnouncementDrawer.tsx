@@ -152,6 +152,7 @@ const AnnouncementDrawer: FC<Props> = ({
   return (
     <SlideoutMenu
       isDismissable
+      aria-label={t('label.announcement-plural')}
       /* The library's slideout overlay carries no z-index, so it paints under
          any app chrome that has one — the fixed nav rail and the docked
          assistant bar sat on top of the scrim. Stacked at the call site, as

@@ -10,12 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Card, Skeleton, Typography } from '@openmetadata/ui-core-components';
+import {
+  Card,
+  FeaturedIcon,
+  Skeleton,
+  Typography,
+} from '@openmetadata/ui-core-components';
+import { All } from '@openmetadata/ui-core-components/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as TestCaseIcon } from '../../../../assets/svg/all-activity-v2.svg';
 import { INITIAL_TEST_SUMMARY } from '../../../../constants/TestSuite.constant';
 import { fetchTestCaseSummary } from '../../../../rest/dataQualityDashboardAPI';
 import {
@@ -26,7 +31,6 @@ import { getPieChartLabel } from '../../../../utils/DataQuality/DataQualityUtils
 import type { CustomPieChartData } from '../../../Visualisations/Chart/Chart.interface';
 import CustomPieChart from '../../../Visualisations/Chart/CustomPieChart.component';
 import { PieChartWidgetCommonProps } from '../../DataQuality.interface';
-import '../chart-widgets.less';
 import { TEST_CASE_STATUS_PIE_SEGMENT_ORDER } from '../ChartWidgets.constants';
 const TestCaseStatusPieChartWidget = ({
   className = '',
@@ -96,31 +100,33 @@ const TestCaseStatusPieChartWidget = ({
       <Card
         className={className}
         data-testid="test-case-status-pie-chart-widget">
-        <Skeleton height={200} width="100%" />
+        <Card.Content>
+          <Skeleton height={200} width="100%" />
+        </Card.Content>
       </Card>
     );
   }
 
   return (
     <Card className={className} data-testid="test-case-status-pie-chart-widget">
-      <div className="d-flex flex-column items-center">
-        <div className="d-flex items-center gap-2">
-          <div className="custom-chart-icon-background all-tests-icon icon-container">
-            <TestCaseIcon />
+      <Card.Content>
+        <div className="d-flex flex-column items-center">
+          <div className="d-flex items-center gap-2">
+            <FeaturedIcon color="brand" icon={All} size="sm" theme="light" />
+            <Typography as="span" className="font-semibold text-sm">
+              {t('label.test-case-result')}
+            </Typography>
           </div>
-          <Typography as="span" className="font-semibold text-sm">
-            {t('label.test-case-result')}
-          </Typography>
+          <CustomPieChart
+            showLegends
+            ariaLabel={t('label.test-case-result')}
+            data={data}
+            label={chartLabel}
+            name="test-case-result"
+            onSegmentClick={handleSegmentClick}
+          />
         </div>
-        <CustomPieChart
-          showLegends
-          ariaLabel={t('label.test-case-result')}
-          data={data}
-          label={chartLabel}
-          name="test-case-result"
-          onSegmentClick={handleSegmentClick}
-        />
-      </div>
+      </Card.Content>
     </Card>
   );
 };

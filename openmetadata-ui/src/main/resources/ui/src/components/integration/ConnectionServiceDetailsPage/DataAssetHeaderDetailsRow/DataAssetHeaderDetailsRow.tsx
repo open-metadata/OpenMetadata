@@ -22,13 +22,13 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  Database01,
+  Database,
+  Edit01,
   Globe01,
   User03,
 } from '@openmetadata/ui-core-components/icons';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as EditIcon } from '../../../../assets/svg/edit-new.svg';
 import { getTierTags } from '../../../../utils/TablePureUtils';
 import DomainSelectableList from '../../../common/DomainSelectableList/DomainSelectableList.component';
 import TierCard from '../../../common/TierCard/TierCard';
@@ -129,11 +129,10 @@ const DataAssetHeaderDetailsRow: React.FC<DataAssetHeaderDetailsRowProps> = ({
             selectedDomain={domains}
             onUpdate={onUpdateDomain}>
             <ButtonUtility
-              className="tw:h-5.5 tw:w-5.5 tw:p-1"
-              color="tertiary"
               data-testid="edit-domain-button"
-              icon={<EditIcon className="tw:h-4.5 tw:w-4.5 tw:text-primary" />}
+              icon={Edit01}
               size="sm"
+              tooltip={t('label.edit-entity', { entity: t('label.domain') })}
               type="button"
             />
           </DomainSelectableList>
@@ -170,11 +169,12 @@ const DataAssetHeaderDetailsRow: React.FC<DataAssetHeaderDetailsRowProps> = ({
             owner={owners}
             onUpdate={onUpdateOwners}>
             <ButtonUtility
-              className="tw:h-5.5 tw:w-5.5 tw:p-1"
-              color="tertiary"
               data-testid="edit-owner-button"
-              icon={<EditIcon className="tw:h-4.5 tw:w-4.5 tw:text-primary" />}
+              icon={Edit01}
               size="sm"
+              tooltip={t('label.edit-entity', {
+                entity: t('label.owner-plural'),
+              })}
               type="button"
             />
           </UserTeamSelectableList>
@@ -194,7 +194,7 @@ const DataAssetHeaderDetailsRow: React.FC<DataAssetHeaderDetailsRowProps> = ({
             arrow
             title={t('label.tier')}
             triggerClassName="tw:flex tw:cursor-default tw:items-center">
-            <Database01 className="tw:h-4 tw:w-4 tw:shrink-0 tw:text-utility-gray-500" />
+            <Database className="tw:h-4 tw:w-4 tw:shrink-0 tw:text-utility-gray-500" />
           </Tooltip>
           <Typography
             className={tier ? 'tw:truncate' : 'tw:whitespace-nowrap'}
@@ -207,11 +207,10 @@ const DataAssetHeaderDetailsRow: React.FC<DataAssetHeaderDetailsRowProps> = ({
             <ButtonUtility
               aria-expanded={tierPopoverOpen}
               aria-haspopup="dialog"
-              className="tw:h-5.5 tw:w-5.5 tw:p-1"
-              color="tertiary"
               data-testid="edit-tier-button"
-              icon={<EditIcon className=" tw:h-4.5 tw:w-4.5 tw:text-primary" />}
+              icon={Edit01}
               size="sm"
+              tooltip={t('label.edit-entity', { entity: t('label.tier') })}
               type="button"
               onClick={() => setTierPopoverOpen(true)}
             />

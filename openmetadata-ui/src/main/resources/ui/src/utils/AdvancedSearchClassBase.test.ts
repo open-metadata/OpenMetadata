@@ -18,6 +18,7 @@ import {
   NUMBER_FIELD_OPERATORS,
   TEXT_FIELD_OPERATORS,
 } from '../constants/AdvancedSearch.constants';
+import { PAGE_SIZE_LARGE } from '../constants/constants';
 import { EntityFields } from '../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { getEntityLifecycleStages } from '../rest/metadataTypeAPI';
@@ -201,11 +202,13 @@ describe('AdvancedSearchClassBase', () => {
 describe('autocomplete', () => {
   type AggregateResponse = Awaited<ReturnType<typeof getAggregateFieldOptions>>;
 
-  const responseFor = (name: string): AggregateResponse => ({
+  const responseFor = (...names: string[]): AggregateResponse => ({
     data: {
-      hits: { total: { value: 1 }, hits: [] },
+      hits: { total: { value: names.length }, hits: [] },
       aggregations: {
-        'sterms#name.keyword': { buckets: [{ key: name, doc_count: 1 }] },
+        'sterms#name.keyword': {
+          buckets: names.map((key) => ({ key, doc_count: 1 })),
+        },
       },
     },
     status: 200,
@@ -320,6 +323,40 @@ describe('autocomplete', () => {
 
     await expect(result).resolves.toEqual({ values: [], hasMore: false });
   });
+
+  it('asks for one page and reports more when the page comes back full', async () => {
+    const names = Array.from({ length: PAGE_SIZE_LARGE }, (_, i) => `t${i}`);
+    mockGetAggregateFieldOptions.mockResolvedValue(responseFor(...names));
+    const result = createAutocomplete()('t');
+    await jest.advanceTimersByTimeAsync(300);
+
+    await expect(result).resolves.toEqual({
+      values: names.map((name) => ({ value: name, title: name })),
+      hasMore: true,
+    });
+    expect(mockGetAggregateFieldOptions.mock.calls[0][8]).toBe(PAGE_SIZE_LARGE);
+  });
+
+  it('fetches a later page without the debounce and keeps only the buckets past the offset', async () => {
+    const names = Array.from(
+      { length: PAGE_SIZE_LARGE + 3 },
+      (_, i) => `t${String(i).padStart(2, '0')}`
+    );
+    mockGetAggregateFieldOptions.mockResolvedValue(responseFor(...names));
+
+    const result = await createAutocomplete()('t', PAGE_SIZE_LARGE);
+
+    expect(result).toEqual({
+      values: names
+        .slice(PAGE_SIZE_LARGE)
+        .map((name) => ({ value: name, title: name })),
+      hasMore: false,
+    });
+    expect(mockGetAggregateFieldOptions.mock.calls[0][2]).toBe('t');
+    expect(mockGetAggregateFieldOptions.mock.calls[0][8]).toBe(
+      PAGE_SIZE_LARGE * 2
+    );
+  });
 });
 
 describe('getEntitySpecificQueryBuilderFields', () => {
@@ -327,6 +364,19 @@ describe('getEntitySpecificQueryBuilderFields', () => {
 
   beforeEach(() => {
     advancedSearchClassBase = new AdvancedSearchClassBase();
+  });
+
+  it('should return data contract specific fields', () => {
+    const result = advancedSearchClassBase.getEntitySpecificQueryBuilderFields([
+      SearchIndex.DATA_CONTRACT,
+    ]);
+
+    expect(Object.keys(result)).toEqual([
+      EntityFields.DATA_CONTRACT_ENTITY_TYPE,
+      EntityFields.DATA_CONTRACT_ENTITY_FQN,
+      EntityFields.DATA_CONTRACT_LATEST_RESULT_STATUS,
+      EntityFields.REVIEWERS,
+    ]);
   });
 
   it('should return table specific fields', () => {
@@ -1508,7 +1558,11 @@ describe('tag-like field autocomplete casing (#31999)', () => {
       EntityFields.FULLY_QUALIFIED_NAME,
       'pii',
       expect.anything(),
-      'fullyQualifiedName'
+      'fullyQualifiedName',
+      false,
+      false,
+      undefined,
+      PAGE_SIZE_LARGE
     );
   };
 
@@ -1534,6 +1588,67 @@ describe('tag-like field autocomplete casing (#31999)', () => {
       config[EntityFields.COLUMN_TAG] as {
         fieldSettings?: { asyncFetch?: unknown };
       }
+    );
+  });
+});
+
+describe('getQueryBuilderFields for data contracts', () => {
+  const advancedSearchClassBase = new AdvancedSearchClassBase();
+  const fieldsUnpopulatedOnContracts = [
+    EntityFields.SERVICE,
+    EntityFields.DOMAINS,
+    EntityFields.DATA_PRODUCT,
+    EntityFields.TAG,
+    EntityFields.GLOSSARY_TERMS,
+    EntityFields.TIER,
+    EntityFields.CERTIFICATION,
+  ];
+
+  it('should offer the contract own fields and none it never populates', () => {
+    const fields = Object.keys(
+      advancedSearchClassBase.getQueryBuilderFields({
+        entitySearchIndex: [SearchIndex.DATA_CONTRACT],
+      })
+    );
+
+    expect(fields).toEqual(
+      expect.arrayContaining([
+        EntityFields.OWNERS,
+        EntityFields.NAME_KEYWORD,
+        EntityFields.DATA_CONTRACT_ENTITY_FQN,
+        EntityFields.DATA_CONTRACT_LATEST_RESULT_STATUS,
+        EntityFields.REVIEWERS,
+      ])
+    );
+
+    fieldsUnpopulatedOnContracts.forEach((field) =>
+      expect(fields).not.toContain(field)
+    );
+  });
+
+  it('should drop those fields when contracts are selected alongside tables', () => {
+    const fields = Object.keys(
+      advancedSearchClassBase.getQueryBuilderFields({
+        entitySearchIndex: [SearchIndex.TABLE, SearchIndex.DATA_CONTRACT],
+      })
+    );
+
+    fieldsUnpopulatedOnContracts.forEach((field) =>
+      expect(fields).not.toContain(field)
+    );
+
+    expect(fields).toContain(EntityFields.OWNERS);
+  });
+
+  it('should keep domains and tags for tables alone', () => {
+    const fields = Object.keys(
+      advancedSearchClassBase.getQueryBuilderFields({
+        entitySearchIndex: [SearchIndex.TABLE],
+      })
+    );
+
+    expect(fields).toEqual(
+      expect.arrayContaining([EntityFields.DOMAINS, EntityFields.TAG])
     );
   });
 });

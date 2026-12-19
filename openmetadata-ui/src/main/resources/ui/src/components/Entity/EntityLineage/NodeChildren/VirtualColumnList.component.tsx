@@ -14,6 +14,7 @@ import { ButtonUtility } from '@openmetadata/ui-core-components';
 import { ChevronDown, ChevronUp } from '@openmetadata/ui-core-components/icons';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { LINEAGE_CHILD_ITEMS_PER_PAGE } from '../../../../constants/Lineage.constants';
+import { LineageDirection } from '../../../../generated/api/lineage/lineageDirection';
 import { TestSummary } from '../../../../generated/tests/testCase';
 import { useLineageStore } from '../../../../hooks/useLineageStore';
 import {
@@ -21,15 +22,26 @@ import {
   EntityChildrenItem,
 } from '../../../../interface/lineage.interface';
 import EntityLink from '../../../../utils/EntityLink';
+import { getParentPathFromFQN } from '../../../../utils/FqnUtils';
 import { ColumnContent } from '../CustomNode.utils';
 
 export interface VirtualColumnListProps {
   flatItems: EntityChildren;
-  isConnectable: boolean;
   isLoading: boolean;
   nodeId?: string;
+  entityFqn?: string;
+  /**
+   * Search and the lineage filter drop parent rows, so nested columns are
+   * shown flat with their path inside the entity (`Orders.customer_id`).
+   */
+  showChildPath?: boolean;
   onColumnHover?: (columnFqn?: string) => void;
   onColumnSelect?: (columnFqn?: string) => void;
+  onColumnLineageEdit?: (
+    columnFqn: string,
+    direction: LineageDirection,
+    triggerRef: React.RefObject<HTMLElement>
+  ) => void;
   showDataObservabilitySummary: boolean;
   summary?: TestSummary;
   pageSize?: number;
@@ -37,11 +49,13 @@ export interface VirtualColumnListProps {
 
 const VirtualColumnList = ({
   flatItems,
-  isConnectable,
   isLoading,
   nodeId,
+  entityFqn,
+  showChildPath = false,
   onColumnHover,
   onColumnSelect,
+  onColumnLineageEdit,
   showDataObservabilitySummary,
   summary,
   pageSize = LINEAGE_CHILD_ITEMS_PER_PAGE,
@@ -132,28 +146,34 @@ const VirtualColumnList = ({
     (column: EntityChildrenItem, className: string) => {
       const { depth = 0 } = 'depth' in column ? column : {};
       const columnSummary = getColumnSummary(column);
+      const parentPath = showChildPath
+        ? getParentPathFromFQN(column.fullyQualifiedName ?? '', entityFqn)
+        : undefined;
 
       return (
         <ColumnContent
           className={className}
           column={column}
-          depth={depth}
-          isConnectable={isConnectable}
+          depth={showChildPath ? 0 : depth}
           isLoading={isLoading}
           key={column.fullyQualifiedName}
+          parentPath={parentPath}
           showDataObservabilitySummary={showDataObservabilitySummary}
           summary={columnSummary}
           onColumnHover={onColumnHover}
+          onColumnLineageEdit={onColumnLineageEdit}
           onColumnSelect={onColumnSelect}
         />
       );
     },
     // selectedColumn triggers re-render when column selection changes
     [
+      entityFqn,
       getColumnSummary,
-      isConnectable,
       isLoading,
+      showChildPath,
       onColumnHover,
+      onColumnLineageEdit,
       onColumnSelect,
       showDataObservabilitySummary,
       selectedColumn,
@@ -171,10 +191,10 @@ const VirtualColumnList = ({
       {needsNavigation && (
         <div className="tw:flex tw:items-center tw:justify-center">
           <ButtonUtility
-            color="tertiary"
             data-testid="column-scroll-up"
-            disabled={!canScrollUp}
             icon={ChevronUp}
+            isDisabled={!canScrollUp}
+            size="xs"
             onClick={handleUp}
           />
         </div>
@@ -195,10 +215,10 @@ const VirtualColumnList = ({
       {needsNavigation && (
         <div className="tw:flex tw:items-center tw:justify-center">
           <ButtonUtility
-            color="tertiary"
             data-testid="column-scroll-down"
-            disabled={!canScrollDown}
             icon={ChevronDown}
+            isDisabled={!canScrollDown}
+            size="xs"
             onClick={handleDown}
           />
         </div>

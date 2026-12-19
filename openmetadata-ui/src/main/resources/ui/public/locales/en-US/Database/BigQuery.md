@@ -33,13 +33,13 @@ Optional permissions, required for Usage & Lineage workflow
 - `bigquery.readsessions.getData`
 
 
-You can visit <a href="https://docs.open-metadata.org/connectors/database/bigquery/roles" target="_blank">this</a> documentation on how you can create a custom role in GCP and assign the above permissions to the role & service account!
+You can visit <a href="https://docs.open-metadata.org/connectors/database/bigquery/create-credentials" target="_blank">this</a> documentation on how you can create a custom role in GCP and assign the above permissions to the role & service account!
 
 You can find further information on the BigQuery connector in the <a href="https://docs.open-metadata.org/connectors/database/bigquery" target="_blank">docs</a>.
 
 
 ### Profiler & Data Quality
-Executing the profiler Workflow or data quality tests, will require the user to have `SELECT` permission on the tables/schemas where the profiler/tests will be executed. The user should also be allowed to view information in `table_storage` for all objects in the database. More information on the profiler workflow setup can be found <a href="https://docs.open-metadata.org/how-to-guides/data-quality-observability/profiler/workflow" target="_blank">here</a> and data quality tests <a href="https://docs.open-metadata.org/connectors/ingestion/workflows/data-quality" target="_blank">here</a>.
+Executing the profiler Workflow or data quality tests, will require the user to have `SELECT` permission on the tables/schemas where the profiler/tests will be executed. The user should also be allowed to view information in `table_storage` for all objects in the database. More information on the profiler workflow setup can be found <a href="https://docs.open-metadata.org/how-to-guides/data-quality-observability/profiler/profiler-workflow" target="_blank">here</a> and data quality tests <a href="https://docs.open-metadata.org/how-to-guides/data-quality-observability/quality" target="_blank">here</a>.
 
 ## Connection Details
 
@@ -183,9 +183,21 @@ $$
 $$section
 ### Usage Location $(id="usageLocation")
 
-Location used to query `INFORMATION_SCHEMA.JOBS_BY_PROJECT` to fetch usage data. You can pass multi-regions, such as `us` or `eu`, or your specific region such as `us-east1`.
+Location used to query job history for usage and profiler system metrics. Enter a multi-region such as `us` or `eu`, or a single region such as `us-east1`. The profiler executes the history query in this location and reads the selected projects' views in the same location.
+$$
 
-Australia and Asia multi-regions are not yet supported.
+$$section
+### System Metrics Jobs Project IDs $(id="systemMetricsJobProjectIds")
+
+Add up to 10 projects that submit DML to tables profiled by this service. The billing project is always queried, or the table's project when no billing project is set. An empty list keeps this default. Duplicate projects are queried once. Jobs submitted in other regions are outside this scope.
+
+The profiler identity needs `bigquery.jobs.listAll` in every project it reads and `bigquery.jobs.create` in the project where it runs the query. The configured billing project and service account impersonation continue to control query execution. [BigQuery JOBS view permissions](https://cloud.google.com/bigquery/docs/information-schema-jobs#required_permissions)
+$$
+
+$$section
+### System Metrics Lookback Days $(id="systemMetricsLookbackDays")
+
+Number of UTC calendar dates, from 1 to 30, to scan for DML jobs when computing system metrics. The default is 2, which covers the current UTC date and the one before it. Use a longer window if you profile less often.
 $$
 
 $$section

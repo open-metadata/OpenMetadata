@@ -13,9 +13,11 @@
 Define constraints helper methods useful for the metadata ingestion
 """
 
+from collections.abc import Iterable
+
 from metadata.generated.schema.entity.data.table import (
     Column,
-    ConstraintType,
+    Constraint,
     RelationshipType,
 )
 from metadata.ingestion.ometa.utils import model_str
@@ -30,34 +32,45 @@ def _is_column_unique(column: dict, columns: list[Column]) -> bool:
         for col in columns or []:
             if model_str(col.name) == constrained_column:
                 if col.constraint and col.constraint.value in {
-                    ConstraintType.UNIQUE.value,
-                    ConstraintType.PRIMARY_KEY.value,
+                    Constraint.UNIQUE.value,
+                    Constraint.NOT_NULL_UNIQUE.value,
+                    Constraint.PRIMARY_KEY.value,
                 }:
                     return True
                 break
     return False
 
 
+def resolve_name(name: str, candidates: Iterable[str]) -> str | None:
+    """
+    Map a source identifier to the name stored in OpenMetadata.
+
+    Sources with case-insensitive identifiers can report a table or column name in a different
+    case than it was created with (for example, SQLite keeps `REFERENCES country(id)` as written
+    even when the parent table is `Country`, and MySQL keeps FK column names as written), while
+    the server matches names case-sensitively. An exact match wins, then a single
+    case-insensitive match. Returns None if no candidate matches or several do.
+    """
+    stored_names = list(candidates)
+    if name in stored_names:
+        return name
+    case_insensitive_matches = [stored for stored in stored_names if stored.lower() == name.lower()]
+    if len(case_insensitive_matches) == 1:
+        return case_insensitive_matches[0]
+    return None
+
+
 def resolve_column_names(column_names: list[str], columns: list[Column]) -> list[str] | None:
     """
     Map column names reported by the source to the names stored for the table.
-
-    Sources with case-insensitive identifiers can report a name in a different case than the
-    column was created with (MySQL keeps a foreign key's referenced column as written in the
-    FK definition), while the server matches column names case-sensitively. An exact match
-    wins, then a single case-insensitive match. Returns None if any name matches no column
-    or several.
     """
     stored_names = [model_str(col.name) for col in columns or []]
     resolved = []
     for name in column_names:
-        if name in stored_names:
-            resolved.append(name)
-            continue
-        case_insensitive_matches = [stored for stored in stored_names if stored.lower() == name.lower()]
-        if len(case_insensitive_matches) != 1:
+        matched = resolve_name(name, stored_names)
+        if matched is None:
             return None
-        resolved.append(case_insensitive_matches[0])
+        resolved.append(matched)
     return resolved
 
 

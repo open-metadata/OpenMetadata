@@ -20,83 +20,65 @@ import {
   Divider,
   Dropdown,
   Owner,
-  Tooltip,
-  TooltipTrigger,
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
   ChevronDown,
+  DataContract as DataContractIcon,
+  Download01,
   Download02,
+  Edit01,
+  Inherit,
   PlayCircle,
   Plus,
+  Settings,
   Trash01,
   Upload01,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { isEmpty } from 'lodash';
 import React, { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import approvedIcon from '../../../assets/img/approved.png';
-import { ReactComponent as EditIcon } from '../../../assets/svg/edit-new-thick.svg';
-import { ReactComponent as EmptyContractIcon } from '../../../assets/svg/empty-contract.svg';
-import { ReactComponent as InheritIcon } from '../../../assets/svg/ic-inherit.svg';
-import { ReactComponent as SettingIcon } from '../../../assets/svg/ic-settings-gear.svg';
-import { ReactComponent as ImportIconContract } from '../../../assets/svg/import-icon.svg';
-
 import {
   ContractImportFormat,
+  CONTRACT_CARD_HEADER_CONTAINER_CLASS,
   DataContractMode,
   DATA_CONTRACT_ACTION_DROPDOWN_KEY,
 } from '../../../constants/DataContract.constants';
-import { ERROR_PLACEHOLDER_TYPE } from '../../../enums/common.enum';
 import { DataContract } from '../../../generated/entity/data/dataContract';
 import { DataContractResult } from '../../../generated/entity/datacontract/dataContractResult';
 import { ContractExecutionStatus } from '../../../generated/type/contractExecutionStatus';
+import { isContractRunning } from '../../../hooks/governance/dataContract/useEntityDataContract';
 import {
-  exportContractToODCSYaml,
   getContractResultByResultId,
   validateContractByEntityId,
   validateContractById,
 } from '../../../rest/contractAPI';
-import { isDescriptionContentEmpty } from '../../../utils/BlockEditorPureUtils';
 import {
-  downloadContractAsODCSYaml,
   downloadContractYamlFile,
   getConstraintStatus,
+  getContractVersionHistoryPath,
+  getDataContractStatusIcon,
 } from '../../../utils/DataContract/DataContractUtils';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getEntityStatusBadgeConfig } from '../../../utils/EntityStatusUtils';
-import { pruneEmptyChildren } from '../../../utils/TablePureUtils';
+import {
+  getEntityStatusBadgeConfig,
+  isApprovedStatus,
+} from '../../../utils/EntityStatusUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
-import ErrorPlaceHolder from '../../common/ErrorWithPlaceholder/ErrorPlaceHolder';
-import RichTextEditorPreviewerV1 from '../../common/RichTextEditor/RichTextEditorPreviewerV1';
+import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
+import ContractDetailSections from '../../data-contract/ContractDetailSections/ContractDetailSections';
+import { ODCSExportModal } from '../../data-contract/ODCSExportModal/ODCSExportModal';
 import ContractExecutionChart from '../ContractExecutionChart/ContractExecutionChart.component';
 import ContractQualityCard from '../ContractQualityCard/ContractQualityCard.component';
-import ContractSchemaTable from '../ContractSchemaTable/ContractSchemaTable.component';
-import ContractSemantics from '../ContractSemantics/ContractSemantics.component';
-import ContractSLA from '../ContractSLACard/ContractSLA.component';
 import ContractStatusAlert from '../ContractStatusAlert/ContractStatusAlert';
 import ContractViewSwitchTab from '../ContractViewSwitchTab/ContractViewSwitchTab.component';
 import ContractYaml from '../ContractYaml/ContractYaml.component';
-import './contract-detail.less';
-const ContractSecurityCard = withSuspenseFallback(
-  lazy(() => import('../ContractSecurity/ContractSecurityCard.component'))
-);
-
 const ContractImportModal = withSuspenseFallback(
   lazy(() => import('../ODCSImportModal'))
 );
-
-interface TermsOfUse {
-  content?: string;
-  inherited?: boolean;
-}
-
-interface ContractWithInheritance extends Omit<DataContract, 'termsOfUse'> {
-  termsOfUse?: TermsOfUse | string;
-}
 
 const ContractDetail: React.FC<{
   contract?: DataContract | null;
@@ -123,6 +105,9 @@ const ContractDetail: React.FC<{
     useState<DataContractResult>();
   const [mode, setMode] = useState<DataContractMode>(DataContractMode.UI);
   const [isImportModalVisible, setIsImportModalVisible] = useState(false);
+  const [contractToExport, setContractToExport] = useState<DataContract | null>(
+    null
+  );
   const [importFormat, setImportFormat] =
     useState<ContractImportFormat>('odcs');
 
@@ -137,10 +122,6 @@ const ContractDetail: React.FC<{
       showErrorToast(err as AxiosError);
     }
   };
-
-  const schemaDetail = useMemo(() => {
-    return pruneEmptyChildren(contract?.schema || []);
-  }, [contract?.schema]);
 
   const constraintStatus = useMemo(() => {
     if (!latestContractResults) {
@@ -161,6 +142,7 @@ const ContractDetail: React.FC<{
   }, [latestContractResults]);
 
   const isInheritedContract = Boolean(contract?.inherited);
+  const versionHistoryPath = getContractVersionHistoryPath(contract);
 
   const handleExportContract = useCallback(() => {
     if (!contract) {
@@ -178,23 +160,15 @@ const ContractDetail: React.FC<{
     }
   }, [contract]);
 
-  const handleExportODCSContract = useCallback(async () => {
-    if (!contract?.id) {
-      return;
-    }
-
-    try {
-      const yamlContent = await exportContractToODCSYaml(contract.id);
-      downloadContractAsODCSYaml(yamlContent, contract.name ?? 'contract');
-      showSuccessToast(
-        t('message.entity-exported-successfully', {
-          entity: t('label.odcs-contract'),
-        })
-      );
-    } catch (err) {
-      showErrorToast(err as AxiosError);
+  const handleExportODCSContract = useCallback(() => {
+    if (contract?.id) {
+      setContractToExport(contract);
     }
   }, [contract]);
+
+  const handleExportModalClose = useCallback(() => {
+    setContractToExport(null);
+  }, []);
 
   const handleImportContract = useCallback((format: ContractImportFormat) => {
     setImportFormat(format);
@@ -305,6 +279,44 @@ const ContractDetail: React.FC<{
     );
   }, [contract?.entityStatus, t]);
 
+  const isRunning = isContractRunning(contract);
+
+  const runningBadge = useMemo(
+    () =>
+      isRunning ? (
+        <Box data-testid="contract-running-badge">
+          <BadgeWithIcon
+            color="brand"
+            iconLeading={
+              getDataContractStatusIcon(ContractExecutionStatus.Running) ??
+              undefined
+            }
+            size="sm"
+            type="pill-color">
+            {t('label.entity-running', { entity: t('label.contract') })}
+          </BadgeWithIcon>
+        </Box>
+      ) : null,
+    [isRunning, t]
+  );
+
+  const approvedStamp = useMemo(
+    () =>
+      isApprovedStatus(contract?.entityStatus) ? (
+        <img
+          alt={t('label.approved-entity', {
+            entity: t('label.contract'),
+          })}
+          className="contract-status-img"
+          data-testid="contract-approved-stamp"
+          height={90}
+          src={approvedIcon}
+          width={90}
+        />
+      ) : null,
+    [contract?.entityStatus, t]
+  );
+
   const renderDataContractHeader = useMemo(() => {
     if (!contract) {
       return null;
@@ -316,15 +328,7 @@ const ContractDetail: React.FC<{
         className="tw:w-full tw:px-6 tw:py-4"
         data-testid="contract-header-container"
         gap={4}>
-        <img
-          alt={t('label.approved-entity', {
-            entity: t('label.contract'),
-          })}
-          className="contract-status-img"
-          height={90}
-          src={approvedIcon}
-          width={90}
-        />
+        {approvedStamp}
         <Box className="tw:w-full" direction="col" gap={1}>
           <Box align="center" className="tw:w-full" gap={1} justify="between">
             <Box align="center" gap={1}>
@@ -337,26 +341,16 @@ const ContractDetail: React.FC<{
                   {getEntityName(contract)}
                 </Typography>
               </div>
-              {(contract as ContractWithInheritance & { inherited?: boolean })
-                .inherited && (
-                <Tooltip
-                  title={t('label.inherited-entity', {
+              {isInheritedContract && (
+                <ButtonUtility
+                  className="inherit-icon"
+                  icon={Inherit}
+                  tooltip={t('label.inherited-entity', {
                     entity: t('label.contract'),
-                  })}>
-                  <TooltipTrigger>
-                    <ButtonUtility
-                      color="tertiary"
-                      icon={
-                        <InheritIcon
-                          className="inherit-icon cursor-pointer"
-                          width={16}
-                        />
-                      }
-                      size="sm"
-                    />
-                  </TooltipTrigger>
-                </Tooltip>
+                  })}
+                />
               )}
+              {runningBadge}
             </Box>
             <Box align="center" gap={3}>
               <ContractViewSwitchTab
@@ -366,10 +360,12 @@ const ContractDetail: React.FC<{
 
               <Dropdown.Root>
                 <ButtonUtility
-                  className="contract-action-button"
-                  color="tertiary"
                   data-testid="manage-contract-actions"
-                  icon={<SettingIcon height={20} width={20} />}
+                  icon={Settings}
+                  size="lg"
+                  tooltip={t('label.manage-entity', {
+                    entity: t('label.contract'),
+                  })}
                 />
 
                 <Dropdown.Popover placement="bottom right">
@@ -383,9 +379,10 @@ const ContractDetail: React.FC<{
                           data-testid="contract-edit-button"
                           id={DATA_CONTRACT_ACTION_DROPDOWN_KEY.EDIT}>
                           <Box align="center" gap={2}>
-                            <EditIcon
+                            <Edit01
                               aria-hidden="true"
-                              className="tw:size-4.5 tw:shrink-0 tw:text-fg-quaternary"
+                              className="tw:shrink-0 tw:text-fg-quaternary"
+                              size={18}
                             />
                             <Typography
                               ellipsis
@@ -439,7 +436,8 @@ const ContractDetail: React.FC<{
                           <Box align="center" gap={2}>
                             <Trash01
                               aria-hidden="true"
-                              className="tw:size-4 tw:shrink-0 tw:stroke-[2.25px] tw:text-error-600"
+                              className="tw:shrink-0 tw:stroke-[2.25px] tw:text-error-600"
+                              size={16}
                             />
                             <Typography
                               ellipsis
@@ -506,6 +504,16 @@ const ContractDetail: React.FC<{
               <Badge color="purple" size="sm" type="pill-color">
                 {String(contract.version)}
               </Badge>
+
+              {versionHistoryPath && (
+                <Button
+                  color="link-color"
+                  data-testid="view-version-history"
+                  href={versionHistoryPath}
+                  size="sm">
+                  {t('label.view-version-history')}
+                </Button>
+              )}
             </Box>
 
             <Divider
@@ -539,6 +547,25 @@ const ContractDetail: React.FC<{
                 showLabel={false}
               />
             </Box>
+
+            <Divider
+              className="tw:self-center tw:h-4.5 tw:mx-2"
+              orientation="vertical"
+            />
+
+            <Box align="center" data-testid="contract-reviewer-card" gap={2}>
+              <Typography data-testid="contract-reviewers-label">
+                {`${t('label.reviewer-plural')} : `}
+              </Typography>
+
+              <Owner
+                avatarSize={24}
+                isCompactView={false}
+                maxVisibleOwners={5}
+                owners={contract.reviewers ?? []}
+                showLabel={false}
+              />
+            </Box>
           </Box>
         </Box>
       </Box>
@@ -552,7 +579,10 @@ const ContractDetail: React.FC<{
     hasEditPermission,
     isInheritedContract,
     handleContractAction,
+    approvedStamp,
     statusBadge,
+    runningBadge,
+    versionHistoryPath,
     t,
   ]);
 
@@ -565,15 +595,13 @@ const ContractDetail: React.FC<{
   if (!contract) {
     if (!hasEditPermission) {
       return (
-        <ErrorPlaceHolder
-          icon={
-            <EmptyContractIcon className="empty-contract-icon" height={140} />
-          }
-          type={ERROR_PLACEHOLDER_TYPE.CORE_CREATE}>
-          <Typography as="p" className="m-t-md w-80 tw:text-secondary">
-            {t('message.no-contract-description')}
-          </Typography>
-        </ErrorPlaceHolder>
+        <div className="tw:relative tw:h-full tw:w-full tw:min-h-90 tw:rounded-xl tw:bg-surface">
+          <NoDataPlaceholder
+            data-testid="no-data-placeholder"
+            description={t('message.no-contract-description')}
+            icon={DataContractIcon}
+          />
+        </div>
       );
     }
 
@@ -589,136 +617,90 @@ const ContractDetail: React.FC<{
           onClose={handleImportModalClose}
           onSuccess={handleImportSuccess}
         />
-        <ErrorPlaceHolder
-          icon={
-            <EmptyContractIcon className="empty-contract-icon" height={140} />
-          }
-          type={ERROR_PLACEHOLDER_TYPE.CORE_CREATE}>
-          <div className="tw:my-4">
-            <Typography as="p" className="w-80 tw:text-gray-500 tw:text-center">
-              {t('message.create-contract-description')}
-            </Typography>
-          </div>
-
-          <Dropdown.Root>
-            <Button
-              className="tw:mt-2"
-              color="primary"
-              data-testid="add-contract-button"
-              iconTrailing={ChevronDown}
-              size="sm">
-              {t('label.add-entity', { entity: t('label.contract') })}
-            </Button>
-            <Dropdown.Popover>
-              <Dropdown.Menu
-                data-testid="add-contract-menu"
-                onAction={(key) => handleAddContractAction(String(key))}>
-                <Dropdown.Item
-                  data-testid="create-contract-button"
-                  icon={Plus}
-                  id={DATA_CONTRACT_ACTION_DROPDOWN_KEY.CREATE}
-                  label={t('label.create-contract-with-ui')}
-                />
-                <Dropdown.Item
-                  data-testid="import-openmetadata-contract-button"
-                  id={DATA_CONTRACT_ACTION_DROPDOWN_KEY.IMPORT_OPENMETADATA}>
-                  <Box align="center" gap={2}>
-                    <ImportIconContract
-                      aria-hidden="true"
-                      className="tw:size-4 tw:shrink-0 tw:text-fg-quaternary"
-                    />
-                    <Typography
-                      ellipsis
-                      className="tw:grow tw:text-gray-700"
-                      size="text-sm">
-                      {t('label.import-om')}
-                    </Typography>
-                  </Box>
-                </Dropdown.Item>
-                <Dropdown.Item
-                  data-testid="import-odcs-contract-button"
-                  id={DATA_CONTRACT_ACTION_DROPDOWN_KEY.IMPORT_ODCS}>
-                  <Box align="center" gap={2}>
-                    <ImportIconContract
-                      aria-hidden="true"
-                      className="tw:size-4 tw:shrink-0 tw:text-fg-quaternary"
-                    />
-                    <Typography
-                      ellipsis
-                      className="tw:grow tw:text-gray-700"
-                      size="text-sm">
-                      {t('label.import-odcs')}
-                    </Typography>
-                  </Box>
-                </Dropdown.Item>
-              </Dropdown.Menu>
-            </Dropdown.Popover>
-          </Dropdown.Root>
-        </ErrorPlaceHolder>
+        <div className="tw:relative tw:h-full tw:w-full tw:min-h-90 tw:rounded-xl tw:bg-surface">
+          <NoDataPlaceholder
+            data-testid="no-data-placeholder"
+            description={t('message.create-contract-description')}
+            footer={
+              <>
+                <Dropdown.Root>
+                  <Button
+                    color="primary"
+                    data-testid="add-contract-button"
+                    iconTrailing={ChevronDown}
+                    size="sm">
+                    {t('label.add-entity', { entity: t('label.contract') })}
+                  </Button>
+                  <Dropdown.Popover>
+                    <Dropdown.Menu
+                      data-testid="add-contract-menu"
+                      onAction={(key) => handleAddContractAction(String(key))}>
+                      <Dropdown.Item
+                        data-testid="create-contract-button"
+                        icon={Plus}
+                        id={DATA_CONTRACT_ACTION_DROPDOWN_KEY.CREATE}
+                        label={t('label.create-contract-with-ui')}
+                      />
+                      <Dropdown.Item
+                        data-testid="import-openmetadata-contract-button"
+                        id={
+                          DATA_CONTRACT_ACTION_DROPDOWN_KEY.IMPORT_OPENMETADATA
+                        }>
+                        <Box align="center" gap={2}>
+                          <Download01
+                            aria-hidden="true"
+                            className="tw:shrink-0 tw:text-fg-quaternary"
+                            size={16}
+                          />
+                          <Typography
+                            ellipsis
+                            className="tw:grow tw:text-gray-700"
+                            size="text-sm">
+                            {t('label.import-om')}
+                          </Typography>
+                        </Box>
+                      </Dropdown.Item>
+                      <Dropdown.Item
+                        data-testid="import-odcs-contract-button"
+                        id={DATA_CONTRACT_ACTION_DROPDOWN_KEY.IMPORT_ODCS}>
+                        <Box align="center" gap={2}>
+                          <Download01
+                            aria-hidden="true"
+                            className="tw:shrink-0 tw:text-fg-quaternary"
+                            size={16}
+                          />
+                          <Typography
+                            ellipsis
+                            className="tw:grow tw:text-gray-700"
+                            size="text-sm">
+                            {t('label.import-odcs')}
+                          </Typography>
+                        </Box>
+                      </Dropdown.Item>
+                    </Dropdown.Menu>
+                  </Dropdown.Popover>
+                </Dropdown.Root>
+              </>
+            }
+            icon={DataContractIcon}
+          />
+        </div>
       </>
     );
   }
 
-  const renderDescriptionSection = (contractData: DataContract) =>
-    !isDescriptionContentEmpty(contractData.description ?? '') && (
-      <div className="contract-card-items">
-        <div className="contract-card-header-container">
-          <Typography as="span" className="contract-card-header">
-            {t('label.description')}
-          </Typography>
-          <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
-        </div>
-
-        <RichTextEditorPreviewerV1
-          enableSeeMoreVariant
-          markdown={contractData.description ?? ''}
-        />
-      </div>
-    );
-
-  const renderSchemaSection = () =>
-    !isEmpty(schemaDetail) && (
-      <div className="contract-card-items" data-testid="schema-table-card">
-        <div className="contract-card-header-container">
-          <Typography as="span" className="contract-card-header">
-            {t('label.schema')}
-          </Typography>
-          <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
-        </div>
-
-        <ContractSchemaTable
-          contractStatus={constraintStatus['schema']}
-          latestSchemaValidationResult={latestContractResults?.schemaValidation}
-          schemaDetail={schemaDetail}
-        />
-      </div>
-    );
-
-  const renderSemanticsSection = (contractData: DataContract) =>
-    contractData?.semantics &&
-    contractData?.semantics.length > 0 && (
-      <div className="contract-card-items" data-testid="semantics-card">
-        <div className="contract-card-header-container">
-          <Typography as="span" className="contract-card-header">
-            {t('label.semantic-plural')}
-          </Typography>
-          <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
-        </div>
-
-        <ContractSemantics
-          contractStatus={constraintStatus['semantic']}
-          latestContractResults={latestContractResults}
-          semantics={contractData?.semantics}
-        />
-      </div>
-    );
-
   const renderExecutionHistorySection = (contractData: DataContract) =>
     contractData.id &&
     contractData.latestResult?.resultId && (
-      <div className="contract-card-items" data-testid="schema-table-card">
-        <div className="contract-card-header-container">
-          <Typography as="span" className="contract-card-header">
+      <div
+        className="contract-card-items tw:mb-8 tw:last:mb-0"
+        data-testid="schema-table-card">
+        <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
+          <Typography
+            as="span"
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+            size="text-sm"
+            weight="semibold">
             {t('label.execution-history')}
           </Typography>
           <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
@@ -730,11 +712,19 @@ const ContractDetail: React.FC<{
 
   return (
     <>
+      {contractToExport && (
+        <ODCSExportModal
+          contractId={contractToExport.id}
+          contractName={contractToExport.name}
+          onClose={handleExportModalClose}
+        />
+      )}
       <ContractImportModal
         entityId={entityId}
         entityName={entityName}
         entityType={entityType}
-        existingContract={contract}
+        // An inherited contract belongs to the parent: importing creates this asset's own one.
+        existingContract={contract?.inherited ? null : contract}
         format={importFormat}
         visible={isImportModalVisible}
         onClose={handleImportModalClose}
@@ -746,131 +736,30 @@ const ContractDetail: React.FC<{
           {mode === DataContractMode.YAML ? (
             <ContractYaml contract={contract} />
           ) : (
-            <div className="contract-detail-container">
+            <div className="contract-detail-container tw:w-19/20 tw:pl-4">
               {showContractStatusAlert && (
-                <div className="contract-card-items">
+                <div className="contract-card-items tw:mb-8 tw:last:mb-0">
                   <ContractStatusAlert
                     message={latestContractResults?.result ?? ''}
                   />
                 </div>
               )}
 
-              {renderDescriptionSection(contract)}
-
-              {(() => {
-                const contractWithInheritance =
-                  contract as ContractWithInheritance;
-                const termsOfUse = contractWithInheritance?.termsOfUse;
-                const termsContent =
-                  typeof termsOfUse === 'string'
-                    ? termsOfUse
-                    : termsOfUse?.content ?? '';
-                const isInherited =
-                  typeof termsOfUse === 'object' && termsOfUse?.inherited;
-
-                if (isDescriptionContentEmpty(termsContent)) {
-                  return null;
-                }
-
-                const inheritedIcon = isInherited ? (
-                  <Tooltip
-                    title={t('label.inherited-entity', {
-                      entity: t('label.terms-of-service'),
-                    })}>
-                    <TooltipTrigger>
-                      <ButtonUtility
-                        color="tertiary"
-                        icon={
-                          <InheritIcon
-                            className="inherit-icon cursor-pointer"
-                            width={16}
-                          />
-                        }
-                        size="sm"
-                      />
-                    </TooltipTrigger>
-                  </Tooltip>
-                ) : null;
-
-                return (
-                  <div className="contract-card-items">
-                    <div className="contract-card-header-container">
-                      <Box align="center" gap={1}>
-                        <Typography as="span" className="contract-card-header">
-                          {t('label.terms-of-service')}
-                        </Typography>
-                        {inheritedIcon}
-                      </Box>
-                      <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
-                    </div>
-
-                    <RichTextEditorPreviewerV1
-                      enableSeeMoreVariant
-                      markdown={termsContent}
-                    />
-                  </div>
-                );
-              })()}
-
-              <ContractSLA
+              <ContractDetailSections
                 contract={contract}
-                contractStatus={constraintStatus['sla']}
                 latestContractResults={latestContractResults}
               />
 
-              {renderSchemaSection()}
-
-              {!isEmpty(contract.security) &&
-                (() => {
-                  const inheritedIcon = contract.security?.inherited ? (
-                    <Tooltip
-                      title={t('label.inherited-entity', {
-                        entity: t('label.security'),
-                      })}>
-                      <TooltipTrigger>
-                        <ButtonUtility
-                          color="tertiary"
-                          icon={
-                            <InheritIcon
-                              className="inherit-icon cursor-pointer"
-                              width={16}
-                            />
-                          }
-                          size="sm"
-                        />
-                      </TooltipTrigger>
-                    </Tooltip>
-                  ) : null;
-
-                  return (
-                    <div
-                      className="contract-card-items"
-                      data-testid="security-card">
-                      <div className="contract-card-header-container">
-                        <Box align="center" gap={1}>
-                          <Typography
-                            as="span"
-                            className="contract-card-header">
-                            {t('label.security')}
-                          </Typography>
-                          {inheritedIcon}
-                        </Box>
-                        <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
-                      </div>
-
-                      <ContractSecurityCard security={contract.security} />
-                    </div>
-                  );
-                })()}
-
-              {renderSemanticsSection(contract)}
-
               {contract?.testSuite?.id && (
                 <div
-                  className="contract-card-items"
+                  className="contract-card-items tw:mb-8 tw:last:mb-0"
                   data-testid="data-quality-card">
-                  <div className="contract-card-header-container">
-                    <Typography as="span" className="contract-card-header">
+                  <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
+                    <Typography
+                      as="span"
+                      className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+                      size="text-sm"
+                      weight="semibold">
                       {t('label.quality')}
                     </Typography>
                     <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />

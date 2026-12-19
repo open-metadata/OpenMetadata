@@ -28,8 +28,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.csv.CSVFormat;
-import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.Pair;
@@ -81,7 +79,8 @@ public class DriveServiceRepository extends ServiceEntityRepository<DriveService
     List<Directory> directories =
         repository.listAllForCSV(
             repository.getFields("name,owners,tags,domains,extension"),
-            driveService.getFullyQualifiedName());
+            driveService.getFullyQualifiedName(),
+            user);
 
     directories.sort(Comparator.comparing(EntityInterface<?>::getFullyQualifiedName));
     return new DriveServiceCsv(driveService, user, recursive)
@@ -148,26 +147,8 @@ public class DriveServiceRepository extends ServiceEntityRepository<DriveService
         addEntityToCSV(csvFile, directory, DIRECTORY);
         DirectoryRepository directoryRepository =
             (DirectoryRepository) Entity.getEntityRepository(DIRECTORY);
-        String dirCsv =
-            directoryRepository.exportToCsv(
-                directory.getFullyQualifiedName(), importedBy, recursive);
-        if (dirCsv != null && !dirCsv.isEmpty()) {
-          try {
-            // Parse the CSV content
-            CSVParser parser = CSVParser.parse(dirCsv, CSVFormat.DEFAULT.withFirstRecordAsHeader());
-            for (CSVRecord record : parser) {
-              // Convert the CSV record to a List<String>
-              List<String> recordList = new ArrayList<>();
-              for (int i = 0; i < record.size(); i++) {
-                recordList.add(record.get(i));
-              }
-              // Add the record to the CSV file using the overridden addRecord method
-              this.addRecord(csvFile, recordList);
-            }
-          } catch (Exception e) {
-            LOG.error("Error parsing directory CSV: {}", e.getMessage());
-          }
-        }
+        directoryRepository.appendToCsv(
+            directory.getFullyQualifiedName(), importedBy, recursive, csvFile);
 
         exported++;
         if (exported % DEFAULT_BATCH_SIZE == 0 || exported == total) {
@@ -195,7 +176,12 @@ public class DriveServiceRepository extends ServiceEntityRepository<DriveService
           FullyQualifiedName.add(service.getFullyQualifiedName(), csvRecord.get(0));
       Directory directory;
       try {
-        directory = Entity.getEntityByName(DIRECTORY, directoryFqn, "*", Include.NON_DELETED);
+        directory =
+            Entity.getEntityByName(
+                DIRECTORY,
+                directoryFqn,
+                fieldsForWriteBack(DIRECTORY, "service", "parent"),
+                Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("Directory not found: {}, it will be created with Import.", directoryFqn);
         directory =

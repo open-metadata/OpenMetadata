@@ -45,6 +45,10 @@ class BaseTableCustomSQLQueryValidator(BaseTestValidator):
     # The user's query is executed as written, so the sampler never sees it.
     BYPASSES_SAMPLER = True
 
+    # `threshold` here is the result the query is expected to return, compared through the test
+    # case's own `operator`, not a deviation the verdict tolerates.
+    THRESHOLD_IS_TOLERANCE = False
+
     def _run_validation(self) -> TestCaseResult:
         """Execute the specific test validation logic
 
@@ -78,16 +82,11 @@ class BaseTableCustomSQLQueryValidator(BaseTestValidator):
             default=0,
         )
 
-        strategy = self.get_test_case_param_value(
-            self.test_case.parameterValues,  # type: ignore
-            "strategy",
-            Strategy,
-        )
+        strategy = self._get_strategy()
 
         operator = cast(str, operator)  # satisfy mypy  # noqa: TC006
         sql_expression = cast(str, sql_expression)  # satisfy mypy  # noqa: TC006
         threshold = cast(float, threshold)  # satisfy mypy  # noqa: TC006
-        strategy = cast(Strategy, strategy)  # satisfy mypy  # noqa: TC006
 
         row_count = None
         try:
@@ -139,6 +138,21 @@ class BaseTableCustomSQLQueryValidator(BaseTestValidator):
             failed_rows=failed_rows,
             passed_rows=passed_rows,
         )
+
+    def _get_strategy(self) -> Strategy:
+        """Read `strategy` in any case, ignoring surrounding spaces; a missing or blank value is ROWS
+
+        ROWS is the definition's default, so a test without a strategy is treated like ROWS,
+        failed-row samples included.
+        """
+        raw_strategy = self.get_test_case_param_value(
+            self.test_case.parameterValues,  # type: ignore
+            "strategy",
+            str,
+            default="",
+        )
+        value = str(raw_strategy).strip().upper()
+        return Strategy(value) if value else Strategy.ROWS
 
     def _aborted(self, msg: str) -> TestCaseResult:
         logger.error(msg)
@@ -217,12 +231,9 @@ class BaseTableCustomSQLQueryValidator(BaseTestValidator):
         if operator in (">", ">="):
             passed_rows = len_rows
             failed_rows = (row_count - len_rows) if row_count else 0
-        elif operator in ("<", "<="):
-            passed_rows = row_count - len_rows
+        elif operator in ("<", "<=", "=="):
+            passed_rows = (row_count - len_rows) if row_count else 0
             failed_rows = len_rows
-        elif operator == "==":
-            passed_rows = len_rows
-            failed_rows = row_count - len_rows
         else:
             passed_rows = len_rows
             failed_rows = 0
@@ -252,21 +263,18 @@ class BaseTableCustomSQLQueryValidator(BaseTestValidator):
     def _calculate_less_than_failure(self, len_rows: int, row_count: int) -> tuple[int, int]:
         """Calculate rows for < or <= operator failure (expected fewer rows)"""
         failed_rows = len_rows
-        passed_rows = row_count - failed_rows
+        passed_rows = (row_count - failed_rows) if row_count else 0
 
         return max(0, passed_rows), max(0, failed_rows)
 
     def _calculate_equal_failure(self, threshold: int, len_rows: int, row_count: int) -> tuple[int, int]:
-        """Calculate rows for == operator failure (expected exact count)"""
+        """Calculate rows for == operator failure (expected exact count)
+
+        The rows the result is off by, above or below the expected count, are the failed rows.
+        """
+        failed_rows = abs(len_rows - threshold)
         if row_count:
-            if len_rows > threshold:
-                failed_rows = len_rows - threshold
-                passed_rows = row_count - failed_rows
-            else:
-                failed_rows = row_count - len_rows
-                passed_rows = len_rows
-        else:
-            failed_rows = abs(len_rows - threshold)
-            passed_rows = 0
+            failed_rows = min(failed_rows, row_count)
+        passed_rows = (row_count - failed_rows) if row_count else 0
 
         return max(0, passed_rows), max(0, failed_rows)

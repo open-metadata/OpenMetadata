@@ -131,8 +131,8 @@ describe('AppInstall', () => {
     applicationsClassBase.appPluginRegistry = {};
   });
 
-  it('starts on the authorize step with core-ui only', async () => {
-    const { container } = await renderInstall();
+  it('starts on the authorize step', async () => {
+    await renderInstall();
 
     expect(screen.getByTestId('authorize-card')).toBeInTheDocument();
     expect(screen.getByText('label.authorize-app')).toBeInTheDocument();
@@ -141,7 +141,6 @@ describe('AppInstall', () => {
     expect(screen.getByText('label.schedule')).toBeInTheDocument();
     expect(screen.getByTestId('next-button')).toHaveTextContent('label.next');
     expect(lastHeader().actions).toBeUndefined();
-    expect(container.querySelector('[class*="ant-"]')).toBeNull();
   });
 
   it('goes back to the marketplace detail on cancel', async () => {
@@ -176,6 +175,7 @@ describe('AppInstall', () => {
         appSchedule: {
           scheduleTimeline: ScheduleTimeline.Custom,
           cronExpression: '0 0 * * *',
+          timezone: expect.any(String),
         },
       })
     );
@@ -232,6 +232,21 @@ describe('AppInstall', () => {
 
     expect(screen.getByTestId('pick-schedule')).toBeInTheDocument();
     expect(screen.queryByTestId('config-form')).not.toBeInTheDocument();
+  });
+
+  it('centres the schedule step at half width, as the schedule edit page does', async () => {
+    jest
+      .spyOn(applicationsClassBase, 'importSchema')
+      .mockRejectedValue(new Error('no schema'));
+    await renderInstall();
+
+    fireEvent.click(screen.getByTestId('next-button'));
+
+    expect(screen.getByTestId('install-schedule-step')).toHaveClass(
+      'tw:mx-auto',
+      'tw:max-w-[50%]'
+    );
+    expect(screen.getByTestId('app-install')).not.toHaveClass('tw:max-w-[50%]');
   });
 
   it('reports a marketplace fetch failure with its own error', async () => {

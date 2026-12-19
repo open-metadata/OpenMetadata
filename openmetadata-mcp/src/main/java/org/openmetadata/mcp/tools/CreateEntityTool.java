@@ -1,5 +1,6 @@
 package org.openmetadata.mcp.tools;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonMappingException;
@@ -8,22 +9,26 @@ import jakarta.ws.rs.core.Response;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemorySourceType;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
@@ -34,7 +39,9 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.resources.teams.TeamGrantAuthorizer;
 import org.openmetadata.service.rules.RuleEngine;
+import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
@@ -65,6 +72,11 @@ public class CreateEntityTool implements McpTool {
   private static final String DESCRIPTION = "description";
   private static final String EXTENSION = "extension";
   private static final String ATTRIBUTES = "attributes";
+  private static final String ENTITY_TYPE = "entityType";
+  private static final String DATA_PRODUCTS = "dataProducts";
+  private static final Set<String> SUPPORTED_PARAMETERS =
+      Stream.concat(SHARED.stream(), Stream.of(ENTITY_TYPE, ATTRIBUTES))
+          .collect(Collectors.toUnmodifiableSet());
 
   @Override
   public Map<String, Object> execute(
@@ -72,19 +84,25 @@ public class CreateEntityTool implements McpTool {
       Limits limits,
       CatalogSecurityContext securityContext,
       Map<String, Object> params) {
-    String entityType = CommonUtils.requireNonBlank(params.get("entityType"), "entityType");
+    CommonUtils.rejectUnsupportedParameters(params, SUPPORTED_PARAMETERS);
+    String entityType = CommonUtils.requireNonBlank(params.get(ENTITY_TYPE), ENTITY_TYPE);
     EntityCreationSpec type = EntityCreationSpec.resolve(entityType);
+    CommonUtils.refuseImpersonatedGrantWrite(securityContext, entityType);
     String userName = CommonUtils.principal(securityContext);
     EntityInterface<?> entity = buildEntity(type, params, userName);
     Boolean requestedMutuallyExclusive = requestedMutuallyExclusive(entity);
 
     applyRepositoryDefaults(entity);
     authorizeCreate(authorizer, limits, securityContext, entityType, entity);
-    RuleEngine.getInstance().evaluate(entity);
+    if (!RuleEngine.dependsOnInheritedDomains(entity)) {
+      RuleEngine.getInstance().evaluate(entity);
+    }
     RestUtil.PutResponse<EntityInterface<?>> response = persist(type, entity, userName);
 
     Map<String, Object> result =
-        McpResponseUtils.compact(response.getEntity(), response.getChangeType());
+        McpResponseUtils.compact(
+            CommonUtils.withVisibleEvidence(response.getEntity(), authorizer, securityContext),
+            response.getChangeType());
     addClassificationWarning(
         requestedMutuallyExclusive, response.getEntity(), response.getChangeType(), result);
     return result;
@@ -101,6 +119,27 @@ public class CreateEntityTool implements McpTool {
         new CreateResourceContext<>(entityType, entity);
     limits.enforceLimits(securityContext, resourceContext, operationContext);
     authorizer.authorize(securityContext, operationContext, resourceContext);
+    authorizeTeamGrants(authorizer, securityContext, entity);
+    // As TeamResource.create: the persona a Group hands its members is admin only, and never set
+    // while impersonating, since it outlives the request.
+    if (entity instanceof Team team && team.getDefaultPersona() != null) {
+      if (securityContext.impersonatedUser() != null) {
+        throw new AuthorizationException(
+            "Impersonated requests cannot set a team's default persona");
+      }
+      authorizer.authorizeAdmin(securityContext);
+    }
+  }
+
+  /**
+   * As TeamResource.create: a new team has nothing stored, so every role, policy and parent it
+   * carries is a grant to its members, and only who REST lets add them may.
+   */
+  private static void authorizeTeamGrants(
+      Authorizer authorizer, CatalogSecurityContext securityContext, EntityInterface<?> entity) {
+    if (entity instanceof Team team) {
+      TeamGrantAuthorizer.authorize(authorizer, securityContext, new Team(), team);
+    }
   }
 
   private static RestUtil.PutResponse<EntityInterface<?>> persist(
@@ -162,10 +201,39 @@ public class CreateEntityTool implements McpTool {
     return entity;
   }
 
+  // The hierarchy references of domains, glossary terms, teams and tags are resolved as the type
+  // each field holds, as the REST mappers build them, before authorization reads them: the
+  // attributes bind straight to the entity class.
   private static void applyRepositoryDefaults(EntityInterface<?> entity) {
     if (entity instanceof Tag tag) {
       deriveTagClassification(tag);
     }
+    if (entity instanceof Domain domain) {
+      domain.setParent(resolveAs(Entity.DOMAIN, domain.getParent()));
+    }
+    if (entity instanceof GlossaryTerm term) {
+      term.setGlossary(resolveAs(Entity.GLOSSARY, term.getGlossary()));
+      term.setParent(resolveAs(Entity.GLOSSARY_TERM, term.getParent()));
+    }
+    if (entity instanceof Team team && team.getParents() != null) {
+      team.getParents().replaceAll(parent -> resolveAs(Entity.TEAM, parent));
+    }
+  }
+
+  /** The persisted reference the caller's reference names, looked up as {@code entityType}. */
+  private static EntityReference resolveAs(String entityType, EntityReference reference) {
+    if (reference == null) {
+      return null;
+    }
+    EntityReference resolved =
+        Entity.getEntityReference(reference.withType(entityType), Include.NON_DELETED);
+    if (resolved == null) {
+      throw new IllegalArgumentException(
+          "A reference to a '"
+              + entityType
+              + "' needs an 'id' or a 'fullyQualifiedName'. Nothing was created.");
+    }
+    return resolved;
   }
 
   private static void deriveTagClassification(Tag tag) {
@@ -177,11 +245,11 @@ public class CreateEntityTool implements McpTool {
             "Attribute 'classification' is required for a tag unless 'parent' identifies a parent"
                 + " tag. Nothing was created.");
       }
-      tag.setClassification(Entity.getEntityReference(classification, Include.NON_DELETED));
+      tag.setClassification(resolveAs(Entity.CLASSIFICATION, classification));
       return;
     }
 
-    EntityReference resolvedParent = Entity.getEntityReference(parent, Include.NON_DELETED);
+    EntityReference resolvedParent = resolveAs(Entity.TAG, parent);
     tag.setParent(resolvedParent);
     String derivedClassification =
         FullyQualifiedName.split(resolvedParent.getFullyQualifiedName())[0];
@@ -192,8 +260,7 @@ public class CreateEntityTool implements McpTool {
               .withFullyQualifiedName(derivedClassification);
     }
 
-    EntityReference resolvedClassification =
-        Entity.getEntityReference(classification, Include.NON_DELETED);
+    EntityReference resolvedClassification = resolveAs(Entity.CLASSIFICATION, classification);
     if (!derivedClassification.equals(resolvedClassification.getFullyQualifiedName())) {
       throw new IllegalArgumentException(
           "Tag classification '"
@@ -214,8 +281,10 @@ public class CreateEntityTool implements McpTool {
     entity.setDescription(
         DescriptionSanitizer.sanitize(CommonUtils.optString(params, DESCRIPTION)));
     entity.setDisplayName(CommonUtils.optString(params, "displayName"));
-    entity.setOwners(owners(params, "owners"));
-    entity.setReviewers(owners(params, "reviewers"));
+    entity.setOwners(EntityRepository.validateOwners(people(params, "owners")));
+    List<EntityReference> reviewers = people(params, "reviewers");
+    EntityRepository.validateReviewers(reviewers);
+    entity.setReviewers(reviewers);
     entity.setTags(tags(params));
     entity.setDomains(domains(params));
     entity.setExtension(CommonUtils.extension(params));
@@ -368,18 +437,14 @@ public class CreateEntityTool implements McpTool {
     return absent;
   }
 
-  /**
-   * Resolves names to references, failing on any that do not resolve. The helper the individual
-   * create tools used returned only what it could resolve and said nothing about the rest.
-   */
-  private static List<EntityReference> owners(Map<String, Object> params, String key) {
+  private static List<EntityReference> people(Map<String, Object> params, String key) {
     Object raw = params.get(key);
-    return raw == null ? null : CommonUtils.requireTeamsOrUsers(raw, key);
+    return raw == null ? null : CommonUtils.readUserOrTeamReferences(raw, key);
   }
 
   private static List<TagLabel> tags(Map<String, Object> params) {
     Object raw = params.get("tags");
-    return raw == null ? null : CommonUtils.buildTagLabels(raw);
+    return raw == null ? null : CommonUtils.readTagLabels(raw);
   }
 
   private static List<EntityReference> domains(Map<String, Object> params) {
@@ -397,7 +462,8 @@ public class CreateEntityTool implements McpTool {
    */
   private static Map<String, Object> attributes(
       EntityCreationSpec type, Set<String> bindable, Map<String, Object> params) {
-    Map<String, Object> attributes = asMap(params.get(ATTRIBUTES));
+    Map<String, Object> attributes = new HashMap<>(asMap(params.get(ATTRIBUTES)));
+    normalizeSpreadsheetParent(type, attributes);
     rejectShadowed(attributes);
     Set<String> accepted =
         bindable.stream().filter(name -> !SHARED.contains(name)).collect(Collectors.toSet());
@@ -411,7 +477,36 @@ public class CreateEntityTool implements McpTool {
                   + " are required.",
               unknown, type.entityType(), accepted));
     }
+    attributes.computeIfPresent(
+        DATA_PRODUCTS,
+        (key, value) ->
+            listOrEmpty(JsonUtils.readOrConvertValues(value, Object.class)).stream()
+                .map(CreateEntityTool::resolveDataProduct)
+                .toList());
     return attributes;
+  }
+
+  private static EntityReference resolveDataProduct(Object product) {
+    final EntityReference reference =
+        product instanceof String name
+            ? new EntityReference().withFullyQualifiedName(name)
+            : JsonUtils.convertValue(product, EntityReference.class);
+    if (reference == null) {
+      throw new IllegalArgumentException(
+          "Attribute 'dataProducts' must contain data product FQNs or references.");
+    }
+    return resolveAs(Entity.DATA_PRODUCT, reference);
+  }
+
+  private static void normalizeSpreadsheetParent(
+      EntityCreationSpec type, Map<String, Object> attributes) {
+    if (Entity.SPREADSHEET.equals(type.entityType()) && attributes.containsKey("parent")) {
+      if (attributes.containsKey("directory")) {
+        throw new IllegalArgumentException(
+            "Specify either 'parent' or 'directory' for a spreadsheet.");
+      }
+      attributes.put("directory", attributes.remove("parent"));
+    }
   }
 
   /** A shared field belongs in its own parameter; silently letting it through would shadow one. */

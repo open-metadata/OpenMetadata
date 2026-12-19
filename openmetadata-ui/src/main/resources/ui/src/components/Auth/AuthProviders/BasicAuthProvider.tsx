@@ -11,8 +11,9 @@
  *  limitations under the License.
  */
 
+import { toast } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
-import { ReactNode, useCallback, useMemo } from 'react';
+import { ReactNode, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -56,6 +57,8 @@ const BasicAuthProvider = ({ children }: BasicAuthProps) => {
   const { handleSuccessfulLogin, handleFailedLogin, handleSuccessfulLogout } =
     useAuthProvider();
 
+  const loginErrorToastRef = useRef<string>();
+
   const handleLogin = useCallback(
     async (email: string, password: string) => {
       try {
@@ -83,9 +86,21 @@ const BasicAuthProvider = ({ children }: BasicAuthProps) => {
           // reset web analytic session
           resetWebAnalyticSession();
         } catch (error) {
-          const err = error as AxiosError<{ code: number; message: string }>;
+          // The login servlet reports failures as `error`, the REST API as
+          // `message`. Showing either keeps a lockout from reading as a wrong
+          // password.
+          const err = error as AxiosError<{ message?: string; error?: string }>;
 
-          showErrorToast(err.response?.data.message ?? LOGIN_FAILED_ERROR);
+          // Replace the previous attempt's error rather than stacking under it,
+          // so the latest result (e.g. the lockout notice) is the one shown.
+          if (loginErrorToastRef.current) {
+            toast.dismiss(loginErrorToastRef.current);
+          }
+          loginErrorToastRef.current = showErrorToast(
+            err.response?.data?.message ??
+              err.response?.data?.error ??
+              LOGIN_FAILED_ERROR
+          );
           handleFailedLogin();
         }
       } catch (err) {

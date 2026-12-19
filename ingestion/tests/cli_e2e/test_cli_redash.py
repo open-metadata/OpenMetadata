@@ -43,8 +43,9 @@ class RedashCliTest(CliCommonDashboard.TestSuite):
     def get_excludes_datamodels(self) -> list[str]:
         return []
 
+    # Text-box widgets are not charts: their text is the dashboard description.
     def expected_dashboards_and_charts(self) -> int:
-        return 9
+        return 7
 
     def expected_lineage(self) -> int:
         return 0
@@ -59,7 +60,7 @@ class RedashCliTest(CliCommonDashboard.TestSuite):
         return 0
 
     def expected_filtered_mix(self) -> int:
-        return 3
+        return 2
 
     def expected_filtered_sink_mix(self) -> int:
         return 4

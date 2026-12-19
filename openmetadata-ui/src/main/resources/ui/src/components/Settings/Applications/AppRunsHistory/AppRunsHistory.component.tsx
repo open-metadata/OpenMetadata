@@ -15,14 +15,16 @@ import {
   Box,
   Button,
   Dialog,
-  EmptyPlaceholder,
   Modal,
   ModalOverlay,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { ClockRewind } from '@openmetadata/ui-core-components/icons';
+import {
+  ClockRewind,
+  Settings01,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { isNull, noop } from 'lodash';
+import { isEmpty, isNull, noop } from 'lodash';
 import {
   forwardRef,
   useCallback,
@@ -62,6 +64,7 @@ import {
 } from '../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
+import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import FormBuilderV1 from '../../../common/FormBuilderV1/FormBuilderV1';
 import LogViewerModal from '../../../common/LogViewerModal/LogViewerModal.component';
 import { PagingHandlerParams } from '../../../common/NextPrevious/NextPrevious.interface';
@@ -82,13 +85,13 @@ import {
 const RUN_CONFIG_FORM_CONTEXT = { flatPropertyLayout: true };
 
 // Statuses in which an app run has already finished, so it can no longer be stopped.
-const TERMINAL_APP_RUN_STATUSES: Status[] = [
+const TERMINAL_APP_RUN_STATUSES: Set<Status> = new Set([
   Status.Success,
   Status.Failed,
   Status.Stopped,
   Status.Completed,
   Status.StopInProgress,
-];
+]);
 
 // No inner scroll: the stats grow with their rows and the page scrolls as a whole.
 const renderAppLogsRow = (record: AppRunRecordWithId) => (
@@ -102,6 +105,8 @@ const AppRunsHistory = forwardRef(
       maxRecords,
       jsonSchema,
       showPagination = true,
+      onViewRunConfig,
+      variant,
     }: AppRunsHistoryProps,
     ref
   ) => {
@@ -212,17 +217,22 @@ const AppRunsHistory = forwardRef(
         if (!jsonSchema) {
           return;
         }
+        if (onViewRunConfig) {
+          onViewRunConfig(record);
+
+          return;
+        }
         setShowConfigModal(true);
         setAppRunRecordConfig(record.config ?? {});
       },
-      [jsonSchema]
+      [jsonSchema, onViewRunConfig]
     );
 
     const getActionButton = useCallback(
       (record: AppRunRecordWithId) => {
         const canStopAppRun =
           !record.isSynthetic &&
-          !TERMINAL_APP_RUN_STATUSES.includes(record.status as Status) &&
+          !TERMINAL_APP_RUN_STATUSES.has(record.status as Status) &&
           Boolean(appData?.supportsInterrupt);
 
         return (
@@ -518,12 +528,14 @@ const AppRunsHistory = forwardRef(
             rowExpandable: (record) =>
               !showLogAction(record) && hasAppRunStats(record),
             expandedRowKeys,
+            onExpandedRowsChange: (keys) =>
+              setExpandedRowKeys(keys.map(String)),
           }}
           loading={isLoading}
           locale={{
             emptyText: (
               <Box className="tw:relative tw:min-h-60">
-                <EmptyPlaceholder
+                <NoDataPlaceholder
                   icon={ClockRewind}
                   title={t('message.no-data-available')}
                 />
@@ -533,6 +545,7 @@ const AppRunsHistory = forwardRef(
           pagination={false}
           rowKey="id"
           size="small"
+          variant={variant}
         />
 
         {isStopModalOpen && (
@@ -572,7 +585,7 @@ const AppRunsHistory = forwardRef(
               width={800}
               onClose={() => setShowConfigModal(false)}>
               <Dialog.Content>
-                {jsonSchema && (
+                {jsonSchema && !isEmpty(jsonSchema.properties) ? (
                   <FormBuilderV1
                     hideFooter
                     readonly
@@ -582,6 +595,16 @@ const AppRunsHistory = forwardRef(
                     uiSchema={UiSchema}
                     onSubmit={noop}
                   />
+                ) : (
+                  <Box className="tw:relative tw:min-h-60">
+                    <NoDataPlaceholder
+                      data-testid="app-run-config-empty"
+                      icon={Settings01}
+                      title={t('label.no-entity', {
+                        entity: t('label.configuration'),
+                      })}
+                    />
+                  </Box>
                 )}
               </Dialog.Content>
               <Dialog.Footer>

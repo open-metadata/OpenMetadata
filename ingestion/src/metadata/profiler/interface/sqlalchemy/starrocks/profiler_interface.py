@@ -25,9 +25,6 @@ from metadata.ingestion.source.database.starrocks.profiler.system_tables_profile
 from metadata.profiler.interface.sqlalchemy.stored_statistics_profiler import (
     ProfilerWithStatistics,
 )
-from metadata.utils.logger import profiler_interface_registry_logger
-
-logger = profiler_interface_registry_logger()
 
 
 class StarRocksProfilerInterface(ProfilerWithStatistics, StarRocksStoredStatisticsSource):

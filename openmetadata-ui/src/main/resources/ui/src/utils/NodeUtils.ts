@@ -224,6 +224,8 @@ const getNodeConfigFromSavedData = (node: Node): NodeConfig => ({
   batchSize: orDefault(node.data.batchSize, 100),
   dataAssetFilters: orDefault(node.data.dataAssetFilters, []),
   triggerFilter: orDefault(node.data.triggerFilter, ''),
+  approvalMode: node.data.approvalMode,
+  triggeringBots: asArray(node.data.triggeringBots),
 });
 
 const getTriggerConfig = (trigger: WorkflowDefinition['trigger']) =>
@@ -329,6 +331,8 @@ const getNodeConfigFromStartNode = (
       entityTypes
     ),
     triggerFilter: getStartNodeTriggerFilter(trigger, config, entityTypes),
+    approvalMode: config.approvalMode,
+    triggeringBots: asArray(config.triggeringBots),
   };
 };
 

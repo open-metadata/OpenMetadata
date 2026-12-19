@@ -12,12 +12,40 @@ public class Workflow {
   public static final String INGESTION_PIPELINE_ID_VARIABLE = "ingestionPipelineId";
   public static final String RELATED_ENTITY_VARIABLE = "relatedEntity";
   public static final String RELATED_ENTITY_ID_VARIABLE = "relatedEntityId";
+  // Carries the single edit's approval-gated change (a ChangeDescription-shaped diff) on the signal
+  // that the gate raises when it holds a change. The trigger filter reads it to evaluate the fields
+  // and the proposed entity for exactly that edit, rather than the requester's accumulated hold.
+  public static final String PENDING_HELD_CHANGE_VARIABLE = "pendingHeldChange";
+  // The entity version the triggering event produced. Its change, read from the entity's history,
+  // is the edit the run judges, even when a later edit has replaced the entity's current change.
+  public static final String TRIGGERING_VERSION_VARIABLE = "triggeringVersion";
+  // The type of the change event that started the run. Only a create may carry no change to judge.
+  public static final String TRIGGERING_EVENT_TYPE_VARIABLE = "triggeringEventType";
+  // Set on the run a lifecycle starts after an approved status request moved its entity.
+  public static final String LIFECYCLE_RESTART_VARIABLE = "lifecycleRestart";
+  // The user of the one bot that made the triggering change, set only when some workflow on the
+  // entity type lists that bot in triggeringBots. Each workflow's trigger filter starts the run
+  // only
+  // if its own triggeringBots list contains this bot.
+  public static final String CHANGED_BY_BOT_VARIABLE = "changedByBot";
+  // Set only on a run started because a field the entity inherits changed on a parent: the
+  // parent and the fields, as an InheritedChange. The run judges that change instead of the
+  // entity's own stored one, which the parent's edit never touched.
+  public static final String INHERITED_CHANGE_VARIABLE = "inheritedChange";
   public static final String ENTITY_LIST_VARIABLE = "entityList";
   public static final String BATCH_SINK_PROCESSED_VARIABLE = "batchSinkProcessed";
   public static final String TRIGGERING_OBJECT_ID_VARIABLE = "triggeringObjectId";
   public static final String RECOGNIZER_FEEDBACK = "recognizerFeedback";
   public static final String RESULT_VARIABLE = "result";
   public static final String UPDATED_BY_VARIABLE = "updatedBy";
+  // Global variables a rejected approval leaves for the steps after it: the reviewer's comment and
+  // who rejected
+  // (ADR:2026-10-21-a-rejected-lifecycle-approval-asks-for-a-revision-and-the-next-edit-resubmits-it).
+  public static final String REJECTION_COMMENT_VARIABLE = "rejectionComment";
+  public static final String REJECTED_BY_VARIABLE = "rejectedBy";
+  public static final String CHANGE_REQUEST_ID_VARIABLE = "changeRequestId";
+  public static final String CHANGE_REQUEST_REVISION_VARIABLE = "changeRequestRevision";
+  public static final String CHANGE_REQUEST_WORKFLOW_VARIABLE = "changeRequestWorkflow";
   public static final String STAGE_INSTANCE_STATE_ID_VARIABLE = "stageInstanceStateId";
   public static final String WORKFLOW_INSTANCE_EXECUTION_ID_VARIABLE =
       "workflowInstanceExecutionId";
@@ -36,6 +64,15 @@ public class Workflow {
   // WorkflowInstance record, so this string stays fixed for the whitelist match.
   public static final String TERMINATED_BY_ADMIN =
       "Workflow instance terminated by an administrator";
+  // Cause string passed to deleteProcessInstance when a user closes the task the process waits on.
+  // Whitelisted in WorkflowFailureListener so PROCESS_CANCELLED stays silent for it.
+  public static final String TASK_CLOSED_BY_USER =
+      "Workflow process ended because its task was closed";
+  // Cause string passed to deleteProcessInstance, and the comment closing its task, when a newer
+  // run finds the asset's review decided, or being decided, by a reviewer of an earlier run.
+  // Whitelisted in WorkflowFailureListener so PROCESS_CANCELLED stays silent for it.
+  public static final String YIELDED_TO_REVIEW_DECISION =
+      "A reviewer of an earlier run decided the asset's review first";
   public static final String APPROVE_CONDITION = "approve";
   public static final String REJECT_CONDITION = "reject";
   public static final String LEGACY_APPROVE_CONDITION = "true";

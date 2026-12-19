@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**1917 endpoints** across 75 resource packages · 1907 carry a summary.
+**2049 endpoints** across 76 resource packages · 2039 carry a summary.
 
 ## (root)
 
@@ -35,6 +35,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/activity/entity/{entityType}/name/{fqn}` | Get activity for a specific entity by fully qualified name |
 | `GET` | `/v1/activity/entity/{entityType}/{entityId}` | Get activity for a specific entity by ID |
 | `GET` | `/v1/activity/following` | Get activity feed for entities the current user follows |
+| `GET` | `/v1/activity/mentions` | Get activity whose replies mention the current user |
 | `GET` | `/v1/activity/my-feed` | Get personalized activity feed for current user |
 | `GET` | `/v1/activity/user/{userId}` | Get activity by a specific user |
 | `DELETE` | `/v1/activity/{id}/reaction/{reactionType}` | Remove a reaction from an activity event |
@@ -374,12 +375,17 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/contextCenter/memories` | List context memories |
 | `POST` | `/v1/contextCenter/memories` | Create a memory |
 | `PUT` | `/v1/contextCenter/memories` | Create or update a memory |
+| `GET` | `/v1/contextCenter/memories/derivations` | List the memories entities were derived from |
+| `GET` | `/v1/contextCenter/memories/extractedApproval` | Preview approving a document's extracted memories |
+| `PUT` | `/v1/contextCenter/memories/extractedApproval` | Approve a document's extracted memories |
+| `GET` | `/v1/contextCenter/memories/extractionAvailability` | Get whether memories can be extracted |
 | `DELETE` | `/v1/contextCenter/memories/name/{fqn}` | Delete a memory by fully qualified name |
 | `GET` | `/v1/contextCenter/memories/name/{fqn}` | Get a memory by fully qualified name |
 | `PUT` | `/v1/contextCenter/memories/restore` | Restore a soft-deleted memory |
 | `DELETE` | `/v1/contextCenter/memories/{id}` | Delete a memory by id |
 | `GET` | `/v1/contextCenter/memories/{id}` | Get a memory by id |
 | `PATCH` | `/v1/contextCenter/memories/{id}` | Update a memory |
+| `PUT` | `/v1/contextCenter/memories/{id}/outcomes` | Record a memory's outcome counters |
 | `DELETE` | `/v1/contextCenter/memories/{id}/pin` | Unpin a memory |
 | `PUT` | `/v1/contextCenter/memories/{id}/pin` | Pin a memory |
 | `GET` | `/v1/contextCenter/memories/{id}/versions` | List context memory versions |
@@ -393,6 +399,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/csvAsyncJobs` | List CSV import and export jobs |
 | `GET` | `/v1/csvAsyncJobs/{jobId}` | Get a CSV import or export job |
 | `PUT` | `/v1/csvAsyncJobs/{jobId}/cancel` | Cancel a CSV import or export job |
+| `GET` | `/v1/csvAsyncJobs/{jobId}/import-result` | Get the result of a completed import job |
 | `GET` | `/v1/csvAsyncJobs/{jobId}/result` | Download the CSV produced by a completed export job |
 
 ## dashboards
@@ -716,6 +723,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/domains/name/{fqn}/assets` | Get assets for a domain by name |
 | `DELETE` | `/v1/domains/name/{name}` | Delete a domain by name |
 | `GET` | `/v1/domains/name/{name}` | Get a domain by name |
+| `GET` | `/v1/domains/styles` | List domain and data product styles |
 | `GET` | `/v1/domains/{fqn}/tasks` | List tasks for a domain |
 | `DELETE` | `/v1/domains/{id}` | Delete a domain by Id |
 | `GET` | `/v1/domains/{id}` | Get a domain by Id |
@@ -841,7 +849,12 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/contextCenter/drive/files/{id}` | Get a file by ID |
 | `PATCH` | `/v1/contextCenter/drive/files/{id}` | Update a file via JSON Patch |
 | `GET` | `/v1/contextCenter/drive/files/{id}/download` | Download a file by ID |
+| `POST` | `/v1/contextCenter/drive/files/{id}/extract` | Extract or retry a file's memories |
 | `PUT` | `/v1/contextCenter/drive/files/{id}/move` | Move a drive file to a different folder |
+| `GET` | `/v1/contextCenter/drive/files/{id}/passages` | Search a file's extracted text |
+| `GET` | `/v1/contextCenter/drive/files/{id}/passages/{index}` | Read a file passage by index |
+| `DELETE` | `/v1/contextCenter/drive/files/{id}/relatedEntities` | Unlink data assets from a file |
+| `PUT` | `/v1/contextCenter/drive/files/{id}/relatedEntities` | Link data assets to a file |
 | `GET` | `/v1/contextCenter/drive/folders` | List folders |
 | `POST` | `/v1/contextCenter/drive/folders` | Create a folder |
 | `PUT` | `/v1/contextCenter/drive/folders` | Create or update a folder |
@@ -979,6 +992,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 |---|---|---|
 | `GET` | `/v1/events/subscriptions` | List all available Event Subscriptions |
 | `POST` | `/v1/events/subscriptions` | Create a new Event Subscription |
+| `POST` | `/v1/events/subscriptions` | Get what a selection of sources supports |
 | `PUT` | `/v1/events/subscriptions` | Updated an existing or create a new Event Subscription |
 | `DELETE` | `/v1/events/subscriptions/async/{id}` | Asynchronously delete an Event Subscription by Id |
 | `GET` | `/v1/events/subscriptions/history` |  |
@@ -988,6 +1002,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/events/subscriptions/id/{id}/listSuccessfullySentChangeEvents` | Get successfully sent change events for an alert |
 | `GET` | `/v1/events/subscriptions/id/{subscriptionId}/diagnosticInfo` | Get event subscription diagnostic info |
 | `GET` | `/v1/events/subscriptions/id/{subscriptionId}/eventsRecord` | Get event subscription events record |
+| `GET` | `/v1/events/subscriptions/id/{subscriptionId}/scheduling` | Get how an event subscription is scheduled |
 | `GET` | `/v1/events/subscriptions/listAllFailedEvents` | Get all failed events |
 | `GET` | `/v1/events/subscriptions/name/{eventSubscriptionName}` | Get an Event Subscription by name |
 | `GET` | `/v1/events/subscriptions/name/{eventSubscriptionName}/destinations` | Get the destinations for a specific Event Subscription by its name |
@@ -1069,6 +1084,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/glossaries/{id}` | Get a glossary by Id |
 | `PATCH` | `/v1/glossaries/{id}` | Update a glossary |
 | `GET` | `/v1/glossaries/{id}/exportOntology` | Export a glossary as an ontology |
+| `GET` | `/v1/glossaries/{id}/propertyDefinitions/{name}/impact` | Preview the effect of changing a glossary property |
 | `POST` | `/v1/glossaries/{id}/sparql` | Query one glossary ontology |
 | `GET` | `/v1/glossaries/{id}/versions` | List glossary versions |
 | `GET` | `/v1/glossaries/{id}/versions/{version}` | Get a version of the glossaries |
@@ -1100,6 +1116,9 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/glossaryTerms/{id}/assets/add` | Bulk Add Glossary Term to Assets |
 | `PUT` | `/v1/glossaryTerms/{id}/assets/remove` | Bulk Remove Glossary Term from Assets |
 | `PUT` | `/v1/glossaryTerms/{id}/moveAsync` | Move a glossary term to a new parent or glossary |
+| `POST` | `/v1/glossaryTerms/{id}/moveCheck` | Check a glossary term move without making it |
+| `GET` | `/v1/glossaryTerms/{id}/pendingAssets` | List assets this glossary term is pending on |
+| `GET` | `/v1/glossaryTerms/{id}/propertyDefinitions/{name}/impact` | Preview the effect of changing a term property |
 | `POST` | `/v1/glossaryTerms/{id}/relations` | Add a typed relation to another glossary term |
 | `DELETE` | `/v1/glossaryTerms/{id}/relations/id/{relationshipId}` | Remove one glossary-term relationship by its stable ID |
 | `PUT` | `/v1/glossaryTerms/{id}/relations/id/{relationshipId}` | Update one glossary-term relationship by its stable ID |
@@ -1115,6 +1134,15 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 
 | Method | Path | Purpose |
 |---|---|---|
+| `GET` | `/v1/changeRequests` | List change requests for an asset or a requester |
+| `POST` | `/v1/changeRequests/preview/{entityType}/{id}` | Preview whether a PATCH would be held for approval, without saving it |
+| `GET` | `/v1/changeRequests/{id}` | Get a change request with its active revision |
+| `POST` | `/v1/changeRequests/{id}/cancel` | Cancel a pending change request (admin only) |
+| `GET` | `/v1/changeRequests/{id}/decisions` | List the review decisions recorded on a change request, oldest first |
+| `GET` | `/v1/changeRequests/{id}/events` | List the lifecycle history of a change request, in order |
+| `POST` | `/v1/changeRequests/{id}/override` | Publish a pending change request without review (admin only) |
+| `GET` | `/v1/changeRequests/{id}/revisions` | List every revision of a change request, oldest first |
+| `POST` | `/v1/changeRequests/{id}/withdraw` | Withdraw your own pending change request |
 | `GET` | `/v1/governance/intakeForms` | List IntakeForms |
 | `POST` | `/v1/governance/intakeForms` | Create a new IntakeForm |
 | `PUT` | `/v1/governance/intakeForms` | Create or update an IntakeForm |
@@ -1140,13 +1168,14 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/governance/workflowDefinitions/{id}` | Delete a Workflow Definition by Id |
 | `GET` | `/v1/governance/workflowDefinitions/{id}` | Get a Workflow Definition by Id |
 | `PATCH` | `/v1/governance/workflowDefinitions/{id}` | Update a Workflow Definition by Id |
-| `POST` | `/v1/governance/workflowDefinitions/{id}/redeploy` | Get a Workflow Definition by Id |
+| `POST` | `/v1/governance/workflowDefinitions/{id}/redeploy` | Redeploy a Workflow Definition |
 | `GET` | `/v1/governance/workflowDefinitions/{id}/versions` | List Workflow Definition versions |
 | `GET` | `/v1/governance/workflowDefinitions/{id}/versions/{version}` | Get a version of the Workflow Definition |
 | `GET` | `/v1/governance/workflowInstanceStates` | List the Workflow Instance States |
 | `GET` | `/v1/governance/workflowInstanceStates/{id}` | Get a Workflow Instance State by id |
 | `GET` | `/v1/governance/workflowInstanceStates/{workflowDefinitionName}/{workflowInstanceId}` | Get all the Workflow Instance States for a Workflow Instance id |
 | `GET` | `/v1/governance/workflowInstances` | List the Workflow Instances |
+| `POST` | `/v1/governance/workflowInstances/{id}/terminate` | Terminate a Workflow Instance |
 
 ## knowledge
 
@@ -1164,6 +1193,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/contextCenter/pages/{id}` | Delete a Knowledge Page |
 | `GET` | `/v1/contextCenter/pages/{id}` | Get a Knowledge Page |
 | `PATCH` | `/v1/contextCenter/pages/{id}` | Update a Knowledge Page |
+| `POST` | `/v1/contextCenter/pages/{id}/extract` | Extract or retry an article's memories |
 | `PUT` | `/v1/contextCenter/pages/{id}/followers` | Add a follower |
 | `DELETE` | `/v1/contextCenter/pages/{id}/followers/{userId}` | Remove a follower |
 | `DELETE` | `/v1/contextCenter/pages/{id}/usage` | remove Knowledge Page usage |
@@ -1219,9 +1249,11 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | Method | Path | Purpose |
 |---|---|---|
 | `PUT` | `/v1/lineage` | Add a lineage edge |
+| `POST` | `/v1/lineage/aggregate` | Aggregate a field over an entity's lineage |
 | `GET` | `/v1/lineage/export` | Export lineage |
 | `GET` | `/v1/lineage/exportAsync` | Export lineage |
 | `GET` | `/v1/lineage/exportByEntityCountAsync` | Export lineage by entity count |
+| `GET` | `/v1/lineage/exportColumnImpactAsync` | Export column mappings in one lineage direction |
 | `GET` | `/v1/lineage/getDataQualityLineage` | Search Data Quality lineage |
 | `GET` | `/v1/lineage/getLineage` | Search lineage |
 | `GET` | `/v1/lineage/getLineage/{direction}` | Search lineage with Direction |
@@ -1248,6 +1280,12 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 
 | Method | Path | Purpose |
 |---|---|---|
+| `GET` | `/v1/mcp/clients` | List MCP clients without credentials (admin only) |
+| `DELETE` | `/v1/mcp/clients/{clientId}` | Remove an MCP client and revoke all its grants (admin only) |
+| `DELETE` | `/v1/mcp/clients/{clientId}/tokens` | Revoke a client's tokens and pending grants without removing its registration (admin only) |
+| `GET` | `/v1/mcp/connections` | List who uses MCP and through which client (admin only) |
+| `DELETE` | `/v1/mcp/connections/{userName}` | End all MCP OAuth grants of a user; the user can sign in again (admin only) |
+| `DELETE` | `/v1/mcp/connections/{userName}/clients/{clientId}` | End a user's MCP OAuth grant on one client (admin only) |
 | `GET` | `/v1/mcp/usage/breakdown/tools` | Per-tool call counts with errors + latency |
 | `GET` | `/v1/mcp/usage/breakdown/users` | Per-user call counts with client name |
 | `GET` | `/v1/mcp/usage/history` | Daily MCP usage counts |
@@ -1287,6 +1325,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/metrics/name/{name}/exportAsync` | Export metrics in CSV format asynchronously |
 | `PUT` | `/v1/metrics/name/{name}/import` | Import metrics from CSV to create or update metrics |
 | `PUT` | `/v1/metrics/name/{name}/importAsync` | Import metrics from CSV asynchronously |
+| `GET` | `/v1/metrics/observability/summary` | Get health and score for several metrics |
 | `PUT` | `/v1/metrics/restore` | Restore a soft deleted Metric. |
 | `DELETE` | `/v1/metrics/{id}` | Delete a Metric by id |
 | `GET` | `/v1/metrics/{id}` | Get a metric by Id |
@@ -1330,11 +1369,44 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 
 | Method | Path | Purpose |
 |---|---|---|
+| `GET` | `/v1/ontologies` | List ontology definitions |
+| `POST` | `/v1/ontologies` | Create an ontology |
+| `PUT` | `/v1/ontologies` | Create or update an ontology |
+| `POST` | `/v1/ontologies/imports/detect` | Name the format of a local ontology file |
+| `POST` | `/v1/ontologies/imports/preview` | Count what a local RDF or native CSV file would import into a new ontology |
+| `DELETE` | `/v1/ontologies/name/{fqn}` | Delete an ontology definition by name |
+| `GET` | `/v1/ontologies/name/{fqn}` | Get an ontology by name |
+| `PUT` | `/v1/ontologies/restore` | Restore an ontology |
+| `GET` | `/v1/ontologies/reviews` | List the open release reviews the calling user is part of |
+| `DELETE` | `/v1/ontologies/{id}` | Delete an ontology |
+| `GET` | `/v1/ontologies/{id}` | Get an ontology |
+| `PATCH` | `/v1/ontologies/{id}` | Patch an ontology |
+| `PUT` | `/v1/ontologies/{id}/activation` | Activate an approved ontology release or roll back to an older release |
+| `GET` | `/v1/ontologies/{id}/dataGraph` | Get one page of bound concepts ranked by binding count, each with the assets the caller may view |
+| `POST` | `/v1/ontologies/{id}/dataGraph/pages` | Read a graph page with bounded topology over loaded concept prefixes |
+| `GET` | `/v1/ontologies/{id}/declinedDefinitions` | List the definitions declined for an ontology |
+| `POST` | `/v1/ontologies/{id}/declinedDefinitions` | Decline the definitions of operations of a change set |
+| `POST` | `/v1/ontologies/{id}/declinedDefinitions/match` | Match candidate operations against the declined definitions |
+| `GET` | `/v1/ontologies/{id}/export` | Export the unpublished working content of an ontology |
+| `POST` | `/v1/ontologies/{id}/imports/preview` | Preview a local RDF or native CSV file as native ontology draft operations |
+| `GET` | `/v1/ontologies/{id}/library/jobs/{jobId}` | Get a library install job of this ontology |
+| `PUT` | `/v1/ontologies/{id}/library/jobs/{jobId}/cancel` | Cancel a library install job after its current slice |
+| `POST` | `/v1/ontologies/{id}/library/{packId}/install` | Install verified library modules into a native ontology as a background job |
+| `POST` | `/v1/ontologies/{id}/library/{packId}/preview` | Preview verified library modules as native ontology draft operations |
+| `POST` | `/v1/ontologies/{id}/library/{packId}/review` | Review verified library modules item by item before they install |
+| `POST` | `/v1/ontologies/{id}/library/{packId}/summary` | Review verified library modules without returning draft operations |
+| `GET` | `/v1/ontologies/{id}/mappingHealth` | List what the table bindings of an ontology's classes still need before their rows can be read as records, from catalog metadata alone |
+| `GET` | `/v1/ontologies/{id}/references` | Find working definitions that reference an exact IRI in this ontology |
+| `GET` | `/v1/ontologies/{id}/releases` | List this ontology's sealed releases, newest first |
+| `POST` | `/v1/ontologies/{id}/releases` | Capture immutable ontology release content |
+| `POST` | `/v1/ontologies/{id}/sparql` | Query the active ontology release |
+| `GET` | `/v1/ontologies/{id}/state` | Get ontology working and activation revisions |
+| `GET` | `/v1/ontologies/{id}/versions` | List ontology versions |
+| `GET` | `/v1/ontologies/{id}/versions/{version}` | Get an ontology version |
+| `GET` | `/v1/ontologies/{id}/working/diff` | Preview working ontology changes against the active release |
+| `GET` | `/v1/ontologies/{id}/working/validation` | Validate every definition in the working draft |
 | `POST` | `/v1/ontology/ai/drafts` | Generate a reviewable ontology change-set Draft |
 | `POST` | `/v1/ontology/ai/mappings/suggestions` | Propose reviewable external concept mappings |
-| `POST` | `/v1/ontology/ai/memories/jobs` | Queue a reviewable glossary draft from published memories |
-| `GET` | `/v1/ontology/ai/memories/jobs/{jobId}` | Get a memory derivation job |
-| `GET` | `/v1/ontology/ai/memories/{memoryId}/proposals` | List active ontology drafts proposed from a memory |
 | `POST` | `/v1/ontology/ai/relationships/suggestions` | Propose reviewable ontology relationships |
 | `POST` | `/v1/ontology/ai/sparql` | Generate a visible read-only SPARQL query |
 | `POST` | `/v1/ontology/bulk` | Validate or create a Draft from a typed ontology bulk operation |
@@ -1345,13 +1417,9 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/ontology/bulk/template` | Get the ontology bulk CSV template |
 | `GET` | `/v1/ontology/impacts/glossaryTerms/{id}/delete` | Preview glossary-term deletion impact |
 | `POST` | `/v1/ontology/impacts/glossaryTerms/{id}/delete` | Delete a glossary term using a fresh impact token |
-| `POST` | `/v1/ontology/modeling/iris/preview` | Preview a governed concept IRI |
 | `GET` | `/v1/ontology/patterns` | List ontology modeling patterns |
 | `POST` | `/v1/ontology/patterns/instantiate` | Create a Draft change set from a modeling pattern |
 | `POST` | `/v1/ontology/reasoning/explanations` | Explain a scoped asserted or materialized RDF statement |
-| `POST` | `/v1/ontology/structure/diff` | Compare source changes with an application ontology subset |
-| `POST` | `/v1/ontology/structure/merge` | Create a Draft from selected source structure changes |
-| `POST` | `/v1/ontology/subsets` | Create a Draft application ontology subset |
 | `GET` | `/v1/ontologyAxioms` | List ontology axioms |
 | `POST` | `/v1/ontologyAxioms` | Create an ontology axiom |
 | `PUT` | `/v1/ontologyAxioms` | Create or update an axiom |
@@ -1376,6 +1444,28 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `POST` | `/v1/ontologyChangeSets/{id}/undo` | Move the draft cursor backward |
 | `GET` | `/v1/ontologyChangeSets/{id}/versions` | List change-set versions |
 | `GET` | `/v1/ontologyChangeSets/{id}/versions/{version}` | Get a change-set version |
+| `GET` | `/v1/ontologyConcepts` | List ontology concept definitions |
+| `POST` | `/v1/ontologyConcepts` | Create an ontology concept |
+| `PUT` | `/v1/ontologyConcepts` | Create or update an ontology concept |
+| `GET` | `/v1/ontologyConcepts/boundTo/{assetType}/{assetId}` | Get the concepts one catalog asset is bound to, with the columns bound to each |
+| `DELETE` | `/v1/ontologyConcepts/name/{fqn}` | Delete an ontology definition by name |
+| `GET` | `/v1/ontologyConcepts/name/{fqn}` | Get an ontology concept by name |
+| `PUT` | `/v1/ontologyConcepts/restore` | Restore an ontology concept |
+| `DELETE` | `/v1/ontologyConcepts/{id}` | Delete an ontology concept |
+| `GET` | `/v1/ontologyConcepts/{id}` | Get an ontology concept |
+| `PATCH` | `/v1/ontologyConcepts/{id}` | Patch an ontology concept |
+| `GET` | `/v1/ontologyConcepts/{id}/bindings` | Get one page of the catalog bindings of a concept the caller may view |
+| `PUT` | `/v1/ontologyConcepts/{id}/bindings` | Replace one concept catalog association |
+| `DELETE` | `/v1/ontologyConcepts/{id}/bindings/{assetType}/{assetId}` | Remove one concept catalog association |
+| `GET` | `/v1/ontologyConcepts/{id}/deleteImpact` | List the children, relationships, rules and blockers that deleting a concept touches |
+| `POST` | `/v1/ontologyConcepts/{id}/query` | Generate SQL over the concept's bound tables, joined along search-around hops |
+| `GET` | `/v1/ontologyConcepts/{id}/shapeChecks` | Say how the shapes of a class are checked on its tables |
+| `POST` | `/v1/ontologyConcepts/{id}/statements/aggregate` | Generate the SELECT that counts records of a class |
+| `POST` | `/v1/ontologyConcepts/{id}/statements/expand` | Generate the SELECT that lists the records one record relates to |
+| `POST` | `/v1/ontologyConcepts/{id}/statements/find` | Generate the SELECT that lists records of a class |
+| `POST` | `/v1/ontologyConcepts/{id}/statements/open` | Generate the SELECT that reads every bound column of one record |
+| `GET` | `/v1/ontologyConcepts/{id}/versions` | List ontology concept versions |
+| `GET` | `/v1/ontologyConcepts/{id}/versions/{version}` | Get an ontology concept version |
 | `POST` | `/v1/ontologyEditLocks/acquire` | Acquire an authoring lease |
 | `PUT` | `/v1/ontologyEditLocks/renew` | Renew an authoring lease |
 | `DELETE` | `/v1/ontologyEditLocks/{resourceType}/{resourceId}` | Release an authoring lease |
@@ -1383,6 +1473,40 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/ontologyPacks` | List ontology library packs |
 | `GET` | `/v1/ontologyPacks/{packId}` | Get an ontology library pack |
 | `POST` | `/v1/ontologyPacks/{packId}/install` | Dry-run or install selected ontology pack modules |
+| `GET` | `/v1/ontologyPacks/{packId}/sample` | Preview selected library concepts |
+| `GET` | `/v1/ontologyProperties` | List ontology property definitions |
+| `POST` | `/v1/ontologyProperties` | Create an ontology property |
+| `PUT` | `/v1/ontologyProperties` | Create or update an ontology property |
+| `DELETE` | `/v1/ontologyProperties/name/{fqn}` | Delete an ontology definition by name |
+| `GET` | `/v1/ontologyProperties/name/{fqn}` | Get an ontology property by name |
+| `PUT` | `/v1/ontologyProperties/restore` | Restore an ontology property |
+| `DELETE` | `/v1/ontologyProperties/{id}` | Delete an ontology property |
+| `GET` | `/v1/ontologyProperties/{id}` | Get an ontology property |
+| `PATCH` | `/v1/ontologyProperties/{id}` | Patch an ontology property |
+| `GET` | `/v1/ontologyProperties/{id}/versions` | List ontology property versions |
+| `GET` | `/v1/ontologyProperties/{id}/versions/{version}` | Get an ontology property version |
+| `GET` | `/v1/ontologyReleases` | List sealed ontology releases |
+| `GET` | `/v1/ontologyReleases/{id}` | Get a sealed ontology release |
+| `GET` | `/v1/ontologyReleases/{id}/diff` | Compare definitions from two sealed releases |
+| `GET` | `/v1/ontologyReleases/{id}/events` | Read durable release capture and workflow decisions |
+| `GET` | `/v1/ontologyReleases/{id}/export` | Export the asserted content of a sealed ontology release |
+| `GET` | `/v1/ontologyReleases/{id}/members/{kind}` | Page through one release's immutable members |
+| `GET` | `/v1/ontologyReleases/{id}/members/{kind}/{memberId}` | Read an immutable release member |
+| `GET` | `/v1/ontologyReleases/{id}/review` | Read this release's review as the calling user sees it |
+| `GET` | `/v1/ontologyReleases/{id}/structure` | Check property declarations and axiom structure in a sealed release |
+| `GET` | `/v1/ontologyReleases/{id}/validation` | Validate a sealed ontology release |
+| `GET` | `/v1/ontologyReleases/{id}/versions/{version}` | Read the release header version submitted to an approval workflow |
+| `GET` | `/v1/ontologyShapes` | List ontology shapes |
+| `POST` | `/v1/ontologyShapes` | Create an ontology shape |
+| `PUT` | `/v1/ontologyShapes` | Create or update a shape |
+| `POST` | `/v1/ontologyShapes/import` | Import SHACL node shapes into an ontology's working draft |
+| `GET` | `/v1/ontologyShapes/name/{fqn}` | Get an ontology shape by name |
+| `PUT` | `/v1/ontologyShapes/restore` | Restore an ontology shape |
+| `DELETE` | `/v1/ontologyShapes/{id}` | Delete an ontology shape |
+| `GET` | `/v1/ontologyShapes/{id}` | Get an ontology shape |
+| `PATCH` | `/v1/ontologyShapes/{id}` | Patch an ontology shape |
+| `GET` | `/v1/ontologyShapes/{id}/versions` | List shape versions |
+| `GET` | `/v1/ontologyShapes/{id}/versions/{version}` | Get a shape version |
 | `GET` | `/v1/relationshipTypes` | List relationship types |
 | `POST` | `/v1/relationshipTypes` | Create a relationship type |
 | `PUT` | `/v1/relationshipTypes` | Create or update a relationship type |
@@ -1455,6 +1579,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PATCH` | `/v1/policies/name/{fqn}` | Update a policy by name. |
 | `GET` | `/v1/policies/resources` | Get list of policy resources used in authoring a policy |
 | `PUT` | `/v1/policies/restore` | Restore a soft deleted policy |
+| `GET` | `/v1/policies/search` | Search policies |
 | `GET` | `/v1/policies/validation/condition/{expression}` | Validate a given condition |
 | `DELETE` | `/v1/policies/{id}` | Delete a policy by Id |
 | `GET` | `/v1/policies/{id}` | Get a policy by id |
@@ -1491,6 +1616,14 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/queryCostRecord/service/{serviceName}` | Get Query Cost By Service |
 | `GET` | `/v1/queryCostRecord/{id}` | Get query cost record by id |
 
+## rbac
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/v1/rbac/preferences` | Get RBAC preferences |
+| `PATCH` | `/v1/rbac/preferences` | Patch RBAC preferences |
+| `PUT` | `/v1/rbac/preferences` | Replace RBAC preferences |
+
 ## rdf
 
 | Method | Path | Purpose |
@@ -1524,12 +1657,6 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/rdf/queries/saved` | Replace the authenticated user's saved SPARQL queries |
 | `GET` | `/v1/rdf/queries/templates` | List administrator-managed installation query templates |
 | `GET` | `/v1/rdf/reindex/failures` | Get RDF reindex failures |
-| `GET` | `/v1/rdf/rules` | List durable inference rules and materialization state |
-| `POST` | `/v1/rdf/rules/materialize` | Materialize inference rules to a fixed point inside Fuseki |
-| `POST` | `/v1/rdf/rules/validate` | Validate a candidate inference rule without persisting it |
-| `DELETE` | `/v1/rdf/rules/{name}` | Delete a custom inference rule and its materialized graph |
-| `GET` | `/v1/rdf/rules/{name}` | Get a single inference rule by name |
-| `PUT` | `/v1/rdf/rules/{name}` | Create or update an inference rule |
 | `GET` | `/v1/rdf/search/recommendations/{userId}` | Get personalized recommendations |
 | `GET` | `/v1/rdf/search/semantic` | Semantic search across entities |
 | `GET` | `/v1/rdf/search/similar/{entityType}/{id}` | Find similar entities |
@@ -1586,6 +1713,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/search/nlq/query` | Search entities using Natural Language Query (NLQ) |
 | `POST` | `/v1/search/preview` | Preview Search Results |
 | `GET` | `/v1/search/query` | Search entities |
+| `POST` | `/v1/search/query` | Search entities using a request body |
 | `GET` | `/v1/search/reindex/failures` | Get reindex failures |
 | `POST` | `/v1/search/reindexEntities` | Only Reindex the selected entities in Elasticsearch. |
 | `GET` | `/v1/search/sourceUrl` | Search entities |
@@ -2013,6 +2141,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/system/health` | Health check endpoint |
 | `GET` | `/v1/system/mcp/config` | Get MCP server configuration |
 | `PUT` | `/v1/system/mcp/config` | Update MCP server configuration |
+| `GET` | `/v1/system/mcp/tools` | List the MCP server's tools |
 | `GET` | `/v1/system/search/fitness` | Diagnose whether the search cluster is sized for current data |
 | `GET` | `/v1/system/search/nlq` | Check if Nlq is enabled in elastic search setting |
 | `GET` | `/v1/system/security/config` | Get complete security configuration |
@@ -2027,6 +2156,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/system/settings` | List all settings |
 | `PUT` | `/v1/system/settings` | Update setting |
 | `GET` | `/v1/system/settings/customLogicOps` | Get a list of custom JSON logic operations |
+| `PATCH` | `/v1/system/settings/entityRulesSettings/rules/{ruleName}` | Patch one Data Asset Rule |
 | `GET` | `/v1/system/settings/entityRulesSettings/{entityType}` | Get a setting for an entity type |
 | `GET` | `/v1/system/settings/glossaryTermRelationSettings/relationTypes` | List glossary term relation types |
 | `POST` | `/v1/system/settings/glossaryTermRelationSettings/relationTypes` | Create a glossary term relation type |
@@ -2120,6 +2250,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/personas` | List personas |
 | `POST` | `/v1/personas` | Create a Persona |
 | `PUT` | `/v1/personas` | Update Persona |
+| `GET` | `/v1/personas/aiContext/status` | List the compiled AI context state of personas |
 | `DELETE` | `/v1/personas/async/{id}` | Asynchronously delete a Persona by id |
 | `GET` | `/v1/personas/me/context` | Get the materialized AI context for the caller's active persona |
 | `PATCH` | `/v1/personas/name/{fqn}` | Update a Persona using name. |
@@ -2193,7 +2324,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/users/exportAsync` | Export users in a team in CSV format |
 | `POST` | `/v1/users/generatePasswordResetLink` | Generate Password Reset Link |
 | `GET` | `/v1/users/generateRandomPwd` | Generate a random password |
-| `POST` | `/v1/users/generateToken` | Generate JWT Token for a User |
+| `POST` | `/v1/users/generateToken` | Generate JWT Token for a Bot User |
 | `PUT` | `/v1/users/generateToken/{id}` | Generate JWT Token for a Bot User |
 | `PUT` | `/v1/users/import` | Import from CSV to create, and update teams. |
 | `PUT` | `/v1/users/importAsync` | Import from CSV to create, and update teams asynchronously. |
@@ -2211,6 +2342,9 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/users/resendRegistrationToken` | Resend Registration Token |
 | `PUT` | `/v1/users/restore` | Restore a soft deleted User. |
 | `PUT` | `/v1/users/revokeToken` | Revoke JWT Token for a Bot User |
+| `DELETE` | `/v1/users/security/sessions` | Sign out the current user's other sessions |
+| `GET` | `/v1/users/security/sessions` | List the current user's active sessions |
+| `DELETE` | `/v1/users/security/sessions/{handle}` | Revoke one of the current user's sessions |
 | `GET` | `/v1/users/security/token` | Get personal access token to User |
 | `PUT` | `/v1/users/security/token` | Provide access token to User |
 | `PUT` | `/v1/users/security/token/revoke` | Revoke personal access token to User |
@@ -2234,6 +2368,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/test-support/search/cluster-alias` | The server's configured search cluster alias (index name prefix) |
 | `GET` | `/v1/test-support/search/count` | Document count for an index/alias |
 | `POST` | `/v1/test-support/search/count` | Document count for an index/alias matching a query |
+| `GET` | `/v1/test-support/search/doc` | A document by id, read in real time with its version metadata |
 | `GET` | `/v1/test-support/search/exists` | Whether an index or alias exists |
 | `GET` | `/v1/test-support/search/indices` | Index names matching a pattern (_cat/indices) |
 | `GET` | `/v1/test-support/search/mapping` | Mapping for an index/alias |
@@ -2253,6 +2388,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/topics/name/{fqn}` | Get a topic by fully qualified name |
 | `PATCH` | `/v1/topics/name/{fqn}` | Update a topic using name. |
 | `GET` | `/v1/topics/name/{fqn}/columns` | Get paginated schema fields of a topic by fully qualified name |
+| `GET` | `/v1/topics/name/{fqn}/columns/search` | Search schema fields of a topic by fully qualified name |
 | `PUT` | `/v1/topics/restore` | Restore a soft deleted topic |
 | `DELETE` | `/v1/topics/{id}` | Delete a topic by id |
 | `GET` | `/v1/topics/{id}` | Get a topic by id |
@@ -2282,6 +2418,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PATCH` | `/v1/metadata/types/name/{fqn}` | Update a type using name. |
 | `DELETE` | `/v1/metadata/types/name/{name}` | Delete a type by name |
 | `GET` | `/v1/metadata/types/name/{name}` | Get a type by name |
+| `GET` | `/v1/metadata/types/workflows/approvalEnforcedEntityTypes` | Get entity types whose edits are held for approval |
 | `DELETE` | `/v1/metadata/types/{id}` | Delete a type by id |
 | `GET` | `/v1/metadata/types/{id}` | Get a type |
 | `PATCH` | `/v1/metadata/types/{id}` | Update a type |

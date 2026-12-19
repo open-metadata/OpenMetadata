@@ -38,7 +38,8 @@ public class HiveConnectionClassConverter extends ClassConverter {
     HiveConnection hiveConnection = (HiveConnection) JsonUtils.convertValue(object, this.clazz);
 
     if (!isEmptyMap(hiveConnection.getMetastoreConnection())) {
-      tryToConvert(hiveConnection.getMetastoreConnection(), CONFIG_SOURCE_CLASSES)
+      tryToConvert(
+              "metastoreConnection", hiveConnection.getMetastoreConnection(), CONFIG_SOURCE_CLASSES)
           .ifPresent(hiveConnection::setMetastoreConnection);
     }
 

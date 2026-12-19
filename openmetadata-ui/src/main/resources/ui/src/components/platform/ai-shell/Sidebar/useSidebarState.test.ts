@@ -14,15 +14,16 @@
 import { renderHook } from '@testing-library/react';
 import { act } from 'react';
 import { SIDEBAR_COLLAPSED_STORAGE_KEY } from './appModeSidebar.constants';
-import {
-  readCompactSidebarPreference,
-  setCompactSidebarPreference,
-} from './sidebarPreference.utils';
-import { useMainCollapse } from './useSidebarState';
+import { useMainCollapse, useSubCollapse } from './useSidebarState';
 
 const renderMain = (inSubMode = false, contextKey: string | null = null) =>
   renderHook(({ sub, key }) => useMainCollapse(sub, key), {
     initialProps: { sub: inSubMode, key: contextKey },
+  });
+
+const renderSub = (contextKey: string | null = 'governance') =>
+  renderHook(({ key }) => useSubCollapse(key), {
+    initialProps: { key: contextKey },
   });
 
 describe('useMainCollapse', () => {
@@ -42,46 +43,13 @@ describe('useMainCollapse', () => {
     });
 
     it('persists an explicit toggle', () => {
+      localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, 'true');
       const { result } = renderMain(false);
 
       act(() => result.current[1]());
 
-      expect(result.current[0]).toBe(true);
-      expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
-    });
-
-    it('persists an explicit set', () => {
-      const { result } = renderMain(false);
-
-      act(() => result.current[2](true));
-
-      expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
-    });
-  });
-
-  describe('compact sidebar preference set from elsewhere', () => {
-    it('persists it and applies it to a mounted top-level sidebar', () => {
-      const { result } = renderMain(false);
-
-      expect(readCompactSidebarPreference()).toBe(false);
-
-      act(() => setCompactSidebarPreference(true));
-
-      expect(result.current[0]).toBe(true);
-      expect(readCompactSidebarPreference()).toBe(true);
-
-      act(() => setCompactSidebarPreference(false));
-
       expect(result.current[0]).toBe(false);
       expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('false');
-    });
-
-    it('keeps the icon rail inside a sub-context', () => {
-      const { result } = renderMain(true, 'governance');
-
-      act(() => setCompactSidebarPreference(false));
-
-      expect(result.current[0]).toBe(true);
     });
   });
 
@@ -190,5 +158,55 @@ describe('useMainCollapse', () => {
     expect(result.current[0]).toBe(true);
 
     setItem.mockRestore();
+  });
+});
+
+describe('useSubCollapse', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('starts expanded when nothing is persisted', () => {
+    expect(renderSub().result.current[0]).toBe(false);
+  });
+
+  it('starts expanded even when the main nav is saved collapsed', () => {
+    localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, 'true');
+
+    expect(renderSub().result.current[0]).toBe(false);
+  });
+
+  it('toggles and sets without persisting anything', () => {
+    const { result } = renderSub();
+
+    act(() => result.current[2]());
+
+    expect(result.current[0]).toBe(true);
+
+    act(() => result.current[1](false));
+
+    expect(result.current[0]).toBe(false);
+    expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBeNull();
+  });
+
+  it('keeps a transient toggle while the sub-context is unchanged', () => {
+    const { result, rerender } = renderSub('governance');
+
+    act(() => result.current[2]());
+    rerender({ key: 'governance' });
+
+    expect(result.current[0]).toBe(true);
+  });
+
+  it('re-expands when the sub-context changes', () => {
+    const { result, rerender } = renderSub('governance');
+
+    act(() => result.current[2]());
+
+    expect(result.current[0]).toBe(true);
+
+    rerender({ key: 'observability' });
+
+    expect(result.current[0]).toBe(false);
   });
 });

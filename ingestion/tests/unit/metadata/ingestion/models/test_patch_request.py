@@ -20,7 +20,7 @@ from unittest.mock import Mock, patch
 import jsonpatch
 from pydantic import BaseModel
 
-from metadata.generated.schema.entity.data.table import Table
+from metadata.generated.schema.entity.data.table import Column, Table
 from metadata.ingestion.models.patch_request import (
     ALLOWED_COMMON_PATCH_FIELDS,
     ARRAY_ENTITY_FIELDS,
@@ -381,6 +381,29 @@ class BuildPatchEntityReferenceListTest(TestCase):
         self.assertIsNotNone(result)
 
 
+def test_build_patch_extends_immutable_operations_with_column_replacements():
+    source = Table(id=str(uuid.uuid4()), name="my_table", columns=[Column(name="my_column", dataType="INT")])
+    destination = source.model_copy(deep=True)
+    destination.description = "updated"
+    destination.columns.append(Column(name="new_column", dataType="INT"))
+    operations = ({"op": "add", "path": "/description", "value": "updated"},)
+    original_patch = jsonpatch.JsonPatch(operations)
+
+    with patch("metadata.ingestion.models.patch_request.jsonpatch.make_patch", return_value=original_patch):
+        result = build_patch(
+            source=source, destination=destination, array_entity_fields=ARRAY_ENTITY_FIELDS, skip_on_failure=False
+        )
+
+    assert result is not None
+    updated = result.apply(source.model_dump(mode="json", exclude_unset=True, exclude_none=True))
+    assert updated["description"] == "updated"
+    assert updated["columns"] == [
+        {"name": "my_column", "dataType": "INT", "ordinalPosition": 1},
+        {"name": "new_column", "dataType": "INT", "ordinalPosition": 2},
+    ]
+    assert operations == ({"op": "add", "path": "/description", "value": "updated"},)
+
+
 class TestBuildPatchTableAliases:
     """Table.aliases has to survive the allow-listed patch the sink actually sends.
 
@@ -438,3 +461,69 @@ class TestBuildPatchTableAliases:
 
     def test_unchanged_aliases_produce_no_operation(self):
         assert self._patch_ops(["svc.db.schema.orders_syn"], ["svc.db.schema.orders_syn"]) == []
+
+
+class TestBuildPatchColumnPositions:
+    """Renumbering ordinalPosition alone must not emit `replace /columns`.
+
+    A `replace /columns` carries the whole column array from the patch's original
+    snapshot, so a spurious one overwrites anything written to the columns since
+    that snapshot was read - e.g. dbt column descriptions wiped by the dbt owner
+    patch on tables whose columns have no ordinalPosition (#39787).
+    """
+
+    @staticmethod
+    def _table(columns: list[dict], **fields: object) -> Table:
+        return Table.model_validate({"id": str(uuid.uuid4()), "name": "orders", "columns": columns, **fields})
+
+    def _owner_patch_paths(self, positions: list[int | None]) -> list[str]:
+        source = self._table(
+            [
+                {"name": name, "dataType": "INT", "ordinalPosition": position}
+                for name, position in zip(["a", "b"], positions, strict=True)
+            ]
+        )
+        destination = Table.model_validate(
+            {
+                **source.model_dump(mode="json", exclude_none=True),
+                "owners": [{"id": str(uuid.uuid4()), "type": "user"}],
+            }
+        )
+        result = build_patch(
+            source=source,
+            destination=destination,
+            allowed_fields=ALLOWED_COMMON_PATCH_FIELDS,
+            restrict_update_fields=RESTRICT_UPDATE_LIST,
+            array_entity_fields=ARRAY_ENTITY_FIELDS,
+            override_metadata=True,
+            skip_on_failure=False,
+        )
+        assert result is not None
+        return [operation["path"] for operation in result.patch]
+
+    def test_columns_without_positions_are_not_replaced(self):
+        assert self._owner_patch_paths([None, None]) == ["/owners"]
+
+    def test_columns_with_position_gaps_are_not_replaced(self):
+        assert self._owner_patch_paths([1, 3]) == ["/owners"]
+
+    def test_reordered_columns_are_still_replaced(self):
+        source = self._table([{"name": "a", "dataType": "INT"}, {"name": "b", "dataType": "INT"}])
+        destination = self._table([{"name": "b", "dataType": "INT"}, {"name": "a", "dataType": "INT"}], id=source.id)
+        result = build_patch(
+            source=source,
+            destination=destination,
+            array_entity_fields=ARRAY_ENTITY_FIELDS,
+            skip_on_failure=False,
+        )
+        assert result is not None
+        assert result.patch == [
+            {
+                "op": "replace",
+                "path": "/columns",
+                "value": [
+                    {"name": "b", "dataType": "INT", "ordinalPosition": 1},
+                    {"name": "a", "dataType": "INT", "ordinalPosition": 2},
+                ],
+            }
+        ]

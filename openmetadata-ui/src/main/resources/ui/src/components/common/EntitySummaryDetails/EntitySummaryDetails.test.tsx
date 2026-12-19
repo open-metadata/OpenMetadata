@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { act, findByTestId, render } from '@testing-library/react';
+import { act, findByTestId, render, screen } from '@testing-library/react';
 import EntitySummaryDetails from './EntitySummaryDetails';
 
 const mockData = {
@@ -23,22 +23,6 @@ const mockData = {
   isLink: true,
   openInNewTab: false,
 };
-
-jest.mock('antd', () => ({
-  ...jest.requireActual('antd'),
-  Row: jest
-    .fn()
-    .mockImplementation(({ children }) => (
-      <div data-testid="entity-summary-details">{children}</div>
-    )),
-  Col: jest.fn().mockImplementation(({ children }) => <div>{children}</div>),
-  Dropdown: jest
-    .fn()
-    .mockImplementation(({ children }) => <div>{children}</div>),
-  Popover: jest
-    .fn()
-    .mockImplementation(({ children }) => <div>{children}</div>),
-}));
 
 jest.mock('../../../utils/TeamUtils', () => ({
   getTeamsUser: jest.fn().mockReturnValue({
@@ -66,5 +50,30 @@ describe('EntitySummaryDetails Component', () => {
 
       expect(EntitySummary).toBeInTheDocument();
     });
+  });
+
+  it('shows -- for an empty owner', async () => {
+    const { findByTestId: findInContainer } = render(
+      <EntitySummaryDetails data={{ key: 'Owner', value: undefined }} />
+    );
+
+    expect(await findInContainer('owner-link')).toHaveTextContent(/^--$/);
+  });
+
+  it('renders a tier name and a tier chip the same way, without a wrapping tooltip', () => {
+    const { rerender } = render(
+      <EntitySummaryDetails data={{ key: 'Tier', value: 'Tier3' }} />
+    );
+
+    expect(screen.getByTestId('Tier')).toHaveTextContent('Tier3');
+    expect(screen.getByTestId('classification-icon')).toBeInTheDocument();
+
+    rerender(
+      <EntitySummaryDetails
+        data={{ key: 'Tier', value: <span>Tier3 chip</span> }}
+      />
+    );
+
+    expect(screen.getByTestId('Tier')).toHaveTextContent('Tier3 chip');
   });
 });

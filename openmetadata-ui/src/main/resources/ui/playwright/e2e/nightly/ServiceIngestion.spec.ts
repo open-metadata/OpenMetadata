@@ -18,12 +18,12 @@ import {
   PipelineStatus,
 } from '../../../src/generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { MYSQL, POSTGRES, REDSHIFT } from '../../constant/service';
 import { GlobalSettingOptions } from '../../constant/settings';
 import AirflowIngestionClass from '../../support/entity/ingestion/AirflowIngestionClass';
 import ApiIngestionClass from '../../support/entity/ingestion/ApiIngestionClass';
 import BigQueryIngestionClass from '../../support/entity/ingestion/BigQueryIngestionClass';
-import KafkaIngestionClass from '../../support/entity/ingestion/KafkaIngestionClass';
 import MetabaseIngestionClass from '../../support/entity/ingestion/MetabaseIngestionClass';
 import MlFlowIngestionClass from '../../support/entity/ingestion/MlFlowIngestionClass';
 import MysqlIngestionClass from '../../support/entity/ingestion/MySqlIngestionClass';
@@ -49,7 +49,9 @@ const services: Record<string, typeof ApiIngestionClass> = {
   'Metabase Service': MetabaseIngestionClass,
   'Mysql Service': MysqlIngestionClass,
   'BigQuery Service': BigQueryIngestionClass,
-  'Kafka Service': KafkaIngestionClass,
+  // Skipping Kafka while its test broker moves off EC2 to the connectors cluster
+  // Remove the comment when the migration is done: https://github.com/open-metadata/k8s-manifests/pull/429
+  // 'Kafka Service': KafkaIngestionClass,
   'MlFlow Service': MlFlowIngestionClass,
   //Skipping Snowflake since instance in temperary down
   // @mohittilala unskip once we have a stable snowflake instance
@@ -184,21 +186,29 @@ test.describe('Service Ingestion Pagination', () => {
   });
 
   /**
-   * Tests default ingestion pagination size
-   * @description Verifies ingestion pipelines load with a default page size of 15
+   * Tests the ingestion pipeline request size
+   * @description Verifies the service page reads ingestion pipelines 100 per request. The Agents
+   * tab reads every agent and pages them 15 at a time on screen
+   * (ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request).
    */
-  test('Default Pagination size should be 15', async ({ page }) => {
-    const servicePageResponse = page.waitForResponse(
-      '/api/v1/services/databaseServices/name/*'
-    );
-    const validateIngestionPipelineLimitSize = page.waitForResponse(
-      '/api/v1/services/ingestionPipelines?fields=**&limit=15'
-    );
+  test(
+    'Ingestion pipelines are read 100 per request',
+    migratedTo.browser(
+      'src/pages/ServiceDetailsPage/ServiceAgents.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const servicePageResponse = page.waitForResponse(
+        '/api/v1/services/databaseServices/name/*'
+      );
+      const validateIngestionPipelineLimitSize = page.waitForResponse(
+        '/api/v1/services/ingestionPipelines?fields=**&limit=100'
+      );
 
-    await page.getByText(table.service.name).click();
-    await servicePageResponse;
-    await validateIngestionPipelineLimitSize;
-  });
+      await page.getByText(table.service.name).click();
+      await servicePageResponse;
+      await validateIngestionPipelineLimitSize;
+    }
+  );
 });
 
 const TOTAL_RUNS = 5;

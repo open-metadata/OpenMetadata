@@ -15,14 +15,14 @@ import {
   Box,
   Button,
   Checkbox,
-  Typography,
+  Toggle,
 } from '@openmetadata/ui-core-components';
 import { Loading01 } from '@openmetadata/ui-core-components/icons';
 import { isUndefined } from 'lodash';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SearchIndex } from '../../../enums/search.enum';
-import ErrorPlaceHolder from '../../common/ErrorWithPlaceholder/ErrorPlaceHolder';
+import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import Searchbar from '../../common/SearchBarComponent/SearchBar.component';
 import TableDataCardV2 from '../../common/TableDataCardV2/TableDataCardV2';
@@ -33,8 +33,11 @@ import { UseAssetSelectionStateReturn } from './useAssetSelectionState';
 export interface AssetSelectionContentBodyProps
   extends Pick<
     UseAssetSelectionStateReturn,
+    | 'assetsFilter'
     | 'search'
     | 'setSearch'
+    | 'isExactName'
+    | 'onExactNameChange'
     | 'items'
     | 'failedStatus'
     | 'dryRunWarnings'
@@ -62,9 +65,12 @@ export interface AssetSelectionContentBodyProps
 
 type AssetSelectionHeaderProps = Pick<
   AssetSelectionContentBodyProps,
+  | 'assetsFilter'
   | 'infoBannerText'
   | 'search'
   | 'setSearch'
+  | 'isExactName'
+  | 'onExactNameChange'
   | 'failedStatus'
   | 'exportJob'
   | 'assetJobResponse'
@@ -98,6 +104,8 @@ const AssetSelectionHeader = ({
   infoBannerText,
   search,
   setSearch,
+  isExactName,
+  onExactNameChange,
   failedStatus,
   exportJob,
   assetJobResponse,
@@ -106,6 +114,7 @@ const AssetSelectionHeader = ({
   filters,
   handleQuickFiltersValueSelect,
   clearFilters,
+  assetsFilter,
 }: AssetSelectionHeaderProps) => {
   const { t } = useTranslation();
 
@@ -125,20 +134,34 @@ const AssetSelectionHeader = ({
         </Alert>
       )}
 
-      <Searchbar
-        removeMargin
-        showClearSearch
-        placeholder={t('label.search-entity', {
-          entity: t('label.asset-plural'),
-        })}
-        searchValue={search}
-        onSearch={setSearch}
-      />
+      <Box align="center" gap={4}>
+        <Searchbar
+          removeMargin
+          showClearSearch
+          containerClassName="tw:min-w-0 tw:flex-1"
+          placeholder={t('label.search-entity', {
+            entity: t('label.asset-plural'),
+          })}
+          searchValue={search}
+          onSearch={setSearch}
+        />
+        <Toggle
+          className="tw:shrink-0"
+          data-testid="exact-name-toggle"
+          isSelected={isExactName}
+          label={t('label.exact-name')}
+          onChange={onExactNameChange}
+        />
+      </Box>
 
       <Box align="center" data-testid="asset-filters" gap={4} justify="between">
         <ExploreQuickFilters
           untitledDropdown
           aggregations={aggregations}
+          // The option counts of each filter follow the list: a port picker offers no columns.
+          defaultQueryFilter={
+            assetsFilter as Record<string, unknown> | undefined
+          }
           fields={filters}
           index={SearchIndex.ALL}
           showDeleted={false}
@@ -189,6 +212,9 @@ const AssetSelectionList = ({
   getErrorStatusAndMessage,
 }: AssetSelectionListProps) => {
   const { t } = useTranslation();
+  const isAllSelected = items.every(({ _source }) =>
+    selectedItems?.has(_source.id ?? '')
+  );
 
   return (
     // p-1 keeps the cards' shadow inside the scroll container's clip.
@@ -201,6 +227,8 @@ const AssetSelectionList = ({
         // Non-scrolling wrapper: Card's overflow-hidden would otherwise let the scroll flex shrink it to 0.
         <Box direction="col" gap={3}>
           <Checkbox
+            isDisabled={isLoading}
+            isSelected={isAllSelected}
             label={t('label.select-field', {
               field: t('label.all'),
             })}
@@ -228,11 +256,12 @@ const AssetSelectionList = ({
       )}
 
       {!isLoading && items.length === 0 && (
-        <ErrorPlaceHolder>
-          {emptyPlaceHolderText && (
-            <Typography as="p">{emptyPlaceHolderText}</Typography>
-          )}
-        </ErrorPlaceHolder>
+        <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+          <NoDataPlaceholder
+            data-testid="no-data-placeholder"
+            title={emptyPlaceHolderText}
+          />
+        </div>
       )}
 
       {isLoading && (items.length === 0 || items.length < totalCount) && (
@@ -247,6 +276,8 @@ const AssetSelectionContentBody = ({
   infoBannerText,
   search,
   setSearch,
+  isExactName,
+  onExactNameChange,
   items,
   failedStatus,
   dryRunWarnings,
@@ -267,6 +298,7 @@ const AssetSelectionContentBody = ({
   getErrorStatusAndMessage,
   handleQuickFiltersValueSelect,
   clearFilters,
+  assetsFilter,
 }: AssetSelectionContentBodyProps) => {
   const { t } = useTranslation();
 
@@ -278,15 +310,18 @@ const AssetSelectionContentBody = ({
       <AssetSelectionHeader
         aggregations={aggregations}
         assetJobResponse={assetJobResponse}
+        assetsFilter={assetsFilter}
         clearFilters={clearFilters}
         exportJob={exportJob}
         failedStatus={failedStatus}
         filters={filters}
         handleQuickFiltersValueSelect={handleQuickFiltersValueSelect}
         infoBannerText={infoBannerText}
+        isExactName={isExactName}
         quickFilterQuery={quickFilterQuery}
         search={search}
         setSearch={setSearch}
+        onExactNameChange={onExactNameChange}
       />
 
       <AssetSelectionList

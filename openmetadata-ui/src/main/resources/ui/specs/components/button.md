@@ -8,7 +8,7 @@
 | **Category** | Base / action |
 | **Status** | Stable |
 | **Styles** | [`src/styles/components/button.less`](../../src/styles/components/button.less) |
-| **Component** | `@openmetadata/ui-core-components` → `Button` (new work); Ant Design `Button` (legacy) |
+| **Component** | `@openmetadata/ui-core-components` → `Button` (replaced the removed Ant Design `Button`) |
 
 ## Overview
 
@@ -54,7 +54,7 @@ optional **leading/trailing icon**, **focus ring**.
 | `size` | `sm`, `md`, `lg` |
 | `isDisabled` | boolean |
 | `isLoading` | boolean |
-| leading / trailing icon | `@untitledui/icons` component |
+| leading / trailing icon | `@openmetadata/ui-core-components/icons` component |
 
 ## States
 

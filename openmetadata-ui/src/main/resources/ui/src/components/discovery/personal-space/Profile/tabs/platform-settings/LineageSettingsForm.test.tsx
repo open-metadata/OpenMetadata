@@ -48,6 +48,11 @@ jest.mock('../../../../../../rest/settingConfigAPI', () => ({
   updateSettingsConfig: jest.fn(),
 }));
 
+// The real tag picker searches tags over the API.
+jest.mock('../../../../../common/TagSuggestion/TagSuggestion', () =>
+  jest.fn(() => <div data-testid="tag-suggestion" />)
+);
+
 const mockSetAppPreferences = jest.fn();
 
 jest.mock('../../../../../../hooks/useApplicationStore', () => ({
@@ -101,6 +106,44 @@ describe('LineageSettingsForm', () => {
     });
   });
 
+  it('keeps the settings the form does not edit', async () => {
+    const stored = {
+      ...STORED,
+      graphPerformanceConfig: { enableCaching: false, cacheTTLSeconds: 300 },
+    };
+    (getSettingsByType as jest.Mock).mockResolvedValue(stored);
+
+    render(<LineageSettingsForm showHint={false} onNavigate={onNavigate} />);
+    await waitFor(() => expect(inputOf('field-upstream')).toHaveValue(2));
+
+    fireEvent.change(inputOf('field-upstream'), { target: { value: '1' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('save-button'));
+    });
+
+    expect(updateSettingsConfig).toHaveBeenCalledWith({
+      config_type: SettingType.LineageSettings,
+      config_value: { ...stored, upstreamDepth: 1 },
+    });
+  });
+
+  it('does not offer saving until the settings load', async () => {
+    (getSettingsByType as jest.Mock)
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValueOnce(STORED);
+
+    render(<LineageSettingsForm showHint={false} onNavigate={onNavigate} />);
+    const reload = await screen.findByRole('button', { name: 'label.reload' });
+
+    expect(screen.queryByTestId('save-button')).not.toBeInTheDocument();
+
+    fireEvent.click(reload);
+
+    await waitFor(() => expect(inputOf('field-upstream')).toHaveValue(2));
+
+    expect(screen.getByTestId('save-button')).toBeInTheDocument();
+  });
+
   it('requires both depths', async () => {
     render(<LineageSettingsForm showHint={false} onNavigate={onNavigate} />);
     await waitFor(() => expect(inputOf('field-downstream')).toHaveValue(3));
@@ -111,6 +154,88 @@ describe('LineageSettingsForm', () => {
     });
 
     expect(updateSettingsConfig).not.toHaveBeenCalled();
+  });
+
+  describe('architecture layers', () => {
+    const LAYERS = [
+      { name: 'bronze', fqnPatterns: ['*.*.bronze.*'] },
+      { name: 'silver', tags: ['dbtTags.layer_silver'] },
+    ];
+
+    const lastSavedValue = () =>
+      (updateSettingsConfig as jest.Mock).mock.calls[0][0].config_value;
+
+    beforeEach(() => {
+      (getSettingsByType as jest.Mock).mockResolvedValue({
+        ...STORED,
+        architectureLayers: LAYERS,
+      });
+    });
+
+    it('saves edited layers in their new order', async () => {
+      render(<LineageSettingsForm showHint={false} onNavigate={onNavigate} />);
+      await screen.findByTestId('architecture-layer-1');
+
+      fireEvent.change(screen.getByTestId('architecture-layer-0-name'), {
+        target: { value: 'raw' },
+      });
+      fireEvent.click(screen.getByTestId('architecture-layer-1-move-up'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('save-button'));
+      });
+
+      expect(lastSavedValue().architectureLayers).toEqual([
+        LAYERS[1],
+        { name: 'raw', fqnPatterns: ['*.*.bronze.*'] },
+      ]);
+    });
+
+    it('drops the setting when every layer is removed', async () => {
+      render(<LineageSettingsForm showHint={false} onNavigate={onNavigate} />);
+      await screen.findByTestId('architecture-layer-1');
+
+      fireEvent.click(screen.getByTestId('architecture-layer-1-remove'));
+      fireEvent.click(screen.getByTestId('architecture-layer-0-remove'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('save-button'));
+      });
+
+      expect(lastSavedValue().architectureLayers).toBeUndefined();
+      expect(lastSavedValue().upstreamDepth).toBe(2);
+    });
+
+    it('does not save layers that share a name', async () => {
+      render(<LineageSettingsForm showHint={false} onNavigate={onNavigate} />);
+      await screen.findByTestId('architecture-layer-1');
+
+      fireEvent.change(screen.getByTestId('architecture-layer-1-name'), {
+        target: { value: 'Bronze' },
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('save-button'));
+      });
+
+      expect(updateSettingsConfig).not.toHaveBeenCalled();
+      expect(screen.getByTestId('architecture-layers-error')).toHaveTextContent(
+        'message.architecture-layers-invalid'
+      );
+      expect(screen.getAllByText('message.name-already-exists')).toHaveLength(
+        2
+      );
+    });
+
+    it('read-only view lists the layers in order', async () => {
+      render(
+        <LineageSettings
+          onNavigate={onNavigate}
+          onSetHeaderActions={jest.fn()}
+        />
+      );
+
+      expect(
+        await screen.findByTestId('architecture-layers-value')
+      ).toHaveTextContent('bronze → silver');
+    });
   });
 
   it('cancel returns to the read-only view', async () => {

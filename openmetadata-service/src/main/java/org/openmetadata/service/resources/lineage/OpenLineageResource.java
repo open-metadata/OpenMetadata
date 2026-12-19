@@ -36,6 +36,7 @@ import org.openmetadata.schema.api.lineage.openlineage.OpenLineageResponse;
 import org.openmetadata.schema.api.lineage.openlineage.OpenLineageRunEvent;
 import org.openmetadata.schema.configuration.OpenLineageSettings;
 import org.openmetadata.schema.settings.SettingsType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.LineageRepository;
@@ -179,7 +180,7 @@ public class OpenLineageResource {
     try {
       OpenLineageEventPlan plan = mapper.mapRunEvent(event, updatedBy);
       OpenLineageResponse response =
-          OpenLineageResponses.forEvent(plan, addLineageEdges(plan, updatedBy));
+          OpenLineageResponses.forEvent(plan, addLineageEdges(securityContext, plan, updatedBy));
       return Response.status(httpStatus(response.getStatus())).entity(response).build();
 
     } catch (Exception e) {
@@ -246,7 +247,7 @@ public class OpenLineageResource {
     for (int i = 0; i < batch.getEvents().size(); i++) {
       try {
         OpenLineageEventPlan plan = mapper.mapRunEvent(batch.getEvents().get(i), updatedBy);
-        outcome.record(i, plan, addLineageEdges(plan, updatedBy));
+        outcome.record(i, plan, addLineageEdges(securityContext, plan, updatedBy));
       } catch (Exception e) {
         outcome.recordFailure(i, e.getMessage());
         LOG.warn("Failed to process event {}: {}", i, e.getMessage());
@@ -257,17 +258,35 @@ public class OpenLineageResource {
     return Response.status(status).entity(outcome.toResponse()).build();
   }
 
-  private int addLineageEdges(OpenLineageEventPlan plan, String updatedBy) {
+  private int addLineageEdges(
+      SecurityContext securityContext, OpenLineageEventPlan plan, String updatedBy) {
     int edgesCreated = 0;
     for (AddLineage addLineage : plan.lineageRequests()) {
       try {
-        lineageRepository.addLineage(addLineage, updatedBy);
+        lineageRepository.addLineage(
+            addLineage, updatedBy, pipeline -> authorizePipelineView(securityContext, pipeline));
         edgesCreated++;
       } catch (Exception e) {
         LOG.warn("Failed to add lineage edge: {}", e.getMessage());
       }
     }
     return edgesCreated;
+  }
+
+  /**
+   * An edge copies its pipeline into the downstream entity's search document, which any user can
+   * read, so linking a pipeline the caller cannot view would leak it. The pipeline is resolved from
+   * the event and is never a non-pipeline type, so only the view check applies here. The repository
+   * runs it against the row the write replaces. A denied pipeline fails just this edge; the batch's
+   * other edges still process.
+   */
+  private void authorizePipelineView(SecurityContext securityContext, EntityReference pipeline) {
+    if (pipeline != null) {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(pipeline.getType(), MetadataOperation.VIEW_BASIC),
+          new ResourceContext<>(pipeline.getType(), pipeline.getId(), pipeline.getName()));
+    }
   }
 
   /** An event that wrote nothing because its datasets did not resolve is the caller's to fix. */

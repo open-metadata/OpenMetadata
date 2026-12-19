@@ -1,6 +1,7 @@
 import type { BadgeColors, Sizes } from '@/components/base/badges/badge-types';
 import { Badge } from '@/components/base/badges/badges';
 import { Card } from '@/components/base/card/card';
+import { useOverflowEdges } from '@/hooks/use-overflow-edges';
 import { cx } from '@/utils/cx';
 import { borderAfter } from '@/utils/tailwindClasses';
 import type { ComponentPropsWithRef, ReactNode } from 'react';
@@ -92,6 +93,15 @@ const getTabStyles = ({
 });
 
 const sizes = {
+  // Compact controls inside a toolbar row or filter panel, e.g. an AND/OR switch.
+  xs: {
+    'button-brand': 'tw:text-xs tw:py-1 tw:px-2',
+    'button-gray': 'tw:text-xs tw:py-1 tw:px-2',
+    'button-border': 'tw:text-xs tw:py-1 tw:px-2',
+    'button-minimal': 'tw:text-xs tw:py-1 tw:px-2',
+    underline: 'tw:text-xs tw:px-1 tw:pb-2 tw:pt-0',
+    line: 'tw:text-xs tw:pl-2 tw:pr-2.5 tw:py-0.5',
+  },
   sm: {
     'button-brand': 'tw:text-sm tw:py-2 tw:px-3',
     'button-gray': 'tw:text-sm tw:py-2 tw:px-3',
@@ -113,6 +123,7 @@ const sizes = {
 // The badge sizing should be less than the tab size
 // according to the design system
 const badgeSizeMapping: Record<keyof typeof sizes, Sizes> = {
+  xs: 'xs',
   sm: 'xs',
   md: 'sm',
 };
@@ -122,13 +133,14 @@ const getHorizontalStyles = ({
   size,
   fullWidth,
 }: {
-  size?: 'sm' | 'md';
+  size?: keyof typeof sizes;
   fullWidth?: boolean;
 }) => ({
   'button-brand': 'tw:gap-1',
   'button-gray': 'tw:gap-1',
   'button-border': cx(
     'tw:gap-1 tw:rounded-[10px] tw:bg-secondary_alt tw:p-1 tw:outline-1 tw:-outline-offset-1 tw:outline-secondary',
+    size === 'xs' && 'tw:gap-0.5 tw:rounded-lg tw:p-0.5',
     size === 'md' && 'tw:rounded-xl tw:p-1.5'
   ),
   'button-minimal':
@@ -280,6 +292,7 @@ export const TabList = <K extends Orientation>({
   );
 
   const isCard = variant === 'card';
+  const overflow = useOverflowEdges(isCard && orientation === 'horizontal');
 
   const tabList = (
     <AriaTabList
@@ -306,7 +319,8 @@ export const TabList = <K extends Orientation>({
 
           typeof className === 'function' ? className(state) : className
         )
-      }>
+      }
+      ref={overflow.ref}>
       {children ?? ((item) => <Tab {...item}>{item.children}</Tab>)}
     </AriaTabList>
   );
@@ -321,7 +335,31 @@ export const TabList = <K extends Orientation>({
   if (isCard) {
     content = (
       <Card className="tw:flex tw:min-h-12 tw:items-center tw:justify-between tw:gap-4 tw:px-5">
-        {tabList}
+        <div
+          className={cx(
+            'tw:relative tw:flex tw:min-w-0 tw:items-center tw:self-stretch',
+            fullWidth && 'tw:flex-1'
+          )}>
+          {tabList}
+          {/* Shadows reach past the card's px-5 to sit flush with its edge, or end before the actions. */}
+          {overflow.edges.start && (
+            <div
+              aria-hidden="true"
+              className="tw:pointer-events-none tw:absolute tw:inset-y-0 tw:-left-5 tw:w-7 tw:bg-linear-to-r tw:from-black/10 tw:to-transparent tw:dark:from-black/40"
+              data-testid="tab-list-shadow-start"
+            />
+          )}
+          {overflow.edges.end && (
+            <div
+              aria-hidden="true"
+              className={cx(
+                'tw:pointer-events-none tw:absolute tw:inset-y-0 tw:w-7 tw:bg-linear-to-l tw:from-black/10 tw:to-transparent tw:dark:from-black/40',
+                actionsSlot ? 'tw:right-0' : 'tw:-right-5'
+              )}
+              data-testid="tab-list-shadow-end"
+            />
+          )}
+        </div>
         {actionsSlot}
       </Card>
     );
@@ -357,6 +395,22 @@ export const TabPanel = (props: ComponentPropsWithRef<typeof AriaTabPanel>) => {
   );
 };
 
+/**
+ * **What it is:** switches between views of the same page: `Tabs` > `Tabs.List` > `Tabs.Item`,
+ * and `Tabs.Panel`.
+ *
+ * **Use for** sections of one page or one object. **Don't use** for navigating between pages or for
+ * filters that combine (`FilterSelect`).
+ *
+ * **Types:** `underline` for page-level tabs (in AI mode, in the `PageHeader` footer);
+ * `button-border` for in-content view switches; `button-gray` vertical for settings side
+ * navigation.
+ *
+ * **In AI mode:** `size="sm"` always. Counts go in the item's `badge`.
+ *
+ * **Typography:** `size="sm"` 14/500. The selected tab currently renders 600 — a known gap, don't
+ * copy it into other components.
+ */
 export const Tabs = ({
   className,
   ...props

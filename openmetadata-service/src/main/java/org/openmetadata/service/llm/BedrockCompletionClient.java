@@ -21,7 +21,6 @@ import org.openmetadata.schema.security.credentials.AWSBaseConfig;
 import org.openmetadata.service.util.AwsCredentialsUtil;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.core.exception.SdkClientException;
-import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.bedrockruntime.model.ContentBlock;
 import software.amazon.awssdk.services.bedrockruntime.model.ConversationRole;
@@ -56,12 +55,7 @@ public final class BedrockCompletionClient extends LLMCompletionClient implement
     this.temperature = cfg.getTemperature() == null ? 0.0 : cfg.getTemperature();
     this.maxTokens = cfg.getMaxTokens() == null ? 4096 : cfg.getMaxTokens();
     this.timeoutSeconds = cfg.getTimeoutSeconds() == null ? 60 : cfg.getTimeoutSeconds();
-    this.bedrockClient =
-        BedrockRuntimeClient.builder()
-            .credentialsProvider(AwsCredentialsUtil.buildCredentialsProvider(awsConfig))
-            .region(Region.of(awsConfig.getRegion()))
-            .overrideConfiguration(AwsCredentialsUtil.throttleResilientOverrideConfiguration())
-            .build();
+    this.bedrockClient = AwsCredentialsUtil.buildBedrockRuntimeClient(awsConfig);
   }
 
   @Override
@@ -98,13 +92,18 @@ public final class BedrockCompletionClient extends LLMCompletionClient implement
                 .role(ConversationRole.USER)
                 .content(ContentBlock.fromText(userPrompt))
                 .build())
-        .inferenceConfig(
-            InferenceConfiguration.builder()
-                .maxTokens(maxTokens)
-                .temperature((float) temperature)
-                .build())
+        .inferenceConfig(inferenceConfig(model, maxTokens, temperature))
         .overrideConfiguration(c -> c.apiCallTimeout(Duration.ofSeconds(timeoutSeconds)))
         .build();
+  }
+
+  private static InferenceConfiguration inferenceConfig(
+      String model, int maxTokens, double temperature) {
+    InferenceConfiguration.Builder builder = InferenceConfiguration.builder().maxTokens(maxTokens);
+    if (supportsTemperature(model)) {
+      builder.temperature((float) temperature);
+    }
+    return builder.build();
   }
 
   static CompletionResult toResult(ConverseResponse response) {

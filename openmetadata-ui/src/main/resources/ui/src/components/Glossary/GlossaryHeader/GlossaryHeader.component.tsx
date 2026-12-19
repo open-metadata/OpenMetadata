@@ -10,14 +10,21 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Button, PageHeader } from '@openmetadata/ui-core-components';
+import {
+  Box,
+  Button,
+  FeaturedIcon,
+  PageHeader,
+} from '@openmetadata/ui-core-components';
 import { Icon as EntityStyleIcon } from '@openmetadata/ui-core-components/icon';
 import {
+  ChangeHierarchy02,
   ChevronDown,
   Download01,
   Edit01,
   Glossary as GlossaryIcon,
   GlossaryTerm as GlossaryTermIcon,
+  ImageBrush,
   RefreshCcw01,
   Trash01,
   Upload01,
@@ -27,8 +34,6 @@ import { cloneDeep, isEmpty, toString } from 'lodash';
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as ChangeHierarchyIcon } from '../../../assets/svg/ic-change-hierarchy.svg';
-import { ReactComponent as StyleIcon } from '../../../assets/svg/style.svg';
 import DeleteModal from '../../../components/common/DeleteModal/DeleteModal';
 import { ManageButtonItemLabel } from '../../../components/common/ManageButtonContentItem/ManageButtonContentItem.component';
 import { useEntityExportModalProvider } from '../../../components/Entity/EntityExportModalProvider/EntityExportModalProvider.component';
@@ -51,6 +56,7 @@ import { Votes } from '../../../generated/type/votes';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useFqn } from '../../../hooks/useFqn';
+import { useLifecycleRequests } from '../../../hooks/useLifecycleRequests';
 import { QueryVoteType } from '../../../interface/entity/vote.interface';
 import {
   exportGlossaryInCSVFormat,
@@ -61,6 +67,7 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityImportPath } from '../../../utils/EntityPureUtils';
 import { getEntityVoteStatus } from '../../../utils/EntityVoteUtils';
 import Fqn from '../../../utils/Fqn';
+import { getGlossaryEntityType } from '../../../utils/GlossaryPureUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { checkPermission } from '../../../utils/PermissionsUtils';
 import {
@@ -70,6 +77,7 @@ import {
 } from '../../../utils/RouterUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
+import { DomainMismatchAlert } from '../../common/DomainMismatchAlert/DomainMismatchAlert.component';
 import {
   ManageMenu,
   ManageMenuItem,
@@ -80,16 +88,19 @@ import { DEFAULT_GLOSSARY_TERM_ICON } from '../../common/IconPicker/IconPicker.c
 import { TitleBreadcrumbProps } from '../../common/TitleBreadcrumb/TitleBreadcrumb.interface';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { StatItem } from '../../DataAssets/DataAssetsHeader/StatItem.component';
-import EntityHeaderTitle from '../../Entity/EntityHeaderTitle/EntityHeaderTitle.component';
+import { EntityPageTitle } from '../../Entity/EntityPageTitle/EntityPageTitle';
 import { EntityStatusBadge } from '../../Entity/EntityStatusBadge/EntityStatusBadge.component';
+import { useLifecycleManageMenu } from '../../Entity/EntityStatusBadge/useLifecycleManageMenu';
 import Voting from '../../Entity/Voting/Voting.component';
+import GlossaryAddMenuItemLabel from '../../governance/glossary/GlossaryTermProperties/GlossaryAddMenuItemLabel';
+import GlossaryTermPropertyModal from '../../governance/glossary/GlossaryTermProperties/GlossaryTermPropertyModal';
 import { LearningIcon } from '../../Learning/LearningIcon/LearningIcon.component';
 import ChangeParentHierarchy from '../../Modals/ChangeParentHierarchy/ChangeParentHierarchy.component';
 import IconColorModal from '../../Modals/IconColorModal/IconColorModal';
+import ChangeRequestsIndicator from '../../PendingChanges/ChangeRequestsIndicator.component';
 import ImportOntologyModal from '../ImportOntologyModal/ImportOntologyModal.component';
 import { useGlossaryStore } from '../useGlossary.store';
 import { GlossaryHeaderProps } from './GlossaryHeader.interface';
-import './glossery-header.less';
 
 type TranslateFunction = ReturnType<typeof useTranslation>['t'];
 
@@ -108,6 +119,7 @@ const buildManageButtonContent = ({
   setIsStyleEditing,
   setOpenChangeParentHierarchyModal,
   setIsDelete,
+  lifecycleItems,
 }: {
   t: TranslateFunction;
   isGlossary: boolean;
@@ -124,62 +136,69 @@ const buildManageButtonContent = ({
   setIsStyleEditing: (value: boolean) => void;
   setOpenChangeParentHierarchyModal: (value: boolean) => void;
   setIsDelete: (value: boolean) => void;
+  /** The asset's lifecycle moves its workflow offers, listed just above Delete. */
+  lifecycleItems: ManageMenuItem[];
 }): ManageMenuItem[] => [
-  ...(isGlossary && importExportPermissions
-    ? ([
-        {
-          label: (
-            <ManageButtonItemLabel
-              description={t('message.export-entity-help', {
-                entity: t('label.glossary-term-lowercase-plural'),
-              })}
-              icon={Upload01}
-              id="export-button"
-              name={t('label.export')}
-            />
-          ),
-          key: 'export-button',
-          onClick: (e) => {
-            e.domEvent.stopPropagation();
-            handleGlossaryExportClick();
-            setShowActions(false);
+  ...(importExportPermissions
+    ? (
+        [
+          {
+            label: (
+              <ManageButtonItemLabel
+                description={t('message.export-entity-help', {
+                  entity: t('label.glossary-term-lowercase-plural'),
+                })}
+                icon={Upload01}
+                id="export-button"
+                name={t('label.export')}
+              />
+            ),
+            key: 'export-button',
+            onClick: (e) => {
+              e.domEvent.stopPropagation();
+              handleGlossaryExportClick();
+              setShowActions(false);
+            },
           },
-        },
-        {
-          label: (
-            <ManageButtonItemLabel
-              description={t('message.import-entity-help', {
-                entity: t('label.glossary-term-lowercase'),
-              })}
-              icon={Download01}
-              id="import-button"
-              name={t('label.import')}
-            />
-          ),
-          key: 'import-button',
-          onClick: (e) => {
-            e.domEvent.stopPropagation();
-            handleGlossaryImport();
-            setShowActions(false);
+          {
+            label: (
+              <ManageButtonItemLabel
+                description={t('message.import-entity-help', {
+                  entity: t('label.glossary-term-lowercase'),
+                })}
+                icon={Download01}
+                id="import-button"
+                name={t('label.import')}
+              />
+            ),
+            key: 'import-button',
+            onClick: (e) => {
+              e.domEvent.stopPropagation();
+              handleGlossaryImport();
+              setShowActions(false);
+            },
           },
-        },
-        {
-          label: (
-            <ManageButtonItemLabel
-              description={t('message.import-ontology-help')}
-              icon={Download01}
-              id="import-ontology-button"
-              name={t('label.import-ontology')}
-            />
-          ),
-          key: 'import-ontology-button',
-          onClick: (e) => {
-            e.domEvent.stopPropagation();
-            setIsOntologyImportOpen(true);
-            setShowActions(false);
+          {
+            label: (
+              <ManageButtonItemLabel
+                description={t('message.import-ontology-help')}
+                icon={Download01}
+                id="import-ontology-button"
+                name={t('label.import-ontology')}
+              />
+            ),
+            key: 'import-ontology-button',
+            onClick: (e) => {
+              e.domEvent.stopPropagation();
+              setIsOntologyImportOpen(true);
+              setShowActions(false);
+            },
           },
-        },
-      ] as ManageMenuItem[])
+        ] as ManageMenuItem[]
+      ).filter(
+        // Export and Import Ontology call glossary-only endpoints; CSV import also has a term-level page.
+        ({ key }) => isGlossary || key === 'import-button'
+      )
     : []),
   ...(editDisplayNamePermission
     ? ([
@@ -213,7 +232,7 @@ const buildManageButtonContent = ({
               description={t('message.edit-entity-style-description', {
                 entity: t('label.glossary-term'),
               })}
-              icon={StyleIcon}
+              icon={ImageBrush}
               id="edit-style-button"
               name={t('label.style')}
             />
@@ -231,7 +250,7 @@ const buildManageButtonContent = ({
               description={t('message.modify-hierarchy-entity-description', {
                 entity: t('label.term'),
               })}
-              icon={ChangeHierarchyIcon}
+              icon={ChangeHierarchy02}
               id="change-parent-button"
               name={t('label.change-parent-entity', {
                 entity: t('label.term'),
@@ -247,7 +266,7 @@ const buildManageButtonContent = ({
         },
       ] as ManageMenuItem[])
     : []),
-
+  ...lifecycleItems,
   ...(permissions.Delete
     ? ([
         {
@@ -277,14 +296,10 @@ const buildManageButtonContent = ({
 const getGlossaryHeaderSuffix = (isGlossary: boolean): ReactNode =>
   !isGlossary && <LearningIcon pageId={LEARNING_PAGE_IDS.GLOSSARY_TERM} />;
 
-const getGlossaryTitleColor = (
-  isGlossary: boolean,
-  color?: string
-): string | undefined => (isGlossary ? undefined : color);
-
 interface GlossaryHeaderActionsProps {
   isVersionView?: boolean;
   createButtons: ReactNode;
+  pendingChangeRequests: ReactNode;
   updateVote?: (data: {
     updatedVoteType: QueryVoteType;
   }) => void | Promise<void>;
@@ -303,6 +318,7 @@ interface GlossaryHeaderActionsProps {
 const GlossaryHeaderActions = ({
   isVersionView,
   createButtons,
+  pendingChangeRequests,
   updateVote,
   voteStatus,
   votes,
@@ -319,6 +335,7 @@ const GlossaryHeaderActions = ({
     {!isVersionView && createButtons}
 
     <Box align="center" gap={4}>
+      {!isVersionView && pendingChangeRequests}
       {updateVote && (
         <Voting
           voteStatus={voteStatus}
@@ -491,6 +508,7 @@ const GlossaryHeader = ({
   const [openChangeParentHierarchyModal, setOpenChangeParentHierarchyModal] =
     useState(false);
   const [isOntologyImportOpen, setIsOntologyImportOpen] = useState(false);
+  const [isAddPropertyOpen, setIsAddPropertyOpen] = useState(false);
   const isGlossary = entityType === EntityType.GLOSSARY;
   const { permissions: globalPermissions } = usePermissionProvider();
   const { refreshGlossaryTerms } = useGlossaryStore();
@@ -555,41 +573,44 @@ const GlossaryHeader = ({
     () => getDerivedPermissionFlags(permissions),
     [permissions]
   );
+  const { can, canCreateProperty, canEditPropertyValues } = useMemo(
+    () => getDerivedPermissionFlags(permissions, selectedData.deleted),
+    [permissions, selectedData.deleted]
+  );
 
   const voteStatus = useMemo(
     () => getEntityVoteStatus(currentUser?.id ?? '', selectedData.votes),
     [selectedData.votes, currentUser]
   );
 
-  const icon = useMemo(() => {
-    if (isGlossary) {
-      return (
-        <GlossaryIcon className="align-middle tw:text-quaternary" size={36} />
-      );
-    }
-
-    return (
-      <EntityStyleIcon
-        className="align-middle"
-        fallback={
-          <GlossaryTermIcon
-            className="align-middle tw:text-quaternary"
-            size={36}
-          />
+  const icon = useMemo(
+    () => (
+      <FeaturedIcon
+        color="gray"
+        icon={
+          isGlossary ? (
+            GlossaryIcon
+          ) : (
+            <EntityStyleIcon
+              fallback={<GlossaryTermIcon size={20} />}
+              iconValue={selectedData.style?.iconURL}
+              size={20}
+            />
+          )
         }
-        iconValue={selectedData.style?.iconURL}
-        imageClassName="align-middle object-contain"
-        size={36}
+        size="md"
+        theme="surface"
       />
-    );
-  }, [selectedData, isGlossary]);
+    ),
+    [selectedData, isGlossary]
+  );
 
   const handleAddGlossaryTermClick = useCallback(() => {
     onAddGlossaryTerm(!isGlossary ? selectedData : undefined);
   }, [fqn]);
 
   const handleGlossaryImport = () =>
-    navigate(getEntityImportPath(EntityType.GLOSSARY, fqn));
+    navigate(getEntityImportPath(getGlossaryEntityType(isGlossary), fqn));
 
   const handleVersionClick = async () => {
     let path: string;
@@ -647,10 +668,29 @@ const GlossaryHeader = ({
 
   const addButtonContent = [
     {
-      label: t('label.glossary-term'),
+      label: (
+        <GlossaryAddMenuItemLabel
+          description={t('message.child-term-inherits-properties')}
+          name={t('label.child-term')}
+        />
+      ),
       key: '1',
       onClick: handleAddGlossaryTermClick,
     },
+    ...(canCreateProperty
+      ? [
+          {
+            label: (
+              <GlossaryAddMenuItemLabel
+                description={t('message.define-property-on-this-term')}
+                name={t('label.property')}
+              />
+            ),
+            key: '3',
+            onClick: () => setIsAddPropertyOpen(true),
+          },
+        ]
+      : []),
     {
       label: t('label.asset-plural'),
       key: '2',
@@ -668,6 +708,21 @@ const GlossaryHeader = ({
     }
   }, [selectedData]);
 
+  const lifecycleRequests = useLifecycleRequests({
+    entityType: getGlossaryEntityType(isGlossary),
+    entityId: selectedData.id,
+    entityFqn: selectedData.fullyQualifiedName,
+    entityStatus: selectedData.entityStatus,
+    canRequest:
+      can(Operation.CreateTask) && !isVersionView && !selectedData.deleted,
+  });
+  const lifecycleMenu = useLifecycleManageMenu(
+    selectedData.entityStatus,
+    lifecycleRequests,
+    () => setShowActions(false),
+    getEntityName(selectedData)
+  );
+
   const manageButtonContent: ManageMenuItem[] = buildManageButtonContent({
     t,
     isGlossary,
@@ -683,13 +738,24 @@ const GlossaryHeader = ({
     setIsStyleEditing,
     setOpenChangeParentHierarchyModal,
     setIsDelete,
+    lifecycleItems: lifecycleMenu.items,
   });
 
   const statusBadge = useMemo(() => {
     const entityStatus = selectedData.entityStatus ?? EntityStatus.Approved;
 
-    return <EntityStatusBadge showDivider status={entityStatus} />;
-  }, [selectedData]);
+    return (
+      <EntityStatusBadge
+        entityId={selectedData.id}
+        entityType={getGlossaryEntityType(isGlossary)}
+        fqn={selectedData.fullyQualifiedName}
+        requestTaskId={lifecycleRequests.pending?.taskId}
+        requestedStage={lifecycleRequests.pending?.stage}
+        showDivider={false}
+        status={entityStatus}
+      />
+    );
+  }, [selectedData, isGlossary, lifecycleRequests]);
 
   const createButtons = useMemo(() => {
     if (permissions.Create || createGlossaryTermPermission) {
@@ -802,6 +868,23 @@ const GlossaryHeader = ({
   return (
     <>
       {!isAiMode && <div className="tw:mb-3">{breadcrumbEl}</div>}
+      {lifecycleMenu.modals}
+      {isAddPropertyOpen && (
+        <GlossaryTermPropertyModal
+          canEditValues={canEditPropertyValues}
+          mode="new"
+          owner={selectedData}
+          ownerType={isGlossary ? 'glossary' : 'glossaryTerm'}
+          onClose={() => setIsAddPropertyOpen(false)}
+        />
+      )}
+      {!isVersionView && (
+        <DomainMismatchAlert
+          className="tw:mb-3"
+          domains={selectedData.domains}
+          entityId={selectedData.id}
+        />
+      )}
       <PageHeader
         actions={
           <GlossaryHeaderActions
@@ -811,6 +894,12 @@ const GlossaryHeader = ({
             isGlossary={isGlossary}
             isVersionView={isVersionView}
             manageButtonContent={manageButtonContent}
+            pendingChangeRequests={
+              <ChangeRequestsIndicator
+                entityId={selectedData.id}
+                entityType={getGlossaryEntityType(isGlossary)}
+              />
+            }
             setShowActions={setShowActions}
             showActions={showActions}
             t={t}
@@ -824,20 +913,15 @@ const GlossaryHeader = ({
         className="glossary-header"
         data-testid="glossary-header"
         title={
-          <EntityHeaderTitle
-            badge={statusBadge}
-            color={getGlossaryTitleColor(isGlossary, selectedData.style?.color)}
+          <EntityPageTitle
+            actions={getGlossaryHeaderSuffix(isGlossary)}
+            badges={statusBadge}
             deleted={selectedData.deleted}
             displayName={selectedData.displayName}
-            displayNameClassName="text-xl"
             icon={icon}
             name={selectedData.name}
-            nameClassName="text-xl"
-            serviceName=""
-            suffix={getGlossaryHeaderSuffix(isGlossary)}
           />
         }
-        variant={isAiMode ? 'gradient' : 'flat'}
       />
       <GlossaryHeaderModals
         handleDelete={handleDelete}

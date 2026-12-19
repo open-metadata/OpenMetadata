@@ -57,6 +57,7 @@ public final class OntologyExpressionRdfWriter {
       case SUBCLASS_OF -> addClassAxiom(model, subject, RDFS.subClassOf, axiom);
       case EQUIVALENT_CLASS -> addClassAxiom(model, subject, OWL2.equivalentClass, axiom);
       case DISJOINT_WITH -> addClassAxiom(model, subject, OWL2.disjointWith, axiom);
+      case OWL_AXIOM -> OwlSyntaxDocumentReader.writeAxiom(model, axiom.getFunctionalSyntax());
       case CLASS_ASSERTION -> addClassAssertion(model, subject, axiom);
       case OBJECT_PROPERTY_ASSERTION -> addObjectPropertyAssertion(model, subject, axiom);
       case DATA_PROPERTY_ASSERTION -> addDataPropertyAssertion(model, subject, axiom);
@@ -70,6 +71,10 @@ public final class OntologyExpressionRdfWriter {
           case INTERSECTION -> collectionExpression(
               model, OWL2.intersectionOf, expression.getOperands());
           case UNION -> collectionExpression(model, OWL2.unionOf, expression.getOperands());
+          case COMPLEMENT -> model
+              .createResource(OWL2.Class)
+              .addProperty(
+                  OWL2.complementOf, expression(model, expression.getOperands().getFirst()));
           case ONE_OF -> oneOf(model, expression);
           case RESTRICTION -> restriction(model, expression);
         };
@@ -174,14 +179,30 @@ public final class OntologyExpressionRdfWriter {
     }
   }
 
-  /** A data restriction's filler is a datatype, which OWL 2 never declares as a class. */
   private Resource filler(
       final Model model, final OntologyExpression filler, final boolean isData) {
-    final Resource resource =
-        isData && isDatatypeFiller(filler)
-            ? model.createResource(filler.getClassIri().toString())
-            : expression(model, filler);
-    return resource;
+    return isData ? dataRange(model, filler) : expression(model, filler);
+  }
+
+  private Resource dataRange(final Model model, final OntologyExpression value) {
+    return switch (value.getKind()) {
+      case NAMED_CLASS -> {
+        final Resource datatype = model.createResource(value.getClassIri().toString());
+        OwlEntityDeclarations.declare(model, datatype, EntityKind.DATATYPE);
+        yield datatype;
+      }
+      case UNION, INTERSECTION -> model
+          .createResource()
+          .addProperty(RDF.type, RDFS.Datatype)
+          .addProperty(
+              value.getKind() == OntologyExpressionKind.UNION ? OWL2.unionOf : OWL2.intersectionOf,
+              model.createList(
+                  value.getOperands().stream()
+                      .map(operand -> dataRange(model, operand))
+                      .iterator()));
+      case COMPLEMENT, ONE_OF, RESTRICTION -> throw new IllegalArgumentException(
+          "Unsupported data range: " + value.getKind());
+    };
   }
 
   private static void addHasValue(
@@ -233,7 +254,7 @@ public final class OntologyExpressionRdfWriter {
     return model.createResource(iri);
   }
 
-  private static Literal literal(final Model model, final OntologyLiteral literal) {
+  static Literal literal(final Model model, final OntologyLiteral literal) {
     final Literal value =
         literal.getDatatypeIri() == null
             ? model.createLiteral(literal.getValue())

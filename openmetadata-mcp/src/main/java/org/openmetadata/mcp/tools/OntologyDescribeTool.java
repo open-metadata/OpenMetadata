@@ -25,10 +25,13 @@ import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfSerializationFormat;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
-/** Returns the canonical ontology or a focused description of one ontology resource. */
+/** Returns the canonical ontology, one of its terms, or a DESCRIBE of one graph resource. */
 public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result> {
   private static final String RESOURCE_PARAMETER = "resource";
+  private static final String TERM_PARAMETER = "term";
+  private static final String TERM_SCOPE = "term";
 
   public OntologyDescribeTool() {
     super();
@@ -47,7 +50,8 @@ public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result
   /**
    * {@code truncated} / {@code byteCount} mirror {@code SparqlQueryTool.Result}. Truncating the body
    * here preserves result metadata when the full ontology exceeds the dispatch cap. Prefer
-   * {@code resource} for a focused DESCRIBE over pulling the whole document.
+   * {@code term} for one class or property of the ontology over pulling the whole document; with
+   * scope {@code term}, {@code resource} carries the term's resolved IRI.
    */
   @JsonInclude(JsonInclude.Include.NON_NULL)
   public record Result(
@@ -65,7 +69,8 @@ public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result
 
   /**
    * The bundled ontology is the same static file the unauthenticated {@code GET /v1/rdf/ontology}
-   * serves, so it needs no permission. A {@code resource} DESCRIBE reads instance data and does.
+   * serves, so it and any {@code term} cut from it need no permission. A {@code resource} DESCRIBE
+   * reads instance data and does.
    */
   @Override
   protected void authorize(
@@ -84,6 +89,7 @@ public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result
       throws IOException {
     McpToolParameters parameters = McpToolParameters.from(params);
     String resource = parameters.optionalString(RESOURCE_PARAMETER);
+    String term = parameters.optionalString(TERM_PARAMETER);
     RdfSerializationFormat format =
         RdfSerializationFormat.parse(parameters.optionalString("format"));
 
@@ -93,9 +99,44 @@ public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result
             RdfBody.MIN_BYTES,
             RdfBody.maxBytes());
 
+    return McpToolParameters.isBlank(term)
+        ? resourceOrFullOntology(securityContext, resource, format, maxBytes)
+        : term(requireNoResource(term, resource), format, maxBytes);
+  }
+
+  private Result resourceOrFullOntology(
+      CatalogSecurityContext securityContext,
+      String resource,
+      RdfSerializationFormat format,
+      int maxBytes) {
     return McpToolParameters.isBlank(resource)
         ? fullOntology(format, maxBytes)
         : describe(securityContext, validateResource(resource), format, maxBytes);
+  }
+
+  private static Result term(String term, RdfSerializationFormat format, int maxBytes) {
+    OntologyDocument.TermEntry entry =
+        OntologyDocument.describeTerm(term, format.externalName())
+            .orElseThrow(
+                () ->
+                    new IllegalArgumentException(
+                        "'term' is not declared in the OpenMetadata ontology: " + term));
+    RdfBody.Bounded body = RdfBody.bound(entry.document().body(), maxBytes);
+    return new Result(
+        TERM_SCOPE,
+        entry.iri(),
+        entry.document().format(),
+        entry.document().mediaType(),
+        body.value(),
+        body.truncated(),
+        body.byteCount());
+  }
+
+  private static String requireNoResource(String term, String resource) {
+    if (!McpToolParameters.isBlank(resource)) {
+      throw new IllegalArgumentException("Pass either 'term' or 'resource', not both");
+    }
+    return term;
   }
 
   private Result fullOntology(RdfSerializationFormat format, int maxBytes) {
@@ -117,12 +158,14 @@ public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result
       String resource,
       RdfSerializationFormat format,
       int maxBytes) {
+    AccessScope scope = callerScope(securityContext);
     RdfRepository repository = repository();
-    requireReadyProjectionForNonAdmin(securityContext);
     // The guard call stays outside any catch: QueryCapacityException and QueryTimeoutException
     // carry their own 429/503 classification, and folding them into an IllegalStateException here
     // would report a busy or slow triplestore as an opaque server error.
-    String response = guardedRead(securityContext, () -> runDescribe(repository, resource, format));
+    String response =
+        guardedGraphRead(
+            securityContext, scope, () -> runDescribe(repository, resource, format, scope));
     RdfBody.Bounded body = RdfBody.bound(response, maxBytes);
     return new Result(
         "describe",
@@ -135,9 +178,10 @@ public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result
   }
 
   private static String runDescribe(
-      RdfRepository repository, String resource, RdfSerializationFormat format) {
+      RdfRepository repository, String resource, RdfSerializationFormat format, AccessScope scope) {
     try {
-      return repository.executeSparqlQueryDirect("DESCRIBE <" + resource + ">", format.mediaType());
+      return repository.executeSparqlQueryDirect(
+          "DESCRIBE <" + resource + ">", format.mediaType(), scope);
     } catch (RuntimeException exception) {
       throw new IllegalStateException("Ontology DESCRIBE failed for " + resource, exception);
     }

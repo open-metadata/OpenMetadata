@@ -1,0 +1,103 @@
+{
+  "$id": "https://open-metadata.org/schema/type/ontologyConceptBindingsResponse.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyConceptBindingsResponse",
+  "description": "One page of a concept's bindings, ordered by asset id and filtered by canonical catalog visibility. Hidden and deleted assets contribute no associations, paths, or counts.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.type.OntologyConceptBindingsResponse",
+  "definitions": {
+    "column": {
+      "type": "object",
+      "javaType": "org.openmetadata.schema.type.OntologyBoundColumn",
+      "properties": {
+        "name": { "type": "string" },
+        "displayName": { "type": "string" },
+        "fullyQualifiedName": { "$ref": "basic.json#/definitions/fullyQualifiedEntityName" },
+        "description": { "$ref": "basic.json#/definitions/markdown" },
+        "dataType": { "$ref": "../entity/data/table.json#/definitions/dataType" },
+        "dataTypeDisplay": { "type": "string" }
+      },
+      "required": ["name", "dataType"],
+      "additionalProperties": false
+    },
+    "columnBinding": {
+      "type": "object",
+      "javaType": "org.openmetadata.schema.type.OntologyHydratedColumnBinding",
+      "properties": {
+        "propertyId": { "$ref": "basic.json#/definitions/uuid" },
+        "columnPath": { "$ref": "ontologyConceptBindings.json#/definitions/columnPath" },
+        "state": {
+          "description": "Unresolved when the exact column is missing or the property is unavailable or no longer applicable. No rename inference is performed.",
+          "type": "string",
+          "javaType": "org.openmetadata.schema.type.OntologyColumnBindingState",
+          "enum": ["resolved", "unresolved"]
+        },
+        "property": { "$ref": "entityReference.json" },
+        "column": { "$ref": "#/definitions/column" },
+        "join": {
+          "description": "The join as stored, so a client can send the binding back unchanged.",
+          "$ref": "ontologyConceptBindings.json#/definitions/columnJoin"
+        },
+        "joinTarget": {
+          "description": "The join's target table. Absent when the column has no join, or when the table is deleted or hidden from the reader.",
+          "$ref": "entityReference.json"
+        }
+      },
+      "required": ["propertyId", "columnPath", "state"],
+      "additionalProperties": false
+    },
+    "assetBinding": {
+      "type": "object",
+      "javaType": "org.openmetadata.schema.type.OntologyHydratedAssetBinding",
+      "properties": {
+        "assetType": { "$ref": "ontologyConceptBindings.json#/definitions/assetType" },
+        "assetId": { "$ref": "basic.json#/definitions/uuid" },
+        "asset": { "$ref": "entityReference.json" },
+        "serviceType": {
+          "description": "Service type of the asset, for asset types that record one.",
+          "type": "string"
+        },
+        "rowCount": {
+          "description": "Row count of the table's latest stored profile, always measured on the whole table. Filled only on pages of the graph page endpoint, never on this response from the concept's bindings endpoint. Present only for a table the caller may view the data profile of, whose latest profile records a row count.",
+          "type": "integer",
+          "existingJavaType": "java.lang.Long",
+          "format": "int64",
+          "minimum": 0
+        },
+        "profiledAt": {
+          "description": "Time the table's latest stored profile was taken. Filled only on pages of the graph page endpoint. Present only for a table the caller may view the data profile of that has a stored profile.",
+          "$ref": "basic.json#/definitions/timestamp"
+        },
+        "sampled": {
+          "description": "True when that profile's column metrics were computed on a sample, as the profile itself records through its profileSample and profileSampleType. Nothing else is read, so a profile computed on a partition or a custom query reports false. Filled only on pages of the graph page endpoint. Present exactly when profiledAt is.",
+          "type": "boolean"
+        },
+        "role": { "$ref": "ontologyConceptBindings.json#/definitions/role" },
+        "subjectKey": { "$ref": "ontologyConceptBindings.json#/definitions/subjectKey" },
+        "rowFilter": { "$ref": "ontologyConceptBindings.json#/definitions/rowFilter" },
+        "columns": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/columnBinding" },
+          "maxItems": 100,
+          "default": []
+        }
+      },
+      "required": ["assetType", "assetId", "asset", "columns"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "revision": { "$ref": "ontologyConceptBindings.json#/definitions/revision" },
+    "assets": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/assetBinding" },
+      "default": []
+    },
+    "after": {
+      "description": "Cursor for the next page. Absent when no rows follow. One request examines a bounded number of rows, so a page can hold fewer than limit assets while a cursor follows, and the last page can be empty.",
+      "type": "string"
+    }
+  },
+  "required": ["revision", "assets"],
+  "additionalProperties": false
+}

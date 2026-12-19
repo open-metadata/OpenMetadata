@@ -34,11 +34,11 @@ from metadata.generated.schema.entity.services.connections.database.databricksCo
 from metadata.generated.schema.entity.services.connections.database.db2Connection import (
     Db2Type,
 )
-from metadata.generated.schema.entity.services.connections.database.deltaLakeConnection import (
-    DeltaLakeType,
-)
 from metadata.generated.schema.entity.services.connections.database.dorisConnection import (
     DorisType,
+)
+from metadata.generated.schema.entity.services.connections.database.duckDBConnection import (
+    DuckDBType,
 )
 from metadata.generated.schema.entity.services.connections.database.exasolConnection import (
     ExasolType,
@@ -142,6 +142,7 @@ MAP_CONNECTION_TYPE_DIALECT: dict[str, Dialect] = {
     str(DatabricksType.Databricks.value): Dialect.DATABRICKS,
     str(UnityCatalogType.UnityCatalog.value): Dialect.DATABRICKS,
     str(Db2Type.Db2.value): Dialect.DB2,
+    str(DuckDBType.DuckDB.value): Dialect.DUCKDB,
     str(HiveType.Hive.value): Dialect.HIVE,
     str(ImpalaType.Impala.value): Dialect.IMPALA,
     str(MySQLType.Mysql.value): Dialect.MYSQL,
@@ -149,7 +150,6 @@ MAP_CONNECTION_TYPE_DIALECT: dict[str, Dialect] = {
     str(PostgresType.Postgres.value): Dialect.POSTGRES,
     str(RedshiftType.Redshift.value): Dialect.REDSHIFT,
     str(SnowflakeType.Snowflake.value): Dialect.SNOWFLAKE,
-    str(DeltaLakeType.DeltaLake.value): Dialect.SPARKSQL,
     str(SQLiteType.SQLite.value): Dialect.SQLITE,
     str(MssqlType.Mssql.value): Dialect.TSQL,
     str(AzureSQLType.AzureSQL.value): Dialect.TSQL,

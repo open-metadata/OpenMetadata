@@ -45,6 +45,7 @@ import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearch
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.config.AlertingConfiguration;
 import org.openmetadata.service.config.AsyncOperationsConfiguration;
+import org.openmetadata.service.config.BackgroundJobLimitsConfiguration;
 import org.openmetadata.service.config.BulkOperationConfiguration;
 import org.openmetadata.service.config.CacheConfiguration;
 import org.openmetadata.service.config.OMWebConfiguration;
@@ -54,6 +55,7 @@ import org.openmetadata.service.config.StartupConfiguration;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
 import org.openmetadata.service.migration.MigrationConfiguration;
 import org.openmetadata.service.monitoring.EventMonitorConfiguration;
+import org.openmetadata.service.security.credentials.CredentialVerificationConfig;
 import org.openmetadata.service.swagger.SwaggerBundleConfiguration;
 
 @Getter
@@ -219,9 +221,25 @@ public class OpenMetadataApplicationConfig extends Configuration {
     return cacheConfig;
   }
 
+  @JsonProperty("credentialVerification")
+  @Valid
+  private CredentialVerificationConfig credentialVerification =
+      CredentialVerificationConfig.defaults();
+
+  public CredentialVerificationConfig getCredentialVerification() {
+    if (credentialVerification == null) {
+      credentialVerification = CredentialVerificationConfig.defaults();
+    }
+    return credentialVerification;
+  }
+
   @JsonProperty("bulkOperation")
   @Valid
   private BulkOperationConfiguration bulkOperationConfiguration;
+
+  @JsonProperty("backgroundJobLimits")
+  @Valid
+  private BackgroundJobLimitsConfiguration backgroundJobLimits;
 
   @JsonProperty("alerting")
   @Valid
@@ -243,6 +261,13 @@ public class OpenMetadataApplicationConfig extends Configuration {
       alertingConfiguration = new AlertingConfiguration();
     }
     return alertingConfiguration;
+  }
+
+  public BackgroundJobLimitsConfiguration getBackgroundJobLimitsConfiguration() {
+    if (backgroundJobLimits == null) {
+      backgroundJobLimits = new BackgroundJobLimitsConfiguration();
+    }
+    return backgroundJobLimits;
   }
 
   public BulkOperationConfiguration getBulkOperationConfiguration() {

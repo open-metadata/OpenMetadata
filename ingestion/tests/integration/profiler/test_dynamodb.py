@@ -70,6 +70,7 @@ def test_sample_data(db_service, db_fqn, metadata):
         "source": {
             "type": db_service.serviceType.name.lower(),
             "serviceName": db_service.fullyQualifiedName.root,
+            "serviceConnection": db_service.connection.model_dump(),
             "sourceConfig": {
                 "config": {
                     "type": AutoClassificationConfigType.AutoClassification.value,

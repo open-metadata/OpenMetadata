@@ -12,6 +12,7 @@
  */
 
 import {
+  Box,
   FormField,
   RadioButton,
   RadioGroup,
@@ -30,6 +31,11 @@ import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import {
+  ClassicDeprecatedLabel,
+  ClassicDeprecationHint,
+} from '../../../../../AppModeSwitcher/ClassicDeprecationNotice';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import SettingsSourceBanner from '../../../../../platform/settings/SettingsSourceBanner/SettingsSourceBanner';
 import { APP_MODE_OPTIONS, NO_DEFAULT_VALUE } from './AppModeSettings';
 import { APP_MODE_FIELDS } from './PlatformSettings.constants';
@@ -54,6 +60,7 @@ const AppModeSettingsForm = ({
   const {
     data: config,
     isLoading,
+    isFetchFailed,
     reload,
   } = useSettingsFetch(getAppConfiguration);
   const {
@@ -93,6 +100,14 @@ const AppModeSettingsForm = ({
     }
   };
 
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
+
   if (isLoading) {
     return (
       <div className="tw:p-8 tw:pt-0">
@@ -127,8 +142,19 @@ const AppModeSettingsForm = ({
               {APP_MODE_OPTIONS.map((option) => (
                 <RadioButton
                   data-testid={`app-mode-option-${option.value}`}
+                  hint={
+                    option.value === DefaultAppMode.Classic ? (
+                      <ClassicDeprecationHint />
+                    ) : undefined
+                  }
                   key={option.value}
-                  label={t(option.labelKey)}
+                  label={
+                    option.value === DefaultAppMode.Classic ? (
+                      <ClassicDeprecatedLabel label={t(option.labelKey)} />
+                    ) : (
+                      t(option.labelKey)
+                    )
+                  }
                   value={option.value}
                 />
               ))}

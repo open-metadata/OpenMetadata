@@ -1,5 +1,5 @@
 ---
-name: playwright-test
+name: playwright
 description: Generate robust, zero-flakiness Playwright E2E tests following OpenMetadata patterns. Creates comprehensive test files with proper waits, API validation, multi-role permissions, and complete entity lifecycle management.
 user-invocable: true
 ---
@@ -8,10 +8,17 @@ user-invocable: true
 
 Generate production-ready, zero-flakiness Playwright tests following OpenMetadata conventions.
 
+## Pick the layer first
+
+Page behaviour (paging, search, sort, URL state, forms, pickers, permission-driven controls,
+empty/error states, visuals) goes in a Vitest browser test (`*.browser.test.tsx`), not here; see
+`.claude/rules/frontend-browser-tests.md`. Write Playwright only for a journey across features against a
+real server: the real search index, cross-page state, auth/SSO, async jobs, the production build.
+
 ## Usage
 
 ```
-/playwright-test
+/playwright
 Feature: <feature name>
 Category: <Features|Pages|Flow|VersionPages>
 Entity: <Table|Dashboard|Pipeline|Topic|Database|User|Team|Glossary|Other>
@@ -26,7 +33,7 @@ Roles: <admin|dataConsumer|dataSteward|owner> (optional, defaults to admin)
 ## Quick Example
 
 ```
-/playwright-test
+/playwright
 Feature: Data Quality Rules
 Category: Features
 Entity: Table
@@ -133,7 +140,7 @@ Read and apply the handbook sections in order:
 - Follow ALL patterns from the handbook exactly
 - No comments for obvious code (e.g., `// Create entity` before `entity.create()`)
 - Test independence - each test runs in any order
-- Reference examples: `playwright/e2e/Pages/DataContractInheritance.spec.ts`, `playwright/e2e/Features/Table.spec.ts`
+- Reference example: `playwright/e2e/Features/Table.spec.ts`
 
 **Generate tests that are production-ready, maintainable, and zero-flakiness by following the handbook patterns exactly.**
 

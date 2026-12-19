@@ -34,22 +34,24 @@ const SsoOverview = ({
 
   return (
     <Card className="tw:w-full" data-testid="sso-overview" variant="muted">
-      <Card.Content className="tw:flex tw:flex-row tw:items-center tw:justify-between tw:gap-4">
-        <Box direction="col" gap={1}>
-          <Typography size="text-md" weight="semibold">
-            {t('label.enable-sso')}
-          </Typography>
-          <Typography className="tw:text-tertiary" size="text-sm">
-            {t('message.allow-user-to-login-via-sso')}
-          </Typography>
+      <Card.Content>
+        <Box align="center" gap={4} justify="between">
+          <Box direction="col" gap={1}>
+            <Typography size="text-md" weight="semibold">
+              {t('label.enable-sso')}
+            </Typography>
+            <Typography className="tw:text-tertiary" size="text-sm">
+              {t('message.enable-self-signup-description')}
+            </Typography>
+          </Box>
+          <Toggle
+            aria-label={t('label.enable-sso')}
+            data-testid="sso-self-signup-toggle"
+            isDisabled={isSelfSignupManaged}
+            isSelected={isSelfSignupEnabled}
+            onChange={onSelfSignupChange}
+          />
         </Box>
-        <Toggle
-          aria-label={t('label.enable-sso')}
-          data-testid="sso-self-signup-toggle"
-          isDisabled={isSelfSignupManaged}
-          isSelected={isSelfSignupEnabled}
-          onChange={onSelfSignupChange}
-        />
       </Card.Content>
     </Card>
   );
