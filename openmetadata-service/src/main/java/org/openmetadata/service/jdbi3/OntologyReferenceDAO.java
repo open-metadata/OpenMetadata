@@ -100,7 +100,7 @@ public interface OntologyReferenceDAO {
       "SELECT * FROM ontology_reference WHERE ontologyId = :ontologyId AND iriHash IN (<iriHashes>) "
           + "ORDER BY sourceType, sourceId, role LIMIT :limit")
   @RegisterRowMapper(ReferenceMapper.class)
-  List<OntologyReference> referencingForUpdate(
+  List<OntologyReference> referencing(
       @BindUUID("ontologyId") UUID ontologyId,
       @BindList("iriHashes") List<String> iriHashes,
       @Bind("limit") int limit);
