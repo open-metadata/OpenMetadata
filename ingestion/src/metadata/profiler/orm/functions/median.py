@@ -26,6 +26,36 @@ from metadata.utils.logger import profiler_logger
 logger = profiler_logger()
 
 
+class DimensionalMedianNotSupportedError(ValueError):
+    """Raised when a dialect's median SQL form cannot be scoped per dimension.
+
+    The dimensional median validator groups by the dimension column and relies on
+    the median expression behaving as an *aggregate* (e.g.
+    ``percentile_cont(...) WITHIN GROUP (ORDER BY ...)``) so each group gets its
+    own value. Dialects whose median form is a *window* function
+    (``PERCENTILE_CONT(...) OVER()`` for BigQuery/MSSQL/Vertica) or a
+    self-contained scalar subquery (Informix) ignore that outer ``GROUP BY`` and
+    would silently return the whole-table median for every dimension.
+
+    Rather than emit such an expression we fail fast with an actionable message;
+    the per-dimension runner catches it and reports the run as ``Aborted``.
+    """
+
+
+def raise_dimensional_median_not_supported(dialect_name: str) -> None:
+    """Fail compilation of a dimensional median on a dialect that cannot scope it.
+
+    Subclassing ``ValueError`` keeps backwards compatibility with callers that
+    already catch ``ValueError`` from the old strict 3-clause unpack.
+    """
+    raise DimensionalMedianNotSupportedError(
+        f"Dimensional median (columnValueMedianToBeBetween with dimensionColumns) is "
+        f"not supported on {dialect_name}: its median expression is window-based and "
+        f"cannot be computed per dimension via GROUP BY. "
+        f"Remove the dimensionColumns to evaluate the median over the whole table."
+    )
+
+
 class MedianFn(FunctionElement):
     inherit_cache = CACHE
 
@@ -53,13 +83,22 @@ def _(elements, compiler, **kwargs):
 
 @compiles(MedianFn, Dialects.BigQuery)
 def _(elements, compiler, **kwargs):
-    col, _, percentile = [compiler.process(element, **kwargs) for element in elements.clauses]
+    # BigQuery's PERCENTILE_CONT is window-only (``OVER()``), so it ignores the
+    # outer GROUP BY and would silently report the whole-table median for every
+    # dimension. Fail fast instead of emitting a non-correlated expression.
+    if len(elements.clauses.clauses) > 3:
+        raise_dimensional_median_not_supported(Dialects.BigQuery)
+    col = compiler.process(elements.clauses.clauses[0], **kwargs)
+    percentile = compiler.process(elements.clauses.clauses[2], **kwargs)
     return "percentile_cont(%s , %s) OVER()" % (col, percentile)  # noqa: UP031
 
 
 @compiles(MedianFn, Dialects.Databricks)
 def _(elements, compiler, **kwargs):
-    col, _, percentile = [compiler.process(element, **kwargs) for element in elements.clauses]
+    # ``percentile_approx`` is an aggregate, so it respects the outer GROUP BY
+    # and yields one median per dimension column without correlation.
+    col = compiler.process(elements.clauses.clauses[0], **kwargs)
+    percentile = compiler.process(elements.clauses.clauses[2], **kwargs)
     return "percentile_approx(%s , %s)" % (col, percentile)  # noqa: UP031
 
 
@@ -76,7 +115,10 @@ def _(elements, compiler, **kwargs):
 
 @compiles(MedianFn, Dialects.ClickHouse)
 def _(elements, compiler, **kwargs):
-    col, _, percentile = [compiler.process(element, **kwargs) for element in elements.clauses]
+    # ``quantile`` is an aggregate and respects the outer GROUP BY, producing a
+    # per-dimension median without a correlated subquery.
+    col = compiler.process(elements.clauses.clauses[0], **kwargs)
+    percentile = compiler.process(elements.clauses.clauses[2], **kwargs)
     quantile_str = f"quantile({percentile})({col})"
     null_check = "isNull" if isinstance(elements.clauses.clauses[0].type, DECIMAL) else "isNaN"
     return f"if({null_check}({quantile_str}), null, {quantile_str})"
@@ -84,7 +126,9 @@ def _(elements, compiler, **kwargs):
 
 @compiles(MedianFn, Dialects.Druid)
 def _(elements, compiler, **kwargs):
-    col, _, percentile = [compiler.process(element, **kwargs) for element in elements.clauses]
+    # ``APPROX_QUANTILE`` is an aggregate and respects the outer GROUP BY.
+    col = compiler.process(elements.clauses.clauses[0], **kwargs)
+    percentile = compiler.process(elements.clauses.clauses[2], **kwargs)
     return f"APPROX_QUANTILE({col}, {percentile})"
 
 
@@ -94,7 +138,8 @@ def _(elements, compiler, **kwargs):
     Databend does not register `percentile_cont`; its continuous percentile is a
     ClickHouse-style parametric aggregate: `quantile_cont(<p>)(<col>)`.
     """
-    col, _, percentile = [compiler.process(element, **kwargs) for element in elements.clauses]
+    col = compiler.process(elements.clauses.clauses[0], **kwargs)
+    percentile = compiler.process(elements.clauses.clauses[2], **kwargs)
     return f"quantile_cont({percentile})({col})"
 
 
@@ -122,7 +167,11 @@ def _(elements, compiler, **kwargs):
 @compiles(MedianFn, Dialects.MSSQL)
 def _(elements, compiler, **kwargs):
     """Median computation for MSSQL & Vertica"""
-    col = compiler.process(elements.clauses.clauses[0])
+    # ``PERCENTILE_CONT ... OVER()`` is a window function: it ignores the outer
+    # GROUP BY and would silently report the whole-table median per dimension.
+    if len(elements.clauses.clauses) > 3:
+        raise_dimensional_median_not_supported("MSSQL/Vertica")
+    col = compiler.process(elements.clauses.clauses[0], **kwargs)
     percentile = elements.clauses.clauses[2].value
     return "percentile_cont(%.2f) WITHIN GROUP (ORDER BY %s ASC) OVER()" % (  # noqa: UP031
         percentile,
@@ -133,7 +182,9 @@ def _(elements, compiler, **kwargs):
 @compiles(MedianFn, Dialects.Hive)
 def _(elements, compiler, **kwargs):
     """Median computation for Hive"""
-    col, _, percentile = [compiler.process(element, **kwargs) for element in elements.clauses]
+    # ``percentile`` is an aggregate and respects the outer GROUP BY.
+    col = compiler.process(elements.clauses.clauses[0], **kwargs)
+    percentile = compiler.process(elements.clauses.clauses[2], **kwargs)
     return "percentile(cast(%s as BIGINT), %s)" % (col, percentile)  # noqa: UP031
 
 
@@ -165,7 +216,10 @@ def _(elements, compiler, **kwargs):
         group by grp
         ;
     """
-    col, _, percentile = [compiler.process(element, **kwargs) for element in elements.clauses]
+    # ``appx_median`` is an aggregate and respects the outer GROUP BY; unlike the
+    # profiler, only the 0.5 percentile is computed here (Q1/Q3 remain null).
+    col = compiler.process(elements.clauses.clauses[0], **kwargs)
+    percentile = compiler.process(elements.clauses.clauses[2], **kwargs)
     return f"if({percentile} = .5, appx_median({col}), null)"
 
 
@@ -336,7 +390,13 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
     The value is computed one level below the window: ordering the window by an
     expression over a view column that is itself an expression fails with
     "768: Internal error in routine find_replace_column: unexpected cd_expr".
+
+    Dimensional median is not supported here: the expression below is a
+    self-contained scalar subquery that re-scans the whole table, so it would
+    ignore the outer GROUP BY and report the whole-table median per dimension.
     """
+    if len(elements.clauses.clauses) > 3:
+        raise_dimensional_median_not_supported(Dialects.Informix)
     col_clause = elements.clauses.clauses[0]
     col = compiler.process(col_clause)
     table = elements.clauses.clauses[1].value

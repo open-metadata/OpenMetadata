@@ -31,8 +31,15 @@ def stddev(element, compiler, **kw):
 
 @compiles(MedianFn, Dialects.Postgres)
 def median(elements, compiler, **kwargs):  # pylint: disable=unused-argument
-    col, _, percentile = [compiler.process(element, **kwargs) for element in elements.clauses]
-    if isinstance(list(elements.clauses)[0], PostgresMoney):  # noqa: RUF015
+    # Tolerate the optional 4th clause (dimension_col) added by dimensional
+    # validations: ``percentile_cont ... WITHIN GROUP`` is an ordered-set
+    # aggregate, so it respects the validator's outer GROUP BY and yields one
+    # median per dimension without a correlated subquery. Read clauses
+    # positionally to avoid the strict 3-value unpack that crashed on 4 clauses.
+    clauses = elements.clauses.clauses
+    if isinstance(clauses[0].type, PostgresMoney):
+        col = compiler.process(clauses[0], **kwargs)
+        percentile = clauses[2].value
         return "percentile_cont(%.2f) WITHIN GROUP (ORDER BY %s ASC)" % (  # noqa: UP031
             percentile,
             PostgresMoney.compile_as_float(col),
