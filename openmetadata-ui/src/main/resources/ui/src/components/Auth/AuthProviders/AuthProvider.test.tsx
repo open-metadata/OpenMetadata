@@ -45,6 +45,10 @@ import { ReauthRequiredError } from '../../../utils/Auth/AuthCoordinator/ReauthR
 import { RefreshFailedError } from '../../../utils/Auth/AuthCoordinator/RefreshQueue';
 import type { RefreshFailedPayload } from '../../../utils/Auth/AuthCoordinator/types';
 import { isRefreshableAuthError } from '../../../utils/AuthProvider.util';
+import {
+  getCachedBootstrapRequest,
+  invalidateBootstrapRequest,
+} from '../../../utils/BootstrapRequestCache';
 import { showErrorToast, showInfoToast } from '../../../utils/ToastUtils';
 import { checkIfUpdateRequired } from '../../../utils/UserDataUtils';
 import AuthProvider, { useAuthProvider } from './AuthProvider';
@@ -557,6 +561,57 @@ describe('Test AuthCoordinator wiring (auth-coordinator-refactor Task 12)', () =
     await waitFor(() =>
       expect(useProductTourStore.getState().isOpen).toBe(false)
     );
+  });
+
+  describe('cached settings and profiles from the previous user', () => {
+    const SETTING_KEY = 'system:settings:searchSettings';
+
+    // Caches an admin-only setting as the signed-in user would, and returns a
+    // reader for the next user in this tab.
+    const cacheAdminSetting = async () => {
+      await getCachedBootstrapRequest(SETTING_KEY, () =>
+        Promise.resolve('admin-only')
+      );
+      const nextUserFetcher = jest.fn(() => Promise.resolve('next-user'));
+
+      return () => getCachedBootstrapRequest(SETTING_KEY, nextUserFetcher);
+    };
+
+    beforeEach(() => {
+      invalidateBootstrapRequest();
+    });
+
+    it('are not served to the next user after sign-out', async () => {
+      const readAsNextUser = await cacheAdminSetting();
+      const logout = await renderForLogout();
+
+      await act(async () => {
+        logout();
+      });
+
+      await waitFor(() =>
+        expect(
+          Object.keys(window.sessionStorage).some((key) =>
+            key.startsWith('openmetadata.bootstrapRequestCache:')
+          )
+        ).toBe(false)
+      );
+
+      await expect(readAsNextUser()).resolves.toBe('next-user');
+    });
+
+    it('are not served to the next user after the session expires', async () => {
+      await act(async () => {
+        render(<WrapperComponent />);
+      });
+      const readAsNextUser = await cacheAdminSetting();
+
+      await act(async () => {
+        getOnHandler('refresh-failed')?.(BREAKER_TRIPPED);
+      });
+
+      await expect(readAsNextUser()).resolves.toBe('next-user');
+    });
   });
 
   describe('refresh failure → one silent re-authentication, then sign-out', () => {

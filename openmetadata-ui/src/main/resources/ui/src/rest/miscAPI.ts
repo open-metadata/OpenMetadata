@@ -25,6 +25,7 @@ import { ExploreSearchIndex } from '../interface/discovery/explore.interface';
 import { AsyncDeleteJob } from '../interface/entity/asyncDelete.interface';
 import { Edge } from '../interface/lineage.interface';
 import { SearchResponse } from '../interface/search.interface';
+import { getCachedBootstrapRequest } from '../utils/BootstrapRequestCache';
 import { getBasePath } from '../utils/HistoryUtils';
 import {
   escapeESReservedCharacters,
@@ -108,27 +109,35 @@ export const searchData = <SI extends SearchIndex>(
   });
 };
 
-export const fetchAuthenticationConfig = async () => {
-  const response = await APIClient.get<AuthenticationConfiguration>(
-    '/system/config/auth'
-  );
+export const fetchAuthenticationConfig = () =>
+  getCachedBootstrapRequest('system:config:auth', async (signal) => {
+    const response = await APIClient.get<AuthenticationConfiguration>(
+      '/system/config/auth',
+      { signal }
+    );
 
-  return response.data;
-};
+    return response.data;
+  });
 
-export const fetchAuthorizerConfig = async () => {
-  const response = await APIClient.get<AuthorizerConfiguration>(
-    '/system/config/authorizer'
-  );
+export const fetchAuthorizerConfig = () =>
+  getCachedBootstrapRequest('system:config:authorizer', async (signal) => {
+    const response = await APIClient.get<AuthorizerConfiguration>(
+      '/system/config/authorizer',
+      { signal }
+    );
 
-  return response.data;
-};
+    return response.data;
+  });
 
-export const getVersion = async () => {
-  const response = await APIClient.get<{ version: string }>('/system/version');
+export const getVersion = () =>
+  getCachedBootstrapRequest('system:version', async (signal) => {
+    const response = await APIClient.get<{ version: string }>(
+      '/system/version',
+      { signal }
+    );
 
-  return response.data;
-};
+    return response.data;
+  });
 
 export const postSamlLogout = async () => {
   const response = await APIClient.get(`/saml/logout`);

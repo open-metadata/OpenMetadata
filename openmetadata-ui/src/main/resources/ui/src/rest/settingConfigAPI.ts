@@ -27,6 +27,7 @@ import {
   SettingSource,
   SettingsSourceResponse,
 } from '../generated/system/settingsSourceResponse';
+import { getCachedBootstrapRequest } from '../utils/BootstrapRequestCache';
 import axiosClient from './axiosClient';
 
 const JSON_PATCH_CONTENT_TYPE = 'application/json-patch+json';
@@ -161,21 +162,28 @@ export const updateGlossarySettings = async (
   return response.data.config_value as GlossarySettings;
 };
 
-export const getCustomUiThemePreference = async () => {
-  const response = await axiosClient.get<UIThemePreference>(
-    `system/config/customUiThemePreference`
+export const getCustomUiThemePreference = () =>
+  getCachedBootstrapRequest(
+    'system:config:customUiThemePreference',
+    async (signal) => {
+      const response = await axiosClient.get<UIThemePreference>(
+        `system/config/customUiThemePreference`,
+        { signal }
+      );
+
+      return response.data;
+    }
   );
 
-  return response.data;
-};
+export const getLoginConfig = () =>
+  getCachedBootstrapRequest('system:config:loginConfig', async (signal) => {
+    const response = await axiosClient.get<LoginConfiguration>(
+      `system/config/loginConfig`,
+      { signal }
+    );
 
-export const getLoginConfig = async () => {
-  const response = await axiosClient.get<LoginConfiguration>(
-    `system/config/loginConfig`
-  );
-
-  return response.data;
-};
+    return response.data;
+  });
 
 /**
  * Tenant-wide "first impression" app-mode default. DB-backed via the
@@ -226,15 +234,20 @@ export const testEmailConnection = async (data: { email: string }) => {
   return response;
 };
 
-export const getSettingsByType = async (
+export const getSettingsByType = (
   settingType: SettingType
-): Promise<SearchSettings | LineageSettings> => {
-  const response = await axiosClient.get<Settings>(
-    `/system/settings/${settingType}`
-  );
+): Promise<SearchSettings | LineageSettings> =>
+  getCachedBootstrapRequest(
+    `system:settings:${settingType}`,
+    async (signal) => {
+      const response = await axiosClient.get<Settings>(
+        `/system/settings/${settingType}`,
+        { signal }
+      );
 
-  return response.data.config_value as SearchSettings | LineageSettings;
-};
+      return response.data.config_value as SearchSettings | LineageSettings;
+    }
+  );
 
 export const restoreSettingsConfig = async (settingType: SettingType) => {
   const response = await axiosClient.put<Settings>(
@@ -244,23 +257,29 @@ export const restoreSettingsConfig = async (settingType: SettingType) => {
   return response;
 };
 
-export const getSystemConfig = async () => {
-  const response = await axiosClient.get<{
-    basePath: string;
-    rdfEnabled: boolean;
-  }>(`system/config/rdf`);
+export const getSystemConfig = () =>
+  getCachedBootstrapRequest('system:config:rdf', async (signal) => {
+    const response = await axiosClient.get<{
+      basePath: string;
+      rdfEnabled: boolean;
+    }>(`system/config/rdf`, { signal });
 
-  return response.data;
-};
+    return response.data;
+  });
 
 export const getGlossaryTermRelationSettings =
-  async (): Promise<GlossaryTermRelationSettings> => {
-    const response = await axiosClient.get<Settings>(
-      `/system/settings/glossaryTermRelationSettings`
-    );
+  (): Promise<GlossaryTermRelationSettings> =>
+    getCachedBootstrapRequest(
+      'system:settings:glossaryTermRelationSettings',
+      async (signal) => {
+        const response = await axiosClient.get<Settings>(
+          `/system/settings/glossaryTermRelationSettings`,
+          { signal }
+        );
 
-    return response.data.config_value as GlossaryTermRelationSettings;
-  };
+        return response.data.config_value as GlossaryTermRelationSettings;
+      }
+    );
 
 export const updateGlossaryTermRelationSettings = async (
   settings: GlossaryTermRelationSettings
