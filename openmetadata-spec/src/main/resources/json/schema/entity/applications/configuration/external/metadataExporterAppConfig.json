@@ -98,6 +98,7 @@
         "enum": [
           "PROFILE",
           "TEST_CASE_RESULTS",
+          "TEST_CASE_STATE",
           "ENTITY_HISTORY"
         ]
       },
