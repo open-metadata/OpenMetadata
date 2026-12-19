@@ -181,6 +181,25 @@ describe('useTestSuitesListPage', () => {
     expect(value.tab).toBe(DataQualityPageTabs.TEST_CASES);
     expect(value.subTab).toBe(DataQualitySubTabs.TABLE_SUITES);
     expect(value.params).toEqual({});
+    expect(value.filterParams).toEqual({});
+  });
+
+  it('should expose filterParams with paging keys stripped so they are not mistaken for active filters', async () => {
+    mockLocation.search = '?currentPage=2&pageSize=15&cursorType=after';
+
+    const { result } = renderHook(() => useTestSuitesListPage());
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    // `params` still carries usePaging's keys (handleSearchParam spreads them).
+    expect(result.current.params).toEqual({
+      currentPage: '2',
+      pageSize: '15',
+      cursorType: 'after',
+    });
+    // `filterParams` excludes paging keys so a page change never flips the
+    // empty state to the "filters active" placeholder.
+    expect(result.current.filterParams).toEqual({});
   });
 
   it('should mark the name column as sortable in the column list', async () => {
