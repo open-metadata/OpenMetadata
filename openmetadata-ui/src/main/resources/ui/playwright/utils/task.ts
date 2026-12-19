@@ -10,14 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect, Locator, Page } from '@playwright/test';
+import { expect, Page } from '@playwright/test';
 import { isUndefined } from 'lodash';
-import {
-  clickOutside,
-  dismissHoverPopovers,
-  fillDescriptionBox,
-  toastNotification,
-} from './common';
+import { clickOutside, fillDescriptionBox, toastNotification } from './common';
 
 export type TaskDetails = {
   term: string;
@@ -37,17 +32,6 @@ export const getTaskDisplayId = (taskId: string) => {
 
   return `#${Number(taskId.replace('TASK-', ''))}`;
 };
-
-export const getTaskCard = (
-  page: Page,
-  taskId: string,
-  scope: Page | Locator = page
-) =>
-  scope.getByTestId('task-feed-card').filter({
-    has: page
-      .locator('.task-details-id')
-      .filter({ hasText: new RegExp(`^${getTaskDisplayId(taskId)}\\s*$`) }),
-  });
 
 const isTaskCreateRequest = (url: string) =>
   /\/api\/v1\/tasks(?:\?|$)/.test(url) &&
@@ -207,25 +191,4 @@ export const createTagTask = async (
   await taskResponse;
 
   await toastNotification(page, /Task created successfully./);
-};
-
-export const checkTaskCountInActivityFeed = async (
-  page: Page,
-  openTask = 0,
-  closedTask = 0
-) => {
-  await expect(page.locator('.ant-skeleton-element')).toHaveCount(0);
-  await dismissHoverPopovers(page);
-  await page.getByTestId('user-profile-page-task-filter-icon').click();
-  const openTaskItem = page
-    .locator('.task-tab-custom-dropdown .task-count-text')
-    .first();
-
-  await expect(openTaskItem).toHaveText(String(openTask));
-
-  const closedTaskItem = page
-    .locator('.task-tab-custom-dropdown .task-count-text')
-    .last();
-
-  await expect(closedTaskItem).toHaveText(String(closedTask));
 };

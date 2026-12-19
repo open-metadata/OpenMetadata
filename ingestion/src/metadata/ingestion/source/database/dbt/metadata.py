@@ -20,14 +20,22 @@ import traceback
 from collections.abc import Iterable
 from copy import deepcopy
 from datetime import datetime
+from functools import cached_property
 from typing import Any
 
+from dateutil.relativedelta import relativedelta
+
+from metadata.data_quality.processor.test_case_runner import resolve_column_path
+from metadata.domain.table_reference import TableReference
+from metadata.entity_resolution.table_binding import TableLookup
+from metadata.entity_resolution.table_search import get_database_service_type, get_table_binding_resolution
 from metadata.generated.schema.api.data.createMetric import CreateMetricRequest
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.api.tests.createTestCase import CreateTestCaseRequest
 from metadata.generated.schema.api.tests.createTestDefinition import (
     CreateTestDefinitionRequest,
 )
+from metadata.generated.schema.configuration.assetCertificationSettings import AssetCertificationSettings
 from metadata.generated.schema.entity.classification.tag import Tag
 from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm
 from metadata.generated.schema.entity.data.metric import (
@@ -47,12 +55,14 @@ from metadata.generated.schema.entity.data.table import (
     Table,
 )
 from metadata.generated.schema.entity.domains.dataProduct import DataProduct
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
 )
 from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
+from metadata.generated.schema.settings.settings import SettingType
 from metadata.generated.schema.tests.basic import (
     TestCaseResult,
     TestCaseStatus,
@@ -64,6 +74,7 @@ from metadata.generated.schema.tests.testDefinition import (
     TestDefinition,
     TestPlatform,
 )
+from metadata.generated.schema.type.assetCertification import AssetCertification
 from metadata.generated.schema.type.basic import (
     EntityExtension,
     FullyQualifiedEntityName,
@@ -79,11 +90,17 @@ from metadata.generated.schema.type.entityLineage import (
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
+from metadata.generated.schema.type.tagLabel import TagLabel, TagSource
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn, get_lineage_by_query
+from metadata.ingestion.models.custom_basemodel_validation import revert_separators
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
-from metadata.ingestion.models.ometa_lineage import LineageRequest, OMetaLineageRequest
+from metadata.ingestion.models.ometa_lineage import (
+    LineageRequest,
+    OMetaDeleteLineageBySource,
+    OMetaLineageRequest,
+)
 from metadata.ingestion.models.patch_request import PatchedEntity, PatchRequest
 from metadata.ingestion.models.table_metadata import ColumnDescription
 from metadata.ingestion.ometa.client import APIError
@@ -125,13 +142,16 @@ from metadata.ingestion.source.database.dbt.dbt_utils import (
     get_dbt_compiled_query,
     get_dbt_model_name,
     get_dbt_raw_query,
+    get_dbt_test_case_fqn,
     get_dbt_test_definition_name,
     get_dbt_test_description,
+    get_dbt_test_entity_link,
     get_dbt_test_primary_table_fqn,
     get_manifest_column_name,
     get_snapshot_effective_schema_and_database,
     get_source_physical_name,
     is_compiled_only_result,
+    is_dbt_sql_node,
     map_dbt_metric_type,
     order_metrics_by_dependency,
     validate_custom_property_value,
@@ -142,10 +162,14 @@ from metadata.utils.elasticsearch import get_entity_from_es_result
 from metadata.utils.entity_link import get_table_fqn
 from metadata.utils.filters import filter_by_tag
 from metadata.utils.logger import ingestion_logger
-from metadata.utils.tag_utils import get_ometa_tag_and_classification, get_tag_labels
+from metadata.utils.lru_cache import LRU_CACHE_SIZE, LRUCache
+from metadata.utils.tag_utils import get_ometa_tag_and_classification, get_tag_label, get_tag_labels
 from metadata.utils.time_utils import datetime_to_timestamp
 
 logger = ingestion_logger()
+
+RESOLVED_TABLES_CACHE_SIZE = LRU_CACHE_SIZE
+DEFAULT_CERTIFICATION_CLASSIFICATION = "Certification"
 
 
 class InvalidServiceException(Exception):  # noqa: N818
@@ -177,7 +201,54 @@ class DbtSource(DbtServiceSource):
         # per referencing model. Bounded by the number of distinct upstream nodes in the
         # project and reset per project in yield_data_models.
         self.reported_unresolved_upstreams: set[str] = set()
+        # Tables found so far, keyed by how the manifest names them. A table is met once as
+        # its own model and again for every model and test that depends on it. Reset per
+        # project in yield_data_models.
+        self.resolved_tables: LRUCache[Table] = LRUCache(RESOLVED_TABLES_CACHE_SIZE)
         self._load_omd_custom_properties()
+
+    @cached_property
+    def catalog_mapping(self) -> dict[str, str]:
+        # Trino lowercases catalog names, so the manifest may not keep the case the user typed
+        return {
+            catalog.casefold(): database
+            for catalog, database in (self.source_config.catalogMapping or {}).items()
+            if catalog and database
+        }
+
+    @cached_property
+    def lineage_connection_type(self) -> str:
+        # The server returns a service connection only to bots and to users who can edit the
+        # service, so a run with a personal token may have none; serviceType names the same dialect
+        connection_config = self.config.serviceConnection.root.config if self.config.serviceConnection else None
+        if connection_config is not None and connection_config.type is not None:
+            return str(connection_config.type.value)
+        service_name = self.config.serviceName
+        if not service_name:
+            return ""
+        # Table binding may already have resolved this service. Its cached names are lowercase,
+        # whereas the dialect mapper expects the canonical enum spelling (for example BigQuery).
+        # The shared lookup handles API and transport failures; cache its miss for this dbt source
+        # too, so a failed lookup does not repeat for every model's SQL lineage.
+        service_type = get_database_service_type(self.metadata, service_name)
+        return next((item.value for item in DatabaseServiceType if item.value.lower() == service_type), "")
+
+    def _map_catalogs_in_sql(self, sql: str) -> str:
+        """
+        Swap each mapped catalog in the three-part table names of compiled SQL for the database
+        it is ingested under, so query lineage looks the tables up where they really are.
+        See ADR:2026-10-14-dbt-catalog-mapping-resolves-engine-database-names.
+        """
+        if not self.catalog_mapping:
+            return sql
+        # one pass over all catalogs, so a mapped database that is also a key is not mapped again
+        catalogs = "|".join(re.escape(catalog) for catalog in sorted(self.catalog_mapping, key=len, reverse=True))
+        return re.sub(
+            rf'(?<![\w."`])("?)({catalogs})\1(?=\s*\.\s*(?:"[^"]+"|[\w$]+)\s*\.)',
+            lambda match: f'"{self.catalog_mapping[match.group(2).casefold()]}"',
+            sql,
+            flags=re.IGNORECASE,
+        )
 
     @classmethod
     def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):
@@ -240,6 +311,114 @@ class DbtSource(DbtServiceSource):
             logger.warning(f"Unable to ingest domain from DBT due to: {exc}")
 
         return None
+
+    @cached_property
+    def certification_classification(self) -> str:
+        """The classification whose tags the server reads as a certification badge"""
+        try:
+            settings = self.metadata.get_settings_by_name(SettingType.assetCertificationSettings)
+            if settings and isinstance(settings.config_value, AssetCertificationSettings):
+                return settings.config_value.allowedClassification
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.debug(traceback.format_exc())
+            logger.warning(
+                "Unable to read the certification settings, assuming %r: %s",
+                DEFAULT_CERTIFICATION_CLASSIFICATION,
+                exc,
+            )
+        return DEFAULT_CERTIFICATION_CLASSIFICATION
+
+    @staticmethod
+    def _declared_certification(manifest_node: Any) -> str | None:
+        meta = getattr(manifest_node, "meta", None)
+        openmetadata = meta.get("openmetadata") if isinstance(meta, dict) else None
+        declared = openmetadata.get("certification") if isinstance(openmetadata, dict) else None
+        return str(declared) if declared else None
+
+    def get_dbt_certification(self, declared: str, table_fqn: str) -> AssetCertification | None:
+        """
+        Looks meta.openmetadata.certification up as the fully qualified tag name it is written as.
+        The server checks that its classification is the one configured for certification, and
+        stamps appliedDate and expiryDate from its validity period; the dates sent here only
+        satisfy the schema. See ADR:2026-12-09-dbt-meta-certification-sets-the-table-certification.
+        """
+        tag_label = None
+        try:
+            parts = fqn.split(declared)
+            if len(parts) >= 2:
+                tag_label = get_tag_label(
+                    metadata=self.metadata,
+                    tag_name=fqn.FQN_SEPARATOR.join(parts[1:]),
+                    classification_name=parts[0],
+                )
+        except Exception:  # pylint: disable=broad-except
+            logger.debug(traceback.format_exc())
+        if not tag_label:
+            self.status.warning(
+                table_fqn,
+                f"Skipped the dbt certification {declared!r}: no tag has this fully qualified name",
+            )
+            return None
+        applied_date = datetime.now()
+        return AssetCertification(
+            tagLabel=tag_label,
+            appliedDate=Timestamp(datetime_to_timestamp(applied_date, milliseconds=True)),
+            expiryDate=Timestamp(datetime_to_timestamp(applied_date + relativedelta(months=3), milliseconds=True)),
+        )
+
+    def _apply_dbt_certification(
+        self, table_entity: Table, declared: str, *, database_name: str | None, schema_name: str | None
+    ) -> None:
+        table_fqn = model_str(table_entity.fullyQualifiedName)
+        if not self._is_only_table_with_its_name(table_entity, database_name=database_name, schema_name=schema_name):
+            self.status.warning(
+                table_fqn,
+                f"Skipped the dbt certification {declared!r}: the dbt reference matches more than one table, "
+                "or the lookup that checks it failed",
+            )
+            return
+        certification = self.get_dbt_certification(declared, table_fqn)
+        if not certification:
+            return
+        current = table_entity.certification
+        if current and model_str(current.tagLabel.tagFQN) == model_str(certification.tagLabel.tagFQN):
+            return
+        certified = deepcopy(table_entity)
+        certified.certification = certification
+        self.metadata.patch(entity=Table, source=table_entity, destination=certified)
+
+    def _is_only_table_with_its_name(
+        self, table_entity: Table, *, database_name: str | None, schema_name: str | None
+    ) -> bool:
+        """
+        Whether the dbt reference names this table and no other. A reference with its database and
+        schema that resolved in the configured service is unique by its FQN. One missing either part
+        is searched with a wildcard, and one resolved in any service (catalogMapping) through
+        FIRST_MATCH, which keeps a single result, so neither lookup reports ambiguity. This check is
+        scoped to the certification on purpose: a badge on the wrong table states a trust the table
+        has not earned. The rest of the dbt metadata still attaches to the first match.
+        """
+        service, database, schema, table_name = fqn.split(model_str(table_entity.fullyQualifiedName))
+        in_configured_service = service == self.config.serviceName
+        if in_configured_service and database_name and schema_name:
+            return True
+        matches = self.metadata.es_search_from_fqn(
+            entity_type=Table,
+            fqn_search_string=fqn.build_es_fqn_search_string(
+                database if database_name else None,
+                schema if schema_name else None,
+                service if in_configured_service else None,
+                table_name.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?"),
+            ),
+            size=2,
+        )
+        return len([match for match in matches or () if match is not None]) == 1
+
+    def _is_certification_tag(self, tag: TagLabel) -> bool:
+        return (
+            tag.source == TagSource.Classification
+            and fqn.split(model_str(tag.tagFQN))[0] == self.certification_classification
+        )
 
     def get_dbt_owner(self, manifest_node: Any, catalog_node: Any | None) -> EntityReferenceList | None:  # noqa: C901
         """
@@ -798,15 +977,12 @@ class DbtSource(DbtServiceSource):
         # A freshness check tests the source table itself. Sources are graph roots with no
         # depends_on, so resolving upstreams the way a dbt test node does always yields an
         # empty list and leaves the test case with no table to attach to.
-        source_fqn = fqn.build(
-            self.metadata,
-            entity_type=Table,
-            service_name=self.config.serviceName,
-            database_name=get_corrected_name(manifest_node.database),
-            schema_name=get_corrected_name(manifest_node.schema_),
-            table_name=get_source_physical_name(manifest_node),
+        table_entity = self._resolve_table(
+            get_corrected_name(manifest_node.database),
+            get_corrected_name(manifest_node.schema_),
+            get_source_physical_name(manifest_node),
+            literal_table_name=True,
         )
-        table_entity = self._get_table_entity(table_fqn=source_fqn) if source_fqn else None
         if not table_entity:
             logger.warning(f"Table entity not found for dbt source {key}, skipping its freshness test")
             return
@@ -826,25 +1002,89 @@ class DbtSource(DbtServiceSource):
         # instead of sniffing the parsed object downstream
         self.context.get().dbt_tests[key + "_freshness"][DbtCommonEnum.IS_FRESHNESS.value] = True
 
-    def _get_table_entity(self, table_fqn) -> Table | None:
-        def search_table(fqn_search_string: str) -> Table | None:
-            table_entities = get_entity_from_es_result(
-                entity_list=self.metadata.es_search_from_fqn(
+    def _build_table_fqn(
+        self,
+        database_name: str | None,
+        schema_name: str | None,
+        table_name: str,
+        *,
+        literal_table_name: bool = False,
+    ) -> str | None:
+        return fqn.build(
+            self.metadata,
+            entity_type=Table,
+            service_name=self.config.serviceName,
+            database_name=(database_name or "*") if literal_table_name else database_name,
+            schema_name=(schema_name or "*") if literal_table_name else schema_name,
+            table_name=table_name,
+            skip_es_search=literal_table_name,
+        )
+
+    def _search_table(self, fqn_search_string: str | None, *, literal_table_name: bool = False) -> Table | None:
+        if not fqn_search_string:
+            return None
+        parts = fqn.split(fqn_search_string)
+        if len(parts) != 4:
+            return None
+        table_name = parts[3]
+        if literal_table_name:
+            # A source identifier can contain search metacharacters; choosing the first
+            # wildcard match would attach its metadata and lineage to an arbitrary table.
+            table_name = table_name.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?")
+        # Tags need to be fetched to include the certification
+        entities = get_table_binding_resolution(self.metadata, parts[0]).resolve(
+            TableReference(parts[1], parts[2], table_name),
+            service_name=parts[0],
+            fields=("sourceHash", "certification"),
+            lookup=TableLookup.FIRST_MATCH,
+        )
+        if len(entities) > 1:
+            self.status.warning(fqn_search_string, "Ambiguous dbt metadata attachment; resolved multiple tables")
+        return entities[0] if len(entities) == 1 else None
+
+    def _get_table_entity_in_mapped_database(self, table_fqn: str, *, literal_table_name: bool = False) -> Table | None:
+        """
+        The manifest names a node's database the way the dbt adapter sees it: dbt-trino
+        writes the Trino catalog, while the BigQuery connector ingests the same table under
+        the GCP project id. catalogMapping states the ingested name, and the table is looked
+        up under it in the configured service first, then in any service, since the mapped
+        database usually belongs to a different service than the engine dbt ran on.
+        See ADR:2026-10-14-dbt-catalog-mapping-resolves-engine-database-names.
+        """
+        _, database_name, schema_name, table_name = fqn.split(table_fqn)
+        mapped_database = self.catalog_mapping.get(database_name.casefold()) if database_name else None
+        if not mapped_database:
+            return None
+        for service_name in (self.config.serviceName, "*"):
+            table_entity = self._search_table(
+                fqn.build(
+                    self.metadata,
                     entity_type=Table,
-                    fqn_search_string=fqn_search_string,
-                    fields="sourceHash",
+                    service_name=service_name,
+                    database_name=mapped_database,
+                    schema_name=schema_name,
+                    table_name=fqn.unquote_name(table_name) if literal_table_name else table_name,
+                    skip_es_search=True,
                 ),
-                fetch_multiple_entities=True,
+                literal_table_name=literal_table_name,
             )
+            if table_entity:
+                return table_entity
+        logger.warning(
+            "Table '%s.%s' not found under the database '%s' that catalogMapping sets for '%s', "
+            "falling back to the database in the dbt manifest",
+            schema_name,
+            table_name,
+            mapped_database,
+            database_name,
+        )
+        return None
 
-            if not table_entities:
-                return None
-
-            logger.debug(f"Found table entities from {fqn_search_string}: {len(table_entities)} entities")
-            return next(iter(filter(None, table_entities)), None) if table_entities else None
-
+    def _get_table_entity(self, table_fqn, *, literal_table_name: bool = False) -> Table | None:
         try:
-            table_entity = search_table(table_fqn)
+            table_entity = self._get_table_entity_in_mapped_database(
+                table_fqn, literal_table_name=literal_table_name
+            ) or self._search_table(table_fqn, literal_table_name=literal_table_name)
             if table_entity:
                 logger.debug(f"Using Table Entity: {table_entity.fullyQualifiedName.root}with id {table_entity.id}")
                 return table_entity
@@ -861,9 +1101,10 @@ class DbtSource(DbtServiceSource):
                     service_name="*",
                     database_name=database_name,
                     schema_name=schema_name,
-                    table_name=table_name,
+                    table_name=fqn.unquote_name(table_name) if literal_table_name else table_name,
+                    skip_es_search=literal_table_name,
                 )
-                table_entity = search_table(table_fqn)
+                table_entity = self._search_table(table_fqn, literal_table_name=literal_table_name)
                 if table_entity:
                     return table_entity
 
@@ -879,12 +1120,39 @@ class DbtSource(DbtServiceSource):
 
         return None
 
+    def _resolve_table(
+        self,
+        database_name: str | None,
+        schema_name: str | None,
+        table_name: str,
+        *,
+        literal_table_name: bool = False,
+    ) -> Table | None:
+        key = (database_name, schema_name, table_name, literal_table_name)
+        if key in self.resolved_tables:
+            return self.resolved_tables.get(key)
+        table_fqn = self._build_table_fqn(
+            database_name=database_name,
+            schema_name=schema_name,
+            table_name=table_name,
+            literal_table_name=literal_table_name,
+        )
+        table_entity = (
+            self._get_table_entity(table_fqn=table_fqn, literal_table_name=literal_table_name) if table_fqn else None
+        )
+        # Misses are not kept: _get_table_entity returns None for a failed lookup as well.
+        if table_entity:
+            self.resolved_tables.put(key, table_entity)
+        return table_entity
+
     # pylint: disable=too-many-locals, too-many-branches
     def yield_data_models(self, dbt_objects: DbtObjects) -> Iterable[Either[DataModelLink]]:  # noqa: C901
         """
         Yield the data models
         """
         self.reported_unresolved_upstreams.clear()
+        self.resolved_tables.clear()
+        self.wildcard_expansions.clear()
         if self.source_config.dbtConfigSource and dbt_objects.dbt_manifest:
             logger.debug("Parsing DBT Data Models")
             manifest_entities = {
@@ -953,7 +1221,11 @@ class DbtSource(DbtServiceSource):
                         logger.debug(f"Skipping DBT node: {key}.")
                         continue
 
-                    model_name = get_dbt_model_name(manifest_node)
+                    model_name = (
+                        get_source_physical_name(manifest_node)
+                        if resource_type == DbtCommonEnum.SOURCE.value
+                        else get_dbt_model_name(manifest_node)
+                    )
 
                     # snapshots can redirect output to a different schema/database via config.target_schema/target_database
                     if resource_type == "snapshot":
@@ -992,31 +1264,61 @@ class DbtSource(DbtServiceSource):
                             )
                             or []
                         )
-                    table_fqn = fqn.build(
-                        self.metadata,
-                        entity_type=Table,
-                        service_name=self.config.serviceName,
-                        database_name=get_corrected_name(node_database),
-                        schema_name=get_corrected_name(node_schema),
-                        table_name=model_name,
-                    )
-
-                    if manifest_node.meta:
-                        dbt_table_tags_list.extend(self.process_dbt_meta(manifest_node.meta, table_fqn) or [])
-
                     dbt_compiled_query = get_dbt_compiled_query(manifest_node)
                     dbt_raw_query = get_dbt_raw_query(manifest_node)
 
-                    if table_entity := self._get_table_entity(table_fqn=table_fqn):
+                    if table_entity := self._resolve_table(
+                        get_corrected_name(node_database),
+                        get_corrected_name(node_schema),
+                        model_name,
+                        literal_table_name=resource_type == DbtCommonEnum.SOURCE.value,
+                    ):
                         logger.debug(
                             f"Using Table Entity for datamodel: {table_entity.fullyQualifiedName.root}"
                             f"with id {table_entity.id}"
                         )
+                        declared_certification = self._declared_certification(manifest_node)
+                        if declared_certification:
+                            self._apply_dbt_certification(
+                                table_entity,
+                                declared_certification,
+                                database_name=get_corrected_name(node_database),
+                                schema_name=get_corrected_name(node_schema),
+                            )
 
-                        upstream_nodes = self.parse_upstream_nodes_with_names(manifest_entities, manifest_node)
+                        # catalogMapping and searchAcrossDatabases can resolve the table under another
+                        # database or service, and the domain, data products and custom properties
+                        # read from meta are applied by the FQN of the table that was found
+                        table_fqn = model_str(table_entity.fullyQualifiedName)
+                        if manifest_node.meta:
+                            dbt_table_tags_list.extend(self.process_dbt_meta(manifest_node.meta, table_fqn) or [])
+                        if declared_certification:
+                            # The data model write re-applies these tags after the certification
+                            # patch, and the server reads any tag of the certification classification
+                            # as the badge: a Bronze would compete with the declared Gold, a repeated
+                            # Gold would be stored again without the patched expiry, and a skipped
+                            # declaration would let an ordinary tag become the badge instead
+                            dbt_table_tags_list = [
+                                tag for tag in dbt_table_tags_list if not self._is_certification_tag(tag)
+                            ]
+
+                        upstream_nodes = self.parse_upstream_nodes_with_names(
+                            manifest_entities, manifest_node, expand_wildcard_sources=True
+                        )
                         data_model_link = DataModelLink(
                             table_entity=table_entity,
                             upstream_table_ids={node.fqn: node.table_id for node in upstream_nodes if node.table_id},
+                            parse_query_lineage=is_dbt_sql_node(manifest_node),
+                            # Sources and seeds never list parents, and dbt Mesh injects another
+                            # project's public models with no parents, so only this project's
+                            # models and snapshots qualify.
+                            # ADR:2026-11-09-dbt-override-lineage-deletes-when-the-manifest-declares-no-parent
+                            declared_no_upstream=resource_type in ("model", "snapshot")
+                            and (
+                                dbt_project_name is None
+                                or getattr(manifest_node, "package_name", None) == dbt_project_name
+                            )
+                            and not getattr(getattr(manifest_node, "depends_on", None), "nodes", None),
                             datamodel=DataModel(
                                 modelType=ModelType.DBT,
                                 resourceType=resource_type,
@@ -1075,12 +1377,16 @@ class DbtSource(DbtServiceSource):
         """
         return [node.fqn for node in self.parse_upstream_nodes_with_names(manifest_entities, dbt_node)]
 
-    def parse_upstream_nodes_with_names(self, manifest_entities, dbt_node):
+    def parse_upstream_nodes_with_names(self, manifest_entities, dbt_node, *, expand_wildcard_sources: bool = False):
         """
         Method to fetch the upstream nodes as UpstreamNode entries.
 
         The dbt names are kept alongside the FQN because the FQN is built from the model
         alias, while dbt ``ref()`` expressions carry the model name.
+
+        ``expand_wildcard_sources`` keeps a wildcard source (BigQuery ``events_*``) as an upstream,
+        so lineage reaches every table it reads; tests and exposures attach to one table and
+        leave it out.
         """
         upstream_nodes = []
         if (
@@ -1092,12 +1398,15 @@ class DbtSource(DbtServiceSource):
             for node in dbt_node.depends_on.nodes:
                 try:
                     parent_node = manifest_entities[node]
-                    table_name = get_dbt_model_name(parent_node)
-
                     parent_resource_type = getattr(
                         parent_node.resource_type,
                         "value",
                         parent_node.resource_type,
+                    )
+                    table_name = (
+                        get_source_physical_name(parent_node)
+                        if parent_resource_type == DbtCommonEnum.SOURCE.value
+                        else get_dbt_model_name(parent_node)
                     )
                     if parent_resource_type == "snapshot":
                         parent_location = get_snapshot_effective_schema_and_database(parent_node)
@@ -1118,21 +1427,49 @@ class DbtSource(DbtServiceSource):
                     # check if the node is an ephemeral node
                     # Recursively store the upstream of the ephemeral node in the upstream list
                     if check_ephemeral_node(parent_node):
-                        upstream_nodes.extend(self.parse_upstream_nodes_with_names(manifest_entities, parent_node))
-                    else:
-                        parent_fqn = fqn.build(
-                            self.metadata,
-                            entity_type=Table,
-                            service_name=self.config.serviceName,
-                            database_name=get_corrected_name(parent_database),
-                            schema_name=get_corrected_name(parent_schema),
-                            table_name=table_name,
+                        upstream_nodes.extend(
+                            self.parse_upstream_nodes_with_names(
+                                manifest_entities, parent_node, expand_wildcard_sources=expand_wildcard_sources
+                            )
                         )
-
+                    elif (
+                        expand_wildcard_sources
+                        and parent_resource_type == DbtCommonEnum.SOURCE.value
+                        and table_name.endswith("*")
+                        and get_table_binding_resolution(
+                            self.metadata, self.config.serviceName
+                        ).supports_wildcard_tables
+                        and (
+                            wildcard_fqn := self._build_table_fqn(
+                                get_corrected_name(parent_database),
+                                get_corrected_name(parent_schema),
+                                table_name,
+                                literal_table_name=True,
+                            )
+                        )
+                    ):
+                        # A wildcard table reads every table it matches, and no table is named with a `*`;
+                        # create_dbt_lineage expands it into one edge per match.
+                        # ADR:2026-11-03-bigquery-daily-shards-use-stable-logical-tables
+                        upstream_nodes.append(build_upstream_node(parent_node, wildcard_fqn))
+                    else:
                         # check if the parent table exists in OM before adding it to the upstream list
-                        table_entity = self._get_table_entity(table_fqn=parent_fqn) if parent_fqn else None
-                        if parent_fqn and table_entity:
-                            upstream_nodes.append(build_upstream_node(parent_node, parent_fqn, table_entity.id.root))
+                        table_entity = self._resolve_table(
+                            get_corrected_name(parent_database),
+                            get_corrected_name(parent_schema),
+                            table_name,
+                            literal_table_name=parent_resource_type == DbtCommonEnum.SOURCE.value,
+                        )
+                        # catalogMapping and searchAcrossDatabases can resolve the parent under another
+                        # database or service, so lineage and tests follow the table that was found
+                        if table_entity:
+                            upstream_nodes.append(
+                                build_upstream_node(
+                                    parent_node,
+                                    model_str(table_entity.fullyQualifiedName),
+                                    table_entity.id.root,
+                                )
+                            )
                 except Exception as exc:  # pylint: disable=broad-except
                     logger.debug(traceback.format_exc())
                     logger.warning(f"Failed to parse the DBT node {node} to get upstream nodes: {exc}")
@@ -1215,8 +1552,9 @@ class DbtSource(DbtServiceSource):
                 columns.append(
                     Column(
                         name=column_name,
-                        # If the catalog description is present, use it, else use the manifest description
-                        description=column_description if column_description else manifest_column.description,
+                        # If the catalog description is present, use it, else use the manifest description.
+                        # dbt writes "" for a declared column it has no description for.
+                        description=column_description or manifest_column.description or None,
                         dataType=ColumnTypeParser.get_column_type(
                             catalog_column.type if catalog_column else manifest_column.data_type
                         ),
@@ -1279,6 +1617,89 @@ class DbtSource(DbtServiceSource):
 
         return entity
 
+    @cached_property
+    def wildcard_expansions(self) -> LRUCache[tuple[Table, ...] | None]:
+        """A run's wildcard expansions, shared by the lineage stages of every model reading them."""
+        return LRUCache(RESOLVED_TABLES_CACHE_SIZE)
+
+    @staticmethod
+    def _wildcard_upstreams(data_model_link: DataModelLink) -> list[str]:
+        """
+        Upstreams kept as a wildcard to expand. A source whose identifier really contains a `*` on an
+        engine without wildcard tables resolved to its table, so it carries an id and is not one.
+        """
+        return [
+            upstream
+            for upstream in data_model_link.datamodel.upstream or []
+            if upstream not in data_model_link.upstream_table_ids
+            and len(parts := fqn.split(upstream)) == 4
+            and "*" in parts[3]
+        ]
+
+    def _overrides_lineage(self, data_model_link: DataModelLink) -> bool:
+        """
+        Whether this run may replace a model's dbt lineage. Not while a wildcard upstream's match is
+        incomplete: replacing would delete the edges it could not confirm, so the run only adds edges.
+        """
+        return bool(self.source_config.overrideLineage) and all(
+            self._wildcard_upstream_tables(upstream) is not None
+            for upstream in self._wildcard_upstreams(data_model_link)
+        )
+
+    def _wildcard_upstream_tables(self, upstream: str) -> tuple[Table, ...] | None:
+        """Every table a wildcard upstream reads, or None when the match is incomplete; once per run."""
+        try:
+            return self.wildcard_expansions.get(upstream)
+        except KeyError:
+            pass
+        tables: tuple[Table, ...] | None
+        try:
+            tables = self._resolve_wildcard_upstream(fqn.split(upstream))
+            if not tables:
+                self.status.warning(
+                    upstream,
+                    f"dbt lineage edge dropped: no table in OpenMetadata matches the wildcard source '{upstream}'",
+                )
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            tables = None
+            self.status.warning(
+                upstream, f"dbt lineage incomplete for wildcard source '{upstream}'; preserving prior lineage: {exc}"
+            )
+        self.wildcard_expansions.put(upstream, tables)
+        return tables
+
+    def _resolve_wildcard_upstream(self, parts: list[str]) -> tuple[Table, ...]:
+        """
+        Every table a wildcard upstream reads, looked up in the order every other dbt node uses: the
+        catalogMapping database in the configured service, then in any service
+        (ADR:2026-10-14-dbt-catalog-mapping-resolves-engine-database-names), then the manifest
+        database, in any service too when searchAcrossDatabases is set.
+        """
+        service_name, database, schema, table_name = parts
+        database = None if database == "*" else database
+        mapped_database = self.catalog_mapping.get(database.casefold()) if database else None
+        lookups: list[tuple[str, str | None]] = (
+            [(service_name, mapped_database), ("*", mapped_database)] if mapped_database else []
+        )
+        lookups.append((service_name, database))
+        if self.source_config.searchAcrossDatabases:
+            lookups.append(("*", database))
+        resolution = get_table_binding_resolution(self.metadata, service_name)
+        matches: tuple[Table, ...] = ()
+        for lookup_service, lookup_database in lookups:
+            matches = resolution.resolve(
+                TableReference(lookup_database, schema, table_name),
+                service_name=lookup_service,
+                lookup=TableLookup.SEARCH,
+            )
+            services = sorted({fqn.split(model_str(table.fullyQualifiedName))[0] for table in matches})
+            if len(services) > 1:
+                raise ValueError(f"its tables are ingested under several services {services}")
+            if matches:
+                break
+        return matches
+
     def create_dbt_lineage(self, data_model_link: DataModelLink) -> Iterable[Either[AddLineageRequest]]:
         """
         Method to process DBT lineage from upstream nodes
@@ -1286,9 +1707,36 @@ class DbtSource(DbtServiceSource):
         to_entity: Table = data_model_link.table_entity
         logger.debug(f"Processing DBT lineage for: {to_entity.fullyQualifiedName.root}")
 
+        # A wildcard upstream links only the tables its expansion finds; any other lookup would take
+        # whichever single table the pattern hits first
+        wildcard_targets = {
+            upstream: self._wildcard_upstream_tables(upstream) for upstream in self._wildcard_upstreams(data_model_link)
+        }
+        override_lineage = self._overrides_lineage(data_model_link)
+
         resolved = data_model_link.upstream_table_ids
         for upstream_node in data_model_link.datamodel.upstream or []:
             try:
+                if upstream_node in wildcard_targets:
+                    for upstream_table in wildcard_targets[upstream_node] or ():
+                        yield Either(
+                            right=OMetaLineageRequest(
+                                lineage_request=AddLineageRequest(
+                                    edge=EntitiesEdge(
+                                        fromEntity=EntityReference(id=upstream_table.id, type="table"),
+                                        toEntity=EntityReference(id=to_entity.id, type="table"),
+                                        lineageDetails=LineageDetails(
+                                            source=LineageSource.DbtLineage,
+                                            sqlQuery=SqlQuery(data_model_link.datamodel.sql.root)
+                                            if data_model_link.datamodel.sql
+                                            else None,
+                                        ),
+                                    )
+                                ),
+                                override_lineage=override_lineage,
+                            )
+                        )
+                    continue
                 from_id = resolved.get(upstream_node)
                 if from_id is None:
                     from_entity = self._get_table_entity(table_fqn=upstream_node)
@@ -1315,7 +1763,7 @@ class DbtSource(DbtServiceSource):
                     yield Either(
                         right=OMetaLineageRequest(
                             lineage_request=lineage_request,
-                            override_lineage=self.source_config.overrideLineage,
+                            override_lineage=override_lineage,
                         )
                     )
                 elif upstream_node not in self.reported_unresolved_upstreams:
@@ -1334,10 +1782,43 @@ class DbtSource(DbtServiceSource):
                 logger.debug(traceback.format_exc())
                 logger.warning(f"Failed to parse the node {upstream_node} to capture lineage: {exc}")
 
+        if self.source_config.overrideLineage and data_model_link.declared_no_upstream:
+            yield Either(
+                right=OMetaDeleteLineageBySource(
+                    entity=EntityReference(id=to_entity.id, type="table"),
+                    source=LineageSource.DbtLineage,
+                )
+            )
+
+    def _query_lineage_services(self, model_service: str, data_model_link: DataModelLink) -> list[str]:
+        """
+        The services the SQL's tables are looked up in: the model's own, then each one an upstream was
+        found in. catalogMapping and searchAcrossDatabases can resolve an upstream under another service,
+        and a wildcard upstream keeps the configured service's FQN while its tables can be elsewhere.
+        See ADR:2026-10-14-dbt-catalog-mapping-resolves-engine-database-names.
+        """
+        wildcard_upstreams = set(self._wildcard_upstreams(data_model_link))
+        services = [model_service]
+        for upstream in data_model_link.datamodel.upstream or []:
+            services.append(fqn.split(upstream)[0])
+            if upstream in wildcard_upstreams:
+                services.extend(
+                    fqn.split(model_str(table.fullyQualifiedName))[0]
+                    for table in self._wildcard_upstream_tables(upstream) or ()
+                )
+        return list(dict.fromkeys(services))
+
     def create_dbt_query_lineage(self, data_model_link: DataModelLink) -> Iterable[Either[LineageRequest]]:
         """
         Method to process DBT lineage from queries
         """
+        if data_model_link.datamodel.sql and not data_model_link.parse_query_lineage:
+            logger.debug(
+                "Skipping query lineage for %s: its dbt code is not SQL, so its lineage comes from the dbt"
+                " dependencies only",
+                model_str(data_model_link.table_entity.fullyQualifiedName),
+            )
+            return
         if data_model_link.datamodel.sql:
             to_entity: Table = data_model_link.table_entity
             logger.debug(f"Processing DBT Query lineage for: {to_entity.fullyQualifiedName.root}")
@@ -1349,25 +1830,26 @@ class DbtSource(DbtServiceSource):
                     *source_elements[-3:]
                 )
                 query_fqn = ".".join([f'"{i}"' for i in query_fqn.split(".")])
-                query = f"create table {query_fqn} as {data_model_link.datamodel.sql.root}"
-                connection_type = str(self.config.serviceConnection.root.config.type.value)
-                dialect = ConnectionTypeDialectMapper.dialect_of(connection_type)
+                query = f"create table {query_fqn} as {self._map_catalogs_in_sql(data_model_link.datamodel.sql.root)}"
+                dialect = ConnectionTypeDialectMapper.dialect_of(self.lineage_connection_type)
                 lineages = get_lineage_by_query(
                     self.metadata,
                     query=query,
-                    service_names=source_elements[0],
+                    service_names=self._query_lineage_services(source_elements[0], data_model_link),
                     database_name=source_elements[1],
                     schema_name=source_elements[2],
                     dialect=dialect,
                     timeout_seconds=self.source_config.parsingTimeoutLimit,
                     lineage_source=LineageSource.DbtLineage,
+                    view_entity=to_entity,
                 )
+                override_lineage = self._overrides_lineage(data_model_link)
                 for lineage in lineages or []:
                     if lineage.right is not None:
                         yield Either(
                             right=OMetaLineageRequest(
                                 lineage_request=lineage.right,
-                                override_lineage=self.source_config.overrideLineage,
+                                override_lineage=override_lineage,
                             )
                         )
                     else:
@@ -2029,7 +2511,9 @@ class DbtSource(DbtServiceSource):
                 # Patch column descriptions from DBT
                 column_descriptions = []
                 for column in data_model.columns:
-                    if column.description:
+                    # Markdown is a root model and always truthy, so test its text: an empty
+                    # description would otherwise be stored on an undescribed column as "".
+                    if column.description and column.description.root:
                         column_descriptions.append(  # noqa: PERF401
                             ColumnDescription(
                                 column_fqn=fqn.build(
@@ -2098,7 +2582,7 @@ class DbtSource(DbtServiceSource):
                 entity_type = EntityType.COLUMN if get_manifest_column_name(manifest_node) else EntityType.TABLE
                 test_definition_name = get_dbt_test_definition_name(manifest_node, entity_type)
                 check_test_definition_exists = self.metadata.get_by_name(
-                    fqn=test_definition_name,
+                    fqn=fqn.quote_name(test_definition_name),
                     entity=TestDefinition,
                 )
                 # A TestDefinition is shared by every dbt test of the same type AND
@@ -2139,21 +2623,21 @@ class DbtSource(DbtServiceSource):
                 for entity_link_str in entity_link_list:
                     table_fqn = get_table_fqn(entity_link_str)
                     logger.debug(f"Table fqn found: {table_fqn}")
-                    source_elements = fqn.split(table_fqn)
-                    test_case_fqn = fqn.build(
-                        self.metadata,
-                        entity_type=TestCase,
-                        service_name=source_elements[0],
-                        database_name=source_elements[1],
-                        schema_name=source_elements[2],
-                        table_name=source_elements[3],
-                        column_name=get_manifest_column_name(manifest_node),
-                        test_case_name=manifest_node.name,
-                    )
+                    test_case_fqn = get_dbt_test_case_fqn(entity_link_str, manifest_node.name)
 
                     test_case = self.metadata.get_by_name(TestCase, test_case_fqn, fields=["testDefinition,testSuite"])
                     description = get_dbt_test_description(manifest_node)
-                    if test_case is None:
+                    if test_case is None and (missing_column := self._missing_test_column(table_fqn, manifest_node)):
+                        # The server rejects it with "Invalid column name"; that is a schema.yml
+                        # mistake, not an ingestion failure, so it must not fail the run
+                        dbt_test[DbtCommonEnum.SKIPPED_MISSING_COLUMN.value] = True
+                        self.status.warning(
+                            test_case_fqn or manifest_node.name,
+                            f"Skipped dbt test [{manifest_node.name}]: column [{missing_column}] does not exist"
+                            f" in table [{table_fqn}]. Fix the column name in the dbt schema.yml, or re-run"
+                            " the metadata ingestion of the table if the column was added recently.",
+                        )
+                    elif test_case is None:
                         # Create the test case only if it does not exist
                         entity_type = EntityType.COLUMN if get_manifest_column_name(manifest_node) else EntityType.TABLE
                         test_definition_name = get_dbt_test_definition_name(manifest_node, entity_type)
@@ -2161,7 +2645,7 @@ class DbtSource(DbtServiceSource):
                             right=CreateTestCaseRequest(
                                 name=manifest_node.name,
                                 description=description,
-                                testDefinition=FullyQualifiedEntityName(test_definition_name),
+                                testDefinition=FullyQualifiedEntityName(fqn.quote_name(test_definition_name)),
                                 entityLink=entity_link_str,
                                 parameterValues=create_test_case_parameter_values(dbt_test),
                                 displayName=None,
@@ -2179,6 +2663,19 @@ class DbtSource(DbtServiceSource):
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def _missing_test_column(self, table_fqn: str, manifest_node: Any) -> str | None:
+        """
+        The column a dbt test names when the table in OpenMetadata provably lacks it. An
+        unknown table or one without columns is left for the server to judge.
+        """
+        column_name = get_manifest_column_name(manifest_node)
+        if not column_name:
+            return None
+        table = self.metadata.get_by_name(entity=Table, fqn=table_fqn)
+        if table and table.columns and resolve_column_path(table, revert_separators(column_name))[0] is None:
+            return column_name
+        return None
 
     def patch_dbt_test_case_description(self, test_case: TestCase, description: str | None) -> None:
         """
@@ -2202,8 +2699,8 @@ class DbtSource(DbtServiceSource):
         """
         Map a dbt result status onto an OpenMetadata test case status.
 
-        Statuses that are neither a known success nor a known failure (dbt's
-        ``warn`` and ``runtime error``) fall through to Aborted.
+        Warnings represent an executed check that exceeded its threshold and map
+        to Failed. Unrecognized statuses, including ``runtime error``, map to Aborted.
         """
         if status_value in [item.value for item in DbtTestSuccessEnum]:
             return TestCaseStatus.Success, 1
@@ -2353,7 +2850,7 @@ class DbtSource(DbtServiceSource):
         try:
             # Process the Test Status
             manifest_node = dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value)
-            if manifest_node:
+            if manifest_node and not dbt_test.get(DbtCommonEnum.SKIPPED_MISSING_COLUMN.value):
                 node_name = manifest_node.name
                 logger.debug(f"Adding DBT Test Case Results for node: {node_name}")
                 dbt_test_result = dbt_test.get(DbtCommonEnum.RESULTS.value)
@@ -2377,16 +2874,8 @@ class DbtSource(DbtServiceSource):
                 # which for multi-upstream tests is not every entry in the upstream list
                 table_fqn = get_dbt_test_primary_table_fqn(dbt_test)
                 if table_fqn:
-                    source_elements = fqn.split(table_fqn)
-                    test_case_fqn = fqn.build(
-                        self.metadata,
-                        entity_type=TestCase,
-                        service_name=source_elements[0],
-                        database_name=source_elements[1],
-                        schema_name=source_elements[2],
-                        table_name=source_elements[3],
-                        column_name=get_manifest_column_name(manifest_node),
-                        test_case_name=manifest_node.name,
+                    test_case_fqn = get_dbt_test_case_fqn(
+                        get_dbt_test_entity_link(table_fqn, manifest_node), manifest_node.name
                     )
 
                     logger.debug(f"Adding test case results to {test_case_fqn} ")

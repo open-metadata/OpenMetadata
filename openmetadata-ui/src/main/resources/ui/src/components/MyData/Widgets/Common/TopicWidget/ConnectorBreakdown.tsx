@@ -60,7 +60,7 @@ const ConnectorBreakdown: React.FC<ConnectorBreakdownProps> = ({
   return (
     <div className={className} data-testid="connector-breakdown">
       <ShareBar
-        ariaLabel={t('label.by-connector')}
+        ariaLabel={t('label.by-service')}
         className="tw:h-2"
         segments={segments}
         valueFormatter={format}
@@ -72,7 +72,7 @@ const ConnectorBreakdown: React.FC<ConnectorBreakdownProps> = ({
         className="tw:mt-3 tw:block tw:uppercase tw:tracking-wide tw:text-text-tertiary!"
         size="text-xs"
         weight="semibold">
-        {t('label.by-connector')}
+        {t('label.by-service')}
       </Typography>
 
       {/* Wrapping flex, not a grid. A grid gives every entry the widest
@@ -94,13 +94,14 @@ const ConnectorBreakdown: React.FC<ConnectorBreakdownProps> = ({
             <Typography
               className="tw:text-text-secondary!"
               data-testid="connector-name"
-              size="text-sm">
+              size="text-xs"
+              weight="medium">
               {segment.name}
             </Typography>
             <Typography
               className="tw:shrink-0 tw:text-text-primary!"
               data-testid="connector-count"
-              size="text-sm"
+              size="text-xs"
               weight="medium">
               {format(segment.value)}
             </Typography>

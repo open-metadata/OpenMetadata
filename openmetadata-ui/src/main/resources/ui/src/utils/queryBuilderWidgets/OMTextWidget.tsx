@@ -13,21 +13,28 @@
 import { Input } from '@openmetadata/ui-core-components';
 import type { TextWidgetProps } from '@react-awesome-query-builder/ui';
 import type { FC } from 'react';
+import { useTranslation } from 'react-i18next';
 
 const OMTextWidget: FC<TextWidgetProps> = ({
   value,
   setValue,
   placeholder,
   readonly,
-}) => (
-  <Input
-    inputDataTestId="advanced-search-value-text"
-    isDisabled={readonly}
-    placeholder={placeholder}
-    size="sm"
-    value={String(value ?? '')}
-    onChange={(v: string) => setValue(v || null)}
-  />
-);
+}) => {
+  const { t } = useTranslation();
+
+  return (
+    <Input
+      aria-label={t('label.value')}
+      autoComplete="off"
+      inputDataTestId="advanced-search-value-text"
+      isDisabled={readonly}
+      placeholder={placeholder}
+      size="sm"
+      value={String(value ?? '')}
+      onChange={(v: string) => setValue(v || null)}
+    />
+  );
+};
 
 export default OMTextWidget;

@@ -30,7 +30,9 @@ import org.openmetadata.service.search.SearchRetryUtil.IOOperation;
  *       before it, such as a child created just before its parent's change is propagated.
  *   <li>A request sent as a background task is awaited, so its result is known.
  *   <li>Documents skipped because a write changed them during the scan are retried against a fresh
- *       refresh; the scripts set values, so running one twice is harmless.
+ *       refresh. The retry also runs the script again on documents the first attempt rewrote, so a
+ *       request whose script is not safe to run twice is sent through {@link #withoutReplay}: what
+ *       it skipped is repaired instead.
  *   <li>Whatever is still undone, or a request that fails outright, is recorded as a {@link
  *       SearchRepairScope}: the retry worker rebuilds the documents the request matched from the
  *       database. Then the failure is thrown, as before.
@@ -41,6 +43,8 @@ public final class ByQueryPolicy {
   static final int MAX_ATTEMPTS = 3;
   private static final ByQueryPolicy LIVE =
       new ByQueryPolicy(System::currentTimeMillis, SearchIndexRetryQueue::enqueueRepair);
+
+  private static final ThreadLocal<Boolean> REPLAY_UNSAFE = ThreadLocal.withInitial(() -> false);
 
   /** Sends a by-query request once; a request sent as a background task is awaited. */
   @FunctionalInterface
@@ -69,6 +73,27 @@ public final class ByQueryPolicy {
     LIVE.apply(target, refresh, attempt);
   }
 
+  /**
+   * Runs {@code work} with every by-query request it sends on this thread attempted only once. For a
+   * script a second run would apply on top of the first, such as one that swaps two names or nests a
+   * prefix under itself.
+   */
+  public static <T> T withoutReplay(final IOSupplier<T> work) throws IOException {
+    final boolean outer = REPLAY_UNSAFE.get();
+    REPLAY_UNSAFE.set(true);
+    try {
+      return work.get();
+    } finally {
+      REPLAY_UNSAFE.set(outer);
+    }
+  }
+
+  /** Work that talks to the search engine and returns what it answered. */
+  @FunctionalInterface
+  public interface IOSupplier<T> {
+    T get() throws IOException;
+  }
+
   void apply(final Target target, final IOOperation refresh, final Attempt attempt)
       throws IOException {
     final long startedAt = clock.getAsLong();
@@ -83,7 +108,8 @@ public final class ByQueryPolicy {
   private static ByQueryOutcome runUntilSettled(final IOOperation refresh, final Attempt attempt)
       throws IOException {
     ByQueryOutcome outcome = runAfterRefresh(refresh, attempt);
-    for (int attempts = 1; outcome.hasOnlyConflicts() && attempts < MAX_ATTEMPTS; attempts++) {
+    final int maxAttempts = REPLAY_UNSAFE.get() ? 1 : MAX_ATTEMPTS;
+    for (int attempts = 1; outcome.hasOnlyConflicts() && attempts < maxAttempts; attempts++) {
       outcome = runAfterRefresh(refresh, attempt);
     }
     return outcome;

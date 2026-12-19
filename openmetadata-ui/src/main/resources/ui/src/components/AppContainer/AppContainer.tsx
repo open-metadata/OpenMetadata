@@ -10,19 +10,16 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Layout } from 'antd';
+import { Box } from '@openmetadata/ui-core-components';
+
 import classNames from 'classnames';
 import { isNil } from 'lodash';
-import { useCallback, useEffect } from 'react';
+import { useEffect } from 'react';
 import { useAnalytics } from 'use-analytics';
 import { useLimitStore } from '../../context/LimitsProvider/useLimitsStore';
-import { LineageSettings } from '../../generated/configuration/lineageSettings';
-import { SettingType } from '../../generated/settings/settings';
+import { useAppConfigurations } from '../../hooks/useAppConfigurations';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
-import { useLineageStore } from '../../hooks/useLineageStore';
-import { getLimitConfig } from '../../rest/limitsAPI';
-import { getSettingsByType } from '../../rest/settingConfigAPI';
 import applicationRoutesClass from '../../utils/ApplicationRoutesClassBase';
 import { isNewLayoutRoute } from '../../utils/LayoutUtils';
 import AppSidebar from '../AppSidebar/AppSidebar.component';
@@ -31,19 +28,14 @@ import NavBar from '../NavBar/NavBar';
 import applicationsClassBase from '../Settings/Applications/AppDetails/ApplicationsClassBase';
 import './app-container.less';
 
-const { Content } = Layout;
-
 const AppContainer = () => {
   const location = useCustomLocation();
   const analytics = useAnalytics();
-  const { currentUser, setAppPreferences, appPreferences } =
-    useApplicationStore();
   const AuthenticatedRouter = applicationRoutesClass.getRouteElements();
   const ApplicationExtras = applicationsClassBase.getApplicationExtension();
   const { isAuthenticated } = useApplicationStore();
 
-  const { setConfig, bannerDetails } = useLimitStore();
-  const { setLineageConfig } = useLineageStore();
+  const { bannerDetails } = useLimitStore();
 
   const renderNavBar = () => {
     if (isNewLayoutRoute(location.pathname)) {
@@ -53,38 +45,7 @@ const AppContainer = () => {
     return <NavBar />;
   };
 
-  const fetchAppConfigurations = useCallback(async () => {
-    try {
-      const [response, lineageConfig] = await Promise.all([
-        getLimitConfig(),
-        getSettingsByType(SettingType.LineageSettings),
-      ]);
-
-      const defaultLineageConfig = lineageConfig as LineageSettings;
-
-      setLineageConfig({
-        upstreamDepth: defaultLineageConfig.upstreamDepth,
-        downstreamDepth: defaultLineageConfig.downstreamDepth,
-        pipelineViewMode: defaultLineageConfig.pipelineViewMode,
-        nodesPerLayer: 50,
-      });
-
-      setConfig(response);
-      setAppPreferences({
-        ...appPreferences,
-        lineageConfig: defaultLineageConfig,
-      });
-    } catch (error) {
-      // eslint-disable-next-line no-console
-      console.error('Error fetching app configurations:', error);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (currentUser?.id) {
-      fetchAppConfigurations();
-    }
-  }, [currentUser?.id]);
+  useAppConfigurations();
 
   useEffect(() => {
     const { pathname } = location;
@@ -95,18 +56,18 @@ const AppContainer = () => {
   }, [location.pathname, analytics]);
 
   return (
-    <Layout>
+    <Box className="tw:min-h-0 tw:min-w-0 tw:flex-1" direction="col">
       <LimitBanner />
-      <Layout
-        hasSider
+      <Box
         className={classNames('app-container', {
           ['extra-banner']: Boolean(bannerDetails),
-        })}>
+        })}
+        direction="row">
         {/* Render left side navigation */}
         <AppSidebar />
 
         {/* Render main content */}
-        <Layout>
+        <Box className="tw:min-w-0 tw:flex-1" direction="col">
           {/* Render Appbar */}
           {applicationRoutesClass.isProtectedRoute(location.pathname) &&
           isAuthenticated
@@ -114,13 +75,13 @@ const AppContainer = () => {
             : null}
 
           {/* Render main content */}
-          <Content>
+          <main className="tw:min-h-0 tw:flex-1">
             <AuthenticatedRouter />
             {ApplicationExtras && <ApplicationExtras />}
-          </Content>
-        </Layout>
-      </Layout>
-    </Layout>
+          </main>
+        </Box>
+      </Box>
+    </Box>
   );
 };
 

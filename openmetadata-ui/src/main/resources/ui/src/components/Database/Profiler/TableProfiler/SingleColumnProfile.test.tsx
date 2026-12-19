@@ -16,13 +16,14 @@ import {
   PieChart,
   type PieChartProps,
 } from '@openmetadata/ui-core-components/charts';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { AxiosError } from 'axios';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { ColumnProfile } from '../../../../generated/entity/data/container';
-import { Table } from '../../../../generated/entity/data/table';
+import { Table, TableType } from '../../../../generated/entity/data/table';
 import { Operation } from '../../../../generated/entity/policies/accessControl/resourcePermission';
 import { DataType } from '../../../../generated/tests/testDefinition';
+import { SuffixFormat } from '../../../../generated/type/tableSharding';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
 import { getColumnProfilerList } from '../../../../rest/tableAPI';
 import { showErrorToast } from '../../../../utils/ToastUtils';
@@ -87,6 +88,10 @@ jest.mock('../../../../utils/DocumentationLinksClassBase', () => ({
     DATA_QUALITY_PROFILER_WORKFLOW_DOCS: 'https://docs.example.com/profiler',
   }),
 }));
+
+// LocalUtil and LocalUtilClassBase import each other; mocking the latter keeps
+// requireActual below from reading LocalUtil's exports mid-initialization.
+jest.mock('../../../../utils/i18next/LocalUtilClassBase');
 
 jest.mock('../../../../utils/i18next/LocalUtil', () => ({
   ...jest.requireActual('../../../../utils/i18next/LocalUtil'),
@@ -326,6 +331,7 @@ const defaultTableProfilerContext = {
   },
   isTestCaseDrawerOpen: false,
   onTestCaseDrawerOpen: jest.fn(),
+  onCustomMetricDrawerOpen: jest.fn(),
   testCaseSummary: {
     'db.schema.test_table.test_column': {
       success: 5,
@@ -374,6 +380,96 @@ describe('SingleColumnProfile', () => {
     activeColumnFqn: 'db.schema.test_table.test_column',
     tableDetails: mockTableDetails,
   };
+
+  it.each([TableType.Regular, TableType.Sharded])(
+    'uses the latest recorded source independently of the representative (%s)',
+    async (tableType) => {
+      const records = [
+        {
+          name: 'test_column',
+          timestamp: MOCK_START_TS,
+          executionSource: {
+            databaseName: 'my_db',
+            schemaName: 'my_schema',
+            tableName: 'events_20260101',
+          },
+        },
+        {
+          name: 'test_column',
+          timestamp: MOCK_END_TS,
+          executionSource: {
+            databaseName: 'my_db',
+            schemaName: 'my_schema',
+            tableName: 'events_20260102',
+          },
+        },
+        { name: 'test_column', timestamp: MOCK_START_TS - 1000 },
+      ];
+      mockGetColumnProfilerList.mockResolvedValue({
+        data: records,
+        paging: { total: 3 },
+      });
+      const tableSharding =
+        tableType === TableType.Sharded
+          ? {
+              prefix: 'events_',
+              suffixFormat: SuffixFormat.Yyyymmdd,
+              shardCount: 2,
+              firstShardDate: new Date('2026-01-01'),
+              lastShardDate: new Date('2026-01-02'),
+              representative: {
+                databaseName: 'my_db',
+                schemaName: 'my_schema',
+                tableName: 'events_20260101',
+              },
+            }
+          : undefined;
+      const { rerender } = render(
+        <SingleColumnProfile
+          {...defaultProps}
+          tableDetails={{ ...mockTableDetails, tableType, tableSharding }}
+        />
+      );
+
+      expect(
+        await screen.findByText(/my_db.my_schema.events_20260102/)
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/my_db.my_schema.events_20260102/)
+      ).toBeInTheDocument();
+
+      rerender(
+        <SingleColumnProfile
+          {...defaultProps}
+          tableDetails={{
+            ...mockTableDetails,
+            tableType,
+            tableSharding: tableSharding
+              ? {
+                  ...tableSharding,
+                  representative: {
+                    databaseName: 'my_db',
+                    schemaName: 'my_schema',
+                    tableName: 'events_20260102',
+                  },
+                }
+              : undefined,
+          }}
+        />
+      );
+
+      expect(
+        screen.getByText(/my_db.my_schema.events_20260102/)
+      ).toBeInTheDocument();
+
+      expect(
+        screen.queryByText(/my_db.my_schema.events_20260101/)
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('message.execution-source-unavailable')
+      ).not.toBeInTheDocument();
+    }
+  );
 
   describe('Column test donut', () => {
     it('draws the column test results as a status donut with the total', async () => {
@@ -441,6 +537,49 @@ describe('SingleColumnProfile', () => {
         screen.getByTestId('profiler-details-card-quartile')
       ).toBeInTheDocument();
       expect(screen.getByTestId('custom-metric-graphs')).toBeInTheDocument();
+    });
+
+    it('shows the summary and test cards for a nested STRUCT child column', async () => {
+      render(
+        <SingleColumnProfile
+          activeColumnFqn="db.schema.test_table.address.city"
+          tableDetails={{
+            ...mockTableDetails,
+            columns: [
+              {
+                name: 'address',
+                dataType: 'STRUCT' as DataType,
+                fullyQualifiedName: 'db.schema.test_table.address',
+                children: [
+                  {
+                    name: 'city',
+                    dataType: 'VARCHAR' as DataType,
+                    fullyQualifiedName: 'db.schema.test_table.address.city',
+                  },
+                ],
+              },
+            ],
+          }}
+        />
+      );
+
+      expect(await screen.findByTestId('column-summary')).toBeInTheDocument();
+      expect(screen.getByTestId('column-test-total')).toBeInTheDocument();
+    });
+
+    it('falls back to the context table columns when the column is not on the loaded page', async () => {
+      mockUseTableProfiler.mockReturnValue({
+        ...defaultTableProfilerContext,
+        table: mockTableDetails,
+      });
+      render(
+        <SingleColumnProfile
+          {...defaultProps}
+          tableDetails={{ ...mockTableDetails, columns: [] }}
+        />
+      );
+
+      expect(await screen.findByTestId('column-summary')).toBeInTheDocument();
     });
 
     it('should render histogram section when histogram data is available', async () => {
@@ -611,6 +750,97 @@ describe('SingleColumnProfile', () => {
           { startTs: UPDATED_START_TS, endTs: UPDATED_END_TS }
         );
       });
+    });
+
+    it('ignores a slower response for the previously selected column', async () => {
+      const profileFrom = (tableName: string) => ({
+        data: [
+          {
+            name: 'col',
+            timestamp: MOCK_END_TS,
+            executionSource: {
+              databaseName: 'my_db',
+              schemaName: 'my_schema',
+              tableName,
+            },
+          },
+        ],
+        paging: { total: 1 },
+      });
+      let resolveFirstColumn: (value: unknown) => void = jest.fn();
+      mockGetColumnProfilerList
+        .mockImplementationOnce(
+          () =>
+            new Promise(
+              (resolve) =>
+                (resolveFirstColumn = resolve as (value: unknown) => void)
+            )
+        )
+        .mockResolvedValueOnce(profileFrom('second_column_source'));
+
+      const { rerender } = render(<SingleColumnProfile {...defaultProps} />);
+      rerender(
+        <SingleColumnProfile
+          {...defaultProps}
+          activeColumnFqn="db.schema.test_table.new_column"
+        />
+      );
+
+      expect(
+        await screen.findByText(/my_db.my_schema.second_column_source/)
+      ).toBeInTheDocument();
+
+      await act(async () => {
+        resolveFirstColumn(profileFrom('first_column_source'));
+      });
+
+      expect(
+        screen.getByText(/my_db.my_schema.second_column_source/)
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/my_db.my_schema.first_column_source/)
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps loading and shows no toast when the previous column request fails after a column change', async () => {
+      let rejectFirstColumn: (reason: unknown) => void = jest.fn();
+      let resolveSecondColumn: (value: unknown) => void = jest.fn();
+      mockGetColumnProfilerList
+        .mockImplementationOnce(
+          () =>
+            new Promise(
+              (_, reject) =>
+                (rejectFirstColumn = reject as (reason: unknown) => void)
+            )
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise(
+              (resolve) =>
+                (resolveSecondColumn = resolve as (value: unknown) => void)
+            )
+        );
+
+      const { rerender } = render(<SingleColumnProfile {...defaultProps} />);
+      rerender(
+        <SingleColumnProfile
+          {...defaultProps}
+          activeColumnFqn="db.schema.test_table.new_column"
+        />
+      );
+
+      await act(async () => {
+        rejectFirstColumn(new AxiosError('Previous column failed'));
+      });
+
+      expect(mockShowErrorToast).not.toHaveBeenCalled();
+      expect(screen.getAllByTestId('loading')).toHaveLength(5);
+
+      await act(async () => {
+        resolveSecondColumn({ data: [], paging: { total: 0 } });
+      });
+
+      expect(screen.queryByTestId('loading')).not.toBeInTheDocument();
     });
   });
 

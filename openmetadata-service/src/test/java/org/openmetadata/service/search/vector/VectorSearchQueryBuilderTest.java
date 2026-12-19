@@ -4,19 +4,26 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchAccessDecision;
+import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class VectorSearchQueryBuilderTest {
@@ -25,6 +32,55 @@ class VectorSearchQueryBuilderTest {
 
   private static final UUID USER_ID = UUID.randomUUID();
   private static final UUID TEAM_ID = UUID.randomUUID();
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aCapturedDecisionControlsPolicyAndChunkVersionButKeepsContextVisibility(boolean liveSwitch)
+      throws Exception {
+    float[] vector = {0.1f, 0.2f};
+    SubjectContext caller = nonAdminSubject();
+    String policy = "{\"term\":{\"service.name\":\"analytics\"}}";
+    AtomicInteger policyCompilations = new AtomicInteger();
+    Set<String> readableAnchors = Set.of("readable-anchor");
+    VectorIndexService service =
+        new OpenSearchVectorService(
+            null,
+            null,
+            ignored -> readableAnchors,
+            ignored -> {
+              policyCompilations.incrementAndGet();
+              return policy;
+            });
+    VectorSearchParameters defaults =
+        new VectorSearchParameters(null, Map.of(), 0, 0, 10, 0, null, caller, null);
+    VectorSearchParameters capturedOff =
+        new VectorSearchParameters(
+            null, Map.of(), 0, 0, 10, 0, null, caller, null, SearchAccessDecision.NOT_ENFORCED);
+    VectorSearchParameters capturedOn =
+        new VectorSearchParameters(
+            null, Map.of(), 0, 0, 10, 0, null, caller, null, SearchAccessDecision.ENFORCED);
+    try (var settings = mockStatic(SearchUtils.class)) {
+      settings.when(SearchUtils::isAccessControlEnabled).thenReturn(liveSwitch);
+      JsonNode off = vectorSecurityFilters(service.knnQueryClause(vector, capturedOff));
+      assertEquals(0, policyCompilations.get(), "An off decision skips policy compilation");
+      JsonNode on = vectorSecurityFilters(service.knnQueryClause(vector, capturedOn));
+      assertEquals(MAPPER.readTree(policy), on.get(1));
+      assertEquals(
+          VectorDocBuilder.CHUNK_DOC_VERSION,
+          on.get(2).at("/bool/should/0/range/docVersion/gte").asInt());
+      assertEquals(on, vectorSecurityFilters(service.knnQueryClause(vector, defaults)));
+      assertEquals(on.get(0), off.get(0));
+      assertEquals(1, off.size(), "Only memory and file visibility may constrain the candidate");
+      assertEquals(
+          off,
+          vectorSecurityFilters(
+              VectorSearchQueryBuilder.buildQuery(vector, capturedOff, readableAnchors, policy)));
+    }
+  }
+
+  private static JsonNode vectorSecurityFilters(String query) throws Exception {
+    return MAPPER.readTree(query).at("/knn/embedding/filter/bool/filter");
+  }
 
   private static SubjectContext nonAdminSubject() {
     User user =
@@ -1019,10 +1075,11 @@ class VectorSearchQueryBuilderTest {
   }
 
   @Test
-  void testNativeESQueryClampsNumCandidatesOnIntOverflow() throws Exception {
+  void testNativeESQueryClampsNumCandidatesToEngineMax() throws Exception {
     float[] vector = {0.1f, 0.2f};
 
-    // k * multiplier > Integer.MAX_VALUE → must clamp, never emit a negative value.
+    // k * multiplier > Integer.MAX_VALUE → must clamp to the engine max, never emit a
+    // negative or oversized value.
     String query =
         VectorSearchQueryBuilder.buildNativeESQuery(vector, 10, 0, 1_000_000, Map.of(), 100_000);
 
@@ -1031,7 +1088,65 @@ class VectorSearchQueryBuilderTest {
 
     assertTrue(numCandidates > 0, "num_candidates must be positive even on overflow");
     assertEquals(
-        Integer.MAX_VALUE, numCandidates, "num_candidates must clamp to Integer.MAX_VALUE");
+        VectorSearchQueryBuilder.ES_MAX_KNN_NUM_CANDIDATES,
+        numCandidates,
+        "num_candidates must clamp to Elasticsearch's engine maximum of 10,000");
+  }
+
+  @Test
+  void testNativeESQueryNumCandidatesClampedAtAdvertisedMaxK() throws Exception {
+    float[] vector = {0.1f};
+
+    // The REST resource and MCP tool both advertise MAX_K = 10,000. With the default
+    // multiplier of 2, k=10,000 would produce num_candidates=20,000 which Elasticsearch
+    // rejects with a 400. The clamp must bring it down to 10,000.
+    String query = VectorSearchQueryBuilder.buildNativeESQuery(vector, 10, 0, 10_000, Map.of());
+
+    JsonNode root = MAPPER.readTree(query);
+    assertEquals(
+        VectorSearchQueryBuilder.ES_MAX_KNN_NUM_CANDIDATES,
+        root.get("knn").get("num_candidates").asInt(),
+        "k=10,000 with default multiplier 2 must clamp num_candidates to 10,000, not 20,000");
+    assertEquals(10_000, root.get("knn").get("k").asInt(), "k itself must not be clamped");
+  }
+
+  @Test
+  void testNativeESQueryNumCandidatesClampedWithHighMultiplier() throws Exception {
+    float[] vector = {0.1f};
+
+    // A high multiplier must also be clamped: k=100, multiplier=200 → 20,000 → 10,000.
+    String query = VectorSearchQueryBuilder.buildNativeESQuery(vector, 10, 0, 100, Map.of(), 200);
+
+    JsonNode root = MAPPER.readTree(query);
+    assertEquals(
+        VectorSearchQueryBuilder.ES_MAX_KNN_NUM_CANDIDATES,
+        root.get("knn").get("num_candidates").asInt(),
+        "k=100 with multiplier 200 produces 20,000 which must clamp to 10,000");
+  }
+
+  @Test
+  void testNativeESQueryNumCandidatesNeverExceedsEngineMaxForAnyAdmittedK() throws Exception {
+    float[] vector = {0.1f};
+
+    // Exhaustively verify that no admitted k (1..10,000) with any reasonable multiplier
+    // can produce num_candidates above the engine cap.
+    int[] multipliers = {1, 2, 3, 5, 10, 50, 100};
+    for (int k = 1; k <= 10_000; k += 73) {
+      for (int multiplier : multipliers) {
+        String query =
+            VectorSearchQueryBuilder.buildNativeESQuery(vector, 10, 0, k, Map.of(), multiplier);
+        int numCandidates = MAPPER.readTree(query).get("knn").get("num_candidates").asInt();
+        assertTrue(
+            numCandidates <= VectorSearchQueryBuilder.ES_MAX_KNN_NUM_CANDIDATES,
+            "num_candidates="
+                + numCandidates
+                + " exceeds engine max for k="
+                + k
+                + " multiplier="
+                + multiplier);
+        assertTrue(numCandidates >= 100, "num_candidates must be at least 100");
+      }
+    }
   }
 
   @Test
@@ -1398,6 +1513,43 @@ class VectorSearchQueryBuilderTest {
   }
 
   @Test
+  void fileAnchorProbeRanksLiveFilePillsAndReturnsOnlyAnchorIdsOnBothEngines() throws Exception {
+    final String queryFilter = "{\"term\":{\"name\":\"policy\"}}";
+    final String rbacFilter = "{\"term\":{\"domains.id\":\"finance\"}}";
+    final VectorSearchParameters parameters =
+        new VectorSearchParameters(
+            null, Map.of(), 5, 0, 5, 0.0, null, nonAdminSubject(), queryFilter);
+    final float[] vector = {0.125f, 0.75f};
+    final JsonNode openSearch =
+        MAPPER.readTree(
+            VectorSearchQueryBuilder.buildOpenSearchFileAnchorProbe(
+                vector, parameters, rbacFilter));
+    final JsonNode elasticSearch =
+        MAPPER.readTree(
+            VectorSearchQueryBuilder.buildElasticSearchFileAnchorProbe(
+                vector, parameters, rbacFilter, 2));
+    assertFileAnchorProbe(openSearch, openSearch.at("/query/knn/embedding"), "vector", vector);
+    assertFileAnchorProbe(elasticSearch, elasticSearch.path("knn"), "query_vector", vector);
+  }
+
+  private static void assertFileAnchorProbe(
+      JsonNode request, JsonNode knn, String vectorField, float[] vector) {
+    assertEquals(100, request.path("size").asInt());
+    assertEquals(100, knn.path("k").asInt());
+    assertEquals(MAPPER.valueToTree(vector).toString(), knn.path(vectorField).toString());
+    assertEquals(MAPPER.valueToTree(List.of("anchorId")), request.path("_source"));
+    final JsonNode filter = knn.at("/filter/bool/filter");
+    assertTrue(termClauseExists(filter, "deleted", "false"));
+    assertTrue(termClauseExists(filter, "entityType", Entity.CONTEXT_MEMORY));
+    assertTrue(termClauseExists(filter, "sourceType", "FileExtraction"));
+    assertTrue(termClauseExists(filter, "visibility", MemoryVisibility.ENTITY.value()));
+    assertTrue(termClauseExists(filter, "entityStatus", EntityStatus.APPROVED.value()));
+    assertTrue(termClauseExists(filter, "name", "policy"), filter.toString());
+    assertTrue(termClauseExists(filter, "domains.id", "finance"));
+    assertTrue(termClauseExists(knn.at("/filter/bool/must_not"), "anchorId", "unanchored"));
+  }
+
+  @Test
   void testUnreadablePinnedAnchorLeavesTheMemoryBranchUnchanged() throws Exception {
     String anchorId = UUID.randomUUID().toString();
     VectorSearchParameters parameters =
@@ -1423,6 +1575,77 @@ class VectorSearchQueryBuilderTest {
     assertFalse(memoryBranches.toString().contains(anchorId));
   }
 
+  @Test
+  void testRequestedPendingStagesAdmitTheSubjectsOwnMemoriesOnBothEngines() throws Exception {
+    for (SubjectContext subject : List.of(nonAdminSubject(), adminSubject())) {
+      for (JsonNode clause : memoryClausesOnEveryEngine(ownerPendingParameters(subject))) {
+        JsonNode branches = clause.path("bool").path("should");
+        JsonNode own = branches.get(3).path("bool").path("must");
+        assertEquals(4, branches.size(), "the owner's branch is added last");
+        assertTrue(termClauseExists(own, "entityType", Entity.CONTEXT_MEMORY));
+        JsonNode nested = own.get(1).path("nested");
+        assertEquals(
+            USER_ID.toString(), nested.path("query").path("term").path("owners.id").asText());
+        assertTrue(nested.path("ignore_unmapped").asBoolean(false));
+        assertEquals(
+            List.of("Unprocessed", "Draft"),
+            MAPPER.convertValue(own.get(2).path("terms").path("entityStatus"), List.class));
+        assertFalse(
+            branches.get(1).toString().contains("Unprocessed"),
+            "a pending memory never reaches the subject through visibility alone");
+        assertTrue(branches.get(1).toString().contains("\"entityStatus\":\"Approved\""));
+      }
+    }
+  }
+
+  @Test
+  void testPendingStagesAreNeverAdmittedWithoutASubjectOrARequest() throws Exception {
+    List<VectorSearchParameters> unwidened =
+        List.of(
+            ownerPendingParameters(null),
+            new VectorSearchParameters(
+                null,
+                Map.of("entityStatus", List.of(EntityStatus.APPROVED.value())),
+                5,
+                0,
+                5,
+                0.0,
+                null,
+                nonAdminSubject(),
+                null));
+    for (VectorSearchParameters parameters : unwidened) {
+      for (JsonNode clause : memoryClausesOnEveryEngine(parameters)) {
+        assertEquals(3, clause.path("bool").path("should").size());
+        assertFalse(clause.toString().contains("Unprocessed"));
+      }
+    }
+  }
+
+  private static VectorSearchParameters ownerPendingParameters(SubjectContext subject) {
+    return new VectorSearchParameters(
+        null,
+        Map.of("entityStatus", List.of("Approved", "Unprocessed", "Draft")),
+        5,
+        0,
+        5,
+        0.0,
+        null,
+        subject,
+        null);
+  }
+
+  private static List<JsonNode> memoryClausesOnEveryEngine(VectorSearchParameters parameters)
+      throws Exception {
+    float[] vector = {0.1f};
+    return List.of(
+        memoryVisibilityClause(
+            MAPPER.readTree(VectorSearchQueryBuilder.buildQuery(vector, parameters, Set.of()))),
+        memoryVisibilityClause(
+            MAPPER.readTree(VectorSearchQueryBuilder.build(vector, parameters)).path("query")),
+        memoryVisibilityClause(
+            MAPPER.readTree(VectorSearchQueryBuilder.buildNativeESQuery(vector, parameters, 2))));
+  }
+
   /** Elasticsearch is a separate public method; a miss here leaks on every ES deployment. */
   @Test
   void testNativeESQueryAlsoCarriesTheMemoryClause() throws Exception {
@@ -1432,5 +1655,96 @@ class VectorSearchQueryBuilderTest {
     JsonNode clause = memoryVisibilityClause(MAPPER.readTree(query));
     assertNotNull(clause, "the ES query path must enforce memory visibility too");
     assertTrue(clause.toString().contains(MemoryVisibility.ENTITY.value()));
+  }
+
+  private static final float[] CLAUSE_VECTOR = {0.25f, -0.5f};
+  private static final ObjectMapper CLAUSE_MAPPER = new ObjectMapper();
+
+  private static VectorSearchParameters clauseParameters(int k, double threshold) {
+    return new VectorSearchParameters(
+        null, Map.of("entityType", List.of("table")), 0, 0, k, threshold, null, null, null);
+  }
+
+  @Test
+  void openSearchClause_isTheQueryWithIgnoreUnmapped() throws Exception {
+    JsonNode radial =
+        CLAUSE_MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildQueryClause(
+                    CLAUSE_VECTOR, clauseParameters(50, 0.625), Set.of()))
+            .path("knn")
+            .path("embedding");
+
+    assertTrue(radial.path("ignore_unmapped").asBoolean());
+    assertEquals(0.625, radial.path("min_score").asDouble(), 1e-9);
+    assertTrue(radial.path("k").isMissingNode(), "radial search takes no k");
+    assertEquals(
+        CLAUSE_MAPPER.readTree(
+            VectorSearchQueryBuilder.buildQuery(
+                CLAUSE_VECTOR, clauseParameters(50, 0.625), Set.of())),
+        removeIgnoreUnmapped(radial.deepCopy()),
+        "the clause is the existing query plus one flag");
+
+    JsonNode topK =
+        CLAUSE_MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildQueryClause(
+                    CLAUSE_VECTOR, clauseParameters(50, 0), Set.of()))
+            .path("knn")
+            .path("embedding");
+    assertEquals(50, topK.path("k").asInt());
+    assertTrue(topK.path("min_score").isMissingNode());
+  }
+
+  private static JsonNode removeIgnoreUnmapped(JsonNode embedding) {
+    ((ObjectNode) embedding).remove("ignore_unmapped");
+    return CLAUSE_MAPPER
+        .createObjectNode()
+        .set("knn", CLAUSE_MAPPER.createObjectNode().set("embedding", embedding));
+  }
+
+  @Test
+  void elasticsearchClause_convertsTheThresholdToTheRawCosine() throws Exception {
+    JsonNode knn =
+        CLAUSE_MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildNativeESQueryClause(
+                    CLAUSE_VECTOR, clauseParameters(500, 0.625), 2, Set.of()))
+            .path("knn");
+
+    assertEquals("embedding", knn.path("field").asText());
+    assertEquals(500, knn.path("k").asInt());
+    assertEquals(1000, knn.path("num_candidates").asInt());
+    assertEquals(0.25, knn.path("similarity").asDouble(), 1e-9);
+    JsonNode must = knn.path("filter").path("bool").path("must");
+    assertEquals(false, must.get(0).path("term").path("deleted").asBoolean(true));
+    assertEquals("table", must.findValue("entityType").asText());
+    assertFalse(knn.path("filter").path("bool").path("filter").isMissingNode(), "visibility rule");
+  }
+
+  @Test
+  void elasticsearchClause_withoutAThresholdHasNoSimilarityAndCapsK() throws Exception {
+    JsonNode knn =
+        CLAUSE_MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildNativeESQueryClause(
+                    CLAUSE_VECTOR, clauseParameters(20_000, 0), 2, Set.of()))
+            .path("knn");
+
+    assertTrue(knn.path("similarity").isMissingNode());
+    assertEquals(10_000, knn.path("k").asInt());
+    assertEquals(10_000, knn.path("num_candidates").asInt());
+  }
+
+  @Test
+  void elasticsearchClause_numCandidatesIsAtLeastOneHundred() throws Exception {
+    JsonNode knn =
+        CLAUSE_MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildNativeESQueryClause(
+                    CLAUSE_VECTOR, clauseParameters(10, 0), 2, Set.of()))
+            .path("knn");
+
+    assertEquals(100, knn.path("num_candidates").asInt());
   }
 }

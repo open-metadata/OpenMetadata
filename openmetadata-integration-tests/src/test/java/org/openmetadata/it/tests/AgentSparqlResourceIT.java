@@ -27,7 +27,12 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
+import org.openmetadata.it.bootstrap.FusekiTestImage;
+import org.openmetadata.it.util.RbacPreferencesFixture;
+import org.openmetadata.it.util.RbacPreferencesFixture.Surface;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.schema.api.CreateBot;
@@ -64,6 +69,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfProjectionHealth;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.agent.AgentSparqlAudit;
 import org.slf4j.LoggerFactory;
@@ -393,6 +399,23 @@ public class AgentSparqlResourceIT {
         AgentSparqlErrorCode.QUERY_LIMIT_EXCEEDED);
   }
 
+  /**
+   * A bare EXISTS block is a pattern element, not a FILTER expression, yet Fuseki evaluates the
+   * SERVICE inside it all the same.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "SELECT ?s WHERE { ?s ?p ?o EXISTS { SERVICE <%s> { ?a ?b ?c } } }",
+        "SELECT ?s WHERE { ?s ?p ?o NOT EXISTS { SERVICE <%s> { ?a ?b ?c } } }"
+      })
+  void federationInsideABareExistsBlockIsRefused(String template) throws Exception {
+    assertError(
+        post(grantedToken, query(template.formatted(FusekiTestImage.SELF_PING_URL))),
+        403,
+        AgentSparqlErrorCode.FEDERATION_NOT_ALLOWED);
+  }
+
   @Test
   void explicitLimitIsCompleteRelativeToTheSubmittedQuery() throws Exception {
     AgentSparqlResponse response =
@@ -463,6 +486,52 @@ public class AgentSparqlResourceIT {
       recordRdfIndexRun(AppRunRecord.Status.SUCCESS);
     }
     success(grantedToken, selectFixture());
+  }
+
+  /**
+   * A graph built before the authorization projection was versioned lacks the triples the Policy
+   * AST filters on, so it stays closed to callers while knowledge-graph enforcement is on.
+   */
+  @Test
+  void preUpgradeProjectionIsNotReady() throws Exception {
+    Runnable restoreEnforcement =
+        RbacPreferencesFixture.enforceUntilRestored(
+            SdkClients.adminClient(), Surface.KNOWLEDGE_GRAPH);
+    try {
+      recordRdfIndexRun(AppRunRecord.Status.SUCCESS, false);
+      try {
+        assertError(
+            post(grantedToken, query(selectFixture())),
+            503,
+            AgentSparqlErrorCode.PROJECTION_NOT_READY);
+      } finally {
+        recordRdfIndexRun(AppRunRecord.Status.SUCCESS);
+      }
+    } finally {
+      restoreEnforcement.run();
+    }
+    success(grantedToken, selectFixture());
+  }
+
+  /**
+   * With knowledge-graph enforcement off no Policy AST is pushed down, so a pre-upgrade graph serves
+   * callers (ADR:2026-12-04-rbac-preferences-hold-one-enforcement-toggle-per-surface).
+   */
+  @Test
+  void preUpgradeProjectionServesCallersWhileGraphEnforcementIsOff() throws Exception {
+    boolean wasEnforced =
+        RbacPreferencesFixture.enforce(SdkClients.adminClient(), Surface.KNOWLEDGE_GRAPH, false);
+    try {
+      recordRdfIndexRun(AppRunRecord.Status.SUCCESS, false);
+      try {
+        success(grantedToken, selectFixture());
+      } finally {
+        recordRdfIndexRun(AppRunRecord.Status.SUCCESS);
+      }
+    } finally {
+      RbacPreferencesFixture.enforce(
+          SdkClients.adminClient(), Surface.KNOWLEDGE_GRAPH, wasEnforced);
+    }
   }
 
   /**
@@ -599,8 +668,16 @@ public class AgentSparqlResourceIT {
         "The RDF test profile must start the server with RDF enabled");
   }
 
-  /** The projection state resolver reads the latest RdfIndexApp run, so a newer row wins. */
+  /**
+   * The projection state resolver reads the latest RdfIndexApp run, so a newer row wins. A
+   * successful run stands for a rebuilt projection, so it carries the current authorization
+   * projection version.
+   */
   private static void recordRdfIndexRun(AppRunRecord.Status status) {
+    recordRdfIndexRun(status, status == AppRunRecord.Status.SUCCESS);
+  }
+
+  private static void recordRdfIndexRun(AppRunRecord.Status status, boolean currentAuthProjection) {
     UUID appId = UUID.randomUUID();
     long now = System.currentTimeMillis() + APP_RUN_IDS.size();
     AppRunRecord run =
@@ -611,6 +688,9 @@ public class AgentSparqlResourceIT {
             .withTimestamp(now)
             .withStartTime(now)
             .withExtension(STATUS);
+    if (currentAuthProjection) {
+      run.setSuccessContext(RdfProjectionStateResolver.successContextForProjection(null, true));
+    }
     Entity.getCollectionDAO().appExtensionTimeSeriesDao().insert(JsonUtils.pojoToJson(run), STATUS);
     APP_RUN_IDS.push(appId);
   }

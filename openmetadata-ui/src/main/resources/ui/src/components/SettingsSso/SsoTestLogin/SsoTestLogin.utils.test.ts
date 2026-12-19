@@ -10,13 +10,21 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { get } from 'lodash';
 import { ClientType } from '../../../generated/settings/settings';
-import { StageStatus, Status } from '../../../generated/system/testLoginResult';
+import {
+  Stage,
+  StageStatus,
+  Status,
+} from '../../../generated/system/testLoginResult';
+import enUS from '../../../locale/languages/en-us.json';
 import {
   getChangedPaths,
   isBrowserTestLogin,
   isTestLoginSettled,
+  labelConfigurationPaths,
   requiresTestLogin,
+  STAGE_LABEL_KEYS,
   toConnectionStepState,
 } from './SsoTestLogin.utils';
 
@@ -155,5 +163,51 @@ describe('SsoTestLogin.utils', () => {
       expect(isTestLoginSettled({ status: Status.Pending })).toBe(false);
       expect(isTestLoginSettled({ status: Status.Failed })).toBe(true);
     });
+  });
+});
+
+describe('STAGE_LABEL_KEYS', () => {
+  it('labels every stage the server reports with its own English text', () => {
+    const labelKeys = Object.values(Stage).map(
+      (stage) => STAGE_LABEL_KEYS[stage]
+    );
+
+    expect(new Set(labelKeys).size).toBe(labelKeys.length);
+
+    labelKeys.forEach((labelKey) => {
+      expect(get(enUS, labelKey)).toEqual(expect.any(String));
+    });
+  });
+});
+
+describe('labelConfigurationPaths', () => {
+  const uiSchema = {
+    authenticationConfiguration: {
+      oidcConfiguration: { id: { 'ui:title': 'OIDC Client ID' } },
+    },
+  };
+
+  it('names a field by its form label', () => {
+    expect(
+      labelConfigurationPaths(
+        'Invalid security configuration: [authenticationConfiguration.oidcConfiguration.id must not be null]',
+        uiSchema
+      )
+    ).toBe('Invalid security configuration: [OIDC Client ID must not be null]');
+  });
+
+  it('falls back to the readable last segment when the form has no label', () => {
+    expect(
+      labelConfigurationPaths(
+        'authorizerConfiguration.adminPrincipals is required',
+        uiSchema
+      )
+    ).toBe('Admin Principals is required');
+  });
+
+  it('leaves a message without configuration paths unchanged', () => {
+    expect(labelConfigurationPaths('Client ID is required', uiSchema)).toBe(
+      'Client ID is required'
+    );
   });
 });

@@ -12,7 +12,7 @@
  */
 
 import type { FieldProp } from '@openmetadata/ui-core-components';
-import { FieldTypes, FormFields } from '@openmetadata/ui-core-components';
+import { Box, FieldTypes, FormFields } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -22,6 +22,7 @@ import {
   Settings,
   SettingType,
 } from '../../../../../../generated/settings/settings';
+import { useFormFieldDocs } from '../../../../../../hooks/useFormFieldDocs';
 import {
   getLoginConfig,
   updateSettingsConfig,
@@ -30,6 +31,7 @@ import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import type { PlatformSettingsFormProps } from './PlatformSettings.types';
 import {
   nonNegativeNumberRules,
@@ -39,7 +41,6 @@ import SettingsFormLayout, {
   SettingsFormSection,
   SettingsSkeleton,
 } from './SettingsFormLayout';
-import { useFormFieldDocs } from './useFormFieldDocs';
 import { useSettingsFetch } from './useSettingsFetch';
 
 type LoginFormValues = Record<keyof LoginConfiguration, string>;
@@ -62,7 +63,12 @@ const LoginSettingsForm = ({
 }: PlatformSettingsFormProps) => {
   const { t } = useTranslation();
   const docs = useFormFieldDocs('CustomLoginConfiguration');
-  const { data: config, isLoading } = useSettingsFetch(getLoginConfig);
+  const {
+    data: config,
+    isLoading,
+    isFetchFailed,
+    reload,
+  } = useSettingsFetch(getLoginConfig);
   const [isSaving, setIsSaving] = useState(false);
   const form = useForm<LoginFormValues>({ defaultValues: toFormValues() });
 
@@ -116,6 +122,14 @@ const LoginSettingsForm = ({
     }
   };
 
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
+
   if (isLoading) {
     return (
       <div className="tw:p-8 tw:pt-0">
@@ -126,6 +140,7 @@ const LoginSettingsForm = ({
 
   return (
     <SettingsFormLayout
+      centered
       form={form}
       isSaving={isSaving}
       showHint={showHint}

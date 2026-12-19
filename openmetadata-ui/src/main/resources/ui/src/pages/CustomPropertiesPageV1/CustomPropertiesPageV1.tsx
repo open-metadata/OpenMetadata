@@ -12,14 +12,13 @@
  */
 
 import { Box, Tabs } from '@openmetadata/ui-core-components';
-import { useForm } from 'antd/lib/form/Form';
 import { AxiosError } from 'axios';
 import { isUndefined, startCase } from 'lodash';
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import withSuspenseFallback from '../../components/AppRouter/withSuspenseFallback';
 import { usePageHeader } from '../../components/common/atoms/navigation/usePageHeader';
-import ErrorPlaceHolder from '../../components/common/ErrorWithPlaceholder/ErrorPlaceHolder';
+import NoDataPlaceholder from '../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import TabsLabel from '../../components/common/TabsLabel/TabsLabel.component';
 import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
@@ -42,7 +41,6 @@ import {
 } from '../../rest/metadataTypeAPI';
 import { getCustomPropertyPageHeaderFromEntity } from '../../utils/CustomProperty.utils';
 import { getSettingPageEntityBreadCrumb } from '../../utils/GlobalSettingsUtils';
-import { translateWithNestedKeys } from '../../utils/i18next/LocalUtil';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import './custom-properties-pageV1.less';
@@ -108,18 +106,13 @@ const CustomEntityDetailV1 = () => {
     setActiveTab(activeKey as EntityTabs);
   }, []);
 
-  const [form] = useForm();
-
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   const handleAddProperty = useCallback(() => {
     setIsDrawerOpen(true);
   }, []);
 
-  const handleDrawerClose = useCallback(() => {
-    setIsDrawerOpen(false);
-    form.resetFields();
-  }, [form]);
+  const handleDrawerClose = useCallback(() => setIsDrawerOpen(false), []);
 
   const handleDrawerSubmit = useCallback(
     async (data: CustomProperty) => {
@@ -200,24 +193,20 @@ const CustomEntityDetailV1 = () => {
     [runCustomPropertyChange, tabAttributePath, t]
   );
 
-  const customPageHeader = useMemo(() => {
-    const pageHeader = getCustomPropertyPageHeaderFromEntity(tabAttributePath);
-
-    return {
-      header: t(pageHeader.header),
-      subHeader: translateWithNestedKeys(
-        pageHeader.subHeader,
-        pageHeader.subHeaderParams
-      ),
-    };
-  }, [tabAttributePath, t]);
+  // Keys, not text: usePageHeader translates them.
+  const customPageHeader = useMemo(
+    () => getCustomPropertyPageHeaderFromEntity(tabAttributePath),
+    [tabAttributePath]
+  );
 
   const { pageHeader } = usePageHeader({
     titleKey: customPageHeader.header,
     descriptionMessageKey: customPageHeader.subHeader,
+    descriptionMessageParams: customPageHeader.subHeaderParams,
     createPermission:
       activeTab === EntityTabs.CUSTOM_PROPERTIES && editPermission,
-    addButtonLabelKey: t('label.add-entity', { entity: t('label.property') }),
+    addButtonLabelKey: 'label.add-entity',
+    addButtonLabelParams: { entity: 'label.property' },
     addButtonTestId: 'add-field-button',
     onAddClick: handleAddProperty,
   });
@@ -282,7 +271,11 @@ const CustomEntityDetailV1 = () => {
   ]);
 
   if (isError) {
-    return <ErrorPlaceHolder />;
+    return (
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <NoDataPlaceholder data-testid="no-data-placeholder" />
+      </div>
+    );
   }
 
   return (
@@ -312,9 +305,11 @@ const CustomEntityDetailV1 = () => {
       </Box>
       <AddCustomProperty
         entityType={selectedEntityTypeDetail.name as EntityType}
-        formRef={form}
         loading={isButtonLoading}
         open={isDrawerOpen}
+        typeDetail={
+          selectedEntityTypeDetail.id ? selectedEntityTypeDetail : undefined
+        }
         onClose={handleDrawerClose}
         onSubmit={handleDrawerSubmit}
       />

@@ -32,6 +32,8 @@ import jakarta.json.JsonPatch;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
@@ -52,13 +54,20 @@ import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
 import org.openmetadata.schema.api.ValidateGlossaryTagsRequest;
 import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
+import org.openmetadata.schema.api.data.GlossaryTermMoveCheck;
+import org.openmetadata.schema.api.data.GlossaryTermPropertyImpact;
 import org.openmetadata.schema.api.data.GlossaryTermRelationGraph;
 import org.openmetadata.schema.api.data.LoadGlossary;
 import org.openmetadata.schema.api.data.MoveGlossaryTermRequest;
@@ -68,11 +77,14 @@ import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.api.data.UpdateTermRelation;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.type.BulkCreateConflictPolicy;
+import org.openmetadata.schema.type.BulkCreateResult;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.type.RelationshipTypeUsage;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -80,11 +92,20 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.ResourceRegistry;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
+import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GlossaryRepository;
+import org.openmetadata.service.jdbi3.GlossaryTermPendingLabels;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
+import org.openmetadata.service.jdbi3.GlossaryTermRepository.GraphLimits;
+import org.openmetadata.service.jdbi3.GlossaryTermRepository.MovePlan;
+import org.openmetadata.service.jdbi3.GlossaryTermRepository.RelationPageRequest;
+import org.openmetadata.service.jdbi3.GlossaryTermRepository.TermSearch;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
@@ -93,7 +114,12 @@ import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.security.PatchRequester;
+import org.openmetadata.service.security.listaccess.CallerScope;
+import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
@@ -119,10 +145,11 @@ import org.openmetadata.service.util.WebsocketNotificationHandler;
 public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryTermRepository> {
   private final GlossaryTermMapper mapper = new GlossaryTermMapper();
   private final GlossaryMapper glossaryMapper = new GlossaryMapper();
+  private final GlossaryTermPropertyVisibility propertyVisibility;
   public static final String COLLECTION_PATH = "/v1/glossaryTerms/";
   static final String FIELDS =
       "children,relatedTerms,reviewers,owners,tags,usageCount,domains,extension,childrenCount,"
-          + "effectiveAttributes,realizedIn";
+          + "propertyDefinitions,propertyValues,effectiveProperties";
   // 100 keeps the query-string-encoded ids list (~37 chars per UUID +
   // separators) well below Jetty's default 8 KB request-header limit
   // and matches the client's BATCH_SIZE in useOntologyExplorer.ts.
@@ -143,12 +170,104 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
 
   public GlossaryTermResource(Authorizer authorizer, Limits limits) {
     super(Entity.GLOSSARY_TERM, authorizer, limits);
+    propertyVisibility = new GlossaryTermPropertyVisibility(repository, authorizer);
+    // The operation of a task that edits the values. A patch does not read this mapping: the
+    // repository authorizes the properties by what the patch changes in them.
+    ResourceRegistry.mapEntityFieldOperation(
+        Entity.GLOSSARY_TERM, "propertyValues", MetadataOperation.EDIT_PROPERTY_VALUES);
   }
 
   @Override
   protected List<MetadataOperation> getEntitySpecificOperations() {
-    addViewOperation("children,relatedTerms,reviewers,usageCount", MetadataOperation.VIEW_BASIC);
-    return null;
+    addViewOperation(
+        "children,relatedTerms,reviewers,usageCount,"
+            + "propertyDefinitions,propertyValues,effectiveProperties",
+        MetadataOperation.VIEW_BASIC);
+    return List.of(
+        MetadataOperation.CREATE_PROPERTY,
+        MetadataOperation.EDIT_PROPERTY,
+        MetadataOperation.DELETE_PROPERTY,
+        MetadataOperation.EDIT_PROPERTY_VALUES);
+  }
+
+  /**
+   * A definition needs CreateProperty on the term that declares it, as Create is checked. A PUT of
+   * an existing term needs EditAll, and also the operations of its diff, so an explicit deny of one
+   * of them still refuses it.
+   */
+  @Override
+  protected void authorizeCreateOrUpdate(
+      SecurityContext securityContext, GlossaryTerm entity, GlossaryTerm stored) {
+    if (stored == null) {
+      authorizePropertiesOfNewTerm(securityContext, entity);
+    } else if (entity.getPropertyDefinitions() != null || entity.getPropertyValues() != null) {
+      authorizePropertiesOfPut(securityContext, entity, stored.getId());
+    }
+  }
+
+  private void authorizePropertiesOfNewTerm(SecurityContext securityContext, GlossaryTerm entity) {
+    if (!nullOrEmpty(entity.getPropertyDefinitions())) {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(entityType, MetadataOperation.CREATE_PROPERTY),
+          new CreateResourceContext<>(entityType, entity));
+    }
+  }
+
+  private void authorizePropertiesOfPut(
+      SecurityContext securityContext, GlossaryTerm sent, UUID storedId) {
+    boolean bot = DefaultAuthorizer.getSubjectContext(securityContext).isBot();
+    GlossaryTerm current =
+        repository.get(
+            null,
+            storedId,
+            repository.getFields("propertyDefinitions,propertyValues"),
+            Include.ALL,
+            false);
+    Set<MetadataOperation> operations =
+        new LinkedHashSet<>(
+            GlossaryTermPropertyPermissions.definitionOperations(
+                current.getPropertyDefinitions(),
+                GlossaryTermPropertyPermissions.afterPut(
+                    current.getPropertyDefinitions(), sent.getPropertyDefinitions(), bot)));
+    if (GlossaryTermPropertyPermissions.changesValues(
+        current.getPropertyValues(),
+        GlossaryTermPropertyPermissions.valuesAfterPut(
+            current.getPropertyValues(), sent.getPropertyValues(), bot))) {
+      operations.add(MetadataOperation.EDIT_PROPERTY_VALUES);
+    }
+    if (!operations.isEmpty()) {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(entityType, operations.toArray(new MetadataOperation[0])),
+          getResourceContextById(storedId));
+    }
+  }
+
+  // The change descriptions come with every read, whatever fields it asks for.
+  @Override
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<GlossaryTerm> terms) {
+    propertyVisibility.retainViewable(securityContext, terms);
+  }
+
+  @Override
+  protected GlossaryTerm viewableValues(SecurityContext securityContext, GlossaryTerm term) {
+    return propertyVisibility.viewableCopy(
+        securityContext, repository.withEffectiveProperties(term));
+  }
+
+  @Override
+  protected void keepHiddenValues(
+      SecurityContext securityContext, GlossaryTerm sent, GlossaryTerm stored) {
+    propertyVisibility.keepHidden(securityContext, sent, stored.getId());
+  }
+
+  /** A stored version holds the reference values and their changes as a read of the term does. */
+  @Override
+  protected Optional<UnaryOperator<GlossaryTerm>> snapshotRedaction(
+      SecurityContext securityContext) {
+    return propertyVisibility.snapshotRedaction(securityContext);
   }
 
   public static class GlossaryTermList extends ResultList<GlossaryTerm> {
@@ -308,16 +427,19 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
             .addQueryParam("parent", fqn)
             .addQueryParam("directChildrenOf", parentTermFQNParam)
             .addQueryParam("entityStatus", entityStatus);
+    // Only the navbar filter: this list never enforced domain access (terms are checked per
+    // entity).
+    UUID listGlossaryId = glossary == null ? null : glossary.getId();
+    EntityUtil.addNavbarDomainFilter(
+        securityContext,
+        filter,
+        Entity.GLOSSARY_TERM,
+        () -> termListParent(parentTermParam, listGlossaryId, parentTermFQNParam));
 
-    ResultList<GlossaryTerm> terms;
-    if (before != null) { // Reverse paging
-      terms =
-          repository.listBefore(
-              uriInfo, fields, filter, limitParam, before); // Ask for one extra entry
-    } else { // Forward paging or first page
-      terms = repository.listAfter(uriInfo, fields, filter, limitParam, after);
-    }
-    return addHref(uriInfo, terms);
+    ResultList<GlossaryTerm> page =
+        readableListPage(uriInfo, securityContext, fields, filter, limitParam, before, after);
+    retainViewableReferences(securityContext, fields, page.getData());
+    return addPermissions(uriInfo, securityContext, addHref(uriInfo, page));
   }
 
   @GET
@@ -375,7 +497,15 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
               description =
                   "Filter by entity status (comma-separated: Approved,Draft,In Review,Rejected,Deprecated,Unprocessed)")
           @QueryParam("entityStatus")
-          String entityStatus) {
+          String entityStatus,
+      @Parameter(
+              description =
+                  "Only terms from this provider, such as `automation` for the terms an AI agent proposed")
+          @QueryParam("provider")
+          String provider,
+      @Parameter(description = "Leave out the terms from this provider")
+          @QueryParam("excludeProvider")
+          String excludeProvider) {
 
     Fields fields = getFields(fieldsParam);
     ResourceContextInterface glossaryResourceContext = new ResourceContext<>(GLOSSARY);
@@ -391,32 +521,38 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
             new AuthRequest(glossaryTermOperationContext, glossaryTermResourceContext));
     authorizer.authorizeRequests(securityContext, authRequests, AuthorizationLogic.ANY);
 
+    TermSearch search =
+        new TermSearch(
+            query,
+            limitParam,
+            offsetParam,
+            fieldsParam,
+            include,
+            entityStatus,
+            providerValue(provider),
+            providerValue(excludeProvider));
     ResultList<GlossaryTerm> result;
     if (glossaryId != null) {
-      result =
-          repository.searchGlossaryTermsById(
-              glossaryId, query, limitParam, offsetParam, fieldsParam, include, entityStatus);
+      result = repository.searchGlossaryTermsById(glossaryId, search);
     } else if (glossaryFqn != null) {
-      result =
-          repository.searchGlossaryTermsByFQN(
-              glossaryFqn, query, limitParam, offsetParam, fieldsParam, include, entityStatus);
+      result = repository.searchGlossaryTermsByFQN(glossaryFqn, search);
     } else if (parentId != null) {
-      result =
-          repository.searchGlossaryTermsByParentId(
-              parentId, query, limitParam, offsetParam, fieldsParam, include, entityStatus);
+      result = repository.searchGlossaryTermsByParentId(parentId, search);
     } else if (parentFqn != null) {
-      result =
-          repository.searchGlossaryTermsByParentFQN(
-              parentFqn, query, limitParam, offsetParam, fieldsParam, include, entityStatus);
+      result = repository.searchGlossaryTermsByParentFQN(parentFqn, search);
     } else {
       // Search across all glossary terms without parent filter
       // Uses efficient database-level search and pagination
-      result =
-          repository.searchGlossaryTermsByParentFQN(
-              null, query, limitParam, offsetParam, fieldsParam, include, entityStatus);
+      result = repository.searchGlossaryTermsByParentFQN(null, search);
     }
+    retainReadableRows(securityContext, fields, result);
+    retainViewableReferences(securityContext, fields, result.getData());
+    return addPermissions(uriInfo, securityContext, addHref(uriInfo, result));
+  }
 
-    return addHref(uriInfo, result);
+  // An unknown provider is a bad request rather than a filter that silently matches nothing.
+  private static String providerValue(String provider) {
+    return nullOrEmpty(provider) ? null : ProviderType.fromValue(provider).value();
   }
 
   @GET
@@ -526,7 +662,7 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     @Min(1)
     @Max(500)
     @QueryParam("edgeLimit")
-    private int edgeLimit;
+    protected int edgeLimit;
 
     @Parameter(description = "Maximum observed lineage edges to return")
     @DefaultValue("100")
@@ -576,7 +712,9 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContext());
-    java.util.Map<String, Integer> result = repository.getAllGlossaryTermsWithAssetsCount(parent);
+    java.util.Map<String, Integer> result =
+        repository.getAllGlossaryTermsWithAssetsCount(
+            parent, DefaultAuthorizer.getSubjectContext(securityContext));
     return Response.ok(result).build();
   }
 
@@ -857,29 +995,55 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
   @Operation(
       operationId = "createManyGlossaryTerm",
       summary = "Create multiple glossary terms at once",
-      description = "Create multiple new glossary terms.",
+      description =
+          "Create glossary terms and return an ordered outcome for every input, with created,"
+              + " skipped, and failed counts when onConflict is specified. Without onConflict, the"
+              + " legacy created-entity array and validation errors are preserved. onConflict=skip"
+              + " skips existing and repeated"
+              + " FQNs; onConflict=fail reports them as failed. Both policies create other valid"
+              + " inputs and preserve existing and soft-deleted terms. Validation failures include"
+              + " a reason and message. Unexpected server failures remain HTTP errors; earlier"
+              + " transaction chunks may already have committed.",
       responses = {
         @ApiResponse(
             responseCode = "200",
-            description = "The glossary term",
+            description =
+                "Per-input outcomes when onConflict is specified; otherwise newly created entities",
             content =
                 @Content(
                     mediaType = "application/json",
-                    schema = @Schema(implementation = GlossaryTerm.class))),
+                    schema = @Schema(oneOf = {BulkCreateResult.class, GlossaryTerm[].class}))),
         @ApiResponse(responseCode = "400", description = "Bad request")
       })
   public Response createMany(
-      @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
-      @Valid List<CreateGlossaryTerm> creates) {
-    List<GlossaryTerm> terms =
-        creates.stream()
-            .map(
-                create ->
-                    mapper.createToEntity(create, securityContext.getUserPrincipal().getName()))
-            .toList();
-    List<GlossaryTerm> result = repository.createMany(uriInfo, terms);
-    return Response.ok(result).build();
+      @NotNull @Valid List<@NotNull CreateGlossaryTerm> creates,
+      @Parameter(
+              description =
+                  "Opt into per-input outcomes; conflicts skip or fail while other inputs continue.",
+              schema = @Schema(implementation = BulkCreateConflictPolicy.class))
+          @QueryParam("onConflict")
+          String onConflict) {
+    final BulkCreateConflictPolicy conflictPolicy =
+        onConflict == null ? null : BulkCreateConflictPolicy.fromValue(onConflict);
+    final Function<CreateGlossaryTerm, GlossaryTerm> toEntity =
+        create -> {
+          final GlossaryTerm term =
+              mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
+          final CreateResourceContext<GlossaryTerm> context =
+              new CreateResourceContext<>(entityType, term);
+          final OperationContext operation =
+              new OperationContext(entityType, MetadataOperation.CREATE);
+          limits.enforceLimits(securityContext, context, operation);
+          authorizer.authorize(securityContext, operation, context);
+          authorizeCreateOrUpdate(securityContext, term, null);
+          return term;
+        };
+    return Response.ok(
+            conflictPolicy == null
+                ? repository.createMany(null, creates.stream().map(toEntity).toList())
+                : repository.createMany(creates, toEntity, conflictPolicy))
+        .build();
   }
 
   @PATCH
@@ -986,9 +1150,7 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
       @Parameter(description = "Id of the Entity", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       @Valid VoteRequest request) {
-    return repository
-        .updateVote(securityContext.getUserPrincipal().getName(), id, request)
-        .toResponse();
+    return updateVoteInternal(securityContext, id, request);
   }
 
   @PUT
@@ -1013,11 +1175,10 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
       @Parameter(description = "Id of the Entity", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       @Valid AddGlossaryToAssetsRequest request) {
-    authorizeBulkAssetsPermission(
-        securityContext,
-        permissionAssets(request.getAssets()),
-        MetadataOperation.EDIT_GLOSSARY_TERMS);
-    return Response.ok().entity(repository.bulkAddAndValidateGlossaryToAssets(id, request)).build();
+    return ApprovalGate.bulkResponse(
+        repository.bulkAddAndValidateGlossaryToAssets(
+            id, request, PatchRequester.fromRequest(securityContext, authorizer)),
+        Boolean.TRUE.equals(request.getDryRun()));
   }
 
   @PUT
@@ -1042,7 +1203,21 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
       @Parameter(description = "Id of the Entity", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       @Valid ValidateGlossaryTagsRequest request) {
-    return Response.ok().entity(repository.validateGlossaryTagsAddition(id, request)).build();
+    // Validation lists the term's tagged assets, so it is for callers who may change its tags.
+    ResourceContext<GlossaryTerm> termContext = getResourceContextById(id);
+    authorizer.authorizeRequests(
+        securityContext,
+        List.of(
+            new AuthRequest(
+                new OperationContext(entityType, MetadataOperation.EDIT_TAGS), termContext),
+            new AuthRequest(
+                new OperationContext(entityType, MetadataOperation.EDIT_GLOSSARY_TERMS),
+                termContext)),
+        AuthorizationLogic.ANY);
+    BulkOperationResult result = repository.validateGlossaryTagsAddition(id, request);
+    return Response.ok()
+        .entity(repository.viewableRowsOnly(securityContext, viewPermissionFilter, result))
+        .build();
   }
 
   @PUT
@@ -1067,33 +1242,60 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
       @Parameter(description = "Id of the Entity", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       @Valid AddGlossaryToAssetsRequest request) {
-    authorizeBulkAssetsPermission(
-        securityContext,
-        permissionAssets(request.getAssets()),
-        MetadataOperation.EDIT_GLOSSARY_TERMS);
-    return Response.ok().entity(repository.bulkRemoveGlossaryToAssets(id, request)).build();
+    return ApprovalGate.bulkResponse(
+        repository.bulkRemoveGlossaryToAssets(
+            id, request, PatchRequester.fromRequest(securityContext, authorizer)),
+        Boolean.TRUE.equals(request.getDryRun()));
   }
 
-  /**
-   * Table columns are surfaced as {@code tableColumn} assets (e.g. on a glossary term's Assets page)
-   * but are edited through their parent table — they are not a resource with their own permissions.
-   * Present them as tables for the type-level permission check so a caller who may edit the table's
-   * glossary terms may edit its columns' too. The original references reach the repository unchanged,
-   * so the tag is still applied to / removed from the column itself. Package-private for unit tests.
-   */
-  List<EntityReference> permissionAssets(List<EntityReference> assets) {
-    if (nullOrEmpty(assets)) {
-      return assets;
-    }
-    return assets.stream()
-        .map(
-            asset ->
-                Entity.TABLE_COLUMN.equals(asset.getType())
-                    ? new EntityReference()
-                        .withType(Entity.TABLE)
-                        .withFullyQualifiedName(asset.getFullyQualifiedName())
-                    : asset)
-        .toList();
+  @GET
+  @Path("/{id}/pendingAssets")
+  @Operation(
+      operationId = "listGlossaryTermPendingAssets",
+      summary = "List assets this glossary term is pending on",
+      description =
+          "A write that applies a glossary term that is not Approved holds the term back as pending."
+              + " This lists the assets its approval will show it on: each asset holding a pending"
+              + " target, its own or one of its fields'. Pass the after cursor a page returns to get"
+              + " the next.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Assets the term is pending on",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = EntityReference.class))),
+        @ApiResponse(
+            responseCode = "404",
+            description = "Glossary term for instance {id} is not found")
+      })
+  public ResultList<EntityReference> listGlossaryTermPendingAssets(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the glossary term", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id,
+      @Parameter(description = "Number of pending targets to read for the page (1 to 1000)")
+          @DefaultValue("100")
+          @Min(1)
+          @Max(1000)
+          @QueryParam("limit")
+          int limit,
+      @Parameter(description = "Cursor the previous page returned") @QueryParam("after")
+          String after) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
+        getResourceContextById(id));
+    GlossaryTerm term = repository.get(uriInfo, id, repository.getFields(""));
+    ResultList<EntityReference> page =
+        GlossaryTermPendingLabels.pendingAssets(term.getFullyQualifiedName(), after, limit);
+    // A term can be pending on assets the caller may not see; only the viewable ones are listed.
+    Set<UUID> viewable = viewPermissionFilter.viewableIds(securityContext, page.getData());
+    List<EntityReference> shown =
+        page.getData().stream().filter(asset -> viewable.contains(asset.getId())).toList();
+    return new ResultList<>(shown, null, page.getPaging().getAfter(), shown.size());
   }
 
   @GET
@@ -1133,7 +1335,50 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
           @Min(0)
           @QueryParam("offset")
           int offset) {
-    return Response.ok(repository.getGlossaryTermAssets(id, limit, offset)).build();
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
+        getResourceContextById(id));
+    return Response.ok(
+            repository.getGlossaryTermAssets(
+                id, limit, offset, DefaultAuthorizer.getSubjectContext(securityContext)))
+        .build();
+  }
+
+  @GET
+  @Path("/{id}/propertyDefinitions/{name}/impact")
+  @Operation(
+      operationId = "getGlossaryTermPropertyImpact",
+      summary = "Preview the effect of changing a term property",
+      description =
+          "Counts the terms below the declaring term that store a value for one of its "
+              + "properties and the live terms that store none, with a sample of up to 20 of "
+              + "each. Deleting the property or turning off its inheritance removes those "
+              + "values, and making it required blocks writes of the terms that lack one. A name "
+              + "the term does not declare yet is previewed as an inheritable property.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The terms that hold a value and the terms that lack one",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = GlossaryTermPropertyImpact.class))),
+        @ApiResponse(responseCode = "404", description = "The term is not found")
+      })
+  public GlossaryTermPropertyImpact getPropertyImpact(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the declaring glossary term", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id,
+      @Parameter(description = "Name of the property", schema = @Schema(type = "string"))
+          @PathParam("name")
+          String name) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
+        getResourceContextById(id));
+    return repository.getPropertyImpact(id, name);
   }
 
   @GET
@@ -1175,7 +1420,14 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
           @Min(0)
           @QueryParam("offset")
           int offset) {
-    return Response.ok(repository.getGlossaryTermAssetsByName(fqn, limit, offset)).build();
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
+        getResourceContextByName(fqn));
+    return Response.ok(
+            repository.getGlossaryTermAssetsByName(
+                fqn, limit, offset, DefaultAuthorizer.getSubjectContext(securityContext)))
+        .build();
   }
 
   @PUT
@@ -1209,17 +1461,88 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
                       mediaType = MediaType.APPLICATION_JSON,
                       schema = @Schema(implementation = MoveGlossaryTermRequest.class)))
           MoveGlossaryTermRequest moveRequest) {
-    OperationContext operationContext =
-        new OperationContext(entityType, MetadataOperation.EDIT_GLOSSARY_TERMS);
+    requireParent(moveRequest);
+    // A move is authorized and admitted as the PATCH of parent and glossary that makes it
+    // (ADR:2026-10-30-a-glossary-term-move-is-authorized-and-held-as-the-patch-that-makes-it).
+    MovePlan plan = repository.planMove(id, moveRequest);
     authorizer.authorize(
         securityContext,
-        operationContext,
-        getResourceContextById(id, ResourceContextInterface.Operation.PUT));
-
+        new OperationContext(entityType, plan.patch()),
+        getResourceContextById(id, ResourceContextInterface.Operation.PATCH));
     // Validate the move operation synchronously before submitting to async executor
     // This will throw IllegalArgumentException if circular reference detected
     repository.validateMoveOperation(id, moveRequest);
+    return repository
+        .submitHeldMove(plan, ChangeActor.fromRequest(securityContext))
+        .map(changeRequestId -> heldMoveResponse(plan.original(), changeRequestId))
+        .orElseGet(() -> startMove(uriInfo, securityContext, id, moveRequest));
+  }
 
+  @POST
+  @Path("/{id}/moveCheck")
+  @Operation(
+      operationId = "checkGlossaryTermMove",
+      summary = "Check a glossary term move without making it",
+      description =
+          "Report which properties of the term and the terms below it stop a move to a new parent term or glossary. Nothing is moved or held. An empty list of problems means the move is allowed.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The problems that stop the move, empty when it is allowed",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = GlossaryTermMoveCheck.class))),
+        @ApiResponse(responseCode = "400", description = "The parent is not a valid place to move"),
+        @ApiResponse(responseCode = "403", description = "Not allowed to move the term")
+      })
+  @Consumes(MediaType.APPLICATION_JSON)
+  public GlossaryTermMoveCheck checkGlossaryTermMove(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the glossary term", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id,
+      @RequestBody(
+              description = "MoveGlossaryTermRequest with new parent or glossary",
+              required = true,
+              content =
+                  @Content(
+                      mediaType = MediaType.APPLICATION_JSON,
+                      schema = @Schema(implementation = MoveGlossaryTermRequest.class)))
+          MoveGlossaryTermRequest moveRequest) {
+    requireParent(moveRequest);
+    MovePlan plan = repository.planMove(id, moveRequest);
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, plan.patch()),
+        getResourceContextById(id, ResourceContextInterface.Operation.PATCH));
+    return repository.checkMoveProblems(id, moveRequest);
+  }
+
+  // The parent is resolved by id and type before the move is authorized, so a reference missing
+  // either is refused here rather than failing the lookup.
+  private static void requireParent(MoveGlossaryTermRequest moveRequest) {
+    EntityReference parent = moveRequest == null ? null : moveRequest.getParent();
+    if (parent == null || parent.getId() == null || parent.getType() == null) {
+      throw new BadRequestException("A move needs the parent the term moves under");
+    }
+  }
+
+  // A held move is not started: the term stays where it is until the change request is approved.
+  private static Response heldMoveResponse(GlossaryTerm term, UUID changeRequestId) {
+    return Response.accepted()
+        .header(RestUtil.PENDING_CHANGE_HEADER, changeRequestId.toString())
+        .entity(
+            new MoveGlossaryTermResponse(
+                null, ApprovalGate.pendingMessage(changeRequestId), term.getName()))
+        .build();
+  }
+
+  private Response startMove(
+      UriInfo uriInfo,
+      SecurityContext securityContext,
+      UUID id,
+      MoveGlossaryTermRequest moveRequest) {
     String jobId = UUID.randomUUID().toString();
     GlossaryTerm glossaryTerm =
         repository.get(uriInfo, id, repository.getFields("name"), Include.ALL, false);
@@ -1229,17 +1552,18 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
         .executeDatabaseTask(
             DatabaseOperation.ENTITY_DELETE_RESTORE,
             jobId,
-            () -> {
-              try {
-                GlossaryTerm movedGlossaryTerm =
-                    repository.moveGlossaryTerm(id, moveRequest, userName);
-                WebsocketNotificationHandler.sendMoveOperationCompleteNotification(
-                    jobId, securityContext, movedGlossaryTerm);
-              } catch (Exception e) {
-                WebsocketNotificationHandler.sendMoveOperationFailedNotification(
-                    jobId, securityContext, glossaryTerm, e.getMessage());
-              }
-            });
+            ImpersonationContext.propagate(
+                () -> {
+                  try {
+                    GlossaryTerm movedGlossaryTerm =
+                        repository.moveGlossaryTerm(id, moveRequest, userName);
+                    WebsocketNotificationHandler.sendMoveOperationCompleteNotification(
+                        jobId, securityContext, movedGlossaryTerm);
+                  } catch (Exception e) {
+                    WebsocketNotificationHandler.sendMoveOperationFailedNotification(
+                        jobId, securityContext, glossaryTerm, e.getMessage());
+                  }
+                }));
 
     return Response.accepted()
         .entity(
@@ -1537,6 +1861,61 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
   }
 
   @GET
+  @Path("/relationsGraph")
+  @Operation(
+      operationId = "getGlossaryRelationsGraph",
+      summary = "Page readable glossary terms and their immediate neighbors",
+      description =
+          "Follow nextEdgeOffset with the same after cursor before advancing to paging.after. Edges can occur on both endpoints' pages. Merge by id.")
+  public GlossaryTermRelationGraph getGlossaryRelationsGraph(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Valid @BeanParam GlossaryGraphQuery query) {
+    CallerScope access = relationAccess(securityContext);
+    authorizeListing(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_ALL),
+        getResourceContext(),
+        access);
+    ResultList<GlossaryTerm> page = graphSeeds(uriInfo, securityContext, query);
+    return repository
+        .relationPage(
+            securityContext, viewPermissionFilter, query.toRequest(page.getData(), access))
+        .withPaging(page.getPaging());
+  }
+
+  private CallerScope relationAccess(SecurityContext context) {
+    return authorizer.listScope(context, entityType, List.of(MetadataOperation.VIEW_ALL));
+  }
+
+  private ResultList<GlossaryTerm> graphSeeds(
+      UriInfo uriInfo, SecurityContext context, GlossaryGraphQuery query) {
+    EntityReference glossary = repository.getGlossary(query.glossaryId.toString());
+    ListFilter filter =
+        new ListFilter(Include.NON_DELETED)
+            .addQueryParam("parent", glossary.getFullyQualifiedName());
+    EntityUtil.addNavbarDomainFilter(
+        context, filter, GLOSSARY_TERM, () -> termListParent(null, query.glossaryId, null));
+    return readableListPage(
+        uriInfo, context, getFields(""), filter, query.limit, null, query.after);
+  }
+
+  public static final class GlossaryGraphQuery extends RelationPageQuery {
+    @NotNull
+    @QueryParam("glossary")
+    private UUID glossaryId;
+
+    @DefaultValue("100")
+    @Min(1)
+    @Max(100)
+    @QueryParam("limit")
+    private int limit;
+
+    @QueryParam("after")
+    private String after;
+  }
+
+  @GET
   @Path("/{id}/relationsGraph")
   @Operation(
       operationId = "getTermRelationGraph",
@@ -1562,16 +1941,28 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
-    List<String> types = null;
-    if (!nullOrEmpty(query.relationTypes)) {
-      types = List.of(query.relationTypes.split(","));
+    query.validate();
+    GlossaryTermRelationGraph result;
+    if (query.includeHierarchy) {
+      GlossaryTerm root =
+          repository.get(null, id, repository.getFields(""), Include.NON_DELETED, false);
+      result =
+          repository.relationPage(
+              securityContext,
+              viewPermissionFilter,
+              query.toRequest(List.of(root), relationAccess(securityContext)));
+    } else {
+      result = repository.getTermRelationGraph(id, query.depth, query.types(), query.limits());
     }
-    GlossaryTermRepository.GraphLimits limits =
-        new GlossaryTermRepository.GraphLimits(query.nodeLimit, query.edgeLimit);
-    return repository.getTermRelationGraph(id, query.depth, types, limits);
+    return result;
   }
 
-  public static final class RelationGraphQuery {
+  public static final class RelationGraphQuery extends RelationPageQuery {
+    @Parameter(
+        description = "Page immediate parents, children and typed relations together (depth 1)")
+    @QueryParam("includeHierarchy")
+    private boolean includeHierarchy;
+
     @Parameter(description = "Depth of the graph (1-5, default = 1)")
     @DefaultValue("1")
     @Min(1)
@@ -1583,19 +1974,49 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     @QueryParam("relationTypes")
     private String relationTypes;
 
+    private List<String> types() {
+      return nullOrEmpty(relationTypes) ? null : List.of(relationTypes.split(","));
+    }
+
+    private void validate() {
+      if (includeHierarchy && (depth != 1 || !nullOrEmpty(relationTypes))) {
+        throw new IllegalArgumentException(
+            "Hierarchy pages support one hop and all relation types");
+      }
+      if (!includeHierarchy && edgeOffset != 0) {
+        throw new IllegalArgumentException("edgeOffset requires includeHierarchy");
+      }
+    }
+  }
+
+  public static class RelationPageQuery {
+    GraphLimits limits() {
+      return new GraphLimits(nodeLimit, edgeLimit);
+    }
+
+    RelationPageRequest toRequest(List<GlossaryTerm> seeds, CallerScope access) {
+      return new RelationPageRequest(seeds, limits(), edgeOffset, access);
+    }
+
+    @Min(0)
+    @Max(Integer.MAX_VALUE - 10000)
+    @DefaultValue("0")
+    @QueryParam("edgeOffset")
+    protected int edgeOffset;
+
     @Parameter(description = "Maximum nodes in the bounded graph slice")
     @DefaultValue("500")
     @Min(1)
     @Max(5000)
     @QueryParam("nodeLimit")
-    private int nodeLimit;
+    protected int nodeLimit;
 
     @Parameter(description = "Maximum edges in the bounded graph slice")
     @DefaultValue("1000")
     @Min(1)
     @Max(10000)
     @QueryParam("edgeLimit")
-    private int edgeLimit;
+    protected int edgeLimit;
   }
 
   @GET
@@ -1730,5 +2151,25 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
           @DefaultValue("true")
           boolean dryRun) {
     return importCsvInternalAsync(uriInfo, securityContext, fqn, csv, dryRun, false);
+  }
+
+  // Terms inherit the domain of the parent term, else the glossary, they are listed under.
+  private static ResourceContextInterface termListParent(
+      UUID parentTermId, UUID glossaryId, String directChildrenOf) {
+    if (parentTermId != null) {
+      return new ResourceContext<>(Entity.GLOSSARY_TERM, parentTermId, null);
+    }
+    if (glossaryId != null) {
+      return new ResourceContext<>(Entity.GLOSSARY, glossaryId, null);
+    }
+    if (nullOrEmpty(directChildrenOf)) {
+      return null;
+    }
+    // directChildrenOf names either a glossary or a parent term.
+    String parentType =
+        Entity.findEntityByNameOrNull(Entity.GLOSSARY_TERM, directChildrenOf, Include.ALL) == null
+            ? Entity.GLOSSARY
+            : Entity.GLOSSARY_TERM;
+    return new ResourceContext<>(parentType, null, directChildrenOf);
   }
 }

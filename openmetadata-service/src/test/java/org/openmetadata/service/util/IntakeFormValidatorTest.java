@@ -17,12 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,13 +33,17 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.api.domains.CreateDataProduct.DataProductType;
 import org.openmetadata.schema.api.governance.CreateIntakeForm.TargetEntityType;
+import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.governance.IntakeForm;
 import org.openmetadata.schema.entity.governance.IntakeFormField;
 import org.openmetadata.schema.entity.governance.IntakeFormRequiredField;
 import org.openmetadata.schema.entity.governance.IntakeFormRequiredField.FieldKind;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.IntakeFormRepository;
 
 class IntakeFormValidatorTest {
@@ -136,6 +142,25 @@ class IntakeFormValidatorTest {
             () -> IntakeFormValidator.validate(dp, Entity.DATA_PRODUCT));
     assertTrue(ex.getMessage().contains("intake form"));
     assertTrue(ex.getMessage().contains("Data Product Type"));
+  }
+
+  @Test
+  void validate_letsAWorkflowMoveAnAssetThatPredatesARequiredField() {
+    IntakeForm form = intakeFormRequiring("dataProductType", FieldKind.NATIVE);
+    when(mockRepo.findEnabledForEntityType(Entity.DATA_PRODUCT)).thenReturn(form);
+
+    DataProduct stageWrite = validDataProduct().withUpdatedBy(WorkflowEventConsumer.GOVERNANCE_BOT);
+    DataProduct impersonated =
+        validDataProduct()
+            .withUpdatedBy("alice")
+            .withImpersonatedBy(WorkflowEventConsumer.GOVERNANCE_BOT);
+    DataProduct userEdit = validDataProduct().withUpdatedBy("alice");
+
+    assertDoesNotThrow(() -> IntakeFormValidator.validate(stageWrite, Entity.DATA_PRODUCT));
+    assertDoesNotThrow(() -> IntakeFormValidator.validate(impersonated, Entity.DATA_PRODUCT));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> IntakeFormValidator.validate(userEdit, Entity.DATA_PRODUCT));
   }
 
   @Test
@@ -375,11 +400,110 @@ class IntakeFormValidatorTest {
   // Fixtures
   // ---------------------------------------------------------------------------
 
+  @Test
+  void validate_updateRejectsOnlyTheRequiredFieldsTheEditClears() {
+    IntakeForm form =
+        newEnabledForm(
+            List.of(
+                new IntakeFormRequiredField()
+                    .withFieldPath("extension.risk")
+                    .withFieldLabel("Risk")
+                    .withFieldKind(FieldKind.CUSTOM_PROPERTY),
+                new IntakeFormRequiredField()
+                    .withFieldPath("extension.cost")
+                    .withFieldLabel("Cost")
+                    .withFieldKind(FieldKind.CUSTOM_PROPERTY)));
+    when(mockRepo.findEnabledForEntityType(Entity.DATA_PRODUCT)).thenReturn(form);
+    EntityRepository<?> dataProductRepo = mock(EntityRepository.class);
+    when(dataProductRepo.getAllowedFieldsCopy()).thenReturn(Set.of("extension"));
+    entityStatic
+        .when(() -> Entity.getEntityRepository(Entity.DATA_PRODUCT))
+        .thenReturn(dataProductRepo);
+    DataProduct stored = validDataProduct().withExtension(Map.of("risk", "low"));
+    entityStatic
+        .when(
+            () ->
+                Entity.getEntityOrNull(
+                    eq(Entity.DATA_PRODUCT), eq(stored.getId()), eq("extension"), eq(Include.ALL)))
+        .thenReturn(stored);
+
+    DataProduct fillsOneOfTwo =
+        validDataProduct().withId(stored.getId()).withExtension(Map.of("risk", "low"));
+    assertDoesNotThrow(
+        () -> IntakeFormValidator.validate(fillsOneOfTwo, Entity.DATA_PRODUCT, true));
+
+    DataProduct clearsRisk = validDataProduct().withId(stored.getId());
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> IntakeFormValidator.validate(clearsRisk, Entity.DATA_PRODUCT, true));
+    assertTrue(ex.getMessage().contains("Risk"));
+    assertTrue(!ex.getMessage().contains("Cost"), ex.getMessage());
+  }
+
+  @Test
+  void validate_putUpdateFindsTheStoredEntityByName() {
+    when(mockRepo.findEnabledForEntityType(Entity.DATA_PRODUCT))
+        .thenReturn(intakeFormRequiring("extension.risk", FieldKind.CUSTOM_PROPERTY));
+    EntityRepository<?> dataProductRepo = mock(EntityRepository.class);
+    when(dataProductRepo.getAllowedFieldsCopy()).thenReturn(Set.of("extension"));
+    entityStatic
+        .when(() -> Entity.getEntityRepository(Entity.DATA_PRODUCT))
+        .thenReturn(dataProductRepo);
+    DataProduct stored = validDataProduct().withFullyQualifiedName("sales-analytics");
+    entityStatic
+        .when(() -> Entity.findByNameOrNull(Entity.DATA_PRODUCT, "sales-analytics", Include.ALL))
+        .thenReturn(stored);
+    entityStatic
+        .when(
+            () ->
+                Entity.getEntityOrNull(
+                    eq(Entity.DATA_PRODUCT), eq(stored.getId()), eq("extension"), eq(Include.ALL)))
+        .thenReturn(stored);
+
+    // A PUT request entity carries a fresh id; only its name matches the stored entity.
+    DataProduct putRequest = validDataProduct().withFullyQualifiedName("sales-analytics");
+    assertDoesNotThrow(() -> IntakeFormValidator.validate(putRequest, Entity.DATA_PRODUCT, true));
+
+    DataProduct putCreate = validDataProduct().withFullyQualifiedName("brand-new");
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> IntakeFormValidator.validate(putCreate, Entity.DATA_PRODUCT, true));
+  }
+
   private static DataProduct validDataProduct() {
     return new DataProduct()
         .withId(UUID.randomUUID())
         .withName("sales-analytics")
         .withDescription("Customer sales rollup");
+  }
+
+  @Test
+  void validate_metricNativeAndCustomIntakeRequirements() {
+    IntakeForm form =
+        intakeFormRequiring("displayName", FieldKind.NATIVE)
+            .withEntityType(TargetEntityType.METRIC);
+    when(mockRepo.findEnabledForEntityType(Entity.METRIC)).thenReturn(form);
+    Metric metric = new Metric().withName("revenue");
+    assertThrows(
+        IllegalArgumentException.class, () -> IntakeFormValidator.validate(metric, Entity.METRIC));
+    metric.setDisplayName("Revenue");
+    assertDoesNotThrow(() -> IntakeFormValidator.validate(metric, Entity.METRIC));
+    when(mockRepo.findEnabledForEntityType(Entity.METRIC))
+        .thenReturn(
+            intakeFormRequiring("extension.cost", FieldKind.CUSTOM_PROPERTY)
+                .withEntityType(TargetEntityType.METRIC));
+    assertThrows(
+        IllegalArgumentException.class, () -> IntakeFormValidator.validate(metric, Entity.METRIC));
+    metric.setExtension(Map.of("cost", 0));
+    assertDoesNotThrow(() -> IntakeFormValidator.validate(metric, Entity.METRIC));
+  }
+
+  @Test
+  void validate_metricWithoutIntakeFormPreservesExistingBehavior() {
+    when(mockRepo.findEnabledForEntityType(Entity.METRIC)).thenReturn(null);
+    assertDoesNotThrow(
+        () -> IntakeFormValidator.validate(new Metric().withName("revenue"), Entity.METRIC));
   }
 
   private static IntakeForm intakeFormRequiring(

@@ -11,18 +11,19 @@
  *  limitations under the License.
  */
 
-import { Button, Card, Typography } from '@openmetadata/ui-core-components';
 import {
-  Check,
-  UploadCloud02,
-  X,
-} from '@openmetadata/ui-core-components/icons';
+  Button,
+  Card,
+  FileUploadDropZone,
+  Typography,
+} from '@openmetadata/ui-core-components';
+import { Check, XClose } from '@openmetadata/ui-core-components/icons';
 import Form from '@rjsf/core';
 import { RegistryFieldsType, WidgetProps } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
-import { Upload } from 'antd';
 import classNames from 'classnames';
-import { useEffect, useState } from 'react';
+import { upperFirst } from 'lodash';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AuthProvider } from '../../../generated/settings/settings';
 import { transformErrors } from '../../../utils/formPureUtils';
@@ -47,6 +48,7 @@ import SSODocPanel from '../SSODocPanel/SSODocPanel';
 import { SSOFieldTemplate } from '../SSOFieldTemplate/SSOFieldTemplate';
 import { SSOGroupedFieldTemplate } from '../SSOGroupedFieldTemplate/SSOGroupedFieldTemplate';
 import SsoProviderIcon from '../SsoProviderIcon/SsoProviderIcon';
+import { labelConfigurationPaths } from '../SsoTestLogin/SsoTestLogin.utils';
 import SsoTestLoginModal from '../SsoTestLogin/SsoTestLoginModal';
 import { useSsoConfiguration } from '../useSsoConfiguration';
 import './sso-configuration-form.less';
@@ -75,14 +77,14 @@ const MetadataUploadStatusCard = ({
           className={classNames(
             'flex-shrink flex items-center justify-center rounded-full w-6 h-6',
             {
-              'metadata-upload-status-icon-success': isSuccess,
-              'metadata-upload-status-icon-error': !isSuccess,
+              'tw:bg-success-solid': isSuccess,
+              'tw:bg-error-solid': !isSuccess,
             }
           )}>
           {isSuccess ? (
-            <Check className="text-white" size={16} />
+            <Check className="tw:text-fg-white tw:shrink-0" size={16} />
           ) : (
-            <X className="text-white" size={16} />
+            <XClose className="tw:text-fg-white tw:shrink-0" size={16} />
           )}
         </div>
         <Typography className="text-grey-body text-sm font-medium">
@@ -186,6 +188,36 @@ const SSOConfigurationFormRJSF = ({
     isReadOnly,
   });
 
+  // Server messages name fields by configuration path and can arrive in lower case straight
+  // from the identity provider; show the form's label, as a sentence.
+  const labelPaths = useCallback(
+    (message: string) =>
+      upperFirst(
+        labelConfigurationPaths(message, uiSchema as Record<string, unknown>)
+      ),
+    [uiSchema]
+  );
+  const readableConfigurationCheck = useMemo(
+    () =>
+      testLoginConfigurationCheck && {
+        ...testLoginConfigurationCheck,
+        problems: testLoginConfigurationCheck.problems?.map(labelPaths),
+      },
+    [testLoginConfigurationCheck, labelPaths]
+  );
+  const readableTestLoginResult = useMemo(
+    () =>
+      testLoginResult && {
+        ...testLoginResult,
+        errors: testLoginResult.errors?.map(labelPaths),
+        stages: testLoginResult.stages?.map((stage) => ({
+          ...stage,
+          message: stage.message && labelPaths(stage.message),
+        })),
+      },
+    [testLoginResult, labelPaths]
+  );
+
   const customFields: RegistryFieldsType = {
     ArrayField: SsoConfigurationFormArrayFieldTemplate,
     RolesSelectField: SsoRolesSelectField,
@@ -249,7 +281,7 @@ const SSOConfigurationFormRJSF = ({
         {renderConfigAlerts()}
         <div className="form-actions-bottom">
           <Button
-            color="link-color"
+            color="secondary"
             data-testid="cancel-sso-configuration"
             onClick={handleCancelClick}>
             {t('label.cancel')}
@@ -274,12 +306,12 @@ const SSOConfigurationFormRJSF = ({
           </Button>
         </div>
         <SsoTestLoginModal
-          configurationCheck={testLoginConfigurationCheck}
+          configurationCheck={readableConfigurationCheck}
           error={testLoginError}
           isAwaitingCredentials={isAwaitingTestLoginCredentials}
           isTesting={isTestingLogin}
           open={showTestLoginModal}
-          result={testLoginResult}
+          result={readableTestLoginResult}
           onClose={handleTestLoginModalClose}
           onSubmitCredentials={submitTestLoginCredentials}
         />
@@ -313,43 +345,17 @@ const SSOConfigurationFormRJSF = ({
     showSamlUpload ? (
       <div className="m-b-md">
         {metadataUploadStatus === null && (
-          <Upload.Dragger
+          <FileUploadDropZone
             accept=".xml,application/xml,text/xml"
-            beforeUpload={(file) => {
-              const dataTransfer = new DataTransfer();
-              dataTransfer.items.add(file);
-              handleMetadataFileUpload(dataTransfer.files);
-
-              return false;
-            }}
-            className="saml-metadata-upload-drop-zone"
+            allowsMultiple={false}
+            clickToUploadLabel={t('label.upload-lowercase')}
             data-testid="file-uploader"
-            multiple={false}
-            showUploadList={false}>
-            <div
-              className="flex flex-center flex-column gap-1"
-              data-testid="file-upload-drop-zone">
-              <div
-                className="flex flex-shrink items-center justify-center bg-white border border-radius-xs"
-                style={{ width: '40px', height: '40px' }}>
-                <UploadCloud02 className="text-grey-600" size={20} />
-              </div>
-              <div
-                className="flex align-center flex-wrap gap-4 justify-center"
-                style={{ maxWidth: '220px' }}>
-                <Typography className="font-medium">
-                  {t('label.click-to')}{' '}
-                  <Button color="link-color" size="xs">
-                    {t('label.upload-lowercase')}
-                  </Button>{' '}
-                  {t('label.or-drag-and-drop-an-xml-file-here')}
-                </Typography>
-              </div>
-              <Typography className="text-xs" color="secondary">
-                {t('message.upload-saml-metadata-xml-description')}
-              </Typography>
-            </div>
-          </Upload.Dragger>
+            hint={t('message.upload-saml-metadata-xml-description')}
+            input-data-testid="file-upload-input"
+            orDragAndDropLabel={t('label.or-drag-and-drop-an-xml-file-here')}
+            onDropFiles={handleMetadataFileUpload}
+            onDropUnacceptedFiles={handleMetadataFileUpload}
+          />
         )}
         {metadataUploadStatus !== null && (
           <MetadataUploadStatusCard

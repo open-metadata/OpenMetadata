@@ -21,8 +21,10 @@ const mockGetMyPermissionDebugInfo = jest.fn();
 const mockGetPermissionDebugInfo = jest.fn();
 
 jest.mock('rest/permissionAPI', () => ({
-  getMyPermissionDebugInfo: mockGetMyPermissionDebugInfo,
-  getPermissionDebugInfo: mockGetPermissionDebugInfo,
+  getMyPermissionDebugInfo: (...args: unknown[]) =>
+    mockGetMyPermissionDebugInfo(...args),
+  getPermissionDebugInfo: (...args: unknown[]) =>
+    mockGetPermissionDebugInfo(...args),
 }));
 
 jest.mock('hooks/useApplicationStore', () => ({
@@ -213,7 +215,7 @@ describe('PermissionsTab', () => {
     expect(screen.getByText('CoreTeam')).toBeInTheDocument();
     expect(screen.getByText('Analyst')).toBeInTheDocument();
     // isAdmin surfaces a synthetic Admin role chip.
-    expect(screen.getByText('label.admin')).toBeInTheDocument();
+    expect(screen.getByText('label.admin-superuser')).toBeInTheDocument();
     expect(screen.getAllByText('label.admin-managed').length).toBe(2);
   });
 

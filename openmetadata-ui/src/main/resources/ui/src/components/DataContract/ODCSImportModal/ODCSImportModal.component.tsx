@@ -30,7 +30,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  AlertTriangle,
+  Alert,
   CheckCircle,
   CheckVerified01,
   File06,
@@ -45,18 +45,20 @@ import { load as yamlLoad } from 'js-yaml';
 import { isEmpty } from 'lodash';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { TabSpecificField } from '../../../enums/entity.enum';
 import { CreateDataContract } from '../../../generated/api/data/createDataContract';
 import { DataContract } from '../../../generated/entity/data/dataContract';
 import { ContractValidation } from '../../../generated/entity/datacontract/contractValidation';
 import {
   createContract,
+  createOrUpdateContract,
   createOrUpdateContractFromODCSYaml,
-  deleteContractById,
+  getContractById,
   importContractFromODCSYaml,
   ODCSParseResult,
   parseODCSYaml,
   updateContract,
-  validateContractYaml,
+  validateContract,
   validateODCSYaml,
 } from '../../../rest/contractAPI';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
@@ -141,27 +143,57 @@ const normalizeTermsOfUseForPatch = (
   };
 };
 
+// An imported file may come from another asset, so it is pointed at the asset it
+// is imported into. Validation and import both use this request, so a file that
+// does not fit the asset is reported before Import, not after.
+const buildContractImportRequest = (
+  rawContent: Record<string, unknown>,
+  entityId: string,
+  entityType: string
+): CreateDataContract =>
+  ({
+    ...rawContent,
+    entity: {
+      id: entityId,
+      type: entityType,
+    },
+  } as CreateDataContract);
+
+// One upsert, not a delete followed by a create: the server checks the contract
+// before it writes anything, so a rejected import leaves the existing contract,
+// its test suite and its run history in place. Keeping the existing name keeps
+// the contract's fully qualified name, and with it the contract's id.
+// A PUT keeps the ODCS passthrough fields it omits, so they are cleared unless the
+// file sets them: a replaced contract must not export the old contract's ODCS rules.
 const applyReplaceImport = async (
-  existingContractId: string | undefined,
+  existingContract: DataContract,
   contractData: CreateDataContract
-): Promise<DataContract> => {
-  await deleteContractById(existingContractId ?? '');
+): Promise<DataContract> =>
+  createOrUpdateContract({
+    odcsQualityRules: [],
+    odcsElementExtensions: [],
+    odcsPreservedFields: {},
+    ...contractData,
+    name: existingContract.name,
+  });
 
-  return createContract(contractData) as Promise<DataContract>;
-};
-
+// The contract on screen is the effective one, whose status and description can come from the
+// contract it inherits from, so the merge is diffed against the stored contract.
 const applyMergeImport = async (
-  existingContract: DataContract | undefined | null,
+  existingContractId: string,
   contractData: CreateDataContract
 ): Promise<DataContract> => {
+  const storedContract = await getContractById(existingContractId, [
+    TabSpecificField.OWNERS,
+  ]);
   const mergedForPatch = normalizeTermsOfUseForPatch(
-    { ...existingContract, ...contractData },
-    existingContract
+    { ...storedContract, ...contractData },
+    storedContract
   );
-  const patchOperations = compare(existingContract as object, mergedForPatch);
+  const patchOperations = compare(storedContract, mergedForPatch);
 
   return updateContract(
-    existingContract?.id ?? '',
+    existingContractId,
     patchOperations
   ) as Promise<DataContract>;
 };
@@ -252,8 +284,13 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
             createTestCases
           );
         } else {
-          // OM format validation
-          validation = await validateContractYaml(yamlContent);
+          validation = await validateContract(
+            buildContractImportRequest(
+              parsedRawContent ?? {},
+              entityId,
+              entityType
+            )
+          );
         }
         if (isLatestRun) {
           setServerValidation(validation);
@@ -282,6 +319,7 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
     };
   }, [
     yamlContent,
+    parsedRawContent,
     isODCSFormat,
     entityId,
     entityType,
@@ -514,20 +552,18 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
         throw new Error('No content to import');
       }
 
-      const contractData = {
-        ...parsedRawContent,
-        entity: {
-          id: entityId,
-          type: entityType,
-        },
-      } as CreateDataContract;
+      const contractData = buildContractImportRequest(
+        parsedRawContent,
+        entityId,
+        entityType
+      );
 
-      if (hasExistingContract && importMode === 'replace') {
-        return applyReplaceImport(existingContract?.id, contractData);
+      if (existingContract && hasExistingContract && importMode === 'replace') {
+        return applyReplaceImport(existingContract, contractData);
       }
 
       if (hasExistingContract && importMode === 'merge') {
-        return applyMergeImport(existingContract, contractData);
+        return applyMergeImport(existingContract?.id ?? '', contractData);
       }
 
       return createContract(contractData) as Promise<DataContract>;
@@ -1070,7 +1106,7 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
                       align="center"
                       gap={2}
                       key={`typemismatch-warning-${field}`}>
-                      <AlertTriangle
+                      <Alert
                         className="tw:text-utility-warning-600"
                         size={14}
                       />
@@ -1164,7 +1200,7 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
           className="tw:flex tw:items-start tw:gap-3 tw:p-3"
           color="warning"
           data-testid="existing-contract-warning">
-          <AlertTriangle
+          <Alert
             className="tw:text-warning-600 tw:mt-0.5 tw:shrink-0"
             size={16}
           />
@@ -1328,6 +1364,7 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
       onOpenChange={(open) => !open && handleReset()}>
       <Modal>
         <Dialog
+          aria-label={getModalTitle(isODCSFormat, t)}
           data-testid="import-contract-modal"
           showCloseButton={!isLoading}
           width={getDialogWidth(yamlContent, Boolean(odcsReport))}
@@ -1374,11 +1411,10 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
                       </Box>
 
                       <ButtonUtility
-                        color="tertiary"
                         data-testid="remove-file-button"
-                        icon={<Trash01 size={16} />}
-                        size="sm"
-                        title={t('label.delete-entity', {
+                        icon={Trash01}
+                        size="lg"
+                        tooltip={t('label.delete-entity', {
                           entity: t('label.file'),
                         })}
                         onClick={handleRemoveFile}

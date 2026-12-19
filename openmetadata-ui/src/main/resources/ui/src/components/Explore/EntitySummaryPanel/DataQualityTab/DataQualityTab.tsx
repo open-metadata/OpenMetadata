@@ -25,12 +25,8 @@ import { startCase } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { ReactComponent as AddPlaceHolderIcon } from '../../../../assets/svg/ic-no-records.svg';
 import { PROFILER_FILTER_RANGE } from '../../../../constants/profiler.constant';
-import {
-  ERROR_PLACEHOLDER_TYPE,
-  SORT_ORDER,
-} from '../../../../enums/common.enum';
+import { SORT_ORDER } from '../../../../enums/common.enum';
 import { TestCaseType } from '../../../../enums/TestSuite.enum';
 import { TestCase, TestCaseStatus } from '../../../../generated/tests/testCase';
 import {
@@ -46,14 +42,13 @@ import {
 } from '../../../../utils/date-time/DateTimeUtils';
 import { getColumnNameFromEntityLink } from '../../../../utils/EntityPureUtils';
 import { getTableFQNFromColumnFQN } from '../../../../utils/FqnUtils';
-import { Transi18next } from '../../../../utils/i18next/LocalUtil';
 import observabilityRouterClassBase from '../../../../utils/ObservabilityRouterClassBase';
 import { generateEntityLink } from '../../../../utils/TablePureUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import DataQualitySection from '../../../common/DataQualitySection/DataQualitySection';
-import ErrorPlaceHolderNew from '../../../common/ErrorWithPlaceholder/ErrorPlaceHolderNew';
+import PanelEmptyPlaceholder from '../../../common/EmptyPlaceholder/PanelEmptyPlaceholder';
+import PermissionPlaceholder from '../../../common/EmptyPlaceholder/PermissionPlaceholder';
 import Loader from '../../../common/Loader/Loader';
-import '../../../common/OverviewSection/OverviewSection.less';
 import SearchBarComponent from '../../../common/SearchBarComponent/SearchBar.component';
 import { StatusType } from '../../../common/StatusBadge/StatusBadge.interface';
 import StatusBadgeV2 from '../../../common/StatusBadge/StatusBadgeV2.component';
@@ -67,7 +62,34 @@ import {
   TestCaseCardProps,
   TestCaseStatusCounts,
 } from './DataQualityTab.interface';
-import './DataQualityTab.less';
+
+const INCIDENT_STAT_CARD_CLASS = [
+  'incident-stat-card tw:m-1.5 tw:flex tw:cursor-pointer tw:flex-col',
+  'tw:items-center tw:justify-center tw:rounded-md tw:border',
+  'tw:border-transparent tw:p-0',
+  'tw:transition-all tw:duration-200 tw:focus-visible:outline-2',
+  'tw:focus-visible:outline-focus-ring',
+].join(' ');
+
+// Each filter tints in its own colour on hover and while it is active. The
+// idle and active colours are separate so a card never carries both.
+const INCIDENT_STAT_CARD_TONE = {
+  new: {
+    base: 'new-card tw:w-1/4',
+    idle: 'tw:bg-transparent tw:text-tertiary tw:hover:text-utility-purple-600',
+    active: 'active tw:bg-utility-purple-50 tw:text-utility-purple-600',
+  },
+  ack: {
+    base: 'ack-card tw:w-1/2',
+    idle: 'tw:bg-transparent tw:text-tertiary tw:hover:text-utility-blue-700',
+    active: 'active tw:bg-utility-blue-50 tw:text-utility-blue-700',
+  },
+  assigned: {
+    base: 'assigned-card tw:w-1/4',
+    idle: 'tw:bg-transparent tw:text-tertiary tw:hover:text-utility-warning-700',
+    active: 'active tw:bg-utility-warning-50 tw:text-utility-warning-700',
+  },
+};
 
 const DATA_QUALITY_TAB_KEY = 'data-quality';
 
@@ -245,15 +267,17 @@ const TestCaseCard: React.FC<TestCaseCardProps> = ({ testCase, incident }) => {
           </Link>
         }
       />
-      <Card.Content className="tw:flex tw:flex-col tw:gap-2 tw:text-xs">
-        {detailItems.map((item) => (
-          <DetailItem
-            key={item.label}
-            label={item.label}
-            showDottedBorder={item.showDottedBorder}
-            value={item.value}
-          />
-        ))}
+      <Card.Content className="tw:text-xs">
+        <Box direction="col" gap={2}>
+          {detailItems.map((item) => (
+            <DetailItem
+              key={item.label}
+              label={item.label}
+              showDottedBorder={item.showDottedBorder}
+              value={item.value}
+            />
+          ))}
+        </Box>
       </Card.Content>
     </Card>
   );
@@ -603,17 +627,15 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
       );
     }
 
+    // The entity has tests here, so an empty list means the search or the
+    // status filter matched none of them.
     return (
-      <div className="no-test-cases tw:px-4 tw:py-8 tw:text-center">
-        <Typography
-          className="no-data-placeholder"
-          color="secondary"
-          size="text-xs">
-          {t('label.no-entity', {
-            entity: t('label.test-case-plural'),
-          })}
-        </Typography>
-      </div>
+      <PanelEmptyPlaceholder
+        searchText={searchText}
+        title={t('label.no-entity', {
+          entity: t('label.test-case-plural'),
+        })}
+      />
     );
   };
 
@@ -641,16 +663,15 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
     }
 
     return (
-      <div className="no-incidents tw:p-6 tw:text-center">
-        <Typography color="secondary" size="text-sm">
-          {t('message.no-entity-found-for-name', {
-            entity: t('label.incident-plural'),
-            name: `${t('label.type-filed-name', {
-              fieldName: startCase(activeIncidentFilter),
-            })}`,
-          })}
-        </Typography>
-      </div>
+      <PanelEmptyPlaceholder
+        searchText={searchText}
+        title={t('message.no-entity-found-for-name', {
+          entity: t('label.incident-plural'),
+          name: `${t('label.type-filed-name', {
+            fieldName: startCase(activeIncidentFilter),
+          })}`,
+        })}
+      />
     );
   };
 
@@ -665,18 +686,9 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
 
     if (statusCounts.total === 0) {
       return (
-        <ErrorPlaceHolderNew
-          className="text-grey-14 m-t-lg"
-          icon={<AddPlaceHolderIcon height={100} width={100} />}
-          type={ERROR_PLACEHOLDER_TYPE.CUSTOM}>
-          <Typography
-            as="div"
-            className="text-center p-x-md no-data-placeholder tw:mb-4"
-            color="secondary"
-            size="text-xs">
-            {t('message.no-data-quality-test-message')}
-          </Typography>
-        </ErrorPlaceHolderNew>
+        <PanelEmptyPlaceholder
+          description={t('message.no-data-quality-test-message')}
+        />
       );
     }
 
@@ -697,8 +709,9 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
           onFilterChange={handleFilterChange}
         />
         <div className="test-case-cards-section tw:mt-4">
-          <div className="p-b-md p-r-md">
+          <div className="p-r-md tw:pb-5">
             <SearchBarComponent
+              removeMargin
               containerClassName="searchbar-container"
               placeholder={t('label.search-for-type', {
                 type: t('label.test-case-plural'),
@@ -726,38 +739,29 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
     if (incidentCounts.total === 0) {
       return (
         <div className="m-t-lg">
-          <ErrorPlaceHolderNew
-            className="text-grey-14"
-            icon={<AddPlaceHolderIcon height={100} width={100} />}
-            type={ERROR_PLACEHOLDER_TYPE.CUSTOM}>
-            <Typography
-              as="div"
-              className="text-center p-x-md no-data-placeholder tw:mb-4"
-              color="secondary"
-              size="text-xs">
-              {t('message.no-data-quality-test-message')}
-            </Typography>
-          </ErrorPlaceHolderNew>
+          <PanelEmptyPlaceholder description={t('message.no-incident-found')} />
         </div>
       );
     }
 
     return (
       <div className="incidents-tab-content tw:px-4">
-        <div className="incidents-stats-container">
-          <div className="incidents-stats-cards-container">
+        <div className="incidents-stats-container tw:static tw:z-2 tw:mb-3.5 tw:flex tw:flex-col tw:rounded-lg tw:border tw:border-secondary tw:bg-surface">
+          <div className="incidents-stats-cards-container tw:flex tw:rounded-b-lg tw:border-b tw:border-secondary">
             <button
-              className={`incident-stat-card new-card ${
-                activeIncidentFilter === 'new' ? 'active' : ''
-              }`}
+              className={classNames(
+                INCIDENT_STAT_CARD_CLASS,
+                INCIDENT_STAT_CARD_TONE.new.base,
+                activeIncidentFilter === 'new'
+                  ? INCIDENT_STAT_CARD_TONE.new.active
+                  : INCIDENT_STAT_CARD_TONE.new.idle
+              )}
               type="button"
               onClick={() => handleIncidentFilterChange('new')}>
-              <Typography className="stat-count new">
+              <Typography size="text-xs" weight="semibold">
                 {incidentCounts.new}
               </Typography>
-              <Typography className="stat-label new">
-                {t('label.new')}
-              </Typography>
+              <Typography size="text-xs">{t('label.new')}</Typography>
             </button>
             <Divider
               aria-hidden="true"
@@ -765,17 +769,19 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
               orientation="vertical"
             />
             <button
-              className={`incident-stat-card ack-card ${
-                activeIncidentFilter === 'ack' ? 'active' : ''
-              }`}
+              className={classNames(
+                INCIDENT_STAT_CARD_CLASS,
+                INCIDENT_STAT_CARD_TONE.ack.base,
+                activeIncidentFilter === 'ack'
+                  ? INCIDENT_STAT_CARD_TONE.ack.active
+                  : INCIDENT_STAT_CARD_TONE.ack.idle
+              )}
               type="button"
               onClick={() => handleIncidentFilterChange('ack')}>
-              <Typography className="stat-count ack">
+              <Typography size="text-xs" weight="semibold">
                 {incidentCounts.ack}
               </Typography>
-              <Typography className="stat-label ack">
-                {t('label.acknowledged')}
-              </Typography>
+              <Typography size="text-xs">{t('label.acknowledged')}</Typography>
             </button>
             <Divider
               aria-hidden="true"
@@ -783,38 +789,51 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
               orientation="vertical"
             />
             <button
-              className={`incident-stat-card assigned-card ${
-                activeIncidentFilter === 'assigned' ? 'active' : ''
-              }`}
+              className={classNames(
+                INCIDENT_STAT_CARD_CLASS,
+                INCIDENT_STAT_CARD_TONE.assigned.base,
+                activeIncidentFilter === 'assigned'
+                  ? INCIDENT_STAT_CARD_TONE.assigned.active
+                  : INCIDENT_STAT_CARD_TONE.assigned.idle
+              )}
               type="button"
               onClick={() => handleIncidentFilterChange('assigned')}>
-              <Typography className="stat-count assigned">
+              <Typography size="text-xs" weight="semibold">
                 {incidentCounts.assigned}
               </Typography>
-              <Typography className="stat-label assigned">
-                {t('label.assigned')}
-              </Typography>
+              <Typography size="text-xs">{t('label.assigned')}</Typography>
             </button>
           </div>
           <div>
             <button
-              className={classNames('resolved-section', {
-                active: activeIncidentFilter === 'resolved',
-              })}
+              className={classNames(
+                'resolved-section tw:relative tw:flex tw:w-full tw:items-center tw:gap-2 tw:rounded-b-lg tw:border-none tw:px-3 tw:py-1.5',
+                activeIncidentFilter === 'resolved'
+                  ? 'active tw:bg-utility-success-50'
+                  : 'tw:bg-surface tw:hover:bg-utility-success-50'
+              )}
               type="button"
               onClick={() => handleIncidentFilterChange('resolved')}>
-              <Typography className="resolved-label">
+              <Typography
+                className="resolved-label"
+                color="success"
+                size="text-xs">
                 {t('label.-with-colon', { text: t('label.resolved') })}
               </Typography>
-              <Typography className="resolved-value">
+              <Typography
+                className="resolved-value"
+                color="success"
+                size="text-xs"
+                weight="semibold">
                 {incidentCounts.resolved}
               </Typography>
             </button>
           </div>
         </div>
         <div className="test-cases-section">
-          <div className="p-b-md">
+          <div className="tw:pb-5">
             <SearchBarComponent
+              removeMargin
               containerClassName="searchbar-container"
               placeholder={t('label.search-for-type', {
                 type: t('label.incident-plural'),
@@ -850,25 +869,18 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
   if (!hasViewTests) {
     return (
       <div className="lineage-items-list">
-        <ErrorPlaceHolderNew
-          className="text-grey-14 permission-error-placeholder"
-          type={ERROR_PLACEHOLDER_TYPE.PERMISSION}>
-          <Transi18next
-            i18nKey="message.no-access-placeholder"
-            renderElement={<span />}
-            values={{
-              entity: t('label.view-entity', {
-                entity: t('label.data-quality'),
-              }),
-            }}
-          />
-        </ErrorPlaceHolderNew>
+        <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+          <PermissionPlaceholder data-testid="permission-error-placeholder" />
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="data-quality-tab-container">
+    // The profiler's data-quality-tab.less styles the same class (kept as a
+    // test hook) with a border once loaded; the ! keeps this panel borderless
+    // against that unlayered rule.
+    <div className="data-quality-tab-container tw:border-0!">
       <Tabs
         className="data-quality-tabs"
         selectedKey={activeTab}

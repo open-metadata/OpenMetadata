@@ -17,9 +17,10 @@ import { useTranslation } from 'react-i18next';
 import { DESCRIPTION_MAX_PREVIEW_CHARACTERS } from '../../../constants/constants';
 import {
   formatClientContent,
+  getTrimmedHtmlContent,
   isDescriptionContentEmpty,
 } from '../../../utils/BlockEditorPureUtils';
-import { getTrimmedContent } from '../../../utils/StringUtils';
+import { getLanguageDirection } from '../../../utils/i18next/i18nextUtil';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import './rich-text-editor-previewerV1.less';
 import { PreviewerProp } from './RichTextEditor.interface';
@@ -38,6 +39,7 @@ const RichTextEditorPreviewerV1: FC<PreviewerProp> = ({
   isDescriptionExpanded = false,
   reducePreviewLineClass,
   extensionOptions,
+  readMoreSize = 'sm',
 }) => {
   const { t, i18n } = useTranslation();
   const content = useMemo(() => formatClientContent(markdown), [markdown]);
@@ -46,27 +48,24 @@ const RichTextEditorPreviewerV1: FC<PreviewerProp> = ({
 
   const handleReadMoreToggle = () => setReadMore((pre) => !pre);
 
-  // whether has read more content or not
-  const hasReadMore = useMemo(
-    () => enableSeeMoreVariant && markdown.length > maxLength,
-    [enableSeeMoreVariant, markdown, maxLength]
+  const trimmedContent = useMemo(
+    () =>
+      enableSeeMoreVariant
+        ? getTrimmedHtmlContent(content, maxLength)
+        : content,
+    [enableSeeMoreVariant, content, maxLength]
   );
 
-  /**
-   * if hasReadMore is true then value will be based on read more state
-   * else value will be content
-   */
-  const viewerValue = useMemo(() => {
-    if (hasReadMore) {
-      return readMore ? content : `${getTrimmedContent(content, maxLength)}...`;
-    }
+  const hasReadMore = trimmedContent !== content;
 
-    return content;
-  }, [hasReadMore, readMore, maxLength, content]);
+  const viewerValue = readMore ? content : trimmedContent;
 
+  const showToggle = hasReadMore && showReadMoreBtn;
+
+  // A reused previewer (drawer prev/next) must not carry the expanded state to new text.
   useEffect(() => {
     setReadMore(Boolean(isDescriptionExpanded));
-  }, [isDescriptionExpanded]);
+  }, [isDescriptionExpanded, markdown]);
 
   // if markdown is empty then show no description placeholder
   if (isDescriptionContentEmpty(markdown)) {
@@ -76,10 +75,11 @@ const RichTextEditorPreviewerV1: FC<PreviewerProp> = ({
   return (
     <div
       className={classNames('rich-text-editor-container', className, {
-        'text-right': i18n.dir() === 'rtl',
+        'text-right': getLanguageDirection(i18n) === 'rtl',
+        'has-inline-toggle': showToggle,
       })}
       data-testid="viewer-container"
-      dir={i18n.dir()}>
+      dir={getLanguageDirection(i18n)}>
       <div
         className={classNames(
           'markdown-parser',
@@ -95,15 +95,18 @@ const RichTextEditorPreviewerV1: FC<PreviewerProp> = ({
           extensionOptions={extensionOptions}
         />
       </div>
-      {hasReadMore && showReadMoreBtn && (
-        <Button
-          className="tw:text-xs tw:font-normal"
-          color="link-color"
-          data-testid={`read-${readMore ? 'less' : 'more'}-button`}
-          size="sm"
-          onPress={handleReadMoreToggle}>
-          {readMore ? t('label.less-lowercase') : t('label.more-lowercase')}
-        </Button>
+      {showToggle && (
+        <span className="description-toggle">
+          <Button
+            color="link-color"
+            data-testid={`read-${readMore ? 'less' : 'more'}-button`}
+            size={readMoreSize}
+            onPress={handleReadMoreToggle}>
+            {readMore
+              ? t('label.show-less-lowercase')
+              : t('label.show-more-lowercase')}
+          </Button>
+        </span>
       )}
     </div>
   );

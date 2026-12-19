@@ -28,6 +28,7 @@ public class PipelineIndex implements DataAssetIndex {
     fields.add("tasks");
     // Status writes are partial updates; a rebuild that does not load it erases it.
     fields.add("pipelineStatus");
+    fields.add("usageSummary");
     return java.util.Collections.unmodifiableSet(fields);
   }
 

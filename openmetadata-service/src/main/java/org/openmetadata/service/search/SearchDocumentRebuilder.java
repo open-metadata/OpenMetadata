@@ -17,12 +17,14 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -32,8 +34,11 @@ import org.openmetadata.service.apps.bundles.searchIndex.BulkSink;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityDAO;
+import org.openmetadata.service.jdbi3.EntityTimeSeriesRepository;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.TestSuiteRepository;
+import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
 
@@ -82,6 +87,40 @@ public class SearchDocumentRebuilder {
       }
     }
     write(entities, relationshipRevisions, readAt);
+  }
+
+  /**
+   * Rebuilds a time-series document from its record, or removes it when the record is gone. Throws
+   * when search refuses the write, so the caller decides when to try again.
+   *
+   * @return false when {@code entityType} keeps no records to rebuild from; nothing is changed
+   */
+  public boolean rebuildRecord(final String entityType, final UUID recordId) throws Exception {
+    final Optional<EntityTimeSeriesRepository<? extends EntityTimeSeriesInterface>> records =
+        recordsOf(entityType);
+    if (records.isPresent()) {
+      final long readAt = System.currentTimeMillis();
+      final EntityTimeSeriesInterface record = records.get().getById(recordId);
+      if (record != null) {
+        writeAndAwait(sink -> sink.write(List.of(record), writeContext(entityType, readAt)));
+      }
+      if (record == null || !records.get().existsById(recordId)) {
+        removeDocument(recordId.toString(), entityType);
+      }
+    }
+    return records.isPresent();
+  }
+
+  /** A time-series type indexed without a repository of records has nothing to rebuild from. */
+  private static Optional<EntityTimeSeriesRepository<? extends EntityTimeSeriesInterface>>
+      recordsOf(final String entityType) {
+    Optional<EntityTimeSeriesRepository<? extends EntityTimeSeriesInterface>> records;
+    try {
+      records = Optional.of(Entity.getEntityTimeSeriesRepository(entityType));
+    } catch (EntityNotFoundException noRepository) {
+      records = Optional.empty();
+    }
+    return records;
   }
 
   /** Loads the entity with every field its document needs, deleted or not. */
@@ -133,9 +172,23 @@ public class SearchDocumentRebuilder {
       final long readAt)
       throws Exception {
     final Map<String, List<EntityInterface<?>>> entitiesByType = byType(entities);
-    if (entitiesByType.isEmpty()) {
-      return;
+    if (!entitiesByType.isEmpty()) {
+      writeAndAwait(
+          sink -> {
+            writeDocuments(sink, entitiesByType, relationshipRevisions, readAt);
+            writeRelationshipFields(sink, entitiesByType, relationshipRevisions, readAt);
+          });
+      removeDocumentsOfRowsDeletedSinceRead(entitiesByType);
     }
+  }
+
+  @FunctionalInterface
+  private interface SinkWrites {
+    void writeTo(BulkSink sink) throws Exception;
+  }
+
+  /** Makes {@code writes} in bulk and waits for them; throws if any document was refused. */
+  private void writeAndAwait(final SinkWrites writes) throws Exception {
     final Set<String> failedEntityIds = ConcurrentHashMap.newKeySet();
     final AtomicReference<String> firstFailureDetail = new AtomicReference<>();
     final BulkSink bulkSink =
@@ -149,8 +202,7 @@ public class SearchDocumentRebuilder {
           firstFailureDetail.compareAndSet(null, errorMessage);
         });
     try {
-      writeDocuments(bulkSink, entitiesByType, relationshipRevisions, readAt);
-      writeRelationshipFields(bulkSink, entitiesByType, relationshipRevisions, readAt);
+      writes.writeTo(bulkSink);
       if (!bulkSink.flushAndAwait(60)) {
         throw new IllegalStateException("Search rebuild bulk flush timed out");
       }
@@ -165,7 +217,6 @@ public class SearchDocumentRebuilder {
               + " entities"
               + (detail != null ? ": " + detail : ""));
     }
-    removeDocumentsOfRowsDeletedSinceRead(entitiesByType);
   }
 
   private static Map<String, List<EntityInterface<?>>> byType(
@@ -273,7 +324,7 @@ public class SearchDocumentRebuilder {
 
   /**
    * Deletes the document of an entity whose row is gone, from the serving index and any staged
-   * one. Without a known type, every entity index is tried.
+   * one, with its embedding chunks. Without a known type, every entity index is tried.
    */
   public void removeDocument(final String entityId, final String entityTypeHint) throws Exception {
     final String normalizedEntityType = SearchIndexRetryQueue.normalize(entityTypeHint);
@@ -287,6 +338,16 @@ public class SearchDocumentRebuilder {
       if (indexMapping != null) {
         deleteFromWriteTargets(indexMapping, entityId);
       }
+    }
+    removeChunksOf(entityId, normalizedEntityType);
+  }
+
+  /** Deletes the embedding chunks of an entity, when its type has any. */
+  void removeChunksOf(final String entityId, final String entityType) {
+    final VectorIndexService vectorService = searchRepository.getVectorIndexService();
+    final boolean embeddedType = entityType.isEmpty() || EmbeddedEntityTypes.isEmbedded(entityType);
+    if (vectorService != null && embeddedType) {
+      vectorService.deleteEntityChunks(entityId);
     }
   }
 

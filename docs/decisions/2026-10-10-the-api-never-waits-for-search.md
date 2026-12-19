@@ -5,7 +5,7 @@
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `AsyncSearchIndexConsistencyIT`, `SearchIndexRetryQueueIT`, `LiveSearchWritesTest`,
   `DeferredSearchWritesTest`, `OrderedLaneExecutorTest`, `SearchIndexRetryWorkerTest`,
-  `ByQueryPolicyTest`, `SearchScopeRepairTest`
+  `ByQueryPolicyTest`, `SearchScopeRepairTest`, `TimeSeriesSearchRetryIT`
 - **Related:** `docs/plans/2026-10-06-database-search-indexing-design.md`,
   `docs/plans/2026-10-06-database-projection-implementation.md` (steps 1 to 3),
   ADR:2026-10-07-repository-writes-commit-once-and-publish-effects-after-the-commit,
@@ -25,13 +25,18 @@ nor recorded what they missed.
   there is no read-your-write wait and no flag to restore one. Writes to other entities' documents
   (fan-outs) run once the writes queued before them are applied.
 - A queued write is stamped with its queue time, and a write that rebuilds from the database with
-  the time it reads, so a backlogged lane cannot overwrite a newer write.
+  the time it reads, so a backlogged lane cannot overwrite a newer write. A CSV import's batched
+  writes carry the time each row was written, not the time the batch was flushed.
 - A failed or shed write becomes a row in `search_index_retry_queue` naming its entity, retried from
   the current database state with a doubling wait from 10 seconds up to an hour, for 32 attempts
   (about a day), before it is marked `FAILED`; an abandoned claim is reclaimed after 10 minutes.
+  A row of a time-series type is rebuilt from its record, never looked up as an entity, and a
+  document is deleted only when its row is known to be gone, not when a lookup failed.
 - Writes do not force a refresh. Writes by query refresh their targets first, wait for their task
   and retry version conflicts up to three attempts; what is still undone is recorded as a repair
-  scope that the retry worker rebuilds from the database. They run as fan-outs, never on a write
+  scope that the retry worker rebuilds from the database. A rewrite that gives a different answer
+  when applied twice (columns that swap names, a prefix nested under itself) is attempted once, and
+  what it missed goes straight to that repair. They run as fan-outs, never on a write
   lane, so one slow task does not hold up other entities' writes. Fan-outs are ordered per entity
   only (`KeyedTaskRunner`): an entity's fan-outs run in turn, different entities' at the same time,
   up to four per processor (32 to 128) since they mostly wait on search, so a slow one holds up only

@@ -20,9 +20,6 @@ import { getContractStatusType } from '../../../utils/DataContract/DataContractU
 import ContractSemantics from './ContractSemantics.component';
 
 // Every SVG import maps to one mocked module; render a real <svg> so className sticks.
-jest.mock('../../../assets/svg/ic-task.svg', () => ({
-  ReactComponent: (props: React.SVGProps<SVGSVGElement>) => <svg {...props} />,
-}));
 
 jest.mock('../../common/RichTextEditor/RichTextEditorPreviewNew', () => {
   return function MockRichTextEditorPreviewerNew({
@@ -161,6 +158,33 @@ describe('ContractSemantics', () => {
       const icons = document.querySelectorAll('.rule-icon');
 
       expect(icons).toHaveLength(2);
+    });
+  });
+
+  describe('Rule icon', () => {
+    it('should render every status icon at one size with its status color', () => {
+      const { container } = render(
+        <ContractSemantics
+          latestContractResults={mockLatestContractResults}
+          semantics={[
+            ...mockSemantics,
+            { ...mockSemantics[0], enabled: false, rule: 'disabled' },
+          ]}
+        />
+      );
+
+      const icons = [...container.querySelectorAll('.rule-icon')];
+
+      expect(icons).toHaveLength(3);
+
+      icons.forEach((icon) => expect(icon).toHaveClass('tw:size-5'));
+
+      expect(icons[0]).toHaveClass('tw:text-fg-success-secondary');
+      expect(icons[1]).toHaveClass('tw:text-fg-error-secondary');
+      expect(icons[2]).toHaveClass(
+        'rule-icon-default',
+        'tw:text-fg-quaternary'
+      );
     });
   });
 
@@ -354,6 +378,96 @@ describe('ContractSemantics', () => {
       expect(
         container.querySelector('.contract-status-container')
       ).toBeInTheDocument();
+    });
+  });
+
+  describe('compared with a previous version', () => {
+    it('marks added and removed rules and diffs a changed description', () => {
+      const previousSemantics: SemanticsRule[] = [
+        mockSemantics[0],
+        {
+          name: 'Old rule',
+          description: 'Retired check',
+          rule: '{}',
+          enabled: true,
+        },
+      ];
+      const semantics: SemanticsRule[] = [
+        { ...mockSemantics[0], description: 'First rule, now stricter' },
+        mockSemantics[1],
+      ];
+
+      const { container } = render(
+        <ContractSemantics
+          previousSemantics={previousSemantics}
+          semantics={semantics}
+        />
+      );
+
+      const rows = container.querySelectorAll('[data-diff-status]');
+
+      expect(
+        Array.from(rows).map((row) => row.getAttribute('data-diff-status'))
+      ).toEqual(['unchanged', 'removed', 'added']);
+      expect(screen.getByText('Old rule')).toHaveAttribute(
+        'data-testid',
+        'diff-removed'
+      );
+      expect(screen.getByText('Rule 2')).toHaveAttribute(
+        'data-testid',
+        'diff-added'
+      );
+
+      const [changedDescription] = screen.getAllByTestId('rich-text-preview');
+
+      expect(changedDescription).toHaveTextContent('data-testid="diff-added"');
+      expect(changedDescription).toHaveTextContent('stricter');
+    });
+
+    it('pairs rules that share a name in order and keeps a removed one visible', () => {
+      const firstFreshness: SemanticsRule = {
+        name: 'Freshness',
+        description: 'Updated daily',
+        rule: '{"a":1}',
+        enabled: true,
+      };
+      const secondFreshness: SemanticsRule = {
+        name: 'Freshness',
+        description: 'Updated hourly',
+        rule: '{"b":1}',
+        enabled: true,
+      };
+
+      const { container } = render(
+        <ContractSemantics
+          previousSemantics={[firstFreshness, secondFreshness]}
+          semantics={[firstFreshness]}
+        />
+      );
+
+      const rows = container.querySelectorAll('[data-diff-status]');
+
+      expect(
+        Array.from(rows).map((row) => row.getAttribute('data-diff-status'))
+      ).toEqual(['unchanged', 'removed']);
+
+      const [kept, removed] = screen.getAllByTestId('rich-text-preview');
+
+      expect(kept).toHaveTextContent('Updated daily');
+      expect(kept).not.toHaveTextContent('diff-removed');
+      expect(removed).toHaveTextContent('data-testid="diff-removed"');
+      expect(removed).toHaveTextContent('Updated hourly');
+    });
+
+    it('shows descriptions as they are when no previous version is given', () => {
+      render(<ContractSemantics semantics={mockSemantics} />);
+
+      expect(screen.getAllByTestId('rich-text-preview')[0]).toHaveTextContent(
+        'First semantic rule description'
+      );
+      expect(
+        screen.getAllByTestId('rich-text-preview')[0]
+      ).not.toHaveTextContent('diff-added');
     });
   });
 });

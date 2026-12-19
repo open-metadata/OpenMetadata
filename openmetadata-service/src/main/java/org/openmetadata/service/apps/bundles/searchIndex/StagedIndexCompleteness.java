@@ -12,22 +12,15 @@
  */
 package org.openmetadata.service.apps.bundles.searchIndex;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.io.IOException;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.type.EntityReference;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesRepository;
-import org.openmetadata.service.search.SearchClient.RawSearchResponse;
 import org.openmetadata.service.search.SearchDocumentRebuilder;
 import org.openmetadata.service.search.SearchRepository;
 
@@ -43,11 +36,13 @@ final class StagedIndexCompleteness {
 
   private final SearchRepository searchRepository;
   private final SearchDocumentRebuilder rebuilder;
+  private final RawIndexOperations indexOperations;
 
   StagedIndexCompleteness(
       final SearchRepository searchRepository, final SearchDocumentRebuilder rebuilder) {
     this.searchRepository = searchRepository;
     this.rebuilder = rebuilder;
+    this.indexOperations = new RawIndexOperations(searchRepository.getSearchClient());
   }
 
   /**
@@ -63,7 +58,7 @@ final class StagedIndexCompleteness {
     String afterId = "";
     List<String> page = rowIds(entityType, timeSeries, afterId, timeSeriesStartTs);
     while (!page.isEmpty()) {
-      final List<String> absent = absentFrom(stagedIndex, page);
+      final List<String> absent = indexOperations.absentIds(stagedIndex, page);
       missing += absent.size();
       if (timeSeries) {
         rebuildRecords(entityType, absent);
@@ -96,26 +91,6 @@ final class StagedIndexCompleteness {
       ids = rows.listIdsAfter(rows.getTableName(), afterId, PAGE_SIZE);
     }
     return ids;
-  }
-
-  /** The ids with no document in {@code index}. */
-  List<String> absentFrom(final String index, final List<String> ids) throws IOException {
-    final ObjectNode body = JsonUtils.getObjectNode();
-    ids.forEach(body.putArray("ids")::add);
-    final RawSearchResponse response =
-        searchRepository
-            .getSearchClient()
-            .rawSearchRequest("POST", "/" + index + "/_mget?_source=false", body.toString());
-    if (response.statusCode() >= 300) {
-      throw new IOException("Reading documents from " + index + " failed: " + response.body());
-    }
-    final Set<String> found = new HashSet<>();
-    for (final JsonNode document : JsonUtils.readTree(response.body()).path("docs")) {
-      if (document.path("found").asBoolean()) {
-        found.add(document.path("_id").asText());
-      }
-    }
-    return ids.stream().filter(id -> !found.contains(id)).toList();
   }
 
   private void rebuildEntities(final String entityType, final List<String> ids) throws Exception {

@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Button } from '@openmetadata/ui-core-components';
+import { Button, ButtonUtility } from '@openmetadata/ui-core-components';
 import {
   AlertCircle,
   Check,
@@ -24,7 +24,7 @@ import {
   XClose,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { isEmpty, kebabCase } from 'lodash';
+import { isEmpty, startCase } from 'lodash';
 import {
   FC,
   SVGProps,
@@ -46,27 +46,27 @@ import {
   getCsvAsyncJobResult,
   getCsvAsyncJobs,
 } from '../../../../rest/csvAPI';
+import { downloadCsv } from '../../../../utils/Export/ExportUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import './csv-jobs-tray.less';
 import {
   CSV_JOBS_POST_ACTION_REFRESH_MS,
   CSV_JOBS_REFRESH_EVENT,
+  CSV_JOB_TYPE_LABEL_KEYS,
   isCsvJobOwned,
 } from './CsvJobsTray.constants';
 
-const ACTIVE_STATUSES: CsvAsyncJobStatus[] = [
+const ACTIVE_STATUSES: Set<CsvAsyncJobStatus> = new Set([
   'QUEUED',
   'RUNNING',
   'CANCELLING',
-];
+]);
 
-const TERMINAL_STATUSES: CsvAsyncJobStatus[] = [
+const TERMINAL_STATUSES: Set<CsvAsyncJobStatus> = new Set([
   'COMPLETED',
   'FAILED',
   'CANCELLED',
-];
-
-const ACTIVE_JOBS_POLL_INTERVAL_MS = 5000;
+]);
 
 // Fetch well beyond the handful the tray renders so a just-finished job cannot
 // fall outside the fetched window (which would silently skip its auto-open).
@@ -75,7 +75,7 @@ const CSV_JOBS_FETCH_LIMIT = 50;
 type StatusVariant = 'running' | 'success' | 'error';
 
 const getStatusVariant = (status: CsvAsyncJobStatus): StatusVariant => {
-  if (ACTIVE_STATUSES.includes(status)) {
+  if (ACTIVE_STATUSES.has(status)) {
     return 'running';
   }
 
@@ -147,8 +147,7 @@ export const CsvJobsTray = () => {
         const staleTerminalJobIds = response
           .filter(
             (job) =>
-              TERMINAL_STATUSES.includes(job.status) &&
-              !isCsvJobOwned(job.jobId)
+              TERMINAL_STATUSES.has(job.status) && !isCsvJobOwned(job.jobId)
           )
           .map((job) => job.jobId);
 
@@ -178,16 +177,14 @@ export const CsvJobsTray = () => {
   );
 
   const activeJobs = useMemo(
-    () => visibleJobs.filter((job) => ACTIVE_STATUSES.includes(job.status)),
+    () => visibleJobs.filter((job) => ACTIVE_STATUSES.has(job.status)),
     [visibleJobs]
   );
 
   const completedJobs = useMemo(
-    () => visibleJobs.filter((job) => TERMINAL_STATUSES.includes(job.status)),
+    () => visibleJobs.filter((job) => TERMINAL_STATUSES.has(job.status)),
     [visibleJobs]
   );
-
-  const hasActiveJobs = !isEmpty(activeJobs);
 
   useEffect(() => {
     // Nothing left to show (e.g. right after Clear completed): collapse the tray
@@ -206,7 +203,7 @@ export const CsvJobsTray = () => {
     // user can still close the tray and it stays closed.
     const newlyFinished = visibleJobs.filter(
       (job) =>
-        TERMINAL_STATUSES.includes(job.status) &&
+        TERMINAL_STATUSES.has(job.status) &&
         !autoOpenedJobIds.current.has(job.jobId)
     );
 
@@ -237,15 +234,7 @@ export const CsvJobsTray = () => {
       try {
         setDownloadingJobId(job.jobId);
         const csvData = await getCsvAsyncJobResult(job.jobId);
-        const blob = new Blob([csvData], { type: 'text/csv' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `${job.entityType}-${job.jobId}.csv`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+        downloadCsv(csvData, `${job.entityType}-${job.jobId}.csv`);
         setDownloadedJobIds((current) => {
           const next = new Set(current);
           next.add(job.jobId);
@@ -334,39 +323,10 @@ export const CsvJobsTray = () => {
     };
   }, [fetchJobs]);
 
-  // The websocket only reaches sockets held by the server that ran the job, so in
-  // a multi-server deployment the completion event is often delivered to a peer.
-  // Polling while work is outstanding is what actually keeps the tray truthful;
-  // the socket subscription above is just the fast path.
-  useEffect(() => {
-    if (!hasActiveJobs) {
-      return;
-    }
-
-    // Self-scheduling rather than setInterval: the next poll is queued only once
-    // the previous one settles, so a slow response cannot stack up concurrent
-    // requests racing to set the same state.
-    let cancelled = false;
-    let timeoutId: ReturnType<typeof setTimeout>;
-
-    const scheduleNextPoll = () => {
-      timeoutId = setTimeout(async () => {
-        await fetchJobs();
-
-        if (!cancelled) {
-          scheduleNextPoll();
-        }
-      }, ACTIVE_JOBS_POLL_INTERVAL_MS);
-    };
-
-    scheduleNextPoll();
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timeoutId);
-    };
-  }, [hasActiveJobs, fetchJobs]);
-
+  // Progress and completion arrive over the CSV_IMPORT/EXPORT channels; the server-side
+  // WebSocketRelay (Redis pub/sub, or the DB-poll relay otherwise) delivers them to the pod
+  // holding this socket even when another pod ran the job, so the socket subscription above keeps
+  // the tray truthful on multi-pod without a fallback poll.
   const handleOpen = useCallback(() => {
     setOpen(true);
     fetchJobs();
@@ -377,12 +337,8 @@ export const CsvJobsTray = () => {
   }
 
   const renderJobTitle = (job: CsvAsyncJob) => {
-    // Job entity types are camelCase (dataAsset, databaseSchema) while the label
-    // keys are kebab-case, so look up the kebab form or every multi-word entity
-    // falls through to the raw type — "Exported dataAsset".
-    const entityLabel = t(`label.${kebabCase(job.entityType)}-plural`, {
-      defaultValue: job.entityType,
-    });
+    const labelKey = CSV_JOB_TYPE_LABEL_KEYS[job.entityType];
+    const entityLabel = labelKey ? t(labelKey) : startCase(job.entityType);
 
     if (job.operation === 'IMPORT') {
       return job.status === 'COMPLETED'
@@ -406,7 +362,7 @@ export const CsvJobsTray = () => {
   };
 
   const renderJobSubLine = (job: CsvAsyncJob) => {
-    if (ACTIVE_STATUSES.includes(job.status)) {
+    if (ACTIVE_STATUSES.has(job.status)) {
       return renderActiveJobSubLine(job);
     }
 
@@ -440,7 +396,7 @@ export const CsvJobsTray = () => {
   };
 
   const renderJobRowActions = (job: CsvAsyncJob) => {
-    const isActive = ACTIVE_STATUSES.includes(job.status);
+    const isActive = ACTIVE_STATUSES.has(job.status);
 
     if (isActive) {
       return (
@@ -475,12 +431,12 @@ export const CsvJobsTray = () => {
     }
 
     return (
-      <Button
+      <ButtonUtility
         className="csv-jobs-tray-dismiss"
-        color="link-gray"
-        iconLeading={XClose}
-        size="xs"
-        onPress={() => handleDismiss(job.jobId)}
+        icon={XClose}
+        size="sm"
+        tooltip={t('label.dismiss')}
+        onClick={() => handleDismiss(job.jobId)}
       />
     );
   };
@@ -514,11 +470,13 @@ export const CsvJobsTray = () => {
                 {t('label.clear-completed')}
               </Button>
             )}
-            <Button
-              className="csv-jobs-tray-close tw:-mr-1.5"
-              color="link-gray"
-              iconLeading={Minus}
-              onPress={() => setOpen(false)}
+            <ButtonUtility
+              className="tw:-mr-1.5"
+              data-testid="csv-jobs-tray-close"
+              icon={Minus}
+              size="lg"
+              tooltip={t('label.collapse')}
+              onClick={() => setOpen(false)}
             />
           </div>
           <div className="csv-jobs-tray-list">

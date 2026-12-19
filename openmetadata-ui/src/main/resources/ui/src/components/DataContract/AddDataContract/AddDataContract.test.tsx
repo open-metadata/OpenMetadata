@@ -107,9 +107,12 @@ jest.mock('../ContractDetailFormTab/ContractDetailFormTab', () => ({
 jest.mock('../ContractQualityFormTab/ContractQualityFormTab', () => ({
   ContractQualityFormTab: jest
     .fn()
-    .mockImplementation(({ onChange, onNext }) => (
+    .mockImplementation(({ onChange, onNext, initialValues }) => (
       <div>
         <h2>Contract Quality</h2>
+        <div data-testid="quality-initial-values">
+          {JSON.stringify(initialValues?.qualityExpectations ?? [])}
+        </div>
         <button onClick={() => onChange({ qualityExpectations: [] })}>
           Change
         </button>
@@ -172,6 +175,35 @@ jest.mock('../ContractSecurityFormTab/ContractSecurityFormTab', () => ({
             })
           }>
           Change Security
+        </button>
+        <button
+          data-testid="security-empty-policy-btn"
+          onClick={() =>
+            onChange({
+              security: {
+                dataClassification: 'Confidential',
+                policies: [
+                  {
+                    accessPolicy: 'Real Policy',
+                    identities: ['user@org.com'],
+                    rowFilters: [
+                      { columnName: 'col1', values: ['v1'] },
+                      { columnName: '', values: [] },
+                    ],
+                  },
+                  {
+                    accessPolicy: '',
+                    identities: [],
+                    rowFilters: [
+                      { columnName: '', values: [] },
+                      { columnName: 'col2', values: [] },
+                    ],
+                  },
+                ],
+              },
+            })
+          }>
+          Security With Empty Policy
         </button>
         <button onClick={onNext}>Next</button>
       </div>
@@ -433,6 +465,76 @@ describe('AddDataContract', () => {
           security: undefined,
         })
       );
+    });
+
+    it('should drop empty policies (no accessPolicy, identities, or rowFilters) before saving', async () => {
+      render(<AddDataContract onCancel={mockOnCancel} onSave={mockOnSave} />);
+
+      const securityTab = screen.getByRole('tab', { name: 'label.security' });
+      await act(async () => {
+        fireEvent.click(securityTab);
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('security-empty-policy-btn'));
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('save-contract-btn'));
+      });
+
+      expect(createContract).toHaveBeenCalledTimes(1);
+
+      const payload = (createContract as jest.Mock).mock.calls[0][0];
+
+      // The empty (placeholder) policy must be dropped; only the authored policy survives.
+      expect(payload.security.policies).toHaveLength(1);
+      expect(payload.security.policies[0]).toEqual({
+        accessPolicy: 'Real Policy',
+        identities: ['user@org.com'],
+        rowFilters: [{ columnName: 'col1', values: ['v1'] }],
+      });
+    });
+
+    it('should keep a policy that has only a valid row filter (no accessPolicy/identities)', async () => {
+      render(<AddDataContract onCancel={mockOnCancel} onSave={mockOnSave} />);
+
+      const securityTab = screen.getByRole('tab', { name: 'label.security' });
+      await act(async () => {
+        fireEvent.click(securityTab);
+      });
+
+      // Emit a policy with no accessPolicy/identities but a meaningful row filter.
+      const securityTabMock = jest.requireMock(
+        '../ContractSecurityFormTab/ContractSecurityFormTab'
+      ).ContractSecurityFormTab as jest.Mock;
+      const onChange = securityTabMock.mock.calls[0][0].onChange;
+      await act(async () => {
+        onChange({
+          security: {
+            dataClassification: 'Restricted',
+            policies: [
+              {
+                accessPolicy: '',
+                identities: [],
+                rowFilters: [{ columnName: 'colX', values: ['vX'] }],
+              },
+            ],
+          },
+        });
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('save-contract-btn'));
+      });
+
+      const payload = (createContract as jest.Mock).mock.calls[0][0];
+
+      // The authored row filter constitutes a real policy; it is preserved.
+      expect(payload.security.policies).toHaveLength(1);
+      expect(payload.security.policies[0].rowFilters).toEqual([
+        { columnName: 'colX', values: ['vX'] },
+      ]);
     });
   });
 
@@ -778,6 +880,52 @@ describe('AddDataContract', () => {
 
       expect(saveButton).toBeInTheDocument();
       expect(cancelButton).toBeInTheDocument();
+    });
+  });
+
+  describe('Quality Tab initialValues Propagation', () => {
+    it('should pass initialValues with qualityExpectations to ContractQualityFormTab', async () => {
+      const contractWithQuality: DataContract = {
+        ...mockContract,
+        qualityExpectations: [
+          {
+            id: 'on-page-test',
+            name: 'On Page Test',
+            type: EntityType.TEST_CASE,
+          } as EntityReference,
+          {
+            id: 'off-page-test',
+            name: 'Off Page Test',
+            type: EntityType.TEST_CASE,
+          } as EntityReference,
+        ],
+      };
+
+      render(
+        <AddDataContract
+          contract={contractWithQuality}
+          onCancel={mockOnCancel}
+          onSave={mockOnSave}
+        />
+      );
+
+      // Navigate to the Quality tab so its content mounts
+      const qualityTab = screen.getByRole('tab', { name: 'label.quality' });
+
+      await act(async () => {
+        fireEvent.click(qualityTab);
+      });
+
+      const initialValuesEl = screen.getByTestId('quality-initial-values');
+      const parsed = JSON.parse(initialValuesEl.textContent ?? '[]') as {
+        id: string;
+        name: string;
+      }[];
+
+      const ids = parsed.map((q) => q.id);
+
+      expect(ids).toContain('on-page-test');
+      expect(ids).toContain('off-page-test');
     });
   });
 });

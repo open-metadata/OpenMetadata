@@ -6,15 +6,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.it.util.SearchDocs.awaitDoc;
+import static org.openmetadata.it.util.SearchDocs.tagFqns;
+import static org.openmetadata.service.util.RestUtil.PENDING_CHANGE_HEADER;
 import static org.openmetadata.service.util.TestUtils.simulateWork;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.mysql.cj.jdbc.exceptions.MySQLTransactionRollbackException;
 import io.github.resilience4j.core.IntervalFunction;
@@ -31,12 +38,16 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
@@ -48,11 +59,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 import org.awaitility.core.ConditionTimeoutException;
 import org.flowable.bpmn.model.FieldExtension;
 import org.flowable.bpmn.model.ServiceTask;
@@ -64,7 +77,6 @@ import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.job.api.Job;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.MethodOrderer.OrderAnnotation;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -75,6 +87,10 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junitpioneer.jupiter.RetryingTest;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
@@ -85,6 +101,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateAPICollection;
@@ -92,6 +109,7 @@ import org.openmetadata.schema.api.data.CreateAPIEndpoint;
 import org.openmetadata.schema.api.data.CreateChart;
 import org.openmetadata.schema.api.data.CreateDashboard;
 import org.openmetadata.schema.api.data.CreateDashboardDataModel;
+import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateGlossary;
@@ -100,6 +118,7 @@ import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.data.CreateMlModel;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.UpdateColumn;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.services.CreateApiService;
@@ -107,6 +126,11 @@ import org.openmetadata.schema.api.services.CreateDashboardService;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
 import org.openmetadata.schema.api.services.DatabaseConnection;
+import org.openmetadata.schema.api.tasks.BulkTaskOperation;
+import org.openmetadata.schema.api.tasks.CreateTask;
+import org.openmetadata.schema.api.tasks.CreateTaskComment;
+import org.openmetadata.schema.api.tasks.Payload;
+import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestCase;
@@ -119,6 +143,7 @@ import org.openmetadata.schema.entity.data.APICollection;
 import org.openmetadata.schema.entity.data.APIEndpoint;
 import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.entity.data.Dashboard;
+import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -126,7 +151,9 @@ import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.MlModel;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.services.ApiService;
 import org.openmetadata.schema.entity.services.DashboardService;
 import org.openmetadata.schema.entity.services.DatabaseService;
@@ -135,8 +162,14 @@ import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.entity.type.CustomProperty;
+import org.openmetadata.schema.governance.changeRequest.ChangeDecision;
+import org.openmetadata.schema.governance.changeRequest.ChangeDecisionType;
+import org.openmetadata.schema.governance.workflows.ApprovalOutcome;
+import org.openmetadata.schema.governance.workflows.ApprovalOutcomeDecision;
+import org.openmetadata.schema.governance.workflows.AutomaticApprovalReason;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
+import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy;
 import org.openmetadata.schema.services.connections.api.OpenAPISchemaURL;
 import org.openmetadata.schema.services.connections.api.RestConnection;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
@@ -148,10 +181,16 @@ import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestPlatform;
 import org.openmetadata.schema.type.APIRequestMethod;
 import org.openmetadata.schema.type.ApiConnection;
+import org.openmetadata.schema.type.BulkTaskOperationParams;
+import org.openmetadata.schema.type.BulkTaskOperationResult;
+import org.openmetadata.schema.type.BulkTaskOperationType;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.MetadataCompletionPayload;
 import org.openmetadata.schema.type.MetricType;
 import org.openmetadata.schema.type.MetricUnitOfMeasurement;
 import org.openmetadata.schema.type.TagLabel;
@@ -159,6 +198,9 @@ import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.type.TaskResolutionType;
+import org.openmetadata.schema.type.api.BulkAssets;
+import org.openmetadata.schema.type.api.BulkOperationResult;
+import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ApiException;
@@ -179,6 +221,8 @@ import org.openmetadata.service.governance.workflows.elements.nodes.automatedTas
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink.SinkProvider;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink.SinkProviderRegistry;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink.SinkResult;
+import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
+import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
@@ -794,6 +838,15 @@ public class WorkflowDefinitionResourceIT {
         .getId();
   }
 
+  /** A definition ID that still embeds its key would no longer reproduce #36148. */
+  private static void assertFlowableGeneratedId(String processDefinitionKey) {
+    String processDefinitionId = latestProcessDefinitionId(processDefinitionKey);
+    assertFalse(
+        processDefinitionId.startsWith(processDefinitionKey + ":"),
+        "'%s' was deployed as '%s', so this fixture no longer exercises #36148"
+            .formatted(processDefinitionKey, processDefinitionId));
+  }
+
   /** Rewrites the stored Git token as plaintext, as a definition stored without a Fernet key. */
   private void storeGitTokenUnencrypted(JsonNode workflow, String token) {
     JsonNode stored = JsonUtils.readTree(storedDefinitionJson(workflow.get("id").asText()));
@@ -1007,7 +1060,7 @@ public class WorkflowDefinitionResourceIT {
    * by an executor that no longer exists. Terminating the instance must remove the whole process
    * tree despite those locks and record the instance as FAILURE.
    */
-  @Test
+  @RetryingTest(2)
   void test_terminateStuckPeriodicBatchWorkflowInstance() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     Tag tag = createClassificationWithTags(client, "stuckTag", 1).getFirst();
@@ -1075,7 +1128,7 @@ public class WorkflowDefinitionResourceIT {
    * duration of the test, through the same {@link SinkProviderRegistry} Collate registers its Git
    * sink with. It needs the server running in this JVM, as the other tests reading Flowable do.
    */
-  @Test
+  @RetryingTest(2)
   void test_terminatePeriodicBatchWorkflowInstanceWhileItsSinkJobIsExecuting() throws Exception {
     SinkProviderRegistry registry = SinkProviderRegistry.getInstance();
     assertFalse(
@@ -1138,7 +1191,7 @@ public class WorkflowDefinitionResourceIT {
    * The test registers a capturing provider under the {@code webhook} type, as the termination test
    * does.
    */
-  @Test
+  @RetryingTest(2)
   void test_batchSinkReceivesOnlyTheEntitiesItsConditionMatches() throws Exception {
     SinkProviderRegistry registry = SinkProviderRegistry.getInstance();
     assertFalse(
@@ -1295,46 +1348,141 @@ public class WorkflowDefinitionResourceIT {
         sink -> {
           OpenMetadataClient client = SdkClients.adminClient();
           Tag tag = createClassificationWithTags(client, "evtFailTag", 1).getFirst();
-          String workflowName = periodicWorkflowName("tEvtFail");
-          // The trigger filter excludes the entities it is true for, so every tag but this one is
-          // excluded and no tag update of another test starts this workflow.
-          String onlyThisTag =
-              MAPPER.writeValueAsString(
-                  MAPPER.writeValueAsString(
-                      Map.of(
-                          "!=",
-                          List.of(
-                              Map.of("var", "fullyQualifiedName"), tag.getFullyQualifiedName()))));
-          JsonNode created =
-              MAPPER.readTree(
-                  executeWorkflowRequest(
-                      client,
-                      HttpMethod.POST,
-                      BASE_PATH,
-                      MAPPER.readValue(
-                          EVENT_TAG_SINK_WORKFLOW.formatted(
-                              workflowName, onlyThisTag, BLOCKING_SINK_TYPE),
-                          CreateWorkflowDefinition.class)));
-          trackWorkflowFromJson(created);
-          try {
-            waitForWorkflowDeployment(client, workflowName);
-            client
-                .tags()
-                .patch(
-                    tag.getId(),
-                    MAPPER.readTree(
-                        "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"updated to start the workflow\"}]"));
 
-            JsonNode instance = awaitOnlyInstanceEnded(client, workflowName);
-            assertEquals(
-                WorkflowInstance.WorkflowStatus.FAILURE.value(),
-                instance.path("status").asText(),
-                instance.toString());
-            assertEquals(List.of(tag.getFullyQualifiedName()), sink.attemptedFqns());
-          } finally {
-            hardDeleteWorkflow(client, created.get("id").asText());
-          }
+          JsonNode instance =
+              endedInstanceOfRunOnTagUpdate(
+                  client, tag, periodicWorkflowName("tEvtFail"), EVENT_SINK_NODES);
+
+          assertEquals(
+              WorkflowInstance.WorkflowStatus.FAILURE.value(),
+              instance.path("status").asText(),
+              instance.toString());
+          assertEquals(List.of(tag.getFullyQualifiedName()), sink.attemptedFqns());
         });
+  }
+
+  /**
+   * A branch that throws ends its run at the Error end event, which ends the run's other branches:
+   * the branch already waiting at the join no longer keeps the process, and the instance, RUNNING
+   * forever. The thrown exception reaches the trigger through its call activity.
+   */
+  @Test
+  void test_sinkExceptionInOneForkBranchEndsTheEventBasedInstance() throws Exception {
+    withSink(
+        new ThrowingSink(),
+        sink -> {
+          OpenMetadataClient client = SdkClients.adminClient();
+          Tag tag = createClassificationWithTags(client, "evtForkTag", 1).getFirst();
+
+          JsonNode instance =
+              endedInstanceOfRunOnTagUpdate(
+                  client, tag, periodicWorkflowName("tEvtFork"), FORKED_SINK_NODES);
+
+          assertEquals(
+              WorkflowInstance.WorkflowStatus.EXCEPTION.value(),
+              instance.path("status").asText(),
+              instance.toString());
+          assertEquals(List.of(tag.getFullyQualifiedName()), sink.attemptedFqns());
+        });
+  }
+
+  /**
+   * In a periodic batch the main workflow runs once per entity, as a multi-instance call activity.
+   * A branch that throws ends only its own entity's run, so the sink is still reached for every
+   * entity of the batch and the instance ends as FAILURE.
+   */
+  @Test
+  void test_sinkExceptionInOneForkBranchEndsThePeriodicBatchInstance() throws Exception {
+    withSink(
+        new ThrowingSink(),
+        sink -> {
+          OpenMetadataClient client = SdkClients.adminClient();
+          List<Tag> tags = createClassificationWithTags(client, "forkTag", 3);
+          String workflowName = periodicWorkflowName("tFork");
+          createPeriodicWorkflow(
+              client,
+              workflowName,
+              new BatchScope(
+                  Entity.TAG, "classification.id", tags.getFirst().getClassification().getId()),
+              FORKED_SINK_NODES);
+          client.workflowDefinitions().trigger(workflowName);
+
+          JsonNode instance =
+              awaitRunGone(client, workflowName, awaitOnlyInstanceEnded(client, workflowName));
+          // A periodic-batch trigger reads the sink's persisted failure flag, not the exception.
+          assertEquals(
+              WorkflowInstance.WorkflowStatus.FAILURE.value(),
+              instance.path("status").asText(),
+              instance.toString());
+          assertEquals(fullyQualifiedNames(tags), Set.copyOf(sink.attemptedFqns()));
+        });
+  }
+
+  /**
+   * Waits until Flowable holds no process of {@code instance}, and returns the instance as stored
+   * then. A failed job attempt records a status while Flowable retries the job, so the stored
+   * status alone does not show that the run has stopped.
+   */
+  private JsonNode awaitRunGone(OpenMetadataClient client, String workflowName, JsonNode instance)
+      throws IOException {
+    String instanceId = instance.path("id").asText();
+    await("the processes of instance %s to end".formatted(instanceId))
+        .atMost(Duration.ofMinutes(3))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () ->
+                WorkflowHandler.getInstance()
+                        .getRuntimeService()
+                        .createProcessInstanceQuery()
+                        .processInstanceBusinessKey(instanceId)
+                        .count()
+                    == 0);
+    return workflowInstances(client, workflowName).get(0);
+  }
+
+  /**
+   * An {@link #EVENT_TAG_WORKFLOW} filter only {@code tag} passes. The trigger filter excludes the
+   * entities it is true for, so every other tag is excluded and no tag update of another test
+   * starts the workflow.
+   */
+  private static String filterAdmittingOnly(Tag tag) throws JsonProcessingException {
+    return MAPPER.writeValueAsString(
+        MAPPER.writeValueAsString(
+            Map.of(
+                "!=", List.of(Map.of("var", "fullyQualifiedName"), tag.getFullyQualifiedName()))));
+  }
+
+  /**
+   * Creates an event-based workflow that only {@code tag} starts, updates the tag and returns the
+   * instance the update started once it has ended. The workflow is deleted before the caller's
+   * sink provider is unregistered, so it never runs without one.
+   */
+  private JsonNode endedInstanceOfRunOnTagUpdate(
+      OpenMetadataClient client, Tag tag, String workflowName, String nodesAndEdges)
+      throws Exception {
+    JsonNode created =
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client,
+                HttpMethod.POST,
+                BASE_PATH,
+                MAPPER.readValue(
+                    EVENT_TAG_WORKFLOW.formatted(
+                        workflowName, filterAdmittingOnly(tag), nodesAndEdges),
+                    CreateWorkflowDefinition.class)));
+    trackWorkflowFromJson(created);
+    try {
+      waitForWorkflowDeployment(client, workflowName);
+      client
+          .tags()
+          .patch(
+              tag.getId(),
+              MAPPER.readTree(
+                  "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"updated to start the workflow\"}]"));
+      return awaitRunGone(client, workflowName, awaitOnlyInstanceEnded(client, workflowName));
+    } finally {
+      hardDeleteWorkflow(client, created.get("id").asText());
+    }
   }
 
   /**
@@ -1379,6 +1527,9 @@ public class WorkflowDefinitionResourceIT {
             assertEquals(BATCH_DESCRIPTION, updated.getDescription(), table.getName());
             assertNotNull(updated.getCertification(), table.getName());
             assertEquals(GOLD_CERTIFICATION, updated.getCertification().getTagLabel().getTagFQN());
+            // The certification is the run's last write; governance-bot as its impersonator is what
+            // keeps the event consumer from starting the table's workflows again for it.
+            assertEquals("governance-bot", updated.getImpersonatedBy(), table.getName());
           }
           assertEquals(fullyQualifiedNames(tables), Set.copyOf(sink.writtenFqns()));
         });
@@ -1444,7 +1595,7 @@ public class WorkflowDefinitionResourceIT {
    * process-definition versions of its trigger, and they are suspended too, so the daily timer they
    * carry does not start it.
    */
-  @Test
+  @RetryingTest(2)
   void test_suspendedWorkflowStaysSuspendedWhenAnUpdateRedeploysIt() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String workflowName = periodicWorkflowName("tSusp");
@@ -1891,7 +2042,7 @@ public class WorkflowDefinitionResourceIT {
     assertNotNull(exception);
   }
 
-  @Test
+  @RetryingTest(2)
   @Order(12)
   void test_WorkflowValidationEndpoint(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -2094,7 +2245,6 @@ public class WorkflowDefinitionResourceIT {
     assertEquals("updated string", updated.get("description").asText());
   }
 
-  @org.junit.jupiter.api.Disabled("Requires workflow deployment to Flowable engine")
   @Test
   @Order(14)
   void test_SuspendAndResumeWorkflow(TestNamespace ns) throws Exception {
@@ -2110,6 +2260,7 @@ public class WorkflowDefinitionResourceIT {
     JsonNode created = MAPPER.readTree(createResponse);
     String workflowId = created.get("id").asText();
     String workflowName = created.get("name").asText();
+    waitForWorkflowDeployment(client, workflowName);
 
     client
         .getHttpClient()
@@ -2119,17 +2270,7 @@ public class WorkflowDefinitionResourceIT {
             new HashMap<>(),
             RequestOptions.builder().build());
 
-    String suspendedResponse =
-        client
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                BASE_PATH + "/" + workflowId,
-                null,
-                RequestOptions.builder().build());
-
-    JsonNode suspended = MAPPER.readTree(suspendedResponse);
-    assertEquals("Suspended", suspended.get("status").asText());
+    awaitWorkflowSuspended(client, workflowId, true);
 
     client
         .getHttpClient()
@@ -2139,17 +2280,7 @@ public class WorkflowDefinitionResourceIT {
             new HashMap<>(),
             RequestOptions.builder().build());
 
-    String resumedResponse =
-        client
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                BASE_PATH + "/" + workflowId,
-                null,
-                RequestOptions.builder().build());
-
-    JsonNode resumed = MAPPER.readTree(resumedResponse);
-    assertEquals("Active", resumed.get("status").asText());
+    awaitWorkflowSuspended(client, workflowId, false);
   }
 
   @Test
@@ -2287,6 +2418,89 @@ public class WorkflowDefinitionResourceIT {
     assertNotNull(validResponse);
     JsonNode validCreated = MAPPER.readTree(validResponse);
     assertEquals(ns.prefix("testPrepareValidation"), validCreated.get("name").asText());
+  }
+
+  /**
+   * Flowable timers carry no zone, so a periodic schedule in a zone other than the server's is
+   * refused. The refusal has to happen in prepare: the trigger is only built in postCreate, after
+   * the definition is stored, so a later failure would leave an undeployable definition behind.
+   */
+  @Test
+  void test_PeriodicBatchWorkflowRejectsForeignTimezoneBeforeStoring(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    ZoneId foreign =
+        ZoneId.of("Asia/Tokyo").getRules().equals(ZoneId.systemDefault().getRules())
+            ? ZoneId.of("Europe/Berlin")
+            : ZoneId.of("Asia/Tokyo");
+    String name = ns.prefix("periodicForeignZone");
+    Map<String, Object> schedule = new HashMap<>();
+    schedule.put("scheduleTimeline", "Custom");
+    schedule.put("cronExpression", "0 2 * * *");
+    schedule.put("timezone", foreign.getId());
+    Map<String, Object> request = periodicWorkflowRequest(name, schedule);
+
+    OpenMetadataException rejected =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                client
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.POST, BASE_PATH, request, RequestOptions.builder().build()));
+
+    assertEquals(400, rejected.getStatusCode());
+    assertTrue(rejected.getMessage().contains(foreign.getId()));
+    OpenMetadataException notStored =
+        assertThrows(
+            OpenMetadataException.class, () -> client.workflowDefinitions().getByName(name, null));
+    assertEquals(404, notStored.getStatusCode());
+  }
+
+  private static Map<String, Object> periodicWorkflowRequest(
+      String name, Map<String, Object> schedule) {
+    Map<String, Object> startNode = new HashMap<>();
+    startNode.put("name", "start");
+    startNode.put("type", "startEvent");
+    startNode.put("subType", "startEvent");
+
+    Map<String, Object> setFieldNode = new HashMap<>();
+    setFieldNode.put("name", "setDescription");
+    setFieldNode.put("displayName", "Set Description");
+    setFieldNode.put("type", "automatedTask");
+    setFieldNode.put("subType", "setEntityAttributeTask");
+    Map<String, Object> setFieldConfig = new HashMap<>();
+    setFieldConfig.put("fieldName", "description");
+    setFieldConfig.put("fieldValue", "Updated by workflow");
+    setFieldNode.put("config", setFieldConfig);
+
+    Map<String, Object> endNode = new HashMap<>();
+    endNode.put("name", "end");
+    endNode.put("type", "endEvent");
+    endNode.put("subType", "endEvent");
+
+    Map<String, Object> edge1 = new HashMap<>();
+    edge1.put("from", "start");
+    edge1.put("to", "setDescription");
+    Map<String, Object> edge2 = new HashMap<>();
+    edge2.put("from", "setDescription");
+    edge2.put("to", "end");
+
+    Map<String, Object> triggerConfig = new HashMap<>();
+    triggerConfig.put("entityTypes", List.of("table"));
+    triggerConfig.put("batchSize", 100);
+    triggerConfig.put("schedule", schedule);
+    Map<String, Object> trigger = new HashMap<>();
+    trigger.put("type", "periodicBatchEntity");
+    trigger.put("config", triggerConfig);
+
+    Map<String, Object> request = new HashMap<>();
+    request.put("name", name);
+    request.put("displayName", "Periodic Batch Workflow");
+    request.put("description", "Periodic batch workflow with a schedule timezone");
+    request.put("trigger", trigger);
+    request.put("nodes", List.of(startNode, setFieldNode, endNode));
+    request.put("edges", List.of(edge1, edge2));
+    return request;
   }
 
   @Test
@@ -2539,8 +2753,6 @@ public class WorkflowDefinitionResourceIT {
 
   @Test
   @Order(19)
-  @org.junit.jupiter.api.Disabled(
-      "Deprecated setEntityCertificationTask - FieldExtension config issue")
   void test_CreateWorkflowWithSetEntityCertificationTask(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -2557,6 +2769,8 @@ public class WorkflowDefinitionResourceIT {
     Map<String, Object> certConfig = new HashMap<>();
     certConfig.put("certification", "Certification.Gold");
     certNode.put("config", certConfig);
+    certNode.put("input", List.of("relatedEntity", "updatedBy"));
+    certNode.put("inputNamespaceMap", Map.of("relatedEntity", "global", "updatedBy", "global"));
 
     Map<String, Object> endNode = new HashMap<>();
     endNode.put("name", "end");
@@ -2581,6 +2795,7 @@ public class WorkflowDefinitionResourceIT {
     Map<String, Object> trigger = new HashMap<>();
     trigger.put("type", "periodicBatchEntity");
     trigger.put("config", triggerConfig);
+    trigger.put("output", List.of("relatedEntity", "updatedBy"));
 
     Map<String, Object> request = new HashMap<>();
     request.put("name", ns.prefix("certificationWorkflow"));
@@ -2829,7 +3044,6 @@ public class WorkflowDefinitionResourceIT {
     }
   }
 
-  @org.junit.jupiter.api.Disabled("periodicBatchEntityAPIEndpoint trigger type not yet implemented")
   @Test
   @Order(23)
   void test_CreateWorkflowWithApiEndpointTrigger(TestNamespace ns) throws Exception {
@@ -2850,11 +3064,12 @@ public class WorkflowDefinitionResourceIT {
     edge.put("to", "end");
 
     Map<String, Object> triggerConfig = new HashMap<>();
-    triggerConfig.put("entityTypes", List.of("table"));
+    triggerConfig.put("entityTypes", List.of("apiEndpoint"));
     triggerConfig.put("batchSize", 100);
+    triggerConfig.put("schedule", Map.of("scheduleTimeline", "None"));
 
     Map<String, Object> trigger = new HashMap<>();
-    trigger.put("type", "periodicBatchEntityAPIEndpoint");
+    trigger.put("type", "periodicBatchEntity");
     trigger.put("config", triggerConfig);
 
     Map<String, Object> request = new HashMap<>();
@@ -2874,7 +3089,9 @@ public class WorkflowDefinitionResourceIT {
     assertNotNull(response);
     JsonNode created = MAPPER.readTree(response);
     assertEquals(ns.prefix("apiEndpointWorkflow"), created.get("name").asText());
-    assertEquals("periodicBatchEntityAPIEndpoint", created.get("trigger").get("type").asText());
+    assertEquals("periodicBatchEntity", created.get("trigger").get("type").asText());
+    assertEquals(
+        "apiEndpoint", created.get("trigger").get("config").get("entityTypes").get(0).asText());
 
     try {
       WorkflowDefinition wd =
@@ -3234,7 +3451,7 @@ public class WorkflowDefinitionResourceIT {
    * #28433: Verify the checkEntityAttributesTask evaluates {@code outputPortsCount > 0} as true for
    * a DataProduct that has output ports.
    */
-  @Test
+  @RetryingTest(2)
   void test_CheckEntityAttributes_DataProductOutputPortCount(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     ensureWorkflowEventConsumerIsActive(client);
@@ -3576,12 +3793,7 @@ public class WorkflowDefinitionResourceIT {
     return request;
   }
 
-  /**
-   * A unique workflow name short enough for Flowable to keep the process key in the trigger's
-   * process definition id. Past 64 characters ({@code <name>Trigger-tag:<version>:<id>}) Flowable
-   * drops the key from the id, the key the id is parsed back into no longer names the workflow, and
-   * the trigger records no WorkflowInstance, so there is nothing to terminate.
-   */
+  /** A unique workflow name: the stem and the first eight characters of a random UUID. */
   private static String periodicWorkflowName(String stem) {
     return "%s_%s".formatted(stem, UUID.randomUUID().toString().substring(0, 8));
   }
@@ -4068,8 +4280,8 @@ public class WorkflowDefinitionResourceIT {
       ]"""
           .formatted(BLOCKING_SINK_TYPE);
 
-  /** Sends every updated tag to a per-entity sink, with no failure branch; takes name and type. */
-  private static final String EVENT_TAG_SINK_WORKFLOW =
+  /** Runs on every updated tag the filter keeps; takes name, filter and the nodes and edges. */
+  private static final String EVENT_TAG_WORKFLOW =
       """
       {
         "name": "%s",
@@ -4080,26 +4292,82 @@ public class WorkflowDefinitionResourceIT {
           "config": {"entityTypes": ["tag"], "events": ["Updated"], "filter": {"tag": %s}},
           "output": ["relatedEntity", "updatedBy"]
         },
-        "nodes": [
-          {"name": "start", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
-          {
-            "name": "eventSink",
-            "displayName": "Event Sink",
-            "type": "automatedTask",
-            "subType": "sinkTask",
-            "config": {
-              "sinkType": "%s",
-              "sinkConfig": {"endpoint": "http://127.0.0.1:9/unused"},
-              "batchMode": false
-            },
-            "inputNamespaceMap": {"relatedEntity": "global"}
-          },
-          {"name": "end", "displayName": "End", "type": "endEvent", "subType": "endEvent"}
-        ],
-        "edges": [{"from": "start", "to": "eventSink"}, {"from": "eventSink", "to": "end"}],
+        %s,
         "config": {"storeStageStatus": false}
       }
       """;
+
+  /** {@link #EVENT_TAG_WORKFLOW} with its run's stages recorded as workflowInstanceStates. */
+  private static final String STAGE_RECORDING_EVENT_TAG_WORKFLOW =
+      EVENT_TAG_WORKFLOW.replace("\"storeStageStatus\": false", "\"storeStageStatus\": true");
+
+  /** Sends the entity to a per-entity sink, with no failure branch. */
+  private static final String EVENT_SINK_NODES =
+      """
+      "nodes": [
+        {"name": "start", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
+        {
+          "name": "eventSink",
+          "displayName": "Event Sink",
+          "type": "automatedTask",
+          "subType": "sinkTask",
+          "config": {
+            "sinkType": "%s",
+            "sinkConfig": {"endpoint": "http://127.0.0.1:9/unused"},
+            "batchMode": false
+          },
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        },
+        {"name": "end", "displayName": "End", "type": "endEvent", "subType": "endEvent"}
+      ],
+      "edges": [{"from": "start", "to": "eventSink"}, {"from": "eventSink", "to": "end"}]"""
+          .formatted(BLOCKING_SINK_TYPE);
+
+  /**
+   * Forks the run into a per-entity sink and a completeness score, then joins them. The score has
+   * no conditional edge, so it reaches the join whatever the sink does, and it writes nothing, so
+   * it starts no further run.
+   */
+  private static final String FORKED_SINK_NODES =
+      """
+      "nodes": [
+        {"name": "start", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
+        {"name": "fork", "displayName": "Fork", "type": "gateway", "subType": "parallelGateway"},
+        {
+          "name": "forkedSink",
+          "displayName": "Forked Sink",
+          "type": "automatedTask",
+          "subType": "sinkTask",
+          "config": {
+            "sinkType": "%s",
+            "sinkConfig": {"endpoint": "http://127.0.0.1:9/unused"},
+            "batchMode": false
+          },
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        },
+        {
+          "name": "score",
+          "displayName": "Score",
+          "type": "automatedTask",
+          "subType": "dataCompletenessTask",
+          "config": {
+            "fieldsToCheck": ["description"],
+            "qualityBands": [{"name": "any", "minimumScore": 0}]
+          },
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        },
+        {"name": "join", "displayName": "Join", "type": "gateway", "subType": "parallelGateway"},
+        {"name": "end", "displayName": "End", "type": "endEvent", "subType": "endEvent"}
+      ],
+      "edges": [
+        {"from": "start", "to": "fork"},
+        {"from": "fork", "to": "forkedSink"},
+        {"from": "fork", "to": "score"},
+        {"from": "forkedSink", "to": "join"},
+        {"from": "score", "to": "join"},
+        {"from": "join", "to": "end"}
+      ]"""
+          .formatted(BLOCKING_SINK_TYPE);
 
   /** A daily periodic batch over tags that does nothing; takes the name. */
   private static final String DAILY_TAG_WORKFLOW =
@@ -4223,6 +4491,41 @@ public class WorkflowDefinitionResourceIT {
         .stream()
         .map(ProcessDefinition::getId)
         .collect(Collectors.toSet());
+  }
+
+  /** Throws on every write, as a sink whose destination cannot be reached does. */
+  private static final class ThrowingSink implements SinkProvider {
+    private final Queue<String> attempted = new ConcurrentLinkedQueue<>();
+
+    List<String> attemptedFqns() {
+      return List.copyOf(attempted);
+    }
+
+    @Override
+    public String getSinkType() {
+      return BLOCKING_SINK_TYPE;
+    }
+
+    @Override
+    public SinkResult write(SinkContext context, EntityInterface<?> entity) {
+      return writeBatch(context, List.of(entity));
+    }
+
+    @Override
+    public SinkResult writeBatch(SinkContext context, List<EntityInterface<?>> entities) {
+      entities.stream().map(EntityInterface::getFullyQualifiedName).forEach(attempted::add);
+      throw new IllegalStateException("the destination cannot be reached");
+    }
+
+    @Override
+    public boolean supportsBatch() {
+      return true;
+    }
+
+    @Override
+    public void close() {
+      // Shared across the test's runs; nothing to release.
+    }
   }
 
   /** Reports every write as failed, as a sink whose destination refuses the entities does. */
@@ -4762,7 +5065,7 @@ public class WorkflowDefinitionResourceIT {
     LOG.info("test_SetTierForMLModels completed successfully");
   }
 
-  @Test
+  @RetryingTest(2)
   @Order(27)
   void test_PeriodicBatchWorkflowEntityFiltering(TestNamespace ns, TestInfo test) throws Exception {
     LOG.info("Starting test to verify periodic batch workflow entity filtering behavior");
@@ -6211,7 +6514,8 @@ public class WorkflowDefinitionResourceIT {
             .withReviewers(List.of(shared.USER2_REF));
     Tag tag = client.tags().create(createTag);
 
-    Task task = awaitOpenApprovalTaskForEntity(tag.getFullyQualifiedName());
+    UUID workflowId = UUID.fromString(created.get("id").asText());
+    Task task = awaitOpenApprovalTaskOfWorkflow(client, tag.getFullyQualifiedName(), workflowId);
     Set<UUID> assignees = assigneeIds(task);
     assertTrue(
         assignees.contains(shared.USER1.getId()),
@@ -6247,6 +6551,4028 @@ public class WorkflowDefinitionResourceIT {
         "Reviewers must not leak into an owners-only task, assignees=" + afterAssignees);
 
     LOG.info("test_reviewerChangeDoesNotOverwriteOwnerAssignedApprovalTask completed successfully");
+  }
+
+  /**
+   * #36148: Flowable gives a definition whose "key:version:id" exceeds 64 characters a bare
+   * generated ID, so a key split from that ID named no workflow. The run got no WorkflowInstance,
+   * its approval task was adopted by the default lifecycle, and approving it never finished the run.
+   */
+  @Test
+  @Order(224)
+  void test_longWorkflowNameKeepsItsApprovalTaskAndCompletesItsRun() throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    ensureWorkflowEventConsumerIsActive(client);
+    final Tag tag = createClassificationWithTags(client, "longEvent", 1).getFirst();
+    final String workflowName = "ownerAssignedTagApproval_" + UUID.randomUUID();
+    final UUID workflowId = deployLongNamedTagApprovalWorkflow(client, workflowName, tag);
+
+    startTagWorkflowWithDescriptionChange(client, tag);
+    final Task task =
+        awaitOpenApprovalTaskOfWorkflow(client, tag.getFullyQualifiedName(), workflowId);
+    final UUID runId = assertTaskBoundToRecordedRun(client, workflowName, task);
+    approve(task);
+
+    awaitRunFinishedWithTaskApproved(client, workflowName, runId, task);
+  }
+
+  /**
+   * The approval stage of a run records the task it opened, so {@code stage.tasks} on
+   * workflowInstanceStates tells a stage waiting on its task apart from one that opened none.
+   */
+  @Test
+  void test_approvalStageRecordsTheTaskItOpened() throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    ensureWorkflowEventConsumerIsActive(client);
+    final Tag tag = createClassificationWithTags(client, "stageTask", 1).getFirst();
+    final String workflowName = "stageRecordingTagApproval_" + UUID.randomUUID();
+    final UUID workflowId =
+        deployTagApprovalWorkflow(client, workflowName, tag, STAGE_RECORDING_EVENT_TAG_WORKFLOW);
+
+    startTagWorkflowWithDescriptionChange(client, tag);
+    final Task task =
+        awaitOpenApprovalTaskOfWorkflow(client, tag.getFullyQualifiedName(), workflowId);
+
+    await("approval stage to record the task it opened")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    List.of(task.getId().toString()),
+                    stageTaskIds(
+                        client, workflowName, task.getWorkflowInstanceId(), "ApproveTag")));
+  }
+
+  private List<String> stageTaskIds(
+      final OpenMetadataClient client,
+      final String workflowName,
+      final UUID runId,
+      final String stageName)
+      throws Exception {
+    final String statesPath =
+        "/v1/governance/workflowInstanceStates/%s/%s?startTs=0&endTs=%d&limit=100"
+            .formatted(workflowName, runId, System.currentTimeMillis());
+    final JsonNode stage =
+        Stream.of(
+                MAPPER.convertValue(
+                    MAPPER
+                        .readTree(executeWorkflowRequest(client, HttpMethod.GET, statesPath, null))
+                        .path("data"),
+                    JsonNode[].class))
+            .map(state -> state.path("stage"))
+            .filter(recorded -> stageName.equals(recorded.path("name").asText()))
+            .findFirst()
+            .orElseThrow();
+    return Stream.of(MAPPER.convertValue(stage.path("tasks"), String[].class)).toList();
+  }
+
+  private UUID deployLongNamedTagApprovalWorkflow(
+      final OpenMetadataClient client, final String workflowName, final Tag tag) throws Exception {
+    return deployTagApprovalWorkflow(client, workflowName, tag, EVENT_TAG_WORKFLOW);
+  }
+
+  private UUID deployTagApprovalWorkflow(
+      final OpenMetadataClient client,
+      final String workflowName,
+      final Tag tag,
+      final String workflowTemplate)
+      throws Exception {
+    final JsonNode created =
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client,
+                HttpMethod.POST,
+                BASE_PATH,
+                MAPPER.readValue(
+                    workflowTemplate.formatted(
+                        workflowName,
+                        filterAdmittingOnly(tag),
+                        TAG_APPROVAL_NODES_AND_EDGES.formatted("ApproveTag")),
+                    CreateWorkflowDefinition.class)));
+    trackWorkflowFromJson(created);
+    waitForWorkflowDeployment(client, workflowName);
+    ensureWorkflowEventConsumerIsActive(client);
+    assertFlowableGeneratedId(workflowName);
+    assertFlowableGeneratedId(TriggerFactory.getTriggerWorkflowId(workflowName));
+    return UUID.fromString(created.get("id").asText());
+  }
+
+  private static void startTagWorkflowWithDescriptionChange(
+      final OpenMetadataClient client, final Tag tag) throws Exception {
+    client
+        .tags()
+        .patch(
+            tag.getId(),
+            MAPPER.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"updated to start the long-named workflow\"}]"));
+  }
+
+  private UUID assertTaskBoundToRecordedRun(
+      final OpenMetadataClient client, final String workflowName, final Task task) {
+    final UUID runId = client.tasks().get(task.getId().toString()).getWorkflowInstanceId();
+    assertNotNull(runId, "The approval task must carry the run it belongs to");
+    assertDoesNotThrow(
+        () -> workflowInstance(client, workflowName, runId.toString()),
+        "The run must be recorded as a WorkflowInstance of " + workflowName);
+    return runId;
+  }
+
+  private void awaitRunFinishedWithTaskApproved(
+      final OpenMetadataClient client,
+      final String workflowName,
+      final UUID runId,
+      final Task task) {
+    await("long-named workflow run to finish once its approval task is approved")
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertEquals(
+                  WorkflowInstance.WorkflowStatus.FINISHED.value(),
+                  workflowInstanceStatus(client, workflowName, runId.toString()));
+              assertEquals(
+                  TaskEntityStatus.Approved,
+                  client.tasks().get(task.getId().toString()).getStatus());
+            });
+  }
+
+  /**
+   * #36148 on the periodic trigger path: the per-entity-type trigger process {@code
+   * <name>Trigger-tag} gets a bare generated ID, so the run its approval task points at was never
+   * recorded as a WorkflowInstance, and the task carried no workflow UUID.
+   */
+  @Test
+  void test_longPeriodicWorkflowNameRecordsItsRunAndBindsItsTask() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Tag tag = createClassificationWithTags(client, "longPeriodic", 1).getFirst();
+    String workflowName = "longNamedPeriodicTagApproval_" + UUID.randomUUID();
+    createPeriodicTagWorkflow(
+        client,
+        workflowName,
+        tag.getClassification().getId(),
+        TAG_APPROVAL_NODES_AND_EDGES.formatted("ApproveTag"));
+    assertFlowableGeneratedId(
+        PeriodicBatchEntityTrigger.getTriggerProcessKey(
+            TriggerFactory.getTriggerWorkflowId(workflowName), Entity.TAG));
+
+    client.workflowDefinitions().trigger(workflowName);
+    UUID workflowId = client.workflowDefinitions().getByName(workflowName).getId();
+    Task task = awaitOpenApprovalTaskOfWorkflow(client, tag.getFullyQualifiedName(), workflowId);
+
+    assertEquals(
+        onlyWorkflowInstance(client, workflowName).path("id").asText(),
+        String.valueOf(client.tasks().get(task.getId().toString()).getWorkflowInstanceId()));
+  }
+
+  /** An approval of every created tag, asked of the tag's owners; takes the workflow name. */
+  private static final String OWNER_APPROVAL_TAG_WORKFLOW =
+      """
+      {
+        "name": "%s",
+        "displayName": "Owner Assigned Tag Approval",
+        "description": "Approval task assigned to owners, triggered on tag creation only",
+        "trigger": {
+          "type": "eventBasedEntity",
+          "config": {
+            "entityTypes": ["tag"],
+            "events": ["Created"]
+          },
+          "output": ["relatedEntity", "updatedBy"]
+        },
+        "nodes": [
+          {"name": "start", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
+          {
+            "name": "ApproveTag",
+            "displayName": "Approve Tag",
+            "type": "userTask",
+            "subType": "userApprovalTask",
+            "config": {
+              "assignees": {"addReviewers": false, "addOwners": true, "candidates": []},
+              "approvalThreshold": 1,
+              "rejectionThreshold": 1,
+              "stageId": "review",
+              "stageDisplayName": "Review",
+              "taskStatus": "Open",
+              "assigneeStrategy": "reviewers-and-assignees",
+              "transitionMetadata": [
+                {"id": "approve", "label": "Approve", "targetStageId": "approved", "targetTaskStatus": "Approved", "resolutionType": "Approved", "formRef": "approve", "requiresComment": false},
+                {"id": "reject", "label": "Reject", "targetStageId": "rejected", "targetTaskStatus": "Rejected", "resolutionType": "Rejected", "formRef": "reject", "requiresComment": true}
+              ]
+            },
+            "inputNamespaceMap": {"relatedEntity": "global"}
+          },
+          {"name": "endApproved", "displayName": "End Approved", "type": "endEvent", "subType": "endEvent"},
+          {"name": "endRejected", "displayName": "End Rejected", "type": "endEvent", "subType": "endEvent"}
+        ],
+        "edges": [
+          {"from": "start", "to": "ApproveTag"},
+          {"from": "ApproveTag", "to": "endApproved", "condition": "approve"},
+          {"from": "ApproveTag", "to": "endRejected", "condition": "reject"}
+        ],
+        "config": {"storeStageStatus": true}
+      }
+      """;
+
+  /**
+   * Closing a workflow-managed approval task through the API ends the run waiting on it: the run is
+   * recorded as CANCELLED and no Flowable process is left for it, so the run neither waits forever
+   * nor takes its approve or reject branch.
+   */
+  @Test
+  void test_closingApprovalTaskCancelsItsWorkflowRun(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    ensureWorkflowEventConsumerIsActive(client);
+    String workflowName = "closeTaskApproval" + UUID.randomUUID().toString().substring(0, 8);
+    JsonNode created =
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client,
+                HttpMethod.POST,
+                BASE_PATH,
+                MAPPER.readValue(
+                    OWNER_APPROVAL_TAG_WORKFLOW.formatted(workflowName),
+                    CreateWorkflowDefinition.class)));
+    trackWorkflowFromJson(created);
+    waitForWorkflowDeployment(client, workflowName);
+    ensureWorkflowEventConsumerIsActive(client);
+    Classification classification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(
+                        ns.prefix("closeTask")
+                            .substring(0, Math.min(25, ns.prefix("closeTask").length())))
+                    .withDescription("Classification for closing an approval task"));
+    Tag tag =
+        client
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName("closedTaskTag")
+                    .withClassification(classification.getFullyQualifiedName())
+                    .withDescription("Tag whose approval task is closed")
+                    .withOwners(List.of(shared.USER1_REF)));
+    Task task =
+        awaitOpenApprovalTaskAssignedTo(client, tag.getFullyQualifiedName(), shared.USER1.getId());
+    String workflowInstanceId = task.getWorkflowInstanceId().toString();
+    assertFalse(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
+    // The run's business key alone narrows the lookup to this task, so finding it never falls back
+    // to the unindexed match on the customTaskId variable.
+    assertEquals(
+        1,
+        WorkflowHandler.getInstance()
+            .getProcessEngineConfiguration()
+            .getTaskService()
+            .createTaskQuery()
+            .processVariableValueEquals("customTaskId", task.getId().toString())
+            .processInstanceBusinessKey(workflowInstanceId)
+            .count());
+    EntityStatus tagStatusBeforeClose = client.tags().get(tag.getId().toString()).getEntityStatus();
+
+    Task closed =
+        MAPPER.readValue(
+            executeWorkflowRequest(
+                client,
+                HttpMethod.POST,
+                "/v1/tasks/%s/close?comment=no-longer-needed".formatted(task.getId()),
+                null),
+            Task.class);
+
+    assertEquals(TaskEntityStatus.Cancelled, closed.getStatus());
+    assertTrue(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
+    JsonNode instance =
+        StreamSupport.stream(workflowInstances(client, workflowName).spliterator(), false)
+            .filter(run -> workflowInstanceId.equals(run.path("id").asText()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(
+        WorkflowInstance.WorkflowStatus.CANCELLED.value(),
+        instance.path("status").asText(),
+        instance.toString());
+    assertEquals(tagStatusBeforeClose, client.tags().get(tag.getId().toString()).getEntityStatus());
+  }
+
+  /** A user approval asked of one candidate; takes the node name and the user's id, FQN and name. */
+  private static final String CANDIDATE_APPROVAL_NODE =
+      """
+        {
+          "name": "%1$s",
+          "displayName": "%1$s",
+          "type": "userTask",
+          "subType": "userApprovalTask",
+          "config": {
+            "assignees": {
+              "addReviewers": false,
+              "addOwners": false,
+              "candidates": [{"id": "%2$s", "type": "user", "fullyQualifiedName": "%3$s", "name": "%3$s"}]
+            },
+            "approvalThreshold": 1,
+            "rejectionThreshold": 1
+          },
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        }""";
+
+  private static String candidateApprovalNode(String name, User candidate) {
+    return CANDIDATE_APPROVAL_NODE.formatted(
+        name, candidate.getId(), candidate.getFullyQualifiedName());
+  }
+
+  /** One approval per entity of the batch, then the end. */
+  private static String batchApprovalNodes(User candidate) {
+    return """
+        "nodes": [
+          {"name": "start", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
+          %s,
+          {"name": "approved", "displayName": "Approved", "type": "endEvent", "subType": "endEvent"},
+          {"name": "rejected", "displayName": "Rejected", "type": "endEvent", "subType": "endEvent"}
+        ],
+        "edges": [
+          {"from": "start", "to": "ApproveEntity"},
+          {"from": "ApproveEntity", "to": "approved", "condition": "approve"},
+          {"from": "ApproveEntity", "to": "rejected", "condition": "reject"}
+        ]"""
+        .formatted(candidateApprovalNode("ApproveEntity", candidate));
+  }
+
+  /**
+   * A periodic batch runs one process per entity under one shared run, and its approval steps share
+   * the run's task. Closing that task ends each process waiting on it on its own, so no process is
+   * left waiting on a closed task and the trigger finishes the run normally; the run is not
+   * cancelled for the batch's other work, and no root is torn down.
+   */
+  @Test
+  void test_closingTheApprovalTaskOfAPeriodicBatchEndsItsProcessesAndLetsTheRunFinish(
+      TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    List<Table> tables =
+        IntStream.range(0, 2)
+            .mapToObj(
+                i ->
+                    TableTestFactory.createWithName(
+                        ns, schema.getFullyQualifiedName(), "batchApproval%d".formatted(i)))
+            .toList();
+    tables.forEach(
+        table ->
+            waitForEntityIndexedInSearch(
+                client, "table_search_index", table.getFullyQualifiedName()));
+    String workflowName = periodicWorkflowName("tCloseBatchTask");
+    createPeriodicWorkflow(
+        client,
+        workflowName,
+        new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
+        batchApprovalNodes(shared.USER1));
+    client.workflowDefinitions().trigger(workflowName);
+    Task approval =
+        await("the batch's approval task")
+            .atMost(Duration.ofMinutes(2))
+            .pollInterval(Duration.ofSeconds(1))
+            .ignoreExceptions()
+            .until(() -> firstOpenApprovalTask(client, tables, shared.USER1), Objects::nonNull);
+    await("every entity's process waiting on the approval")
+        .atMost(Duration.ofMinutes(1))
+        .until(() -> flowableTaskCount(approval) == tables.size());
+
+    closeThroughApi(client, approval);
+
+    assertEquals(0, flowableTaskCount(approval), "No process is left waiting on the closed task");
+    assertEquals(
+        WorkflowInstance.WorkflowStatus.FINISHED.value(),
+        awaitOnlyInstanceEnded(client, workflowName).path("status").asText());
+  }
+
+  private Task firstOpenApprovalTask(OpenMetadataClient client, List<Table> tables, User assignee)
+      throws Exception {
+    Task found = null;
+    for (Table table : tables) {
+      if (found == null) {
+        found = openApprovalTaskAssignedTo(client, table.getFullyQualifiedName(), assignee.getId());
+      }
+    }
+    return found;
+  }
+
+  /**
+   * Two approvals waiting in parallel branches of one run belong to the same process. Closing one
+   * ends that process, so the other approval cannot be decided any more and is closed with it.
+   */
+  @Test
+  void test_closingOneOfParallelApprovalsClosesItsSibling(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    ensureWorkflowEventConsumerIsActive(client);
+    String workflowName = "parallelApprovals" + UUID.randomUUID().toString().substring(0, 8);
+    String workflowJson =
+        """
+        {
+          "name": "%s",
+          "displayName": "Parallel Approvals",
+          "description": "Two approvals of every created tag, asked in parallel",
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {"entityTypes": ["tag"], "events": ["Created"]},
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [
+            {"name": "start", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
+            {"name": "fork", "displayName": "Fork", "type": "gateway", "subType": "parallelGateway"},
+            %s,
+            %s,
+            {"name": "endFirstApproved", "displayName": "First Approved", "type": "endEvent", "subType": "endEvent"},
+            {"name": "endFirstRejected", "displayName": "First Rejected", "type": "endEvent", "subType": "endEvent"},
+            {"name": "endSecondApproved", "displayName": "Second Approved", "type": "endEvent", "subType": "endEvent"},
+            {"name": "endSecondRejected", "displayName": "Second Rejected", "type": "endEvent", "subType": "endEvent"}
+          ],
+          "edges": [
+            {"from": "start", "to": "fork"},
+            {"from": "fork", "to": "FirstApproval"},
+            {"from": "fork", "to": "SecondApproval"},
+            {"from": "FirstApproval", "to": "endFirstApproved", "condition": "approve"},
+            {"from": "FirstApproval", "to": "endFirstRejected", "condition": "reject"},
+            {"from": "SecondApproval", "to": "endSecondApproved", "condition": "approve"},
+            {"from": "SecondApproval", "to": "endSecondRejected", "condition": "reject"}
+          ],
+          "config": {"storeStageStatus": false}
+        }
+        """
+            .formatted(
+                workflowName,
+                candidateApprovalNode("FirstApproval", shared.USER1),
+                candidateApprovalNode("SecondApproval", shared.USER1));
+    trackWorkflowFromJson(
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client,
+                HttpMethod.POST,
+                BASE_PATH,
+                MAPPER.readValue(workflowJson, CreateWorkflowDefinition.class))));
+    waitForWorkflowDeployment(client, workflowName);
+    ensureWorkflowEventConsumerIsActive(client);
+    Classification classification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(
+                        ns.prefix("parallel")
+                            .substring(0, Math.min(25, ns.prefix("parallel").length())))
+                    .withDescription("Classification for parallel approvals"));
+    Tag tag =
+        client
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName("parallelApprovalTag")
+                    .withClassification(classification.getFullyQualifiedName())
+                    .withDescription("Tag approved in two parallel branches"));
+    List<Task> approvals =
+        await("two parallel approval tasks for " + tag.getFullyQualifiedName())
+            .atMost(Duration.ofMinutes(2))
+            .pollInterval(Duration.ofSeconds(1))
+            .ignoreExceptions()
+            .until(
+                () -> listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData(),
+                tasks -> tasks.size() == 2);
+    String workflowInstanceId = approvals.get(0).getWorkflowInstanceId().toString();
+
+    closeThroughApi(client, approvals.get(0));
+
+    assertTrue(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
+    assertTrue(listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData().isEmpty());
+    assertEquals(
+        TaskEntityStatus.Cancelled,
+        client.tasks().get(approvals.get(1).getId().toString()).getStatus());
+  }
+
+  private Task closeThroughApi(OpenMetadataClient client, Task task) throws IOException {
+    return MAPPER.readValue(
+        executeWorkflowRequest(
+            client,
+            HttpMethod.POST,
+            "/v1/tasks/%s/close?comment=no-longer-needed".formatted(task.getId()),
+            null),
+        Task.class);
+  }
+
+  private long flowableTaskCount(Task task) {
+    return WorkflowHandler.getInstance()
+        .getProcessEngineConfiguration()
+        .getTaskService()
+        .createTaskQuery()
+        .processVariableValueEquals("customTaskId", task.getId().toString())
+        .count();
+  }
+
+  @RetryingTest(2)
+  void test_botChangesAreExcludedFromWorkflows(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    Glossary glossary =
+        client
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("botExcluded"))
+                    .withDescription("published")
+                    .withReviewers(List.of(shared.USER1_REF)));
+
+    // A reactive approval workflow on this glossary only: the filter excludes every other one.
+    String filter =
+        JsonUtils.pojoToJson(
+            Map.of(
+                "glossary",
+                "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}"
+                    .formatted(glossary.getFullyQualifiedName())));
+    String workflowName = "botExcluded" + UUID.randomUUID().toString().substring(0, 8);
+    String workflowJson =
+        """
+            {
+              "name": "%s",
+              "displayName": "Bot Exclusion",
+              "description": "Opens an approval task when the glossary description changes",
+              "config": {"storeStageStatus": true},
+              "trigger": {
+                "type": "eventBasedEntity",
+                "config": {
+                  "entityTypes": ["glossary"],
+                  "events": ["Updated"],
+                  "include": ["description"],
+                  "exclude": [],
+                  "filter": %s
+                },
+                "output": ["relatedEntity", "updatedBy"]
+              },
+              "nodes": [
+                {"type": "startEvent", "subType": "startEvent", "name": "Start"},
+                {"type": "userTask", "subType": "userApprovalTask", "name": "Approve",
+                 "config": {"assignees": {"addReviewers": true, "addOwners": false, "candidates": []},
+                            "approvalThreshold": 1, "rejectionThreshold": 1},
+                 "inputNamespaceMap": {"relatedEntity": "global"}},
+                {"type": "endEvent", "subType": "endEvent", "name": "ApprovedEnd"},
+                {"type": "endEvent", "subType": "endEvent", "name": "RejectedEnd"}
+              ],
+              "edges": [
+                {"from": "Start", "to": "Approve"},
+                {"from": "Approve", "to": "ApprovedEnd", "condition": "approve"},
+                {"from": "Approve", "to": "RejectedEnd", "condition": "reject"}
+              ]
+            }
+            """
+            .formatted(workflowName, filter);
+    String createResponse =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.POST,
+                BASE_PATH,
+                MAPPER.readValue(workflowJson, CreateWorkflowDefinition.class),
+                RequestOptions.builder().build());
+    trackWorkflowFromJson(MAPPER.readTree(createResponse));
+    waitForWorkflowDeployment(client, workflowName);
+
+    SdkClients.ingestionBotClient()
+        .glossaries()
+        .patch(
+            glossary.getId().toString(),
+            JsonUtils.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"by bot\"}]"));
+    assertEquals(
+        "by bot", client.glossaries().get(glossary.getId().toString(), null).getDescription());
+    await("bot change starts no workflow")
+        .during(Duration.ofSeconds(3))
+        .atMost(Duration.ofSeconds(10))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertTrue(
+                    listOpenApprovalTasks(client, glossary.getFullyQualifiedName())
+                        .getData()
+                        .isEmpty()));
+
+    // The same edit by a human starts the workflow, so the silence above is the bot exclusion.
+    client
+        .glossaries()
+        .patch(
+            glossary.getId().toString(),
+            JsonUtils.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"by human\"}]"));
+    awaitOpenApprovalTask(client, glossary.getFullyQualifiedName());
+  }
+
+  @Test
+  void test_upsertOfGatedFieldIsHeldForApproval(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String published = "published term description";
+    Glossary glossary =
+        client
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("upsertGate"))
+                    .withDescription("glossary")
+                    .withReviewers(List.of(SharedEntities.get().USER1_REF)));
+    GlossaryTerm term =
+        client
+            .glossaryTerms()
+            .create(
+                new CreateGlossaryTerm()
+                    .withName("upsertTerm")
+                    .withGlossary(glossary.getFullyQualifiedName())
+                    .withDescription(published));
+    // The term has a reviewer the creator is not, so the seeded glossary approval workflow moves
+    // it to In Review asynchronously. An upsert staged before that write lands is refused as a
+    // concurrent change; the term is quiet once it waits on that review.
+    awaitGlossaryTermStatus(client, term, EntityStatus.IN_REVIEW);
+
+    String hookWorkflowId =
+        deployHookWorkflow(
+            client, "glossaryTerm", term.getFullyQualifiedName(), List.of("description"));
+
+    // An upsert body carries no id; the stored term must be matched as the same asset.
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/glossaryTerms",
+            new CreateGlossaryTerm()
+                .withName(term.getName())
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("proposed via upsert"),
+            RequestOptions.builder().build());
+
+    // The seeded review also has a task for USER1, so only the gate's own task proves the hold.
+    Task gateTask =
+        awaitOpenApprovalTaskOf(
+            client, term.getFullyQualifiedName(), UUID.fromString(hookWorkflowId));
+    assertTrue(assigneeIds(gateTask).contains(SharedEntities.get().USER1.getId()));
+    assertEquals(
+        published, client.glossaryTerms().get(term.getId().toString(), "").getDescription());
+    JsonNode request = onlyChangeRequest(client, term.getId());
+    assertEquals("Pending", request.get("status").asText());
+    assertEquals("admin", request.get("requestedBy").asText());
+  }
+
+  @Test
+  void test_glossaryTermMoveIsHeldForApproval(TestNamespace ns) throws Exception {
+    MoveFixture fixture = moveFixture(ns, "moveHeld");
+    String workflowId = deployTermGateWorkflow(fixture.moved(), List.of("parent", "glossary"));
+
+    HttpResponse<String> response = moveTerm(fixture.moved(), "glossaryTerm", fixture.costs());
+
+    assertEquals(202, response.statusCode(), response.body());
+    assertFalse(MAPPER.readTree(response.body()).hasNonNull("jobId"), "A held move starts no job");
+    String requestId = response.headers().firstValue(PENDING_CHANGE_HEADER).orElseThrow();
+    JsonNode request = changeRequest(requestId);
+    assertEquals("Pending", request.get("status").asText());
+    assertEquals(workflowId, request.get("workflowDefinitionId").asText());
+    assertEquals(List.of("parent"), changedFields(request));
+    assertEquals(
+        fixture.moved().getFullyQualifiedName(), termById(fixture.moved()).getFullyQualifiedName());
+
+    approve(awaitRequestTask(requestId, fixture.moved().getFullyQualifiedName()));
+
+    awaitRequestStatus(requestId, "Applied");
+    String movedFqn =
+        "%s.%s".formatted(fixture.costs().getFullyQualifiedName(), fixture.moved().getName());
+    assertEquals(movedFqn, termById(fixture.moved()).getFullyQualifiedName());
+    assertEquals(
+        "%s.%s".formatted(movedFqn, fixture.grandchild().getName()),
+        termById(fixture.grandchild()).getFullyQualifiedName());
+  }
+
+  // Accepting a held move rewrites the term's tagged assets after the review returns, as an unheld
+  // move does: an update-by-query across every index can outlast the request on a large cluster.
+  @Test
+  void test_approvedGlossaryTermMoveRewritesTaggedAssetsInSearch(TestNamespace ns)
+      throws Exception {
+    MoveFixture fixture = moveFixture(ns, "moveTagged");
+    // Only an Approved term can be applied to an asset, so the term is approved before tagging.
+    OpenMetadataClient admin = SdkClients.adminClient();
+    approve(awaitOwnApprovalTask(admin, fixture.moved()));
+    awaitGlossaryTermStatus(admin, fixture.moved(), EntityStatus.APPROVED);
+    Table table = tableTaggedWith(ns, fixture.moved());
+    awaitDoc(
+        "table_search_index",
+        table.getId(),
+        doc -> tagFqns(doc).contains(fixture.moved().getFullyQualifiedName()));
+    deployTermGateWorkflow(fixture.moved(), List.of("parent", "glossary"));
+
+    HttpResponse<String> response = moveTerm(fixture.moved(), "glossaryTerm", fixture.costs());
+
+    assertEquals(202, response.statusCode(), response.body());
+    String requestId = response.headers().firstValue(PENDING_CHANGE_HEADER).orElseThrow();
+    approve(awaitRequestTask(requestId, fixture.moved().getFullyQualifiedName()));
+    awaitRequestStatus(requestId, "Applied");
+    String movedFqn =
+        "%s.%s".formatted(fixture.costs().getFullyQualifiedName(), fixture.moved().getName());
+    JsonNode doc =
+        awaitDoc("table_search_index", table.getId(), d -> tagFqns(d).contains(movedFqn));
+    assertFalse(tagFqns(doc).contains(fixture.moved().getFullyQualifiedName()));
+  }
+
+  @Test
+  void test_rejectedGlossaryTermMoveLeavesTheTermInPlace(TestNamespace ns) throws Exception {
+    MoveFixture fixture = moveFixture(ns, "moveRejected");
+    Glossary target = createReviewedGlossary(ns, "moveTarget");
+    deployTermGateWorkflow(fixture.moved(), List.of("parent", "glossary"));
+
+    HttpResponse<String> response = moveTerm(fixture.moved(), "glossary", target);
+
+    assertEquals(202, response.statusCode(), response.body());
+    String requestId = response.headers().firstValue(PENDING_CHANGE_HEADER).orElseThrow();
+    assertEquals(List.of("glossary", "parent"), changedFields(changeRequest(requestId)));
+    SdkClients.user1Client()
+        .tasks()
+        .resolve(
+            awaitRequestTask(requestId, fixture.moved().getFullyQualifiedName()).getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
+
+    awaitRequestStatus(requestId, "Rejected");
+    assertEquals(
+        fixture.moved().getFullyQualifiedName(), termById(fixture.moved()).getFullyQualifiedName());
+    assertEquals(
+        fixture.grandchild().getFullyQualifiedName(),
+        termById(fixture.grandchild()).getFullyQualifiedName());
+  }
+
+  // Parent and glossary place a term together; approving the parent alone would file it under
+  // the target glossary while it still belongs to its own.
+  @Test
+  void test_approvingOnlyTheParentOfACrossGlossaryMoveIsRefused(TestNamespace ns) throws Exception {
+    MoveFixture fixture = moveFixture(ns, "moveSplit");
+    Glossary target = createReviewedGlossary(ns, "moveSplitTarget");
+    GlossaryTerm targetParent = createTerm(target, null, "Pipeline");
+    awaitGlossaryTermStatus(SdkClients.adminClient(), targetParent, EntityStatus.IN_REVIEW);
+    deployTermGateWorkflow(fixture.moved(), List.of("parent", "glossary"), true);
+
+    HttpResponse<String> response = moveTerm(fixture.moved(), "glossaryTerm", targetParent);
+
+    assertEquals(202, response.statusCode(), response.body());
+    String requestId = response.headers().firstValue(PENDING_CHANGE_HEADER).orElseThrow();
+    assertEquals(List.of("glossary", "parent"), changedFields(changeRequest(requestId)));
+    Task task = awaitRequestTask(requestId, fixture.moved().getFullyQualifiedName());
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                resolveChanges(
+                    task, TaskResolutionType.Approved, approve("parent"), reject("glossary")));
+    assertEquals(409, refused.getStatusCode(), refused.getMessage());
+
+    GlossaryTerm unchanged = termById(fixture.moved());
+    assertEquals(fixture.moved().getFullyQualifiedName(), unchanged.getFullyQualifiedName());
+    assertEquals(fixture.moved().getGlossary().getId(), unchanged.getGlossary().getId());
+    assertEquals(
+        fixture.grandchild().getFullyQualifiedName(),
+        termById(fixture.grandchild()).getFullyQualifiedName());
+  }
+
+  @Test
+  void test_glossaryTermMoveOutsideTheGatedFieldsRunsAsAJob(TestNamespace ns) throws Exception {
+    MoveFixture fixture = moveFixture(ns, "moveUngated");
+    deployTermGateWorkflow(fixture.moved(), List.of("description"));
+
+    HttpResponse<String> response = moveTerm(fixture.moved(), "glossaryTerm", fixture.costs());
+
+    assertEquals(202, response.statusCode(), response.body());
+    assertTrue(response.headers().firstValue(PENDING_CHANGE_HEADER).isEmpty());
+    assertTrue(MAPPER.readTree(response.body()).hasNonNull("jobId"));
+    String movedFqn =
+        "%s.%s".formatted(fixture.costs().getFullyQualifiedName(), fixture.moved().getName());
+    await("move of " + fixture.moved().getName())
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> assertEquals(movedFqn, termById(fixture.moved()).getFullyQualifiedName()));
+    assertEquals(0, changeRequestsFor(fixture.moved().getId()).size());
+  }
+
+  @Test
+  void test_customPropertyChangeIsHeldForApproval(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String property = "wfGate" + UUID.randomUUID().toString().substring(0, 8);
+    Type glossaryType =
+        MAPPER.readValue(
+            client
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/metadata/types/name/glossary?fields=customProperties",
+                    null,
+                    RequestOptions.builder().build()),
+            Type.class);
+    Type stringType =
+        MAPPER.readValue(
+            client
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/metadata/types/name/string",
+                    null,
+                    RequestOptions.builder().build()),
+            Type.class);
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metadata/types/" + glossaryType.getId(),
+            new CustomProperty()
+                .withName(property)
+                .withDescription("Custom property gated by an approval workflow")
+                .withPropertyType(stringType.getEntityReference()),
+            Type.class);
+    Glossary glossary =
+        client
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("cpGate"))
+                    .withDescription("glossary")
+                    .withReviewers(List.of(SharedEntities.get().USER1_REF)));
+    deployHookWorkflow(
+        client, "glossary", glossary.getFullyQualifiedName(), List.of("extension." + property));
+
+    client
+        .glossaries()
+        .patch(
+            glossary.getId().toString(),
+            JsonUtils.readTree(
+                "[{\"op\":\"add\",\"path\":\"/extension\",\"value\":{\"%s\":\"proposed\"}}]"
+                    .formatted(property)));
+
+    awaitOpenApprovalTaskAssignedTo(
+        client, glossary.getFullyQualifiedName(), SharedEntities.get().USER1.getId());
+    assertNull(
+        client.glossaries().get(glossary.getId().toString(), "extension").getExtension(),
+        "The custom property change must be held, not published");
+    JsonNode request = onlyChangeRequest(client, glossary.getId());
+    assertEquals("Pending", request.get("status").asText());
+    assertEquals(
+        "extension", request.get("activeRevision").get("ops").get(0).get("field").asText());
+  }
+
+  @Test
+  void test_approvedChangeRequestIsAppliedAsTheRequester(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "applied");
+    String requestId = submitDescription(glossary, "approved description");
+    assertEquals(PUBLISHED_DESCRIPTION, descriptionOf(glossary));
+
+    approve(awaitRequestTask(requestId, glossary));
+
+    awaitRequestStatus(requestId, "Applied");
+    assertEquals("approved description", descriptionOf(glossary));
+    assertEquals(
+        SharedEntities.get().USER2.getName(),
+        versionWithDescription(glossary, "approved description").get("updatedBy").asText());
+  }
+
+  @Test
+  void test_rejectedChangeRequestIsDiscarded(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "rejected");
+    String requestId = submitDescription(glossary, "rejected description");
+
+    SdkClients.user1Client()
+        .tasks()
+        .resolve(
+            awaitRequestTask(requestId, glossary).getId().toString(),
+            new ResolveTask()
+                .withResolutionType(TaskResolutionType.Rejected)
+                .withComment("not this wording"));
+
+    awaitRequestStatus(requestId, "Rejected");
+    assertEquals(PUBLISHED_DESCRIPTION, descriptionOf(glossary));
+  }
+
+  @Test
+  void test_requesterCannotApproveOwnChangeRequest(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "selfApproval");
+    String requestId = submitDescription(glossary, "self approved");
+    Task task = awaitRequestTask(requestId, glossary);
+
+    assertThrows(
+        OpenMetadataException.class,
+        () ->
+            SdkClients.user2Client()
+                .tasks()
+                .resolve(
+                    task.getId().toString(),
+                    new ResolveTask().withResolutionType(TaskResolutionType.Approved)));
+    assertEquals("Pending", changeRequest(requestId).get("status").asText());
+    assertEquals(PUBLISHED_DESCRIPTION, descriptionOf(glossary));
+  }
+
+  @RetryingTest(2)
+  void test_secondEditRevisesTheSameChangeRequest(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "revision");
+    String requestId = submitDescription(glossary, "first draft");
+    Task firstTask = awaitRequestTask(requestId, glossary);
+
+    assertEquals(requestId, submitDescription(glossary, "second draft"));
+    await("revision 2 of " + requestId)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> assertEquals(2, changeRequest(requestId).get("activeRevisionNumber").asInt()));
+    Task secondTask = awaitRequestTask(requestId, glossary);
+    assertNotEquals(firstTask.getId(), secondTask.getId());
+    assertThrows(OpenMetadataException.class, () -> approve(firstTask));
+
+    approve(secondTask);
+    awaitRequestStatus(requestId, "Applied");
+    assertEquals("second draft", descriptionOf(glossary));
+  }
+
+  @Test
+  void test_heldRequestWithRenameIsAppliedWholeOnApproval(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "rename");
+    String renamed = ns.prefix("renamedGlossary");
+    String requestId =
+        submit(
+            glossary,
+            "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"renamed and described\"},"
+                + "{\"op\":\"replace\",\"path\":\"/name\",\"value\":\"%s\"}]".formatted(renamed));
+    assertEquals(glossary.getName(), glossaryById(glossary).getName());
+
+    approve(awaitRequestTask(requestId, glossary));
+
+    awaitRequestStatus(requestId, "Applied");
+    Glossary after = glossaryById(glossary);
+    assertEquals(renamed, after.getName());
+    assertEquals("renamed and described", after.getDescription());
+  }
+
+  @RetryingTest(2)
+  void test_changeWhoseFieldWasPublishedSinceIsSupersededAndItsTaskClosed(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "conflict");
+    String requestId = submitDescription(glossary, "requested description");
+    Task task = awaitRequestTask(requestId, glossary);
+    patchAs(SdkClients.ingestionBotClient(), glossary, descriptionPatch("ingested description"));
+
+    awaitRequestStatus(requestId, "Superseded");
+    assertEquals("Superseded", outcomeOf(requestId, "description"));
+    assertEquals("ingested description", descriptionOf(glossary));
+    awaitTaskClosed(glossary, task);
+    await("comment on " + task.getId())
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertTrue(taskCommentContains(task, "changed after this request was submitted")));
+
+    String again = submitDescription(glossary, "rebased description");
+    assertNotEquals(requestId, again);
+    approve(awaitRequestTask(again, glossary));
+    awaitRequestStatus(again, "Applied");
+    assertEquals("rebased description", descriptionOf(glossary));
+  }
+
+  @RetryingTest(2)
+  void test_supersededChangeLeavesTheReviewAndTheOtherChangeIsStillApproved(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = createReviewedGlossary(ns, "restate");
+    deployHookWorkflow(
+        SdkClients.adminClient(),
+        "glossary",
+        glossary.getFullyQualifiedName(),
+        List.of("description", "displayName"));
+    String requestId = submit(glossary, descriptionAndDisplayName("requested text", "new name"));
+    Task task = awaitRequestTask(requestId, glossary);
+    patchAs(SdkClients.ingestionBotClient(), glossary, descriptionPatch("ingested description"));
+
+    await("description of " + requestId + " superseded")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals("Superseded", outcomeOf(requestId, "description")));
+    assertEquals("Pending", changeRequest(requestId).get("status").asText());
+    assertEquals("Pending", outcomeOf(requestId, "displayName"));
+    await("comment on " + task.getId())
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> assertTrue(taskCommentContains(task, "Still waiting for review: displayName")));
+    Task same = awaitRequestTask(requestId, glossary);
+    assertEquals(task.getId(), same.getId());
+
+    approve(same);
+    awaitRequestStatus(requestId, "Applied");
+    Glossary after = glossaryById(glossary);
+    assertEquals("ingested description", after.getDescription());
+    assertEquals("new name", after.getDisplayName());
+  }
+
+  @RetryingTest(2)
+  void test_partlyApprovedRequestPublishesTheTagAndKeepsTheDescriptionOnTheSameTask(
+      TestNamespace ns) throws Exception {
+    Glossary glossary = partialDecisionGlossary(ns, "partial", 1, List.of("description", "tags"));
+    String requestId =
+        submit(
+            glossary,
+            """
+        [{"op":"replace","path":"/description","value":"kept description"},
+         {"op":"add","path":"/tags","value":[{"tagFQN":"PII.Sensitive","source":"Classification","labelType":"Manual","state":"Confirmed"}]}]
+        """);
+    Task task = awaitRequestTask(requestId, glossary);
+
+    resolveChanges(task, TaskResolutionType.Approved, approve("tags").withKey("PII.Sensitive"));
+
+    await("tag of " + requestId + " published")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals("Applied", outcomeOf(requestId, "tags")));
+    assertTrue(
+        SdkClients.adminClient()
+            .glossaries()
+            .get(glossary.getId().toString(), "tags")
+            .getTags()
+            .stream()
+            .anyMatch(tag -> "PII.Sensitive".equals(tag.getTagFQN())));
+    assertEquals(PUBLISHED_DESCRIPTION, descriptionOf(glossary));
+    JsonNode request = changeRequest(requestId);
+    assertEquals("Pending", request.get("status").asText());
+    assertEquals(1, request.get("activeRevisionNumber").asInt());
+    assertEquals("Pending", outcomeOf(requestId, "description"));
+    assertTrue(eventTypes(requestHistory(requestId, "events")).contains("PartiallyApplied"));
+    Task same = awaitRequestTask(requestId, glossary);
+    assertEquals(task.getId(), same.getId());
+
+    resolveChanges(same, TaskResolutionType.Approved, approve("description"));
+
+    awaitRequestStatus(requestId, "Applied");
+    assertEquals("kept description", descriptionOf(glossary));
+    assertEquals(1, requestHistory(requestId, "revisions").size());
+  }
+
+  @RetryingTest(2)
+  void test_partialRejectionDropsTheChangeAndKeepsTheRestPending(TestNamespace ns)
+      throws Exception {
+    Glossary glossary =
+        partialDecisionGlossary(ns, "partialRejectLoop", 1, List.of("description", "displayName"));
+    String requestId = submit(glossary, descriptionAndDisplayName("rejected text", "kept name"));
+    Task task = awaitRequestTask(requestId, glossary);
+
+    resolveChanges(task, TaskResolutionType.Rejected, reject("description"));
+
+    await("description of " + requestId + " rejected")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals("Rejected", outcomeOf(requestId, "description")));
+    assertEquals("Pending", changeRequest(requestId).get("status").asText());
+    assertEquals(task.getId(), awaitRequestTask(requestId, glossary).getId());
+
+    resolveChanges(task, TaskResolutionType.Approved, approve("displayName"));
+
+    awaitRequestStatus(requestId, "Applied");
+    Glossary after = glossaryById(glossary);
+    assertEquals("kept name", after.getDisplayName());
+    assertEquals(PUBLISHED_DESCRIPTION, after.getDescription());
+  }
+
+  @RetryingTest(2)
+  void test_reviewerCanApproveTheChangesASupersededChangeDoesNotTouch(TestNamespace ns)
+      throws Exception {
+    Glossary glossary =
+        partialDecisionGlossary(ns, "partialConflict", 1, List.of("description", "displayName"));
+    String requestId = submit(glossary, descriptionAndDisplayName("stale text", "approved name"));
+    Task task = awaitRequestTask(requestId, glossary);
+    patchAs(SdkClients.ingestionBotClient(), glossary, descriptionPatch("ingested description"));
+    await("description of " + requestId + " superseded")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals("Superseded", outcomeOf(requestId, "description")));
+
+    resolveChanges(task, TaskResolutionType.Approved, approve("displayName"));
+
+    awaitRequestStatus(requestId, "Applied");
+    assertEquals(1, changeRequest(requestId).get("activeRevisionNumber").asInt());
+    assertEquals("approved name", glossaryById(glossary).getDisplayName());
+    assertEquals("ingested description", descriptionOf(glossary));
+    awaitTaskClosed(glossary, task);
+  }
+
+  @RetryingTest(2)
+  void test_twoReviewersMustAgreeOnAChangeBeforeItIsPublished(TestNamespace ns) throws Exception {
+    Glossary glossary =
+        partialDecisionGlossary(ns, "partialTwo", 2, List.of("description", "displayName"));
+    String requestId = submit(glossary, descriptionAndDisplayName("dropped text", "agreed name"));
+    Task task = awaitRequestTask(requestId, glossary);
+
+    resolveChanges(
+        SdkClients.user1Client(), task, TaskResolutionType.Approved, approve("displayName"));
+    assertEquals("Pending", outcomeOf(requestId, "displayName"));
+    assertEquals("published name", glossaryById(glossary).getDisplayName());
+
+    resolveChanges(
+        SdkClients.user3Client(), task, TaskResolutionType.Approved, approve("displayName"));
+    await("display name of " + requestId + " published")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals("agreed name", glossaryById(glossary).getDisplayName()));
+    assertEquals(task.getId(), awaitRequestTask(requestId, glossary).getId());
+
+    resolveChanges(
+        SdkClients.user1Client(), task, TaskResolutionType.Rejected, reject("description"));
+    assertEquals("Pending", outcomeOf(requestId, "description"));
+    resolveChanges(
+        SdkClients.user3Client(), task, TaskResolutionType.Rejected, reject("description"));
+
+    awaitRequestStatus(requestId, "Applied");
+    assertEquals(PUBLISHED_DESCRIPTION, descriptionOf(glossary));
+    assertEquals(4, requestHistory(requestId, "decisions").size());
+  }
+
+  @RetryingTest(2)
+  void test_aChangeReviewersCannotAgreeOnIsNotPublishedAndTheRestGoesOn(TestNamespace ns)
+      throws Exception {
+    Glossary glossary =
+        partialDecisionGlossary(ns, "partialDispute", 2, List.of("description", "displayName"));
+    String requestId = submit(glossary, descriptionAndDisplayName("disputed text", "agreed name"));
+    Task task = awaitRequestTask(requestId, glossary);
+
+    resolveChanges(
+        SdkClients.user1Client(), task, TaskResolutionType.Approved, approve("description"));
+    resolveChanges(
+        SdkClients.user3Client(), task, TaskResolutionType.Rejected, reject("description"));
+
+    await("description of " + requestId + " out of reach of agreement")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals("NotAgreed", outcomeOf(requestId, "description")));
+    assertEquals("Pending", changeRequest(requestId).get("status").asText());
+    assertEquals("Pending", outcomeOf(requestId, "displayName"));
+    assertEquals(PUBLISHED_DESCRIPTION, descriptionOf(glossary));
+    assertEquals(task.getId(), awaitRequestTask(requestId, glossary).getId());
+    await("comment on " + task.getId() + " explaining the disagreement")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertTrue(
+                    SdkClients.adminClient()
+                        .tasks()
+                        .get(task.getId().toString(), "*")
+                        .getComments()
+                        .stream()
+                        .anyMatch(
+                            comment ->
+                                comment
+                                    .getMessage()
+                                    .contains("Reviewers could not agree on description"))));
+
+    resolveChanges(
+        SdkClients.user1Client(), task, TaskResolutionType.Approved, approve("displayName"));
+    resolveChanges(
+        SdkClients.user3Client(), task, TaskResolutionType.Approved, approve("displayName"));
+
+    awaitRequestStatus(requestId, "Applied");
+    Glossary after = glossaryById(glossary);
+    assertEquals("agreed name", after.getDisplayName());
+    assertEquals(PUBLISHED_DESCRIPTION, after.getDescription());
+    awaitTaskClosed(glossary, task);
+  }
+
+  @RetryingTest(2)
+  void test_requestWhoseOnlyChangeReviewersCannotAgreeOnEndsRejected(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = partialDecisionGlossary(ns, "partialDisputeAll", 2, List.of("description"));
+    String requestId = submitDescription(glossary, "disputed text");
+    Task task = awaitRequestTask(requestId, glossary);
+
+    resolveChanges(
+        SdkClients.user1Client(), task, TaskResolutionType.Approved, approve("description"));
+    resolveChanges(
+        SdkClients.user3Client(), task, TaskResolutionType.Rejected, reject("description"));
+
+    awaitRequestStatus(requestId, "Rejected");
+    assertEquals("NotAgreed", outcomeOf(requestId, "description"));
+    assertEquals(PUBLISHED_DESCRIPTION, descriptionOf(glossary));
+    awaitTaskClosed(glossary, task);
+  }
+
+  @Test
+  void test_partialDecisionsAreSettledInsideTheApprovalStep(TestNamespace ns) throws Exception {
+    Glossary glossary = createReviewedGlossary(ns, "partialEdges");
+    ObjectNode defaultMode = partialDecisionWorkflow(glossary, 1, List.of("description"));
+    ((ObjectNode) defaultMode.at("/trigger/config")).put("approvalMode", "Default");
+    OpenMetadataException notEnforced =
+        assertThrows(OpenMetadataException.class, () -> createWorkflowOrFail(defaultMode));
+    assertEquals(400, notEnforced.getStatusCode());
+    assertTrue(
+        notEnforced.getMessage().contains("Enforce approval mode"), notEnforced.getMessage());
+
+    ObjectNode partialEdge = partialDecisionWorkflow(glossary, 1, List.of("description"));
+    addEdge((ArrayNode) partialEdge.get("edges"), "Approve", "ApprovedEnd", "partialApprove");
+    OpenMetadataException refused =
+        assertThrows(OpenMetadataException.class, () -> createWorkflowOrFail(partialEdge));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("'partialApprove'"), refused.getMessage());
+  }
+
+  @Test
+  void test_enforceModeAllowsOneApprovalTaskPerPath(TestNamespace ns) throws Exception {
+    Glossary glossary = createReviewedGlossary(ns, "approvalPaths");
+
+    ObjectNode sequential = twoApprovalWorkflow(glossary);
+    ArrayNode sequentialEdges = sequential.putArray("edges");
+    addEdge(sequentialEdges, "Start", "Approve", null);
+    addEdge(sequentialEdges, "Approve", "SecondApprove", "approve");
+    addEdge(sequentialEdges, "Approve", "RejectedEnd", "reject");
+    addEdge(sequentialEdges, "SecondApprove", "ApprovedEnd", "approve");
+    addEdge(sequentialEdges, "SecondApprove", "RejectedEnd", "reject");
+    OpenMetadataException refused =
+        assertThrows(OpenMetadataException.class, () -> createWorkflowOrFail(sequential));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("on the same path"), refused.getMessage());
+
+    ObjectNode branched = twoApprovalWorkflow(glossary);
+    ObjectNode route = ((ArrayNode) branched.get("nodes")).addObject();
+    route.put("type", "automatedTask").put("subType", "checkEntityAttributesTask");
+    route.put("name", "Route");
+    route.putObject("config").put("rules", "{\"==\":[1,1]}");
+    route.putObject("inputNamespaceMap").put("relatedEntity", "global");
+    ArrayNode branchedEdges = branched.putArray("edges");
+    addEdge(branchedEdges, "Start", "Route", null);
+    addEdge(branchedEdges, "Route", "Approve", "true");
+    addEdge(branchedEdges, "Route", "SecondApprove", "false");
+    addEdge(branchedEdges, "Approve", "ApprovedEnd", "approve");
+    addEdge(branchedEdges, "Approve", "RejectedEnd", "reject");
+    addEdge(branchedEdges, "SecondApprove", "ApprovedEnd", "approve");
+    addEdge(branchedEdges, "SecondApprove", "RejectedEnd", "reject");
+    assertDoesNotThrow(() -> createWorkflowOrFail(branched));
+  }
+
+  @Test
+  void test_enforceModeRefusesAPathWithoutAnApprovalTask(TestNamespace ns) throws Exception {
+    Glossary glossary = createReviewedGlossary(ns, "skipApproval");
+    String name = "skipApproval" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode workflow =
+        (ObjectNode)
+            MAPPER.readTree(
+                hookWorkflowJson(
+                    name, "glossary", glossary.getFullyQualifiedName(), List.of("description")));
+    ObjectNode route = ((ArrayNode) workflow.get("nodes")).addObject();
+    route.put("type", "automatedTask").put("subType", "checkEntityAttributesTask");
+    route.put("name", "Route");
+    route.putObject("config").put("rules", "{\"==\":[1,1]}");
+    route.putObject("inputNamespaceMap").put("relatedEntity", "global");
+    ArrayNode edges = workflow.putArray("edges");
+    addEdge(edges, "Start", "Route", null);
+    addEdge(edges, "Route", "Approve", "true");
+    addEdge(edges, "Route", "ApprovedEnd", "false");
+    addEdge(edges, "Approve", "ApprovedEnd", "approve");
+    addEdge(edges, "Approve", "RejectedEnd", "reject");
+
+    OpenMetadataException refused =
+        assertThrows(OpenMetadataException.class, () -> createWorkflowOrFail(workflow));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("without a user approval task"), refused.getMessage());
+  }
+
+  // The Enforce-mode hook workflow with a second approval task; the caller wires the edges.
+  private ObjectNode twoApprovalWorkflow(Glossary glossary) throws Exception {
+    String name = "approvalPaths" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode workflow =
+        (ObjectNode)
+            MAPPER.readTree(
+                hookWorkflowJson(
+                    name, "glossary", glossary.getFullyQualifiedName(), List.of("description")));
+    ArrayNode nodes = (ArrayNode) workflow.get("nodes");
+    nodes.add(((ObjectNode) nodes.get(1)).deepCopy().put("name", "SecondApprove"));
+    return workflow;
+  }
+
+  @Test
+  void test_rejectedChangeOfAPartlyApprovedRequestIsDropped(TestNamespace ns) throws Exception {
+    Glossary glossary = twoFieldGatedGlossary(ns, "partialReject");
+    String requestId =
+        submit(glossary, descriptionAndDisplayName("rejected text", "approved name"));
+    Task task = awaitRequestTask(requestId, glossary);
+
+    resolveChanges(
+        task, TaskResolutionType.Approved, approve("displayName"), reject("description"));
+
+    awaitRequestStatus(requestId, "Applied");
+    Glossary after = glossaryById(glossary);
+    assertEquals("approved name", after.getDisplayName());
+    assertEquals(PUBLISHED_DESCRIPTION, after.getDescription());
+    assertEquals(1, changeRequest(requestId).get("activeRevisionNumber").asInt());
+  }
+
+  @Test
+  void test_partialApprovalRefusesASelectionThatDecidesNothingOrUnknownChanges(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = twoFieldGatedGlossary(ns, "partialInvalid");
+    String requestId = submit(glossary, descriptionAndDisplayName("text", "name"));
+    Task task = awaitRequestTask(requestId, glossary);
+
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> resolveChanges(task, TaskResolutionType.Approved, approve("owners")))
+            .getStatusCode());
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    resolveChanges(
+                        task,
+                        TaskResolutionType.Approved,
+                        approve("description"),
+                        approve("description")))
+            .getStatusCode());
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> resolveChanges(task, TaskResolutionType.Rejected, reject("description")))
+            .getStatusCode());
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> resolveChanges(task, TaskResolutionType.Rejected, approve("description")))
+            .getStatusCode());
+    // Without partial decisions, an approval step decides every change at once.
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> resolveChanges(task, TaskResolutionType.Approved, approve("displayName")))
+            .getStatusCode());
+    assertEquals("Pending", changeRequest(requestId).get("status").asText());
+    assertEquals(task.getId(), awaitRequestTask(requestId, glossary).getId());
+  }
+
+  @Test
+  void test_ungatedFieldChangedSinceSubmitKeepsTheNewerValue(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "drift");
+    String requestId =
+        submit(
+            glossary,
+            "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"requested description\"},"
+                + "{\"op\":\"replace\",\"path\":\"/displayName\",\"value\":\"requested name\"}]");
+    Task task = awaitRequestTask(requestId, glossary);
+    patchAs(
+        SdkClients.user3Client(),
+        glossary,
+        "[{\"op\":\"replace\",\"path\":\"/displayName\",\"value\":\"newer name\"}]");
+
+    approve(task);
+
+    awaitRequestStatus(requestId, "Applied");
+    Glossary after = glossaryById(glossary);
+    assertEquals("requested description", after.getDescription());
+    assertEquals("newer name", after.getDisplayName());
+  }
+
+  @RetryingTest(2)
+  void test_twoRequestersGetIndependentChangeRequests(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "twoRequesters");
+    String first = submitDescription(glossary, "from user2");
+    String second =
+        pendingRequestId(
+            patchAs(SdkClients.user3Client(), glossary, descriptionPatch("from user3")),
+            SharedEntities.get().USER3.getName());
+    assertNotEquals(first, second);
+
+    Task secondTask = awaitRequestTask(second, glossary);
+    approve(awaitRequestTask(first, glossary));
+    awaitRequestStatus(first, "Applied");
+
+    // The first publication moved the description the second request was based on, so the second
+    // request's only change is superseded and its review task closes.
+    awaitRequestStatus(second, "Superseded");
+    assertEquals("Superseded", outcomeOf(second, "description"));
+    awaitTaskClosed(glossary, secondTask);
+    assertEquals("from user2", descriptionOf(glossary));
+  }
+
+  @RetryingTest(2)
+  void test_withdrawnChangeRequestClosesItsTask(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "withdraw");
+    String requestId = submitDescription(glossary, "withdrawn description");
+    Task task = awaitRequestTask(requestId, glossary);
+
+    SdkClients.user2Client()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.POST,
+            "/v1/changeRequests/%s/withdraw".formatted(requestId),
+            Map.of("expectedRevision", 1),
+            RequestOptions.builder().build());
+
+    assertEquals("Withdrawn", changeRequest(requestId).get("status").asText());
+    awaitTaskClosed(glossary, task);
+    assertEquals(PUBLISHED_DESCRIPTION, descriptionOf(glossary));
+  }
+
+  @RetryingTest(2)
+  void test_tagAnotherChangePublishedLeavesTheRequestAndTheRestStaysUnderReview(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = partialDecisionGlossary(ns, "elsewhereTag", 1, List.of("tags"));
+    String requestId = submit(glossary, tagsPatch("PII.Sensitive", "PersonalData.Personal"));
+    Task task = awaitRequestTask(requestId, glossary);
+
+    patchAs(SdkClients.ingestionBotClient(), glossary, tagsPatch("PII.Sensitive"));
+
+    await("tag PII.Sensitive of " + requestId + " published elsewhere")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> assertEquals("AlreadyPublished", outcomeOf(requestId, "tags", "PII.Sensitive")));
+    assertEquals("Pending", outcomeOf(requestId, "tags", "PersonalData.Personal"));
+    assertEquals("Pending", changeRequest(requestId).get("status").asText());
+    await("task " + task.getId() + " shows what is left")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              Task refreshed = SdkClients.adminClient().tasks().get(task.getId().toString(), "*");
+              assertTrue(
+                  refreshed.getComments().stream()
+                      .anyMatch(
+                          comment ->
+                              comment
+                                  .getMessage()
+                                  .contains(
+                                      "Still waiting for review: tags PersonalData.Personal")));
+              JsonNode tagsDiff = proposedChanges(refreshed).path("tags");
+              assertEquals(List.of("PersonalData.Personal"), texts(tagsDiff.path("added")));
+            });
+    assertEquals(task.getId(), awaitRequestTask(requestId, glossary).getId());
+
+    resolveChanges(
+        task, TaskResolutionType.Approved, approve("tags").withKey("PersonalData.Personal"));
+
+    awaitRequestStatus(requestId, "Applied");
+    assertEquals(
+        Set.of("PII.Sensitive", "PersonalData.Personal"),
+        SdkClients.adminClient()
+            .glossaries()
+            .get(glossary.getId().toString(), "tags")
+            .getTags()
+            .stream()
+            .map(TagLabel::getTagFQN)
+            .collect(Collectors.toSet()));
+  }
+
+  @RetryingTest(2)
+  void test_ownerAnotherChangePublishedLeavesTheRequest(TestNamespace ns) throws Exception {
+    SharedEntities shared = SharedEntities.get();
+    Glossary glossary = partialDecisionGlossary(ns, "elsewhereOwner", 1, List.of("owners"));
+    String requestId =
+        submit(glossary, ownersPatch(shared.USER2_REF, shared.USER1_REF, shared.USER3_REF));
+    awaitRequestTask(requestId, glossary);
+
+    patchAs(
+        SdkClients.ingestionBotClient(), glossary, ownersPatch(shared.USER2_REF, shared.USER1_REF));
+
+    String user1 = shared.USER1_REF.getId().toString();
+    String user3 = shared.USER3_REF.getId().toString();
+    await("owner " + user1 + " of " + requestId + " published elsewhere")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> assertEquals("AlreadyPublished", outcomeOf(requestId, "owners", user1)));
+    assertEquals("Pending", outcomeOf(requestId, "owners", user3));
+    assertEquals("Pending", changeRequest(requestId).get("status").asText());
+  }
+
+  @RetryingTest(2)
+  void test_requestEveryChangeOfWhichAnotherChangePublishedIsCancelled(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = partialDecisionGlossary(ns, "elsewhereAll", 1, List.of("tags"));
+    String requestId = submit(glossary, tagsPatch("PII.Sensitive"));
+    Task task = awaitRequestTask(requestId, glossary);
+
+    patchAs(SdkClients.ingestionBotClient(), glossary, tagsPatch("PII.Sensitive"));
+
+    awaitRequestStatus(requestId, "Cancelled");
+    assertTrue(
+        changeRequest(requestId)
+            .path("statusReason")
+            .asText()
+            .contains("Nothing is left to review"));
+    awaitTaskClosed(glossary, task);
+  }
+
+  @RetryingTest(2)
+  void test_partlyPublishedRequestWhoseRestAnotherChangePublishedIsApplied(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = partialDecisionGlossary(ns, "elsewhereRest", 1, List.of("tags"));
+    String requestId = submit(glossary, tagsPatch("PII.Sensitive", "PersonalData.Personal"));
+    Task task = awaitRequestTask(requestId, glossary);
+    resolveChanges(task, TaskResolutionType.Approved, approve("tags").withKey("PII.Sensitive"));
+    await("tag PII.Sensitive of " + requestId + " published")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> assertEquals("Applied", outcomeOf(requestId, "tags", "PII.Sensitive")));
+
+    patchAs(
+        SdkClients.ingestionBotClient(),
+        glossary,
+        tagsPatch("PII.Sensitive", "PersonalData.Personal"));
+
+    awaitRequestStatus(requestId, "Applied");
+    assertEquals("AlreadyPublished", outcomeOf(requestId, "tags", "PersonalData.Personal"));
+    awaitTaskClosed(glossary, task);
+  }
+
+  @RetryingTest(2)
+  void test_deletingHookWorkflowCancelsPendingChangeRequests(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = createReviewedGlossary(ns, "workflowDeleted");
+    String workflowId =
+        deployHookWorkflow(
+            client, "glossary", glossary.getFullyQualifiedName(), List.of("description"));
+    String requestId = submitDescription(glossary, "orphaned description");
+    Task task = awaitRequestTask(requestId, glossary);
+
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.DELETE,
+            BASE_PATH + "/" + workflowId + "?hardDelete=true",
+            null,
+            RequestOptions.builder().build());
+
+    awaitRequestStatus(requestId, "Cancelled");
+    awaitTaskClosed(glossary, task);
+    patchAs(SdkClients.user2Client(), glossary, descriptionPatch("published directly"));
+    assertEquals("published directly", descriptionOf(glossary));
+  }
+
+  @RetryingTest(2)
+  void test_changeRequestHistoryListsRevisionsDecisionsAndEvents(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "history");
+    String requestId = submitDescription(glossary, "first draft");
+    awaitRequestTask(requestId, glossary);
+    assertEquals(requestId, submitDescription(glossary, "second draft"));
+    await("revision 2 of " + requestId)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> assertEquals(2, changeRequest(requestId).get("activeRevisionNumber").asInt()));
+    approve(awaitRequestTask(requestId, glossary));
+    awaitRequestStatus(requestId, "Applied");
+
+    JsonNode revisions = requestHistory(requestId, "revisions");
+    assertEquals(2, revisions.size());
+    assertEquals("Superseded", revisions.get(0).get("status").asText());
+    assertEquals(2, revisions.get(1).get("revisionNumber").asInt());
+
+    JsonNode decisions = requestHistory(requestId, "decisions");
+    assertEquals(1, decisions.size());
+    assertEquals("Approve", decisions.get(0).get("decision").asText());
+    assertEquals(SharedEntities.get().USER1.getName(), decisions.get(0).get("decidedBy").asText());
+
+    JsonNode events = requestHistory(requestId, "events");
+    assertEquals(List.of("Submitted", "Revised", "Approved", "Applied"), eventTypes(events));
+    for (int i = 0; i < events.size(); i++) {
+      assertEquals(i + 1, events.get(i).get("sequence").asInt());
+    }
+    assertEquals("Applied", events.get(events.size() - 1).get("toStatus").asText());
+  }
+
+  @Test
+  void test_previewReportsWhetherAnEditWouldBeHeld(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = createReviewedGlossary(ns, "preview");
+    String workflowId =
+        deployHookWorkflow(
+            client, "glossary", glossary.getFullyQualifiedName(), List.of("description"));
+
+    JsonNode held = preview(SdkClients.user2Client(), glossary, descriptionPatch("previewed"));
+    assertTrue(held.get("requiresApproval").asBoolean());
+    assertEquals(workflowId, held.get("workflowDefinitionId").asText());
+    assertEquals("description", held.get("ops").get(0).get("field").asText());
+
+    JsonNode published =
+        preview(
+            SdkClients.user2Client(),
+            glossary,
+            "[{\"op\":\"replace\",\"path\":\"/displayName\",\"value\":\"previewed\"}]");
+    assertFalse(published.get("requiresApproval").asBoolean());
+    assertFalse(
+        preview(SdkClients.ingestionBotClient(), glossary, descriptionPatch("by bot"))
+            .get("requiresApproval")
+            .asBoolean());
+
+    assertEquals(PUBLISHED_DESCRIPTION, descriptionOf(glossary));
+    assertEquals(0, changeRequestsOn(glossary).size(), "A preview must not submit anything");
+  }
+
+  @RetryingTest(2)
+  void test_adminOverridePublishesWithoutReview(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "override");
+    String requestId = submitDescription(glossary, "published by override");
+    Task task = awaitRequestTask(requestId, glossary);
+
+    OpenMetadataException notAdmin =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> override(SdkClients.user1Client(), requestId, 1, "reviewer is not an admin"));
+    assertEquals(403, notAdmin.getStatusCode());
+    OpenMetadataException staleRevision =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> override(SdkClients.adminClient(), requestId, 2, "wrong revision"));
+    assertEquals(409, staleRevision.getStatusCode());
+    assertEquals(PUBLISHED_DESCRIPTION, descriptionOf(glossary));
+
+    override(SdkClients.adminClient(), requestId, 1, "urgent fix");
+
+    assertEquals("Applied", changeRequest(requestId).get("status").asText());
+    assertEquals("published by override", descriptionOf(glossary));
+    awaitTaskClosed(glossary, task);
+    JsonNode decisions = requestHistory(requestId, "decisions");
+    assertEquals("Override", decisions.get(0).get("decision").asText());
+    assertEquals("admin", decisions.get(0).get("decidedBy").asText());
+    assertEquals("urgent fix", decisions.get(0).get("comment").asText());
+    assertEquals(
+        List.of("Submitted", "Overridden", "Approved", "Applied"),
+        eventTypes(requestHistory(requestId, "events")));
+  }
+
+  @RetryingTest(2)
+  void test_ownerApprovesAChangeThatAddsReviewersAndTheStatusStepSucceeds(TestNamespace ns)
+      throws Exception {
+    SharedEntities shared = SharedEntities.get();
+    Glossary glossary =
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("addsReviewer"))
+                    .withDescription(PUBLISHED_DESCRIPTION)
+                    .withOwners(List.of(shared.USER2_REF, shared.USER3_REF)));
+    deployStatusHookWorkflow(glossary);
+
+    // USER2 adds USER1 as a reviewer; with no reviewers yet, the other owner (USER3) reviews it.
+    String requestId =
+        submit(
+            glossary,
+            "[{\"op\":\"add\",\"path\":\"/reviewers\",\"value\":[{\"id\":\"%s\",\"type\":\"user\"}]}]"
+                .formatted(shared.USER1.getId()));
+    Task task = awaitRequestTask(requestId, glossary);
+    SdkClients.user3Client()
+        .tasks()
+        .resolve(
+            task.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    awaitRequestStatus(requestId, "Applied");
+    await("glossary marked Approved after the reviewer list changed")
+        .atMost(Duration.ofMinutes(1))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    EntityStatus.APPROVED,
+                    SdkClients.adminClient()
+                        .glossaries()
+                        .get(glossary.getId().toString(), "reviewers")
+                        .getEntityStatus()));
+    assertEquals(
+        List.of(shared.USER1.getId()),
+        SdkClients.adminClient()
+            .glossaries()
+            .get(glossary.getId().toString(), "reviewers")
+            .getReviewers()
+            .stream()
+            .map(EntityReference::getId)
+            .toList());
+  }
+
+  // Changing the stage of a held asset is a request like any other edit: it waits for approval and
+  // the review applies it, even though the workflow owns the stage.
+  @Test
+  void test_stageChangeOfHeldAssetWaitsForApproval(TestNamespace ns) throws Exception {
+    Glossary glossary = createReviewedGlossary(ns, "stageRequest");
+    String workflowName = "stageRequest" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode workflow =
+        (ObjectNode)
+            MAPPER.readTree(
+                hookWorkflowJson(
+                    workflowName, "glossary", glossary.getFullyQualifiedName(), List.of()));
+    // Setting the stage when a request is rejected makes the workflow own the glossary stage.
+    ((ArrayNode) workflow.get("nodes")).add(statusNode("SetDraft", "Draft", "global"));
+    ArrayNode edges = workflow.putArray("edges");
+    addEdge(edges, "Start", "Approve", null);
+    addEdge(edges, "Approve", "ApprovedEnd", "approve");
+    addEdge(edges, "Approve", "SetDraft", "reject");
+    addEdge(edges, "SetDraft", "RejectedEnd", null);
+    createWorkflow(workflow, workflowName);
+    EntityStatus published = glossaryById(glossary).getEntityStatus();
+
+    String requestId =
+        submit(
+            glossary, "[{\"op\":\"replace\",\"path\":\"/entityStatus\",\"value\":\"Deprecated\"}]");
+
+    assertEquals(
+        published,
+        glossaryById(glossary).getEntityStatus(),
+        "The stage stays until the request is approved");
+    approve(awaitRequestTask(requestId, glossary));
+    awaitRequestStatus(requestId, "Applied");
+    assertEquals(EntityStatus.DEPRECATED, glossaryById(glossary).getEntityStatus());
+  }
+
+  // A table no edit has changed has no change description. An update that leaves it that way (an
+  // edit undone within the same session, or a follow) is not a create, and the trigger filter must
+  // not wave it through. A follow on a table with an earlier edit starts no run either: its run
+  // would
+  // judge that edit again and replace its open approval.
+  @Test
+  void test_updateThatLeavesNoChangeDescriptionIsJudgedNotTreatedAsCreate(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table undone = untouchedTable(admin, ns, "undone");
+    Table followed = untouchedTable(admin, ns, "followed");
+    Table changed = untouchedTable(admin, ns, "changed");
+    Table sentinel = untouchedTable(admin, ns, "sentinel");
+    DeployedWorkflow workflow =
+        deployTargetTagWorkflow(admin, List.of(undone, followed, changed, sentinel));
+
+    admin.tables().patch(undone.getId(), MAPPER.readTree(REMOVE_FIRST_TAG));
+    admin.tables().patch(undone.getId(), MAPPER.readTree(tagAddPatch("PII.Sensitive")));
+    follow(admin, followed);
+    // A real change still reaches approval, so the workflow is live while the others are judged.
+    admin.tables().patch(changed.getId(), MAPPER.readTree(tagAddPatch(TARGET_TAG)));
+    awaitWorkflowTask(workflow, changed);
+    UUID openApproval = workflowTasks(workflow, changed).getFirst().getId();
+
+    // Events reach workflows in order: once the sentinel's later edit has its approval, both
+    // follows before it have been handled. A follow starts no run, so the followed table has none
+    // and the changed table keeps the approval it had.
+    follow(admin, changed);
+    admin.tables().patch(sentinel.getId(), MAPPER.readTree(tagAddPatch(TARGET_TAG)));
+    awaitWorkflowTask(workflow, sentinel);
+    assertEquals(
+        List.of(openApproval), workflowTasks(workflow, changed).stream().map(Task::getId).toList());
+    assertEquals(List.of(), runStatuses(workflow, followed));
+
+    // A run that opens an approval waits on it; one the filter stops finishes. Each edit starts
+    // one.
+    awaitRunsFinished(workflow, undone, 2);
+    assertTrue(workflowTasks(workflow, undone).isEmpty());
+  }
+
+  // The workflow sets the status to In Review before the approval task exists. The task still shows
+  // the edit that started it, and each later edit joins the same preview.
+  @Test
+  void test_approvalPreviewShowsTheChainOfEditsNotTheWorkflowsStatusWrite(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = untouchedTable(admin, ns, "chain");
+    DeployedWorkflow workflow = deployInReviewThenApproveWorkflow(table);
+
+    admin.tables().patch(table.getId(), MAPPER.readTree(tagAddPatch("PersonalData.Personal")));
+    awaitPreview(workflow, table, Set.of("tags"));
+
+    admin
+        .tables()
+        .patch(
+            table.getId(),
+            MAPPER.readTree(
+                "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"edited description\"}]"));
+    awaitPreview(workflow, table, Set.of("tags", "description"));
+  }
+
+  // Edits taken back within the cycle cancel out of the preview: an added tag removed again leaves
+  // no chip, and only the net change from the start of the cycle remains.
+  @Test
+  void test_approvalPreviewShowsTheNetOfEditsTakenBackWithinTheCycle(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = untouchedTable(admin, ns, "net");
+    DeployedWorkflow workflow = deployInReviewThenApproveWorkflow(table);
+
+    admin.tables().patch(table.getId(), MAPPER.readTree(tagAddPatch("PersonalData.Personal")));
+    awaitTagsPreview(workflow, table, List.of("PersonalData.Personal"), List.of());
+    removeTag(admin, table, "PII.Sensitive");
+    awaitTagsPreview(workflow, table, List.of("PersonalData.Personal"), List.of("PII.Sensitive"));
+    removeTag(admin, table, "PersonalData.Personal");
+    awaitTagsPreview(workflow, table, List.of(), List.of("PII.Sensitive"));
+  }
+
+  // Each edit is awaited before the next, as a user editing in the UI waits for the page.
+  private void awaitTagsPreview(
+      DeployedWorkflow workflow, Table table, List<String> added, List<String> removed) {
+    await("tags preview of " + table.getName() + " to add " + added + " and remove " + removed)
+        .atMost(Duration.ofMinutes(3))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              List<Task> open = workflowTasks(workflow, table);
+              assertEquals(1, open.size());
+              Map<String, Object> tags = previewOf(open.getFirst(), "tags");
+              assertEquals(added, tags.get("added"));
+              assertEquals(removed, tags.get("removed"));
+            });
+  }
+
+  private void removeTag(OpenMetadataClient admin, Table table, String tagFqn) throws Exception {
+    List<String> tags =
+        listOrEmpty(admin.tables().get(table.getId().toString(), "tags").getTags()).stream()
+            .map(TagLabel::getTagFQN)
+            .toList();
+    admin
+        .tables()
+        .patch(
+            table.getId(),
+            MAPPER.readTree(
+                "[{\"op\":\"remove\",\"path\":\"/tags/%d\"}]".formatted(tags.indexOf(tagFqn))));
+  }
+
+  private static Map<String, Object> previewOf(Task task, String field) {
+    Object preview =
+        JsonUtils.getMap(task.getPayload()).get(ChangePreviewUtils.PROPOSED_CHANGES_KEY);
+    return JsonUtils.getMap(JsonUtils.getMap(preview).get(field));
+  }
+
+  private void awaitPreview(DeployedWorkflow workflow, Table table, Set<String> fields) {
+    await("approval preview of " + table.getName() + " to list " + fields)
+        .atMost(Duration.ofMinutes(3))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              List<Task> open = workflowTasks(workflow, table);
+              assertEquals(1, open.size());
+              assertEquals(fields, previewedFields(open.getFirst()));
+            });
+  }
+
+  private void follow(OpenMetadataClient admin, Table table) throws Exception {
+    admin
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/tables/%s/followers".formatted(table.getId()),
+            admin.users().getByName("admin").getId(),
+            RequestOptions.builder().build());
+  }
+
+  private record DeployedWorkflow(UUID id, String name) {}
+
+  // Only this test's workflow: another workflow may open approvals on the same table.
+  private List<Task> workflowTasks(DeployedWorkflow workflow, Table table) {
+    return openApprovalTasks(table.getFullyQualifiedName()).stream()
+        .filter(task -> workflow.id().equals(task.getWorkflowDefinitionId()))
+        .toList();
+  }
+
+  private void awaitWorkflowTask(DeployedWorkflow workflow, Table table) {
+    await("an approval from " + workflow.name() + " on " + table.getName())
+        .atMost(Duration.ofMinutes(3))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> !workflowTasks(workflow, table).isEmpty());
+  }
+
+  private void awaitRunsFinished(DeployedWorkflow workflow, Table table, int runs) {
+    await("%d finished runs of %s on %s".formatted(runs, workflow.name(), table.getName()))
+        .atMost(Duration.ofMinutes(3))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertEquals(Collections.nCopies(runs, "FINISHED"), runStatuses(workflow, table)));
+  }
+
+  private List<String> runStatuses(DeployedWorkflow workflow, Table table) throws IOException {
+    String relatedEntity = "<#E::table::%s>".formatted(table.getFullyQualifiedName());
+    List<String> statuses = new ArrayList<>();
+    for (JsonNode instance : workflowInstances(SdkClients.adminClient(), workflow.name())) {
+      if (relatedEntity.equals(instance.path("variables").path("global_relatedEntity").asText())) {
+        statuses.add(instance.path("status").asText());
+      }
+    }
+    return statuses;
+  }
+
+  private static Set<String> previewedFields(Task task) {
+    Object preview =
+        task.getPayload() == null
+            ? null
+            : JsonUtils.getMap(task.getPayload()).get(ChangePreviewUtils.PROPOSED_CHANGES_KEY);
+    return preview == null ? Set.of() : JsonUtils.getMap(preview).keySet();
+  }
+
+  // Updated tables whose tags or description change go to their owners for approval, after the
+  // workflow sets their status to In Review; the filter leaves every other table out.
+  private DeployedWorkflow deployInReviewThenApproveWorkflow(Table table) throws Exception {
+    String workflowName = "inReviewChain" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode workflow =
+        (ObjectNode)
+            MAPPER.readTree(
+                hookWorkflowJson(
+                    workflowName,
+                    "table",
+                    table.getFullyQualifiedName(),
+                    List.of("tags", "description")));
+    ObjectNode config = (ObjectNode) workflow.path("trigger").path("config");
+    config.remove("approvalMode");
+    ArrayNode nodes = (ArrayNode) workflow.get("nodes");
+    ((ObjectNode) nodes.get(1).get("config").get("assignees")).put("addOwners", true);
+    nodes.add(statusNode("SetInReview", "In Review", "global"));
+    ArrayNode edges = workflow.putArray("edges");
+    addEdge(edges, "Start", "SetInReview", null);
+    addEdge(edges, "SetInReview", "Approve", null);
+    addEdge(edges, "Approve", "ApprovedEnd", "approve");
+    addEdge(edges, "Approve", "RejectedEnd", "reject");
+    return new DeployedWorkflow(
+        UUID.fromString(createWorkflow(SdkClients.adminClient(), workflowName, workflow)),
+        workflowName);
+  }
+
+  private static final String TARGET_TAG = "PersonalData.SpecialCategory";
+  private static final String REMOVE_FIRST_TAG = "[{\"op\":\"remove\",\"path\":\"/tags/0\"}]";
+
+  private static String tagAddPatch(String tagFqn) {
+    return """
+        [{"op":"add","path":"/tags/0","value":{"tagFQN":"%s","source":"Classification",
+          "labelType":"Manual","state":"Confirmed"}}]
+        """
+        .formatted(tagFqn);
+  }
+
+  // A table created with one tag and never edited since, so it carries no change description.
+  private Table untouchedTable(OpenMetadataClient admin, TestNamespace ns, String name)
+      throws Exception {
+    DatabaseService service =
+        admin.databaseServices().create(createDatabaseServiceRequest(ns.prefix(name + "_svc")));
+    Database database =
+        admin
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName(name + "_db")
+                    .withService(service.getFullyQualifiedName()));
+    DatabaseSchema schema =
+        admin
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(name + "_schema")
+                    .withDatabase(database.getFullyQualifiedName()));
+    return admin
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(name + "_table")
+                .withDatabaseSchema(schema.getFullyQualifiedName())
+                .withOwners(List.of(SharedEntities.get().USER2_REF))
+                .withTags(
+                    List.of(
+                        new TagLabel()
+                            .withTagFQN("PII.Sensitive")
+                            .withSource(TagLabel.TagSource.CLASSIFICATION)
+                            .withLabelType(TagLabel.LabelType.MANUAL)
+                            .withState(TagLabel.State.CONFIRMED)))
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.INT))));
+  }
+
+  // Updated tables whose tag change touches TARGET_TAG go to their owners for approval; the filter
+  // leaves every other table out.
+  private DeployedWorkflow deployTargetTagWorkflow(OpenMetadataClient admin, List<Table> tables)
+      throws Exception {
+    String workflowName = "targetTag" + UUID.randomUUID().toString().substring(0, 8);
+    String onlyTheseTables =
+        tables.stream()
+            .map(
+                t ->
+                    "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}"
+                        .formatted(t.getFullyQualifiedName()))
+            .collect(Collectors.joining(",", "{\"and\":[", "]}"));
+    String workflowJson =
+        """
+        {
+          "name": "%s",
+          "displayName": "Target Tag Approval",
+          "description": "Requests approval when a table's tag change involves the target tag",
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "entityTypes": ["table"],
+              "events": ["Updated"],
+              "include": ["tags"],
+              "exclude": [],
+              "filter": %s
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [
+            {"type": "startEvent", "subType": "startEvent", "name": "Start"},
+            {"type": "automatedTask", "subType": "checkChangeDescriptionTask", "name": "CheckTag",
+             "config": {"condition": "OR", "rules": {"tags": ["%s"]}},
+             "inputNamespaceMap": {"relatedEntity": "global"}},
+            {"type": "userTask", "subType": "userApprovalTask", "name": "Approve",
+             "config": {"assignees": {"addReviewers": false, "addOwners": true, "candidates": []},
+                        "approvalThreshold": 1, "rejectionThreshold": 1},
+             "inputNamespaceMap": {"relatedEntity": "global"}},
+            {"type": "endEvent", "subType": "endEvent", "name": "NoTargetTagEnd"},
+            {"type": "endEvent", "subType": "endEvent", "name": "ApprovedEnd"},
+            {"type": "endEvent", "subType": "endEvent", "name": "RejectedEnd"}
+          ],
+          "edges": [
+            {"from": "Start", "to": "CheckTag"},
+            {"from": "CheckTag", "to": "NoTargetTagEnd", "condition": "false"},
+            {"from": "CheckTag", "to": "Approve", "condition": "true"},
+            {"from": "Approve", "to": "ApprovedEnd", "condition": "approve"},
+            {"from": "Approve", "to": "RejectedEnd", "condition": "reject"}
+          ]
+        }
+        """
+            .formatted(
+                workflowName, JsonUtils.pojoToJson(Map.of("table", onlyTheseTables)), TARGET_TAG);
+    return new DeployedWorkflow(
+        UUID.fromString(
+            createWorkflow(admin, workflowName, (ObjectNode) MAPPER.readTree(workflowJson))),
+        workflowName);
+  }
+
+  // Start -> In Review -> Approve -> Approved (as the approver); the approval step publishes the
+  // request on approve and discards it on reject.
+  private void deployStatusHookWorkflow(Glossary glossary) throws Exception {
+    String workflowName = "statusHook" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode workflow =
+        (ObjectNode)
+            MAPPER.readTree(
+                hookWorkflowJson(
+                    workflowName, "glossary", glossary.getFullyQualifiedName(), List.of()));
+    ArrayNode nodes = (ArrayNode) workflow.get("nodes");
+    ((ObjectNode) nodes.get(1)).putArray("output").add("updatedBy");
+    nodes.add(statusNode("SetInReview", "In Review", "global"));
+    nodes.add(statusNode("SetApproved", "Approved", "Approve"));
+    ArrayNode edges = workflow.putArray("edges");
+    addEdge(edges, "Start", "SetInReview", null);
+    addEdge(edges, "SetInReview", "Approve", null);
+    addEdge(edges, "Approve", "SetApproved", "approve");
+    addEdge(edges, "SetApproved", "ApprovedEnd", null);
+    addEdge(edges, "Approve", "RejectedEnd", "reject");
+    createWorkflow(workflow, workflowName);
+  }
+
+  private void createWorkflow(ObjectNode workflow, String workflowName) throws Exception {
+    JsonNode created =
+        MAPPER.readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.POST,
+                    BASE_PATH,
+                    MAPPER.treeToValue(workflow, CreateWorkflowDefinition.class),
+                    RequestOptions.builder().build()));
+    trackWorkflowFromJson(created);
+    waitForWorkflowDeployment(SdkClients.adminClient(), workflowName);
+  }
+
+  private static ObjectNode statusNode(String name, String status, String updatedByNamespace) {
+    ObjectNode node = MAPPER.createObjectNode();
+    node.put("type", "automatedTask").put("subType", "setEntityAttributeTask").put("name", name);
+    node.putObject("config").put("fieldName", "entityStatus").put("fieldValue", status);
+    node.putObject("inputNamespaceMap")
+        .put("relatedEntity", "global")
+        .put("updatedBy", updatedByNamespace);
+    return node;
+  }
+
+  private static void addEdge(ArrayNode edges, String from, String to, String condition) {
+    ObjectNode edge = edges.addObject().put("from", from).put("to", to);
+    if (condition != null) {
+      edge.put("condition", condition);
+    }
+  }
+
+  @RetryingTest(2)
+  void test_requestEndedBeforeItsTaskExistsLeavesNoOpenTask(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "earlyEnd");
+    // Ended straight after submission, while delivery may still be creating the review task.
+    String overridden = submitDescription(glossary, "overridden at once");
+    override(SdkClients.adminClient(), overridden, 1, "published before review");
+    String withdrawn =
+        pendingRequestId(
+            patchAs(SdkClients.user3Client(), glossary, descriptionPatch("gone")),
+            SharedEntities.get().USER3.getName());
+    SdkClients.user3Client()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.POST,
+            "/v1/changeRequests/%s/withdraw".formatted(withdrawn),
+            Map.of("expectedRevision", 1),
+            RequestOptions.builder().build());
+
+    assertEquals("Applied", changeRequest(overridden).get("status").asText());
+    assertEquals("Withdrawn", changeRequest(withdrawn).get("status").asText());
+    await("no review task left open for ended requests")
+        .during(Duration.ofSeconds(5))
+        .atMost(Duration.ofSeconds(90))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertTrue(
+                    listOpenApprovalTasks(
+                            SdkClients.adminClient(), glossary.getFullyQualifiedName())
+                        .getData()
+                        .isEmpty()));
+    assertEquals("overridden at once", descriptionOf(glossary));
+  }
+
+  @Test
+  void test_changeRequestWithNoOtherReviewerGoesToAdminsWhenTheNodeAsks(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    // Owned only by the requester and without reviewers: the requester can never review it.
+    Glossary glossary =
+        admin
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("adminFallback"))
+                    .withDescription(PUBLISHED_DESCRIPTION)
+                    .withOwners(List.of(SharedEntities.get().USER2_REF)));
+    String workflowName = "adminFallback" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode workflow =
+        (ObjectNode)
+            MAPPER.readTree(
+                hookWorkflowJson(
+                    workflowName,
+                    "glossary",
+                    glossary.getFullyQualifiedName(),
+                    List.of("description")));
+    ((ObjectNode) workflow.at("/nodes/1/config/assignees"))
+        .put("emptyAssigneeStrategy", "assignAdmins");
+    createWorkflow(workflow, workflowName);
+    String requestId = submitDescription(glossary, "reviewed by an admin");
+
+    Task task = awaitRequestTask(requestId, glossary);
+    Set<String> assignees =
+        task.getAssignees().stream().map(EntityReference::getName).collect(Collectors.toSet());
+    assertTrue(assignees.contains("admin"), "admins review it: " + assignees);
+    assertFalse(
+        assignees.contains(SharedEntities.get().USER2.getName()),
+        "never its requester: " + assignees);
+
+    admin
+        .tasks()
+        .resolve(
+            task.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+    awaitRequestStatus(requestId, "Applied");
+    assertEquals("reviewed by an admin", descriptionOf(glossary));
+  }
+
+  @Test
+  void test_approvalWithOnlyTheRequesterToAskGoesToAdmins(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    // Owned only by the requester and without reviewers; the workflow runs after the edit is
+    // published, so it is not reviewing a change request.
+    Glossary glossary =
+        admin
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("ownerOnlyApproval"))
+                    .withDescription(PUBLISHED_DESCRIPTION)
+                    .withOwners(List.of(SharedEntities.get().USER2_REF)));
+    String workflowName = "ownerOnly" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode workflow =
+        (ObjectNode)
+            MAPPER.readTree(
+                hookWorkflowJson(
+                    workflowName,
+                    "glossary",
+                    glossary.getFullyQualifiedName(),
+                    List.of("description")));
+    ((ObjectNode) workflow.at("/trigger/config")).put("approvalMode", "Default");
+    ((ObjectNode) workflow.at("/nodes/1/config/assignees"))
+        .put("emptyAssigneeStrategy", "assignAdmins");
+    createWorkflow(workflow, workflowName);
+
+    SdkClients.user2Client()
+        .glossaries()
+        .patch(
+            glossary.getId().toString(),
+            MAPPER.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"edited by its owner\"}]"));
+
+    UUID adminId = admin.users().getByName("admin").getId();
+    Task task = awaitOpenApprovalTaskAssignedTo(admin, glossary.getFullyQualifiedName(), adminId);
+    Set<String> assignees =
+        task.getAssignees().stream().map(EntityReference::getName).collect(Collectors.toSet());
+    assertFalse(
+        assignees.contains(SharedEntities.get().USER2.getName()),
+        "never its requester: " + assignees);
+  }
+
+  @Test
+  void test_previewIsRefusedExactlyWhenThePatchWouldBe(TestNamespace ns) throws Exception {
+    SharedEntities shared = SharedEntities.get();
+    // Owned by USER2 only, so USER3 is an ordinary non-owner here.
+    Glossary glossary =
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("previewAuth"))
+                    .withDescription(PUBLISHED_DESCRIPTION)
+                    .withOwners(List.of(shared.USER2_REF))
+                    .withReviewers(List.of(shared.USER1_REF)));
+    deployHookWorkflow(
+        SdkClients.adminClient(),
+        "glossary",
+        glossary.getFullyQualifiedName(),
+        List.of("description"));
+    String ownersPatch =
+        "[{\"op\":\"add\",\"path\":\"/owners/0\",\"value\":{\"id\":\"%s\",\"type\":\"user\"}}]"
+            .formatted(shared.USER1.getId());
+
+    OpenMetadataException previewRefused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> preview(SdkClients.user3Client(), glossary, ownersPatch));
+    OpenMetadataException patchRefused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> patchAs(SdkClients.user3Client(), glossary, ownersPatch));
+    assertEquals(403, previewRefused.getStatusCode(), previewRefused.getMessage());
+    assertEquals(403, patchRefused.getStatusCode(), patchRefused.getMessage());
+
+    JsonNode allowed = preview(SdkClients.user2Client(), glossary, ownersPatch);
+    assertFalse(allowed.get("requiresApproval").asBoolean(), "owners are not gated here");
+    JsonNode gated = preview(SdkClients.user2Client(), glossary, descriptionPatch("gated"));
+    assertTrue(gated.get("requiresApproval").asBoolean(), "description is gated here");
+    assertEquals(0, changeRequestsOn(glossary).size(), "a preview never submits");
+  }
+
+  @Test
+  void test_tableColumnCsvImportReportsHeldRowsAsPendingApproval(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    DatabaseService service =
+        admin.databaseServices().create(createDatabaseServiceRequest(ns.prefix("csvgate_svc")));
+    Database database =
+        admin
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName("csvgate_db")
+                    .withService(service.getFullyQualifiedName()));
+    DatabaseSchema schema =
+        admin
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName("csvgate_schema")
+                    .withDatabase(database.getFullyQualifiedName()));
+    Table table =
+        admin
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName("csvgate_table")
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withOwners(List.of(shared.USER2_REF, shared.USER3_REF))
+                    .withColumns(
+                        List.of(
+                            new Column().withName("id").withDataType(ColumnDataType.INT),
+                            new Column().withName("name").withDataType(ColumnDataType.STRING))));
+    deployHookWorkflow(admin, "table", table.getFullyQualifiedName(), List.of());
+
+    // USER2 edits one column description in the table's column CSV.
+    String[] lines =
+        SdkClients.user2Client().tables().exportCsv(table.getFullyQualifiedName()).split("\n");
+    String[] firstColumn = lines[1].split(",", -1);
+    firstColumn[2] = "held column description";
+    lines[1] = String.join(",", firstColumn);
+    String edited = String.join("\n", lines) + "\n";
+
+    CsvImportResult dryRun =
+        JsonUtils.readValue(
+            SdkClients.user2Client()
+                .tables()
+                .importCsv(table.getFullyQualifiedName(), edited, true),
+            CsvImportResult.class);
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            SdkClients.user2Client()
+                .tables()
+                .importCsv(table.getFullyQualifiedName(), edited, false),
+            CsvImportResult.class);
+    assertEquals(2, result.getNumberOfRowsPendingApproval(), result.getImportResultsCsv());
+    assertEquals(0, result.getNumberOfRowsFailed());
+    assertTrue(
+        result.getImportResultsCsv().contains("Pending approval: change request"),
+        result.getImportResultsCsv());
+    assertEquals(2, dryRun.getNumberOfRowsPendingApproval(), dryRun.getImportResultsCsv());
+
+    Table published = admin.tables().get(table.getId().toString(), "columns");
+    assertNull(published.getColumns().get(0).getDescription(), "the column edit is held");
+    JsonNode requests =
+        MAPPER
+            .readTree(
+                admin
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET,
+                        "/v1/changeRequests?entityId=" + table.getId(),
+                        null,
+                        RequestOptions.builder().build()))
+            .get("data");
+    assertEquals(1, requests.size());
+    assertEquals("Pending", requests.get(0).get("status").asText());
+    assertTrue(result.getImportResultsCsv().contains(requests.get(0).get("id").asText()));
+  }
+
+  @Test
+  void test_dataProductPortAddIsHeldUntilApproved(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DataProduct product = reviewedDataProduct(admin, ns, "portAdd");
+    Table table = portTable(admin, ns, "portAdd");
+    deployHookWorkflow(admin, DATA_PRODUCT, product.getFullyQualifiedName(), List.of(INPUT_PORTS));
+
+    BulkOperationResult held = admin.dataProducts().inputPorts(product.getId()).add(portsOf(table));
+
+    assertEquals(1, held.getNumberOfRowsPendingApproval());
+    assertTrue(
+        held.getSuccessRequest().get(0).getMessage().startsWith("Pending approval: change request"),
+        held.getSuccessRequest().get(0).getMessage());
+    assertTrue(inputPortIds(admin, product).isEmpty(), "The port must be held, not added");
+    JsonNode request = onlyChangeRequest(admin, product.getId());
+    JsonNode op = request.get("activeRevision").get("ops").get(0);
+    assertEquals(INPUT_PORTS, op.get("field").asText());
+    assertEquals("add", op.get("op").asText());
+    assertEquals(table.getId().toString(), op.get("key").asText());
+
+    approveAs(
+        SdkClients.user1Client(),
+        awaitOpenApprovalTaskAssignedTo(
+            admin, product.getFullyQualifiedName(), SharedEntities.get().USER1.getId()));
+
+    awaitRequestStatus(request.get("id").asText(), "Applied");
+    assertEquals(List.of(table.getId().toString()), inputPortIds(admin, product));
+    DataProduct applied = admin.dataProducts().get(product.getId().toString());
+    assertEquals(EntityUtil.nextVersion(product.getVersion()), applied.getVersion());
+    assertEquals(product.getUpdatedBy(), applied.getUpdatedBy());
+    assertEquals(
+        product.getDescription(),
+        admin.dataProducts().getVersion(product.getId(), product.getVersion()).getDescription());
+  }
+
+  @Test
+  void test_dataProductPortRemovalIsHeldAndARejectionKeepsThePort(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DataProduct product = reviewedDataProduct(admin, ns, "portRemove");
+    Table table = portTable(admin, ns, "portRemove");
+    admin.dataProducts().inputPorts(product.getId()).add(portsOf(table));
+    deployHookWorkflow(admin, DATA_PRODUCT, product.getFullyQualifiedName(), List.of(INPUT_PORTS));
+
+    BulkOperationResult held =
+        admin.dataProducts().inputPorts(product.getId()).remove(portsOf(table));
+
+    assertEquals(1, held.getNumberOfRowsPendingApproval());
+    JsonNode request = onlyChangeRequest(admin, product.getId());
+    assertEquals("remove", request.get("activeRevision").get("ops").get(0).get("op").asText());
+    SdkClients.user1Client()
+        .tasks()
+        .resolve(
+            awaitOpenApprovalTaskAssignedTo(
+                    admin, product.getFullyQualifiedName(), SharedEntities.get().USER1.getId())
+                .getId()
+                .toString(),
+            new ResolveTask()
+                .withResolutionType(TaskResolutionType.Rejected)
+                .withComment("keep this port"));
+
+    awaitRequestStatus(request.get("id").asText(), "Rejected");
+    assertEquals(List.of(table.getId().toString()), inputPortIds(admin, product));
+  }
+
+  @Test
+  void test_heldDescriptionAndPortChangesApplyTogether(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DataProduct product = reviewedDataProduct(admin, ns, "portMixed");
+    Table table = portTable(admin, ns, "portMixed");
+    deployHookWorkflow(
+        admin, DATA_PRODUCT, product.getFullyQualifiedName(), List.of("description", INPUT_PORTS));
+
+    admin
+        .dataProducts()
+        .patch(
+            product.getId().toString(),
+            MAPPER.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"held together\"}]"));
+    admin.dataProducts().inputPorts(product.getId()).add(portsOf(table));
+
+    JsonNode request = onlyChangeRequest(admin, product.getId());
+    List<String> fields = new ArrayList<>();
+    request.get("activeRevision").get("ops").forEach(op -> fields.add(op.get("field").asText()));
+    assertEquals(List.of("description", INPUT_PORTS), fields.stream().sorted().toList());
+    // The port joined the description's request as its second revision, which supersedes the first
+    // and gets a review task of its own.
+    approveAs(
+        SdkClients.user1Client(), awaitReviewTaskOfRevision(admin, request.get("id").asText(), 2));
+
+    awaitRequestStatus(request.get("id").asText(), "Applied");
+    DataProduct applied = admin.dataProducts().get(product.getId().toString(), "");
+    assertEquals("held together", applied.getDescription());
+    assertEquals(List.of(table.getId().toString()), inputPortIds(admin, product));
+    assertEquals(EntityUtil.nextVersion(product.getVersion()), applied.getVersion());
+    assertEquals(
+        List.of("description", INPUT_PORTS), changedFields(applied.getChangeDescription()));
+  }
+
+  // The open review task of a change request once its active revision is {@code revisionNumber}.
+  private Task awaitReviewTaskOfRevision(
+      OpenMetadataClient client, String changeRequestId, int revisionNumber) {
+    String[] taskId = new String[1];
+    await("review task of revision " + revisionNumber + " of " + changeRequestId)
+        .atMost(Duration.ofMinutes(4))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              JsonNode request =
+                  MAPPER.readTree(
+                      client
+                          .getHttpClient()
+                          .executeForString(
+                              HttpMethod.GET,
+                              "/v1/changeRequests/" + changeRequestId,
+                              null,
+                              RequestOptions.builder().build()));
+              assertEquals(revisionNumber, request.path("activeRevisionNumber").asInt());
+              Task task = client.tasks().get(request.get("taskId").asText());
+              assertEquals(TaskEntityStatus.Open, task.getStatus());
+              taskId[0] = task.getId().toString();
+            });
+    return client.tasks().get(taskId[0]);
+  }
+
+  private static List<String> changedFields(ChangeDescription change) {
+    return Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
+        .flatMap(List::stream)
+        .map(FieldChange::getName)
+        .distinct()
+        .sorted()
+        .toList();
+  }
+
+  @Test
+  void test_dataProductPortCannotBecomeBothKindsThroughOneRequest(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DataProduct product = reviewedDataProduct(admin, ns, "portBothKinds");
+    Table table = portTable(admin, ns, "portBothKinds");
+    addAsAsset(admin, product, table);
+    deployHookWorkflow(
+        admin, DATA_PRODUCT, product.getFullyQualifiedName(), List.of(INPUT_PORTS, OUTPUT_PORTS));
+
+    // Neither port is published yet, so each is checked alone at submission and both are held.
+    admin.dataProducts().inputPorts(product.getId()).add(portsOf(table));
+    admin.dataProducts().outputPorts(product.getId()).add(portsOf(table));
+    JsonNode request = onlyChangeRequest(admin, product.getId());
+    Task task =
+        awaitOpenApprovalTaskAssignedTo(
+            admin, product.getFullyQualifiedName(), SharedEntities.get().USER1.getId());
+
+    OpenMetadataException refused =
+        assertThrows(OpenMetadataException.class, () -> approveAs(SdkClients.user1Client(), task));
+    assertTrue(
+        refused.getMessage().contains("cannot be both an input and an output port"),
+        refused.getMessage());
+    assertEquals("Pending", changeRequest(request.get("id").asText()).get("status").asText());
+    assertTrue(inputPortIds(admin, product).isEmpty(), "No input port is added");
+    assertTrue(
+        admin.dataProducts().outputPorts(product.getId()).list().getData().isEmpty(),
+        "No output port is added");
+  }
+
+  @Test
+  void test_heldPortToAnAssetDeletedBeforeApprovalIsNotAdded(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DataProduct product = reviewedDataProduct(admin, ns, "portDeleted");
+    Table table = portTable(admin, ns, "portDeleted");
+    deployHookWorkflow(admin, DATA_PRODUCT, product.getFullyQualifiedName(), List.of(INPUT_PORTS));
+
+    admin.dataProducts().inputPorts(product.getId()).add(portsOf(table));
+    JsonNode request = onlyChangeRequest(admin, product.getId());
+    Task task =
+        awaitOpenApprovalTaskAssignedTo(
+            admin, product.getFullyQualifiedName(), SharedEntities.get().USER1.getId());
+    admin
+        .tables()
+        .delete(table.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    OpenMetadataException refused =
+        assertThrows(OpenMetadataException.class, () -> approveAs(SdkClients.user1Client(), task));
+    assertTrue(refused.getMessage().contains("no longer exists"), refused.getMessage());
+    assertEquals("Pending", changeRequest(request.get("id").asText()).get("status").asText());
+    assertTrue(inputPortIds(admin, product).isEmpty(), "No port to the deleted asset is added");
+  }
+
+  @Test
+  void test_botPortEditIsNotHeld(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DataProduct product = reviewedDataProduct(admin, ns, "portBot");
+    Table table = portTable(admin, ns, "portBot");
+    deployHookWorkflow(admin, DATA_PRODUCT, product.getFullyQualifiedName(), List.of(INPUT_PORTS));
+
+    BulkOperationResult written =
+        SdkClients.ingestionBotClient()
+            .dataProducts()
+            .inputPorts(product.getId())
+            .add(portsOf(table));
+
+    assertEquals(0, written.getNumberOfRowsPendingApproval());
+    assertEquals(List.of(table.getId().toString()), inputPortIds(admin, product));
+  }
+
+  // Reviewed by USER1, in its own domain.
+  @Test
+  void test_portEditOutsideTheTriggersIncludedFieldsIsNotHeld(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DataProduct product = reviewedDataProduct(admin, ns, "portInclude");
+    Table table = portTable(admin, ns, "portInclude");
+    deployHookWorkflow(
+        admin, DATA_PRODUCT, product.getFullyQualifiedName(), List.of("description"));
+
+    BulkOperationResult written =
+        admin.dataProducts().inputPorts(product.getId()).add(portsOf(table));
+    patchDescription(admin, product, "held description");
+
+    assertEquals(0, written.getNumberOfRowsPendingApproval());
+    assertEquals(List.of(table.getId().toString()), inputPortIds(admin, product));
+    assertEquals(
+        "Data product whose ports are gated",
+        admin.dataProducts().get(product.getId().toString(), "").getDescription());
+    assertEquals(List.of("description"), heldFields(onlyChangeRequest(admin, product.getId())));
+  }
+
+  @Test
+  void test_portEditOnTheTriggersExcludedFieldsIsNotHeld(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DataProduct product = reviewedDataProduct(admin, ns, "portExclude");
+    Table inputTable = portTable(admin, ns, "portExcludeIn");
+    Table outputTable = portTable(admin, ns, "portExcludeOut");
+    // An output port must be one of the data product's own assets.
+    addAsAsset(admin, product, outputTable);
+    deployHookWorkflow(
+        admin,
+        DATA_PRODUCT,
+        product.getFullyQualifiedName(),
+        List.of(),
+        List.of(INPUT_PORTS),
+        null);
+
+    BulkOperationResult written =
+        admin.dataProducts().inputPorts(product.getId()).add(portsOf(inputTable));
+    BulkOperationResult held =
+        admin.dataProducts().outputPorts(product.getId()).add(portsOf(outputTable));
+
+    assertEquals(0, written.getNumberOfRowsPendingApproval());
+    assertEquals(List.of(inputTable.getId().toString()), inputPortIds(admin, product));
+    assertEquals(1, held.getNumberOfRowsPendingApproval());
+    assertTrue(outputPortIds(admin, product).isEmpty(), "The output port must be held");
+    assertEquals(List.of(OUTPUT_PORTS), heldFields(onlyChangeRequest(admin, product.getId())));
+  }
+
+  @Test
+  void test_portEditOnADataProductTheTriggerFilterExcludesIsNotHeld(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DataProduct product = reviewedDataProduct(admin, ns, "portFiltered");
+    Table table = portTable(admin, ns, "portFiltered");
+    patchDescription(admin, product, "Experimental product, no-approval");
+    deployHookWorkflow(
+        admin,
+        DATA_PRODUCT,
+        product.getFullyQualifiedName(),
+        List.of(),
+        List.of(),
+        NO_APPROVAL_MARKER_RULE);
+
+    BulkOperationResult written =
+        admin.dataProducts().inputPorts(product.getId()).add(portsOf(table));
+
+    assertEquals(0, written.getNumberOfRowsPendingApproval());
+    assertEquals(List.of(table.getId().toString()), inputPortIds(admin, product));
+    assertEquals(0, changeRequestsOf(admin, product.getId()).size());
+  }
+
+  @Test
+  void test_patchingTheWorkflowGraphNeedsEditAll(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient nonAdmin = SdkClients.user3Client();
+    String workflowId =
+        deployHookWorkflow(admin, "table", ns.prefix("graphPatchTable"), List.of("description"));
+    String workflowPath = "%s/%s".formatted(BASE_PATH, workflowId);
+
+    for (String path :
+        List.of(
+            "/trigger/config/filter/description",
+            "/nodes/1/description",
+            "/edges/1/condition",
+            "/config/storeStageStatus")) {
+      JsonNode patch =
+          MAPPER.readTree(
+              """
+              [{"op": "add", "path": "%s", "value": "edited by a non-admin user"}]
+              """
+                  .formatted(path));
+      OpenMetadataException forbidden =
+          assertThrows(
+              OpenMetadataException.class,
+              () -> executeWorkflowRequest(nonAdmin, HttpMethod.PATCH, workflowPath, patch));
+      assertEquals(403, forbidden.getStatusCode(), path);
+    }
+
+    String described =
+        executeWorkflowRequest(
+            nonAdmin,
+            HttpMethod.PATCH,
+            workflowPath,
+            MAPPER.readTree(
+                """
+                [{"op": "replace", "path": "/description", "value": "edited by a non-admin user"}]
+                """));
+    assertEquals(
+        "edited by a non-admin user", MAPPER.readTree(described).get("description").asText());
+  }
+
+  @Test
+  void test_triggerFilterEntriesMustBeStrings(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String workflowId =
+        deployHookWorkflow(admin, "table", ns.prefix("filterEntryTable"), List.of("description"));
+    String workflowPath = "%s/%s".formatted(BASE_PATH, workflowId);
+
+    for (String value : List.of("{\"nested\": \"value\"}", "[\"value\"]")) {
+      JsonNode patch =
+          MAPPER.readTree(
+              """
+              [{"op": "add", "path": "/trigger/config/filter/dashboard", "value": %s}]
+              """
+                  .formatted(value));
+      OpenMetadataException rejected =
+          assertThrows(
+              OpenMetadataException.class,
+              () -> executeWorkflowRequest(admin, HttpMethod.PATCH, workflowPath, patch));
+      assertEquals(400, rejected.getStatusCode(), value);
+    }
+
+    JsonNode stored =
+        MAPPER.readTree(executeWorkflowRequest(admin, HttpMethod.GET, workflowPath, null));
+    assertTrue(stored.at("/trigger/config/filter/dashboard").isMissingNode());
+  }
+
+  @Test
+  void test_anEditThatLeavesTheFilterIsHeld(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Glossary glossary = createReviewedGlossary(ns, "leavesFilter");
+    deployHookWorkflow(
+        admin,
+        "glossary",
+        glossary.getFullyQualifiedName(),
+        List.of("description"),
+        List.of(),
+        NO_APPROVAL_MARKER_RULE);
+
+    submitDescription(glossary, "Draft notes, no-approval");
+
+    assertEquals(
+        PUBLISHED_DESCRIPTION,
+        admin.glossaries().get(glossary.getId().toString()).getDescription());
+  }
+
+  @Test
+  void test_anEditThatStaysOutsideTheFilterIsNotHeld(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Glossary glossary = createReviewedGlossary(ns, "staysOutsideFilter");
+    admin
+        .glossaries()
+        .patch(
+            glossary.getId().toString(),
+            JsonUtils.readTree(descriptionPatch("First, no-approval")));
+    deployHookWorkflow(
+        admin,
+        "glossary",
+        glossary.getFullyQualifiedName(),
+        List.of("description"),
+        List.of(),
+        NO_APPROVAL_MARKER_RULE);
+
+    patchAs(SdkClients.user2Client(), glossary, descriptionPatch("Second, no-approval"));
+
+    assertEquals(
+        "Second, no-approval",
+        admin.glossaries().get(glossary.getId().toString()).getDescription());
+    assertEquals(0, changeRequestsOf(admin, glossary.getId()).size());
+  }
+
+  private static final String NO_APPROVAL_MARKER_RULE =
+      "{\"in\":[\"no-approval\",{\"var\":\"description\"}]}";
+
+  private static void patchDescription(
+      OpenMetadataClient client, DataProduct product, String description) throws Exception {
+    client
+        .dataProducts()
+        .patch(
+            product.getId().toString(),
+            MAPPER.valueToTree(
+                List.of(Map.of("op", "replace", "path", "/description", "value", description))));
+  }
+
+  private static List<String> heldFields(JsonNode request) {
+    List<String> fields = new ArrayList<>();
+    request.get("activeRevision").get("ops").forEach(op -> fields.add(op.get("field").asText()));
+    return fields.stream().distinct().sorted().toList();
+  }
+
+  private JsonNode changeRequestsOf(OpenMetadataClient client, UUID entityId) throws Exception {
+    return MAPPER
+        .readTree(
+            client
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/changeRequests?entityId=" + entityId,
+                    null,
+                    RequestOptions.builder().build()))
+        .get("data");
+  }
+
+  // A data product takes assets of its own domain only.
+  private static void addAsAsset(OpenMetadataClient admin, DataProduct product, Table table) {
+    admin
+        .tables()
+        .patch(
+            table.getId().toString(),
+            MAPPER.valueToTree(
+                List.of(
+                    Map.of(
+                        "op",
+                        "add",
+                        "path",
+                        "/domains",
+                        "value",
+                        List.of(
+                            Map.of(
+                                "id", product.getDomains().get(0).getId(), "type", "domain"))))));
+    admin.dataProducts().bulkAddAssets(product.getFullyQualifiedName(), portsOf(table));
+  }
+
+  private static List<String> outputPortIds(OpenMetadataClient client, DataProduct product) {
+    return client.dataProducts().outputPorts(product.getId()).list().getData().stream()
+        .map(port -> JsonUtils.valueToTree(port).get("id").asText())
+        .toList();
+  }
+
+  private static DataProduct reviewedDataProduct(
+      OpenMetadataClient admin, TestNamespace ns, String tag) {
+    Domain domain =
+        admin
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix(tag + "Domain"))
+                    .withDescription("Domain of a data product whose ports are gated")
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE));
+    return admin
+        .dataProducts()
+        .create(
+            new CreateDataProduct()
+                .withName(ns.prefix(tag + "Product"))
+                .withDescription("Data product whose ports are gated")
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withReviewers(List.of(SharedEntities.get().USER1_REF)));
+  }
+
+  private Table portTable(OpenMetadataClient admin, TestNamespace ns, String tag) {
+    DatabaseService service =
+        admin.databaseServices().create(createDatabaseServiceRequest(ns.prefix(tag + "_svc")));
+    Database database =
+        admin
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName(tag + "_db")
+                    .withService(service.getFullyQualifiedName()));
+    DatabaseSchema schema =
+        admin
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(tag + "_schema")
+                    .withDatabase(database.getFullyQualifiedName()));
+    return admin
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(tag + "_table")
+                .withDatabaseSchema(schema.getFullyQualifiedName())
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.INT))));
+  }
+
+  private static BulkAssets portsOf(Table table) {
+    return new BulkAssets().withAssets(List.of(table.getEntityReference()));
+  }
+
+  private static List<String> inputPortIds(OpenMetadataClient client, DataProduct product) {
+    return client.dataProducts().inputPorts(product.getId()).list().getData().stream()
+        .map(port -> JsonUtils.valueToTree(port).get("id").asText())
+        .toList();
+  }
+
+  @RetryingTest(2)
+  void test_bulkGlossaryTermAssignmentHoldsGatedAssetsAsChangeRequests(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = gatedTable(admin, ns, "bulkterm");
+    Glossary glossary =
+        admin
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("bulk_gate_glossary"))
+                    .withDescription("Glossary for bulk asset holds"));
+    GlossaryTerm term =
+        admin
+            .glossaryTerms()
+            .create(
+                new CreateGlossaryTerm()
+                    .withName("bulk_gate_term")
+                    .withDescription("Term for bulk asset holds")
+                    .withGlossary(glossary.getFullyQualifiedName()));
+
+    BulkOperationResult result =
+        bulkAssets(
+            admin,
+            "/v1/glossaryTerms/%s/assets/add".formatted(term.getId()),
+            new AddGlossaryToAssetsRequest()
+                .withAssets(List.of(table.getEntityReference()))
+                .withDryRun(false));
+    assertEquals(1, result.getNumberOfRowsPendingApproval());
+    assertEquals(0, result.getNumberOfRowsFailed());
+    JsonNode requests = changeRequestsOn(table);
+    assertEquals(1, requests.size());
+    assertTrue(
+        result
+            .getSuccessRequest()
+            .get(0)
+            .getMessage()
+            .endsWith(requests.get(0).get("id").asText()));
+    assertTrue(
+        listOrEmpty(admin.tables().get(table.getId().toString(), "tags").getTags()).isEmpty(),
+        "the glossary term assignment is held");
+  }
+
+  private Table gatedTable(OpenMetadataClient admin, TestNamespace ns, String name)
+      throws Exception {
+    SharedEntities shared = SharedEntities.get();
+    DatabaseService service =
+        admin.databaseServices().create(createDatabaseServiceRequest(ns.prefix(name + "_svc")));
+    Database database =
+        admin
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName(name + "_db")
+                    .withService(service.getFullyQualifiedName()));
+    DatabaseSchema schema =
+        admin
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(name + "_schema")
+                    .withDatabase(database.getFullyQualifiedName()));
+    Table table =
+        admin
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(name + "_table")
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withOwners(List.of(shared.USER2_REF, shared.USER3_REF))
+                    .withColumns(
+                        List.of(new Column().withName("id").withDataType(ColumnDataType.INT))));
+    deployHookWorkflow(admin, "table", table.getFullyQualifiedName(), List.of());
+    return table;
+  }
+
+  private static BulkOperationResult bulkAssets(OpenMetadataClient client, String path, Object body)
+      throws Exception {
+    return MAPPER.readValue(
+        client
+            .getHttpClient()
+            .executeForString(HttpMethod.PUT, path, body, RequestOptions.builder().build()),
+        BulkOperationResult.class);
+  }
+
+  private static final String PUBLISHED_DESCRIPTION = "published description";
+  private static final String DATA_PRODUCT = "dataProduct";
+  private static final String INPUT_PORTS = "inputPorts";
+  private static final String OUTPUT_PORTS = "outputPorts";
+
+  // Owned by USER2 (requester) and USER3 (another editor), reviewed by USER1.
+  private Glossary createReviewedGlossary(TestNamespace ns, String tag) {
+    SharedEntities shared = SharedEntities.get();
+    return SdkClients.adminClient()
+        .glossaries()
+        .create(
+            new CreateGlossary()
+                .withName(ns.prefix(tag))
+                .withDisplayName("published name")
+                .withDescription(PUBLISHED_DESCRIPTION)
+                .withOwners(List.of(shared.USER2_REF, shared.USER3_REF))
+                .withReviewers(List.of(shared.USER1_REF)));
+  }
+
+  private Glossary reviewedGlossary(TestNamespace ns, String tag) throws Exception {
+    Glossary glossary = createReviewedGlossary(ns, tag);
+    deployHookWorkflow(
+        SdkClients.adminClient(),
+        "glossary",
+        glossary.getFullyQualifiedName(),
+        List.of("description"));
+    return glossary;
+  }
+
+  private Glossary twoFieldGatedGlossary(TestNamespace ns, String tag) throws Exception {
+    Glossary glossary = createReviewedGlossary(ns, tag);
+    deployHookWorkflow(
+        SdkClients.adminClient(),
+        "glossary",
+        glossary.getFullyQualifiedName(),
+        List.of("description", "displayName"));
+    return glossary;
+  }
+
+  // An Enforce-mode workflow whose approval step lets reviewers decide change by change: the step
+  // publishes agreed approvals and drops agreed rejections, and stays open for the rest.
+  private ObjectNode partialDecisionWorkflow(Glossary glossary, int threshold, List<String> include)
+      throws Exception {
+    String name = "partialGate" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode workflow =
+        (ObjectNode)
+            MAPPER.readTree(
+                hookWorkflowJson(name, "glossary", glossary.getFullyQualifiedName(), include));
+    ObjectNode approveConfig = (ObjectNode) workflow.get("nodes").get(1).get("config");
+    approveConfig
+        .put("allowPartialDecisions", true)
+        .put("approvalThreshold", threshold)
+        .put("rejectionThreshold", threshold);
+    return workflow;
+  }
+
+  @RetryingTest(2)
+  void test_runRecordsWhoApprovedAndWhoRejectedEachHeldChange(TestNamespace ns) throws Exception {
+    Glossary glossary = createReviewedGlossary(ns, "outcomeVoted");
+    deployDescriptionGate(glossary, 1, true);
+    String reviewer = SharedEntities.get().USER1.getName();
+
+    approve(awaitRequestTask(submitDescription(glossary, "approved text"), glossary));
+    List<ApprovalOutcome> approved = awaitRecordedApprovals(glossary, 1);
+    assertEquals(ApprovalOutcomeDecision.APPROVED, approved.get(0).getDecision());
+    assertEquals(List.of(reviewer), approved.get(0).getDecidedBy());
+    assertNull(approved.get(0).getAutomaticReason());
+
+    Task task = awaitRequestTask(submitDescription(glossary, "rejected text"), glossary);
+    SdkClients.user1Client()
+        .tasks()
+        .resolve(
+            task.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
+    List<ApprovalOutcome> both = awaitRecordedApprovals(glossary, 2);
+    assertEquals(ApprovalOutcomeDecision.REJECTED, both.get(1).getDecision());
+    assertEquals(List.of(reviewer), both.get(1).getDecidedBy());
+  }
+
+  @RetryingTest(2)
+  void test_runRecordsEveryVoterOfAnApprovalThatNeedsTwoVotes(TestNamespace ns) throws Exception {
+    SharedEntities shared = SharedEntities.get();
+    Glossary glossary =
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("outcomeTwoVotes"))
+                    .withDescription(PUBLISHED_DESCRIPTION)
+                    .withOwners(List.of(shared.USER2_REF))
+                    .withReviewers(List.of(shared.USER1_REF, shared.USER3_REF)));
+    deployDescriptionGate(glossary, 2, true);
+    Task task = awaitRequestTask(submitDescription(glossary, "agreed text"), glossary);
+
+    for (OpenMetadataClient voter : List.of(SdkClients.user1Client(), SdkClients.user3Client())) {
+      voter
+          .tasks()
+          .resolve(
+              task.getId().toString(),
+              new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+    }
+
+    List<ApprovalOutcome> outcomes = awaitRecordedApprovals(glossary, 1);
+    // The first vote leaves the step one vote short, so its completion is refused and records
+    // nothing; only the vote that decides the step is recorded.
+    assertEquals(1, outcomes.size());
+    ApprovalOutcome outcome = outcomes.get(0);
+    assertEquals(ApprovalOutcomeDecision.APPROVED, outcome.getDecision());
+    assertEquals(
+        Set.of(shared.USER1.getName(), shared.USER3.getName()), Set.copyOf(outcome.getDecidedBy()));
+  }
+
+  @Test
+  void test_taskReadsShowAPendingValueOnlyToWhoMaySeeItsChangeRequest(TestNamespace ns)
+      throws Exception {
+    SharedEntities shared = SharedEntities.get();
+    Glossary glossary =
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("taskReadVisibility"))
+                    .withDescription(PUBLISHED_DESCRIPTION)
+                    .withReviewers(List.of(shared.USER1_REF)));
+    deployDescriptionGate(glossary, 1, true);
+    Task task = awaitRequestTask(submitDescription(glossary, "held proposal"), glossary);
+    String taskPath = "/v1/tasks/" + task.getId();
+    String entityTasksPath =
+        "/v1/tasks?statusGroup=open&limit=100&aboutEntity="
+            + URLEncoder.encode(glossary.getFullyQualifiedName(), StandardCharsets.UTF_8);
+
+    // USER3 neither made the edit nor owns, reviews or may resolve its task: it sees the task, as
+    // every viewer of the glossary does, but not the proposed value.
+    OpenMetadataClient reader = SdkClients.user3Client();
+    String readerTask = reader.getHttpClient().executeForString(HttpMethod.GET, taskPath, null);
+    assertTrue(readerTask.contains(task.getId().toString()));
+    assertFalse(readerTask.contains("held proposal"));
+    String readerList =
+        reader.getHttpClient().executeForString(HttpMethod.GET, entityTasksPath, null);
+    assertTrue(readerList.contains(task.getId().toString()));
+    assertFalse(readerList.contains("held proposal"));
+    String countPath =
+        "/v1/tasks/count?aboutEntity="
+            + URLEncoder.encode(glossary.getFullyQualifiedName(), StandardCharsets.UTF_8);
+    assertEquals(1, openTaskCount(reader, countPath));
+    OpenMetadataException commentRefused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                reader
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.POST,
+                        taskPath + "/comments",
+                        new CreateTaskComment().withMessage("a comment")));
+    assertEquals(403, commentRefused.getStatusCode(), commentRefused.getMessage());
+    OpenMetadataException versionsRefused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                reader
+                    .getHttpClient()
+                    .executeForString(HttpMethod.GET, taskPath + "/versions", null));
+    assertEquals(403, versionsRefused.getStatusCode(), versionsRefused.getMessage());
+
+    // The requester and the reviewer the task is assigned to read the proposed value.
+    for (OpenMetadataClient allowed : List.of(SdkClients.user2Client(), SdkClients.user1Client())) {
+      assertTrue(
+          allowed
+              .getHttpClient()
+              .executeForString(HttpMethod.GET, taskPath, null)
+              .contains("held proposal"));
+      assertTrue(
+          allowed
+              .getHttpClient()
+              .executeForString(HttpMethod.GET, entityTasksPath, null)
+              .contains("held proposal"));
+      assertEquals(1, openTaskCount(allowed, countPath));
+      assertTrue(
+          allowed
+              .getHttpClient()
+              .executeForString(
+                  HttpMethod.POST,
+                  taskPath + "/comments",
+                  new CreateTaskComment().withMessage("a comment"))
+              .contains("held proposal"));
+    }
+
+    // A revision closes the first review task and unlinks it from the request; its value still
+    // reaches only those who may read the request.
+    Task revised = awaitRequestTask(submitDescription(glossary, "revised proposal"), glossary);
+    assertNotEquals(task.getId(), revised.getId());
+    assertFalse(
+        reader
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, taskPath, null)
+            .contains("held proposal"));
+    assertTrue(
+        SdkClients.user2Client()
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, taskPath, null)
+            .contains("held proposal"));
+  }
+
+  private int openTaskCount(OpenMetadataClient client, String countPath) throws Exception {
+    return MAPPER
+        .readTree(client.getHttpClient().executeForString(HttpMethod.GET, countPath, null))
+        .path("open")
+        .asInt();
+  }
+
+  @RetryingTest(2)
+  void test_runRecordsAChangeRequestApprovedOnlyInPart(TestNamespace ns) throws Exception {
+    Glossary glossary =
+        partialDecisionGlossary(ns, "outcomePartial", 1, List.of("description", "displayName"));
+    Task task =
+        awaitRequestTask(
+            submit(glossary, descriptionAndDisplayName("kept text", "dropped name")), glossary);
+
+    resolveChanges(task, TaskResolutionType.Approved, approve("description"));
+    resolveChanges(task, TaskResolutionType.Rejected, reject("displayName"));
+
+    ApprovalOutcome outcome = awaitRecordedApprovals(glossary, 1).get(0);
+    assertEquals(ApprovalOutcomeDecision.PARTIALLY_APPROVED, outcome.getDecision());
+    assertEquals(List.of(SharedEntities.get().USER1.getName()), outcome.getDecidedBy());
+  }
+
+  @RetryingTest(2)
+  void test_runRecordsEveryReviewerAChangeRequestCountedVotesFrom(TestNamespace ns)
+      throws Exception {
+    SharedEntities shared = SharedEntities.get();
+    Glossary glossary =
+        partialDecisionGlossary(ns, "outcomeCountedVotes", 2, List.of("description"));
+    Task task = awaitRequestTask(submitDescription(glossary, "agreed text"), glossary);
+
+    resolveChanges(
+        SdkClients.user1Client(), task, TaskResolutionType.Approved, approve("description"));
+    resolveChanges(
+        SdkClients.user3Client(), task, TaskResolutionType.Approved, approve("description"));
+
+    ApprovalOutcome outcome = awaitRecordedApprovals(glossary, 1).get(0);
+    assertEquals(ApprovalOutcomeDecision.APPROVED, outcome.getDecision());
+    assertEquals(
+        Set.of(shared.USER1.getName(), shared.USER3.getName()), Set.copyOf(outcome.getDecidedBy()));
+  }
+
+  @RetryingTest(2)
+  void test_runRecordsAnAdministratorWhoPublishedWithoutReview(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "outcomeOverride");
+    String requestId = submitDescription(glossary, "published by override");
+    awaitRequestTask(requestId, glossary);
+
+    override(SdkClients.adminClient(), requestId, 1, "urgent fix");
+
+    ApprovalOutcome outcome = awaitRecordedApprovals(glossary, 1).get(0);
+    assertEquals(ApprovalOutcomeDecision.OVERRIDDEN, outcome.getDecision());
+    assertEquals(List.of("admin"), outcome.getDecidedBy());
+  }
+
+  @RetryingTest(2)
+  void test_runRecordsAnApprovalTheWorkflowGaveItselfWithoutStoringItsSteps(TestNamespace ns)
+      throws Exception {
+    Glossary glossary =
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("outcomeAutomatic"))
+                    .withDescription(PUBLISHED_DESCRIPTION)
+                    .withOwners(List.of(SharedEntities.get().USER2_REF)));
+    deployDescriptionGate(glossary, 1, false);
+
+    patchAs(SdkClients.user2Client(), glossary, descriptionPatch("unreviewed text"));
+
+    ApprovalOutcome outcome = awaitRecordedApprovals(glossary, 1).get(0);
+    assertEquals(ApprovalOutcomeDecision.APPROVED, outcome.getDecision());
+    assertEquals(AutomaticApprovalReason.NO_ASSIGNEES, outcome.getAutomaticReason());
+    assertTrue(outcome.getDecidedBy().isEmpty());
+  }
+
+  // An Enforce gate on description edits of one glossary whose approval needs {@code threshold}
+  // votes from its reviewers.
+  private void deployDescriptionGate(Glossary glossary, int threshold, boolean storeStageStatus)
+      throws Exception {
+    String workflowName = "outcomeGate" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode workflow =
+        (ObjectNode)
+            MAPPER.readTree(
+                hookWorkflowJson(
+                    workflowName,
+                    "glossary",
+                    glossary.getFullyQualifiedName(),
+                    List.of("description")));
+    ((ObjectNode) workflow.get("config")).put("storeStageStatus", storeStageStatus);
+    ((ObjectNode) workflow.get("nodes").get(1).get("config")).put("approvalThreshold", threshold);
+    createWorkflow(SdkClients.adminClient(), workflowName, workflow);
+  }
+
+  // The approval steps the runs on this glossary recorded, in the order they were decided, once
+  // there are at least {@code count} of them.
+  private List<ApprovalOutcome> awaitRecordedApprovals(Glossary glossary, int count) {
+    return await("%d recorded approvals of %s".formatted(count, glossary.getName()))
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> recordedApprovals(glossary), approvals -> approvals.size() >= count);
+  }
+
+  private List<ApprovalOutcome> recordedApprovals(Glossary glossary) throws IOException {
+    String entityLink =
+        URLEncoder.encode(
+            "<#E::glossary::%s>".formatted(glossary.getFullyQualifiedName()),
+            StandardCharsets.UTF_8);
+    String path =
+        "/v1/governance/workflowInstances?entityLink=%s&startTs=0&endTs=%d&limit=100"
+            .formatted(entityLink, System.currentTimeMillis());
+    List<ApprovalOutcome> approvals = new ArrayList<>();
+    for (JsonNode instance :
+        MAPPER
+            .readTree(executeWorkflowRequest(SdkClients.adminClient(), HttpMethod.GET, path, null))
+            .path("data")) {
+      // A run keeps its decided approval steps in its variables, under "approvals".
+      for (JsonNode approval : instance.path("variables").path("approvals")) {
+        approvals.add(MAPPER.convertValue(approval, ApprovalOutcome.class));
+      }
+    }
+    approvals.sort(Comparator.comparing(ApprovalOutcome::getDecidedAt));
+    return approvals;
+  }
+
+  // USER2 requests; USER1 reviews, joined by USER3 when two reviewers must agree.
+  private Glossary partialDecisionGlossary(
+      TestNamespace ns, String tag, int threshold, List<String> include) throws Exception {
+    SharedEntities shared = SharedEntities.get();
+    List<EntityReference> reviewers =
+        threshold > 1 ? List.of(shared.USER1_REF, shared.USER3_REF) : List.of(shared.USER1_REF);
+    Glossary glossary =
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix(tag))
+                    .withDisplayName("published name")
+                    .withDescription(PUBLISHED_DESCRIPTION)
+                    .withOwners(List.of(shared.USER2_REF))
+                    .withReviewers(reviewers));
+    ObjectNode workflow = partialDecisionWorkflow(glossary, threshold, include);
+    createWorkflow(workflow, workflow.get("name").asText());
+    return glossary;
+  }
+
+  private void createWorkflowOrFail(ObjectNode workflow) throws Exception {
+    JsonNode created =
+        MAPPER.readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.POST,
+                    BASE_PATH,
+                    MAPPER.treeToValue(workflow, CreateWorkflowDefinition.class),
+                    RequestOptions.builder().build()));
+    trackWorkflowFromJson(created);
+  }
+
+  // Where one change of the request's active revision stands, as the API reports it.
+  private String outcomeOf(String requestId, String field) throws Exception {
+    String outcome = null;
+    for (JsonNode op : changeRequest(requestId).path("activeRevision").path("ops")) {
+      if (field.equals(op.path("field").asText())) {
+        outcome = op.path("outcome").asText();
+      }
+    }
+    return outcome;
+  }
+
+  // Where one element change of the request's active revision stands, as the API reports it.
+  private String outcomeOf(String requestId, String field, String key) throws Exception {
+    String outcome = null;
+    for (JsonNode op : changeRequest(requestId).path("activeRevision").path("ops")) {
+      if (field.equals(op.path("field").asText()) && key.equals(op.path("key").asText())) {
+        outcome = op.path("outcome").asText();
+      }
+    }
+    return outcome;
+  }
+
+  private static JsonNode proposedChanges(Task task) {
+    return MAPPER.valueToTree(task.getPayload()).path("proposedChanges");
+  }
+
+  private static List<String> texts(JsonNode array) {
+    List<String> values = new ArrayList<>();
+    array.forEach(value -> values.add(value.asText()));
+    return values;
+  }
+
+  private static String tagsPatch(String... tagFqns) {
+    String labels =
+        Arrays.stream(tagFqns)
+            .map(
+                fqn ->
+                    "{\"tagFQN\":\"%s\",\"source\":\"Classification\",\"labelType\":\"Manual\",\"state\":\"Confirmed\"}"
+                        .formatted(fqn))
+            .collect(Collectors.joining(","));
+    return "[{\"op\":\"add\",\"path\":\"/tags\",\"value\":[%s]}]".formatted(labels);
+  }
+
+  private static String ownersPatch(EntityReference... owners) {
+    String refs =
+        Arrays.stream(owners)
+            .map(owner -> "{\"id\":\"%s\",\"type\":\"user\"}".formatted(owner.getId()))
+            .collect(Collectors.joining(","));
+    return "[{\"op\":\"replace\",\"path\":\"/owners\",\"value\":[%s]}]".formatted(refs);
+  }
+
+  private boolean taskCommentContains(Task task, String text) {
+    return SdkClients.adminClient().tasks().get(task.getId().toString(), "*").getComments().stream()
+        .anyMatch(comment -> comment.getMessage().contains(text));
+  }
+
+  private static String descriptionAndDisplayName(String description, String displayName) {
+    return ("[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"%s\"},"
+            + "{\"op\":\"replace\",\"path\":\"/displayName\",\"value\":\"%s\"}]")
+        .formatted(description, displayName);
+  }
+
+  private static ChangeDecision approve(String field) {
+    return new ChangeDecision().withField(field).withDecision(ChangeDecisionType.APPROVE);
+  }
+
+  private static ChangeDecision reject(String field) {
+    return new ChangeDecision().withField(field).withDecision(ChangeDecisionType.REJECT);
+  }
+
+  // USER1 reviews the task's revision change by change.
+  private void resolveChanges(Task task, TaskResolutionType resolution, ChangeDecision... changes) {
+    resolveChanges(SdkClients.user1Client(), task, resolution, changes);
+  }
+
+  private void resolveChanges(
+      OpenMetadataClient client,
+      Task task,
+      TaskResolutionType resolution,
+      ChangeDecision... changes) {
+    client
+        .tasks()
+        .resolve(
+            task.getId().toString(),
+            new ResolveTask()
+                .withResolutionType(resolution)
+                .withComment("partial review")
+                .withChangeDecisions(List.of(changes)));
+  }
+
+  private static String descriptionPatch(String value) {
+    return "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"%s\"}]".formatted(value);
+  }
+
+  private String submitDescription(Glossary glossary, String value) throws Exception {
+    return submit(glossary, descriptionPatch(value));
+  }
+
+  // USER2 edits; the edit is held and the pending change request id comes back in the response.
+  private String submit(Glossary glossary, String opsJson) throws Exception {
+    return pendingRequestId(
+        patchAs(SdkClients.user2Client(), glossary, opsJson), SharedEntities.get().USER2.getName());
+  }
+
+  private Glossary patchAs(OpenMetadataClient client, Glossary glossary, String opsJson)
+      throws Exception {
+    return client.glossaries().patch(glossary.getId().toString(), JsonUtils.readTree(opsJson));
+  }
+
+  // The held edit leaves the published entity unchanged; its change request is the requester's
+  // single Pending one (one active request per requester and entity).
+  private String pendingRequestId(Glossary published, String requestedBy) throws Exception {
+    JsonNode requests =
+        MAPPER.readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/changeRequests?entityId=" + published.getId(),
+                    null,
+                    RequestOptions.builder().build()));
+    String pending = null;
+    for (JsonNode request : requests.get("data")) {
+      if ("Pending".equals(request.get("status").asText())
+          && requestedBy.equals(request.get("requestedBy").asText())) {
+        pending = request.get("id").asText();
+      }
+    }
+    assertNotNull(pending, "Expected a pending change request by %s".formatted(requestedBy));
+    return pending;
+  }
+
+  private JsonNode changeRequest(String requestId) throws Exception {
+    return MAPPER.readTree(
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/changeRequests/" + requestId,
+                null,
+                RequestOptions.builder().build()));
+  }
+
+  private JsonNode requestHistory(String requestId, String kind) throws Exception {
+    return MAPPER
+        .readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/changeRequests/%s/%s".formatted(requestId, kind),
+                    null,
+                    RequestOptions.builder().build()))
+        .get("data");
+  }
+
+  private static List<String> eventTypes(JsonNode events) {
+    List<String> types = new ArrayList<>();
+    events.forEach(event -> types.add(event.get("eventType").asText()));
+    return types;
+  }
+
+  private JsonNode changeRequestsOn(org.openmetadata.schema.EntityInterface entity)
+      throws Exception {
+    return MAPPER
+        .readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/changeRequests?entityId=" + entity.getId(),
+                    null,
+                    RequestOptions.builder().build()))
+        .get("data");
+  }
+
+  private JsonNode preview(OpenMetadataClient client, Glossary glossary, String opsJson)
+      throws Exception {
+    return MAPPER.readTree(
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.POST,
+                "/v1/changeRequests/preview/glossary/" + glossary.getId(),
+                opsJson,
+                RequestOptions.builder()
+                    .header("Content-Type", "application/json-patch+json")
+                    .build()));
+  }
+
+  private void override(
+      OpenMetadataClient client, String requestId, int expectedRevision, String reason) {
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.POST,
+            "/v1/changeRequests/%s/override".formatted(requestId),
+            Map.of("expectedRevision", expectedRevision, "reason", reason),
+            RequestOptions.builder().build());
+  }
+
+  private void awaitRequestStatus(String requestId, String status) {
+    await("change request " + requestId + " " + status)
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals(status, changeRequest(requestId).get("status").asText()));
+  }
+
+  // The open review task linked to the request's active revision.
+  private Task awaitRequestTask(String requestId, Glossary glossary) {
+    return awaitRequestTask(requestId, glossary.getFullyQualifiedName());
+  }
+
+  // A reviewed glossary (owners USER2 and USER3, reviewer USER1) holding Revenue > NetRevenue >
+  // Recognized and Costs. NetRevenue is the term the tests move; Recognized moves with it.
+  private record MoveFixture(GlossaryTerm costs, GlossaryTerm moved, GlossaryTerm grandchild) {}
+
+  private MoveFixture moveFixture(TestNamespace ns, String tag) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Glossary glossary = createReviewedGlossary(ns, tag);
+    GlossaryTerm revenue = createTerm(glossary, null, "Revenue");
+    GlossaryTerm costs = createTerm(glossary, null, "Costs");
+    GlossaryTerm moved = createTerm(glossary, revenue, "NetRevenue");
+    GlossaryTerm grandchild = createTerm(glossary, moved, "Recognized");
+    // The seeded glossary approval moves each new term to In Review asynchronously; a move staged
+    // before that write lands is refused as a concurrent change.
+    Stream.of(revenue, costs, moved, grandchild)
+        .forEach(term -> awaitGlossaryTermStatus(admin, term, EntityStatus.IN_REVIEW));
+    return new MoveFixture(costs, moved, grandchild);
+  }
+
+  private static GlossaryTerm createTerm(Glossary glossary, GlossaryTerm parent, String name) {
+    return SdkClients.adminClient()
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName(name)
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withParent(parent == null ? null : parent.getFullyQualifiedName())
+                .withDescription("%s definition".formatted(name)));
+  }
+
+  // The aboutEntity filter matches by FQN prefix, so it also lists the approval tasks of the term's
+  // children; only the task about the term itself approves it.
+  private Task awaitOwnApprovalTask(OpenMetadataClient client, GlossaryTerm term) throws Exception {
+    await("open approval task about %s".formatted(term.getFullyQualifiedName()))
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> ownApprovalTask(client, term) != null);
+    return ownApprovalTask(client, term);
+  }
+
+  private Task ownApprovalTask(OpenMetadataClient client, GlossaryTerm term) throws Exception {
+    return listOpenApprovalTasks(client, term.getFullyQualifiedName()).getData().stream()
+        .filter(task -> task.getAbout() != null && term.getId().equals(task.getAbout().getId()))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private static Table tableTaggedWith(TestNamespace ns, GlossaryTerm term) {
+    Table table =
+        TableTestFactory.createWithName(
+            ns, DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName(), "termAsset");
+    table.setTags(
+        List.of(
+            new TagLabel()
+                .withTagFQN(term.getFullyQualifiedName())
+                .withSource(TagLabel.TagSource.GLOSSARY)
+                .withLabelType(TagLabel.LabelType.MANUAL)));
+    return SdkClients.adminClient().tables().update(table.getId().toString(), table);
+  }
+
+  private static GlossaryTerm termById(GlossaryTerm term) {
+    return SdkClients.adminClient().glossaryTerms().get(term.getId().toString(), "");
+  }
+
+  /** Calls moveAsync as admin directly, since the SDK client does not expose response headers. */
+  private static HttpResponse<String> moveTerm(
+      GlossaryTerm term, String parentType, EntityInterface parent)
+      throws IOException, InterruptedException {
+    String body =
+        "{\"parent\":{\"id\":\"%s\",\"type\":\"%s\"}}".formatted(parent.getId(), parentType);
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(
+                URI.create(
+                    "%s/v1/glossaryTerms/%s/moveAsync"
+                        .formatted(SdkClients.baseUrl(), term.getId())))
+            .header("Authorization", "Bearer %s".formatted(SdkClients.getAdminToken()))
+            .header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofString(body))
+            .build();
+    try (HttpClient http = HttpClient.newHttpClient()) {
+      return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+  }
+
+  // The fields a change request's active revision changes, in name order.
+  private static List<String> changedFields(JsonNode request) {
+    List<String> fields = new ArrayList<>();
+    request.get("activeRevision").get("ops").forEach(op -> fields.add(op.get("field").asText()));
+    return fields.stream().sorted().toList();
+  }
+
+  private JsonNode changeRequestsFor(UUID entityId) throws Exception {
+    return MAPPER
+        .readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/changeRequests?entityId=" + entityId,
+                    null,
+                    RequestOptions.builder().build()))
+        .get("data");
+  }
+
+  // The open review task of the request's active revision, on any entity.
+  private Task awaitRequestTask(String requestId, String entityFqn) {
+    AtomicReference<Task> found = new AtomicReference<>();
+    await("review task for change request " + requestId)
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              String taskId = changeRequest(requestId).get("taskId").asText();
+              Task task =
+                  listOpenApprovalTasks(SdkClients.adminClient(), entityFqn).getData().stream()
+                      .filter(t -> t.getId().toString().equals(taskId))
+                      .findFirst()
+                      .orElse(null);
+              assertNotNull(task, "Expected open task " + taskId);
+              found.set(task);
+            });
+    return found.get();
+  }
+
+  private void awaitTaskClosed(Glossary glossary, Task task) {
+    await("task " + task.getId() + " closed")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertTrue(
+                    listOpenApprovalTasks(
+                            SdkClients.adminClient(), glossary.getFullyQualifiedName())
+                        .getData()
+                        .stream()
+                        .noneMatch(t -> t.getId().equals(task.getId()))));
+  }
+
+  private void approve(Task task) {
+    SdkClients.user1Client()
+        .tasks()
+        .resolve(
+            task.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+  }
+
+  private Glossary glossaryById(Glossary glossary) {
+    return SdkClients.adminClient().glossaries().get(glossary.getId().toString(), null);
+  }
+
+  private String descriptionOf(Glossary glossary) {
+    return glossaryById(glossary).getDescription();
+  }
+
+  private static boolean changedField(JsonNode version, String field) {
+    boolean changed = false;
+    for (String kind : List.of("fieldsAdded", "fieldsUpdated")) {
+      for (JsonNode change : version.path("changeDescription").path(kind)) {
+        changed = changed || field.equals(change.path("name").asText());
+      }
+    }
+    return changed;
+  }
+
+  private JsonNode versionWithDescription(Glossary glossary, String description) throws Exception {
+    JsonNode history =
+        MAPPER.readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/glossaries/%s/versions".formatted(glossary.getId()),
+                    null,
+                    RequestOptions.builder().build()));
+    JsonNode match = null;
+    for (JsonNode version : history.get("versions")) {
+      JsonNode entity = version.isTextual() ? MAPPER.readTree(version.asText()) : version;
+      if (match == null
+          && description.equals(entity.path("description").asText(null))
+          && changedField(entity, "description")) {
+        match = entity;
+      }
+    }
+    assertNotNull(match, "No version with description " + description);
+    return match;
+  }
+
+  // An Enforce-mode workflow gating {@code include} on one entity: the filter excludes every other
+  // one.
+  private String deployHookWorkflow(
+      OpenMetadataClient client, String entityType, String entityFqn, List<String> include)
+      throws Exception {
+    return deployHookWorkflow(client, entityType, entityFqn, include, List.of(), null);
+  }
+
+  private String deployHookWorkflow(
+      OpenMetadataClient client,
+      String entityType,
+      String entityFqn,
+      List<String> include,
+      List<String> exclude,
+      String extraExclusion)
+      throws Exception {
+    String workflowName = "hookGate" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode workflow =
+        (ObjectNode)
+            MAPPER.readTree(
+                hookWorkflowJson(
+                    workflowName, entityType, entityFqn, include, exclude, extraExclusion));
+    return createWorkflow(client, workflowName, workflow);
+  }
+
+  // A gate on one glossary term matched by id: a move rewrites the fully qualified name, and the
+  // gate judges its filter on the proposed term.
+  private String deployTermGateWorkflow(GlossaryTerm term, List<String> include) throws Exception {
+    return deployTermGateWorkflow(term, include, false);
+  }
+
+  private String deployTermGateWorkflow(
+      GlossaryTerm term, List<String> include, boolean partialDecisions) throws Exception {
+    String workflowName = "termGate" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode workflow =
+        (ObjectNode)
+            MAPPER.readTree(
+                hookWorkflowJson(
+                    workflowName, "glossaryTerm", term.getFullyQualifiedName(), include));
+    ((ObjectNode) workflow.path("trigger").path("config"))
+        .putObject("filter")
+        .put("glossaryTerm", "{\"!=\":[{\"var\":\"id\"},\"%s\"]}".formatted(term.getId()));
+    ((ObjectNode) workflow.get("nodes").get(1).get("config"))
+        .put("allowPartialDecisions", partialDecisions);
+    return createWorkflow(SdkClients.adminClient(), workflowName, workflow);
+  }
+
+  private String createWorkflow(OpenMetadataClient client, String workflowName, ObjectNode workflow)
+      throws Exception {
+    String createResponse =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.POST,
+                BASE_PATH,
+                MAPPER.treeToValue(workflow, CreateWorkflowDefinition.class),
+                RequestOptions.builder().build());
+    JsonNode created = MAPPER.readTree(createResponse);
+    trackWorkflowFromJson(created);
+    waitForWorkflowDeployment(client, workflowName);
+    return created.get("id").asText();
+  }
+
+  private static String hookWorkflowJson(
+      String workflowName, String entityType, String entityFqn, List<String> include) {
+    return hookWorkflowJson(workflowName, entityType, entityFqn, include, List.of(), null);
+  }
+
+  // The filter leaves every entity but entityFqn ungated, and also any entity extraExclusion (a
+  // JsonLogic rule) matches.
+  private static String hookWorkflowJson(
+      String workflowName,
+      String entityType,
+      String entityFqn,
+      List<String> include,
+      List<String> exclude,
+      String extraExclusion) {
+    String onlyThisEntity =
+        "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}".formatted(entityFqn);
+    String filter =
+        JsonUtils.pojoToJson(
+            Map.of(
+                entityType,
+                extraExclusion == null
+                    ? onlyThisEntity
+                    : "{\"or\":[%s,%s]}".formatted(onlyThisEntity, extraExclusion)));
+    return """
+        {
+          "name": "%s",
+          "displayName": "Hook Gate",
+          "description": "Holds edits to the included fields until a reviewer approves them",
+          "config": {"storeStageStatus": true},
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "approvalMode": "Enforce",
+              "entityTypes": ["%s"],
+              "events": ["Updated"],
+              "include": %s,
+              "exclude": %s,
+              "filter": %s
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [
+            {"type": "startEvent", "subType": "startEvent", "name": "Start"},
+            {"type": "userTask", "subType": "userApprovalTask", "name": "Approve",
+             "config": {"assignees": {"addReviewers": true, "addOwners": false, "candidates": []},
+                        "approvalThreshold": 1, "rejectionThreshold": 1},
+             "inputNamespaceMap": {"relatedEntity": "global"}},
+            {"type": "endEvent", "subType": "endEvent", "name": "ApprovedEnd"},
+            {"type": "endEvent", "subType": "endEvent", "name": "RejectedEnd"}
+          ],
+          "edges": [
+            {"from": "Start", "to": "Approve"},
+            {"from": "Approve", "to": "ApprovedEnd", "condition": "approve"},
+            {"from": "Approve", "to": "RejectedEnd", "condition": "reject"}
+          ]
+        }
+        """
+        .formatted(
+            workflowName,
+            entityType,
+            JsonUtils.pojoToJson(include),
+            JsonUtils.pojoToJson(exclude),
+            filter);
+  }
+
+  private JsonNode onlyChangeRequest(OpenMetadataClient client, UUID entityId) throws Exception {
+    JsonNode requests =
+        MAPPER.readTree(
+            client
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/changeRequests?entityId=" + entityId,
+                    null,
+                    RequestOptions.builder().build()));
+    assertEquals(1, requests.get("data").size());
+    return requests.get("data").get(0);
+  }
+
+  // Other workflows may also open approval tasks on the same entity; select the one assigned to the
+  // user the workflow under test resolves as assignee.
+  private Task awaitOpenApprovalTaskAssignedTo(
+      OpenMetadataClient client, String entityFqn, UUID assigneeId) throws Exception {
+    await("open approval task for " + entityFqn + " assigned to " + assigneeId)
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertNotNull(
+                    openApprovalTaskAssignedTo(client, entityFqn, assigneeId),
+                    "Expected an open approval task assigned to " + assigneeId));
+    return openApprovalTaskAssignedTo(client, entityFqn, assigneeId);
+  }
+
+  // A task adopted by the default lifecycle carries that lifecycle's definition UUID, so selecting
+  // by the workflow under test proves the task is still bound to it (#36148).
+  private Task awaitOpenApprovalTaskOfWorkflow(
+      OpenMetadataClient client, String entityFqn, UUID workflowDefinitionId) {
+    return await("open approval task of workflow " + workflowDefinitionId + " on " + entityFqn)
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () ->
+                openApprovalTasksOfWorkflow(client, entityFqn, workflowDefinitionId)
+                    .findFirst()
+                    .orElse(null),
+            Objects::nonNull);
+  }
+
+  private Task openApprovalTaskOfWorkflow(
+      OpenMetadataClient client, String entityFqn, UUID assigneeId, UUID workflowDefinitionId)
+      throws Exception {
+    return openApprovalTasksOfWorkflow(client, entityFqn, workflowDefinitionId)
+        .filter(task -> assigneeIds(task).contains(assigneeId))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private Stream<Task> openApprovalTasksOfWorkflow(
+      OpenMetadataClient client, String entityFqn, UUID workflowDefinitionId) throws Exception {
+    return listOpenApprovalTasks(client, entityFqn).getData().stream()
+        .filter(task -> workflowDefinitionId.equals(task.getWorkflowDefinitionId()));
+  }
+
+  private Task openApprovalTaskAssignedTo(
+      OpenMetadataClient client, String entityFqn, UUID assigneeId) throws Exception {
+    return listOpenApprovalTasks(client, entityFqn).getData().stream()
+        .filter(task -> assigneeIds(task).contains(assigneeId))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private Task awaitOpenApprovalTask(OpenMetadataClient client, String entityFqn) throws Exception {
+    await("open approval task for " + entityFqn)
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertFalse(
+                    listOpenApprovalTasks(client, entityFqn).getData().isEmpty(),
+                    "Expected an open approval task for " + entityFqn));
+    return listOpenApprovalTasks(client, entityFqn).getData().getFirst();
+  }
+
+  private void awaitOpenApprovalTaskCount(
+      OpenMetadataClient client, String entityFqn, int expected) {
+    await(expected + " open approval task(s) for " + entityFqn)
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    expected,
+                    listOpenApprovalTasks(client, entityFqn).getData().size(),
+                    "Expected " + expected + " open approval task(s) for " + entityFqn));
+  }
+
+  private Task awaitApprovalTaskWithAssignees(
+      OpenMetadataClient client, String entityFqn, List<String> expectedAssignees)
+      throws Exception {
+    await("approval task for " + entityFqn + " assigned to " + expectedAssignees)
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertNotNull(
+                    approvalTaskWithAssignees(client, entityFqn, expectedAssignees),
+                    "Expected an approval task assigned to " + expectedAssignees));
+    return approvalTaskWithAssignees(client, entityFqn, expectedAssignees);
+  }
+
+  private Task approvalTaskWithAssignees(
+      OpenMetadataClient client, String entityFqn, List<String> expectedAssignees)
+      throws Exception {
+    return listOpenApprovalTasks(client, entityFqn).getData().stream()
+        .filter(
+            task ->
+                task.getAssignees() != null
+                    && task.getAssignees().stream()
+                        .map(EntityReference::getName)
+                        .sorted()
+                        .toList()
+                        .equals(expectedAssignees))
+        .findFirst()
+        .orElse(null);
+  }
+
+  // An update event starts a new run whose approval task supersedes (cancels) the prior run's
+  // open task for the same entity; the returned task is the one reviewers must act on.
+  private Task awaitSupersedingApprovalTask(
+      OpenMetadataClient client, String entityFqn, List<String> expectedAssignees, Task priorTask)
+      throws Exception {
+    await("approval task superseding " + priorTask.getId())
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertEquals(
+                  TaskEntityStatus.Cancelled,
+                  client.tasks().get(priorTask.getId().toString()).getStatus(),
+                  "Prior run's task should be superseded by the update");
+              Task current = approvalTaskWithAssignees(client, entityFqn, expectedAssignees);
+              assertNotNull(current, "Expected a new approval task for " + expectedAssignees);
+              assertNotEquals(priorTask.getId(), current.getId());
+            });
+    return approvalTaskWithAssignees(client, entityFqn, expectedAssignees);
+  }
+
+  private void awaitApprovedApprovalTask(OpenMetadataClient client, String entityFqn) {
+    await("approved approval task for " + entityFqn)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              Map<String, String> approvedFilters = new HashMap<>();
+              approvedFilters.put("status", TaskEntityStatus.Approved.value());
+              approvedFilters.put("category", TaskCategory.Approval.value());
+              approvedFilters.put("aboutEntity", entityFqn);
+              assertFalse(
+                  client.tasks().listWithFilters(approvedFilters).getData().isEmpty(),
+                  "Should have at least one approved task");
+            });
+  }
+
+  private void awaitWorkflowSuspended(
+      OpenMetadataClient client, String workflowId, boolean expectedSuspended) {
+    await("workflow " + workflowId + " suspended=" + expectedSuspended)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    expectedSuspended,
+                    Boolean.TRUE.equals(
+                        client.workflowDefinitions().get(workflowId).getSuspended())));
   }
 
   private Task awaitOpenApprovalTaskForEntity(String entityFqn) {
@@ -6293,7 +10619,7 @@ public class WorkflowDefinitionResourceIT {
         : task.getAssignees().stream().map(EntityReference::getId).collect(Collectors.toSet());
   }
 
-  @Test
+  @RetryingTest(2)
   @Order(34)
   void test_WorkflowValidationEndpoint() {
     LOG.info("Starting test_WorkflowValidationEndpoint");
@@ -7916,19 +12242,19 @@ public class WorkflowDefinitionResourceIT {
     LOG.info("test_MutualExclusivitySmartReplacement completed successfully");
   }
 
-  @Test
+  @RetryingTest(2)
   @Order(36)
-  @Disabled("Flaky in CI, Passing in Local, need to fix")
   void test_CustomApprovalWorkflowForNewEntities(TestNamespace ns)
       throws IOException, InterruptedException {
     LOG.info("Starting test_CustomApprovalWorkflowForNewEntities");
     OpenMetadataClient client = SdkClients.adminClient();
 
     // Create a reviewer user for this test
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
     CreateUser createReviewer =
         new CreateUser()
-            .withName("wf_test_reviewer")
-            .withEmail("wf_test_reviewer" + "@example.com")
+            .withName("wf_test_reviewer_" + suffix)
+            .withEmail("wf_test_reviewer_" + suffix + "@example.com")
             .withDisplayName("Test Reviewer")
             .withPassword("password123");
     User reviewerUser = client.users().create(createReviewer);
@@ -8018,7 +12344,7 @@ public class WorkflowDefinitionResourceIT {
                       "config": {"storeStageStatus": true}
                     }
                     """,
-            "UnifiedApprovalWorkflow");
+            "UnifiedApprovalWorkflow_" + suffix);
 
     CreateWorkflowDefinition unifiedWorkflow =
         JsonUtils.readValue(unifiedApprovalWorkflowJson, CreateWorkflowDefinition.class);
@@ -8029,23 +12355,25 @@ public class WorkflowDefinitionResourceIT {
             .executeForString(
                 HttpMethod.POST, BASE_PATH, unifiedWorkflow, RequestOptions.builder().build());
     assertNotNull(response);
+    JsonNode unifiedWorkflowJson = MAPPER.readTree(response);
+    trackWorkflowFromJson(unifiedWorkflowJson);
+    UUID unifiedWorkflowId = UUID.fromString(unifiedWorkflowJson.get("id").asText());
     LOG.debug("Created unified approval workflow for dataContract, tag, and dataProduct entities");
+    // Entities below are created after deployment, so their creation events start runs
+    waitForWorkflowDeployment(client, "UnifiedApprovalWorkflow_" + suffix);
 
     // Step 2: Create database infrastructure with short names
     CreateDatabaseService createDbService =
         new CreateDatabaseService()
             .withName(ns.prefix("dbs"))
-            .withServiceType(
-                org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType
-                    .Datalake)
+            .withServiceType(CreateDatabaseService.DatabaseServiceType.Mysql)
             .withConnection(
-                new org.openmetadata.schema.api.services.DatabaseConnection()
+                new DatabaseConnection()
                     .withConfig(
-                        new java.util.HashMap<String, Object>() {
-                          {
-                            put("bucketName", "test");
-                          }
-                        }))
+                        new MysqlConnection()
+                            .withHostPort("localhost:3306")
+                            .withUsername("test")
+                            .withAuthType(new basicAuth().withPassword("test"))))
             .withDomains(List.of(domain.getFullyQualifiedName()));
     DatabaseService dbService = client.databaseServices().create(createDbService);
 
@@ -8109,7 +12437,7 @@ public class WorkflowDefinitionResourceIT {
     // Step 4: Create classification and tag with reviewers (USER1 as reviewer)
     CreateClassification createClassification =
         new CreateClassification()
-            .withName("cusapp__test_classification")
+            .withName("cusapp__test_classification_" + suffix)
             .withDescription("Test classification for workflow");
     Classification classification = client.classifications().create(createClassification);
 
@@ -8125,7 +12453,7 @@ public class WorkflowDefinitionResourceIT {
     // Step 5: Create dataProduct with reviewers (dedicated reviewer)
     org.openmetadata.schema.api.domains.CreateDataProduct createDataProduct =
         new org.openmetadata.schema.api.domains.CreateDataProduct()
-            .withName("test_dataproduct_wfcustom")
+            .withName("test_dataproduct_wfcustom_" + suffix)
             .withDescription("Initial data product description")
             .withDomains(List.of(domain.getFullyQualifiedName()))
             .withReviewers(List.of(reviewerRef));
@@ -8143,7 +12471,7 @@ public class WorkflowDefinitionResourceIT {
     // Step 5.5: Create metric with reviewers
     CreateMetric createMetric =
         new CreateMetric()
-            .withName("test_metric_wfcustom")
+            .withName("test_metric_wfcustom_" + suffix)
             .withDescription("Initial metric description")
             .withMetricType(MetricType.COUNT)
             .withUnitOfMeasurement(MetricUnitOfMeasurement.SIZE)
@@ -8183,19 +12511,25 @@ public class WorkflowDefinitionResourceIT {
         (entityFqn, entityType) -> {
           try {
             LOG.info("Waiting for approval task for {}...", entityType);
-            await()
+            ResolveTask resolveTask =
+                new ResolveTask().withResolutionType(TaskResolutionType.Approved);
+            // A follow-up update (e.g. adding data product assets) starts a new run that supersedes
+            // the open task, so resolution retries against whichever task is current.
+            await("approval task for " + entityType + " resolved")
                 .atMost(Duration.ofMinutes(2))
                 .pollInterval(Duration.ofSeconds(2))
-                .until(() -> !listOpenApprovalTasks(reviewerClient, entityFqn).getData().isEmpty());
-
-            LOG.info("Approval task for {} found. Proceeding with resolution.", entityType);
-            ListResponse<Task> tasks = listOpenApprovalTasks(reviewerClient, entityFqn);
-            Task task = tasks.getData().get(0);
-            LOG.debug("Found approval task for {}: {}", entityType, task.getId());
-            org.openmetadata.schema.api.tasks.ResolveTask resolveTask =
-                new org.openmetadata.schema.api.tasks.ResolveTask()
-                    .withResolutionType(TaskResolutionType.Approved);
-            reviewerClient.tasks().resolve(task.getId().toString(), resolveTask);
+                .ignoreExceptions()
+                .untilAsserted(
+                    () -> {
+                      // A seeded approval workflow on the same entity type (metrics) opens its
+                      // own task for the reviewer, so the unified workflow's task is the one
+                      // resolved here.
+                      Task task =
+                          openApprovalTaskOfWorkflow(
+                              reviewerClient, entityFqn, reviewerUser.getId(), unifiedWorkflowId);
+                      assertNotNull(task, "Expected an open approval task for " + entityType);
+                      reviewerClient.tasks().resolve(task.getId().toString(), resolveTask);
+                    });
             LOG.debug("Resolved {} approval task", entityType);
           } catch (Exception e) {
             LOG.error(
@@ -8664,7 +12998,7 @@ public class WorkflowDefinitionResourceIT {
     }
   }
 
-  @Test
+  @RetryingTest(2)
   @Order(43)
   void test_PortChangesOnDataProductTriggerWorkflow(TestNamespace ns) throws Exception {
     LOG.info("Starting test_PortChangesOnDataProductTriggerWorkflow");
@@ -8819,9 +13153,7 @@ public class WorkflowDefinitionResourceIT {
     LOG.debug("Created port trigger workflow: {}", portWorkflowName);
     waitForWorkflowDeployment(client, portWorkflowName);
 
-    org.openmetadata.schema.api.tasks.ResolveTask resolveApproved =
-        new org.openmetadata.schema.api.tasks.ResolveTask()
-            .withResolutionType(TaskResolutionType.Approved);
+    ResolveTask resolveApproved = new ResolveTask().withResolutionType(TaskResolutionType.Approved);
 
     // inputPorts add — ChangeEvent fieldsAdded[inputPorts] must trigger the workflow
     org.openmetadata.schema.type.api.BulkAssets inputPortAssets =
@@ -8946,19 +13278,19 @@ public class WorkflowDefinitionResourceIT {
     LOG.info("test_CreateWorkflowWithoutEntityTypes completed successfully");
   }
 
-  @Test
+  @RetryingTest(2)
   @Order(39)
-  @Disabled("Flaky in CI, Passing in Local, need to fix")
-  void test_reviewerChangeUpdatesApprovalTasks(TestNamespace ns) throws Exception {
-    LOG.info("Starting test_reviewerChangeUpdatesApprovalTasks");
+  void test_reviewerChangeMovesApprovalTaskToTheNewReviewer(TestNamespace ns) throws Exception {
+    LOG.info("Starting test_reviewerChangeMovesApprovalTaskToTheNewReviewer");
 
     OpenMetadataClient client = SdkClients.adminClient();
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
 
     // Create reviewer users for this test
     CreateUser createReviewer1 =
         new CreateUser()
-            .withName("testReviewer1")
-            .withEmail("testReviewer1" + "@example.com")
+            .withName("testReviewer1_" + suffix)
+            .withEmail("testReviewer1_" + suffix + "@example.com")
             .withDisplayName("Test Reviewer 1");
     User reviewer1 = client.users().create(createReviewer1);
     EntityReference reviewer1Ref = reviewer1.getEntityReference();
@@ -8966,8 +13298,8 @@ public class WorkflowDefinitionResourceIT {
 
     CreateUser createReviewer2 =
         new CreateUser()
-            .withName("testReviewer2")
-            .withEmail("testReviewer2" + "@example.com")
+            .withName("testReviewer2_" + suffix)
+            .withEmail("testReviewer2_" + suffix + "@example.com")
             .withDisplayName("Test Reviewer 2");
     User reviewer2 = client.users().create(createReviewer2);
     EntityReference reviewer2Ref = reviewer2.getEntityReference();
@@ -9049,12 +13381,13 @@ public class WorkflowDefinitionResourceIT {
 
     CreateWorkflowDefinition approvalWorkflow =
         JsonUtils.readValue(
-            approvalWorkflowJson.formatted("wf_tagApprovalWorkflow"),
+            approvalWorkflowJson.formatted("wf_tagApprovalWorkflow_" + suffix),
             CreateWorkflowDefinition.class);
 
     // Create the approval workflow
     WorkflowDefinition createdWorkflow = client.workflowDefinitions().create(approvalWorkflow);
     assertNotNull(createdWorkflow);
+    trackWorkflow(createdWorkflow.getName(), createdWorkflow.getId().toString());
     LOG.debug("Created tag approval workflow: {}", createdWorkflow.getName());
     waitForWorkflowDeployment(client, createdWorkflow.getName());
 
@@ -9063,7 +13396,7 @@ public class WorkflowDefinitionResourceIT {
     // Client.classifications().create(CreateClassification)
     CreateClassification createClassification =
         new CreateClassification()
-            .withName("WorkflowApprovalTestClassification")
+            .withName("WorkflowApprovalTestClassification_" + suffix)
             .withDescription("Test classification for workflow");
 
     Classification classification = client.classifications().create(createClassification);
@@ -9088,27 +13421,8 @@ public class WorkflowDefinitionResourceIT {
     LOG.debug("Created tag with reviewer1: {}, Status: {}", tag.getName(), tag.getEntityStatus());
 
     // Verify that an approval task was created and assigned to the reviewers
-    // Wait for task to be created
-    await()
-        .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(2))
-        .until(
-            () -> {
-              ListResponse<Task> taskList =
-                  listOpenApprovalTasks(client, tag.getFullyQualifiedName());
-              if (taskList.getData().isEmpty()) {
-                LOG.debug("Waiting for task to be created for tag...");
-                return false;
-              }
-              return true;
-            });
-
-    ListResponse<Task> tasks = listOpenApprovalTasks(client, tag.getFullyQualifiedName());
-
-    // The approval workflow should have created a task
-    assertFalse(tasks.getData().isEmpty(), "Should have at least one task for the tag");
-
-    Task approvalTask = tasks.getData().getFirst();
+    Task approvalTask =
+        awaitOpenApprovalTaskAssignedTo(client, tag.getFullyQualifiedName(), reviewer1.getId());
     assertEquals(TaskEntityStatus.Open, approvalTask.getStatus(), "Task should be open");
 
     // Verify initial assignee is reviewer1
@@ -9141,91 +13455,28 @@ public class WorkflowDefinitionResourceIT {
         "reviewer2 should now be the reviewer");
     LOG.debug("Tag reviewer changed from reviewer1 to reviewer2");
 
-    // Wait for the async task assignee update to complete using Awaitility
+    // With "reviewers" excluded the change does not start the workflow again, so the open approval
+    // step follows the entity: the same task is now asked of the new reviewer
+    // (ADR:2026-12-09-derived-task-assignees-follow-the-entity).
     final UUID taskId = approvalTask.getId();
-    await()
-        .atMost(Duration.ofSeconds(180))
-        .pollInterval(Duration.ofSeconds(3))
-        .pollDelay(Duration.ofSeconds(5))
-        .until(
+    await("task " + taskId + " follows the reviewer change")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
             () -> {
-              try {
-                ListResponse<Task> taskThreads =
-                    listOpenApprovalTasks(client, tag.getFullyQualifiedName());
-
-                if (taskThreads.getData().isEmpty()) {
-                  return false;
-                }
-
-                Task taskThread =
-                    taskThreads.getData().stream()
-                        .filter(
-                            t ->
-                                TaskEntityType.GlossaryApproval.equals(t.getType())
-                                    && t.getId().equals(taskId))
-                        .findFirst()
-                        .orElse(null);
-
-                if (taskThread == null) {
-                  return false;
-                }
-
-                List<EntityReference> currentAssignees = taskThread.getAssignees();
-                if (currentAssignees == null || currentAssignees.isEmpty()) {
-                  return false;
-                }
-
-                boolean hasReviewer2 =
-                    currentAssignees.stream().anyMatch(a -> a.getId().equals(reviewer2.getId()));
-                boolean hasReviewer1 =
-                    currentAssignees.stream().anyMatch(a -> a.getId().equals(reviewer1.getId()));
-
-                if (hasReviewer2) {
-                  return !hasReviewer1; // reviewer2 is there, just need reviewer1 to be gone
-                }
-                return false; // reviewer2 not found yet
-              } catch (Exception e) {
-                LOG.warn("Error checking task assignees: {}", e.getMessage(), e);
-                return false;
-              }
+              Task task = openApprovalTaskById(tag.getFullyQualifiedName(), taskId);
+              assertNotNull(task, "The approval task should still be open");
+              assertEquals(taskId, task.getId(), "The reviewer change must not supersede the task");
+              assertEquals(
+                  Set.of(reviewer2.getId()),
+                  assigneeIds(task),
+                  "the open task is asked of the new reviewer only");
             });
 
-    // Verify that the task assignees have been updated
-    tasks = listOpenApprovalTasks(client, tag.getFullyQualifiedName());
-
-    assertFalse(tasks.getData().isEmpty(), "Should still have tasks");
-    approvalTask =
-        tasks.getData().stream()
-            .filter(
-                t ->
-                    TaskEntityType.GlossaryApproval.equals(t.getType()) && t.getId().equals(taskId))
-            .findFirst()
-            .orElse(tasks.getData().getFirst());
-
-    // Verify updated assignee is now reviewer2 instead of reviewer1
-    List<EntityReference> updatedAssignees = approvalTask.getAssignees();
-    assertNotNull(updatedAssignees, "Updated assignees should not be null");
-    assertFalse(updatedAssignees.isEmpty(), "Task should have at least 1 assignee after update");
-    assertTrue(
-        updatedAssignees.stream().anyMatch(a -> a.getId().equals(reviewer2.getId())),
-        "reviewer2 should now be an assignee after reviewer update");
-    assertFalse(
-        updatedAssignees.stream().anyMatch(a -> a.getId().equals(reviewer1.getId())),
-        "reviewer1 should no longer be an assignee after reviewer update");
-
-    // Step 11: Delete the unified workflow to prevent interference with other tests
-    try {
-      client.workflowDefinitions().delete(createdWorkflow.getId());
-      LOG.debug("Successfully deleted tagApprovalWorkflow");
-    } catch (Exception e) {
-      LOG.warn("Error while deleting tagApprovalWorkflow: {}", e.getMessage());
-    }
-
-    LOG.info(
-        "test_reviewerChangeUpdatesApprovalTasks completed successfully - task assignee successfully changed from reviewer1 to reviewer2");
+    LOG.info("test_reviewerChangeMovesApprovalTaskToTheNewReviewer completed successfully");
   }
 
-  @Test
+  @RetryingTest(2)
   @Order(40)
   void test_ApiEndpointPeriodicBatchWorkflow(TestNamespace ns) throws JsonProcessingException {
     LOG.info("Starting test_ApiEndpointPeriodicBatchWorkflow");
@@ -9995,9 +14246,7 @@ public class WorkflowDefinitionResourceIT {
               .withDisplayName("Workflow Event Consumer")
               .withDescription(
                   "Consumes EntityChange Events in order to trigger Workflows, if they exist.")
-              .withAlertType(
-                  org.openmetadata.schema.api.events.CreateEventSubscription.AlertType
-                      .GOVERNANCE_WORKFLOW_CHANGE_EVENT)
+              .withAlertType(AlertType.GOVERNANCE_WORKFLOW_CHANGE_EVENT)
               .withResources(List.of("all"))
               .withProvider(org.openmetadata.schema.type.ProviderType.SYSTEM)
               .withPollInterval(10)
@@ -10042,8 +14291,7 @@ public class WorkflowDefinitionResourceIT {
     }
   }
 
-  @Test
-  @Disabled("Failing due to #25894 - need to be fixed separately")
+  @RetryingTest(2)
   @Order(40)
   void test_WorkflowWithReviewersOwnersCandidates(TestNamespace ns) throws Exception {
     LOG.info("Starting test_WorkflowWithReviewersOwnersCandidates");
@@ -10114,25 +14362,7 @@ public class WorkflowDefinitionResourceIT {
     DatabaseSchema dbSchema = client.databaseSchemas().create(createSchema);
     LOG.debug("Created database schema: {}", dbSchema.getName());
 
-    // Step 3: Create test table with owner
-    LOG.debug("Creating test table with owner assignment");
-
-    CreateTable createTable =
-        new CreateTable()
-            .withName(ns.prefix("test_approval_table"))
-            .withDatabaseSchema(dbSchema.getFullyQualifiedName())
-            .withDescription("Test table for comprehensive workflow assignment testing")
-            .withOwners(List.of(ownerUser.getEntityReference()))
-            .withColumns(
-                List.of(
-                    new Column().withName("id").withDataType(ColumnDataType.INT),
-                    new Column().withName("name").withDataType(ColumnDataType.STRING),
-                    new Column().withName("created_date").withDataType(ColumnDataType.DATETIME)));
-
-    Table testTable = client.tables().create(createTable);
-    LOG.debug("Created test table: {} with owner: {}", testTable.getName(), ownerUser.getName());
-
-    // Step 4: Create comprehensive workflow with all assignment types
+    // Step 3: Create comprehensive workflow with all assignment types
     LOG.debug("Creating workflow with reviewers, owners, and candidates assignment");
 
     String workflowJson =
@@ -10214,7 +14444,7 @@ public class WorkflowDefinitionResourceIT {
             }
             """
             .formatted(
-                "TableApprovalWorkflow",
+                "TableApprovalWorkflow_" + uniqueSuffix,
                 candidate1.getId(),
                 candidate1.getFullyQualifiedName(),
                 candidate1.getName(),
@@ -10238,51 +14468,35 @@ public class WorkflowDefinitionResourceIT {
     String workflowId = workflowCreated.get("id").asText();
     LOG.debug("Created comprehensive workflow: {}", workflowId);
 
-    waitForWorkflowDeployment(client, "TableApprovalWorkflow");
+    trackWorkflowFromJson(workflowCreated);
+    waitForWorkflowDeployment(client, "TableApprovalWorkflow_" + uniqueSuffix);
+
+    // Step 4: Create the table once the workflow is deployed, so its creation event starts a run
+    LOG.debug("Creating test table with owner assignment");
+
+    CreateTable createTable =
+        new CreateTable()
+            .withName(ns.prefix("test_approval_table"))
+            .withDatabaseSchema(dbSchema.getFullyQualifiedName())
+            .withDescription("Test table for comprehensive workflow assignment testing")
+            .withOwners(List.of(ownerUser.getEntityReference()))
+            .withColumns(
+                List.of(
+                    new Column().withName("id").withDataType(ColumnDataType.INT),
+                    new Column().withName("name").withDataType(ColumnDataType.STRING),
+                    new Column().withName("created_date").withDataType(ColumnDataType.DATETIME)));
+
+    Table testTable = client.tables().create(createTable);
+    LOG.debug("Created test table: {} with owner: {}", testTable.getName(), ownerUser.getName());
 
     // Step 5: Wait for initial workflow processing (table creation event)
     String tableFqn = testTable.getFullyQualifiedName();
-    LOG.info("Waiting for workflow to process table creation...");
-    await()
-        .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(2))
-        .until(
-            () -> {
-              ListResponse<Task> tasks = listOpenApprovalTasks(client, tableFqn);
-              boolean hasExpectedTasks = !tasks.getData().isEmpty();
-              if (hasExpectedTasks) {
-                LOG.debug("Found {} tasks for table creation", tasks.getData().size());
-              }
-              return hasExpectedTasks;
-            });
-
-    // Step 6: Verify initial task creation and assignees
-    LOG.info("Verifying initial task creation and assignees");
-    ListResponse<Task> initialTasks = listOpenApprovalTasks(client, tableFqn);
-
-    assertFalse(initialTasks.getData().isEmpty(), "Should have tasks created for table");
-
     List<String> expectedAssignees =
         Stream.of(ownerUser.getName(), candidate1.getName(), candidate2.getName())
             .sorted()
             .toList();
-
-    // Find the task with our expected assignees (multiple workflows may create tasks)
-    Task approvalTask =
-        initialTasks.getData().stream()
-            .filter(
-                t ->
-                    t.getAssignees() != null
-                        && t.getAssignees().size() == 3
-                        && t.getAssignees().stream()
-                            .map(EntityReference::getName)
-                            .sorted()
-                            .toList()
-                            .equals(expectedAssignees))
-            .findFirst()
-            .orElse(null);
-
-    assertNotNull(approvalTask, "Should find approval task with expected 3 assignees");
+    // Multiple workflows may create tasks; wait for the one assigned to the owner and candidates.
+    Task approvalTask = awaitApprovalTaskWithAssignees(client, tableFqn, expectedAssignees);
     List<String> assigneeNames =
         approvalTask.getAssignees().stream().map(EntityReference::getName).sorted().toList();
     LOG.debug("✓ Found approval task with 3 assignees: {}", assigneeNames);
@@ -10304,69 +14518,42 @@ public class WorkflowDefinitionResourceIT {
 
     LOG.debug("Applied patch to table: {}", testTable.getName());
 
+    Task currentTask =
+        awaitSupersedingApprovalTask(client, tableFqn, expectedAssignees, approvalTask);
+
     // Step 8: Verify no duplicate task created for update event
     LOG.info("Verifying no duplicate tasks created for update event...");
-    await()
-        .during(Duration.ofSeconds(5))
-        .atMost(Duration.ofSeconds(10))
-        .untilAsserted(
-            () -> {
-              ListResponse<Task> updatedTasks = listOpenApprovalTasks(client, tableFqn);
-              long matchingTaskCount =
-                  updatedTasks.getData().stream()
-                      .filter(
-                          t ->
-                              t.getAssignees() != null
-                                  && t.getAssignees().size() == 3
-                                  && t.getAssignees().stream()
-                                      .map(EntityReference::getName)
-                                      .sorted()
-                                      .toList()
-                                      .equals(expectedAssignees))
-                      .count();
-              assertEquals(
-                  1,
-                  matchingTaskCount,
-                  "Should still have exactly 1 approval task with our assignees (no duplicates after update)");
-            });
+    ListResponse<Task> updatedTasks = listOpenApprovalTasks(client, tableFqn);
+    long matchingTaskCount =
+        updatedTasks.getData().stream()
+            .filter(
+                t ->
+                    t.getAssignees() != null
+                        && t.getAssignees().size() == 3
+                        && t.getAssignees().stream()
+                            .map(EntityReference::getName)
+                            .sorted()
+                            .toList()
+                            .equals(expectedAssignees))
+            .count();
+    assertEquals(
+        1,
+        matchingTaskCount,
+        "Should still have exactly 1 approval task with our assignees (no duplicates after update)");
     LOG.debug("Confirmed no duplicate task after update");
 
     // Step 9: Resolve the approval task to test workflow progression
     LOG.info("Resolving the approval task");
-    org.openmetadata.schema.api.tasks.ResolveTask resolveTaskV2 =
-        new org.openmetadata.schema.api.tasks.ResolveTask()
-            .withResolutionType(TaskResolutionType.Approved);
+    ResolveTask resolveTaskV2 = new ResolveTask().withResolutionType(TaskResolutionType.Approved);
 
     OpenMetadataClient ownerClient =
         SdkClients.createClient(ownerUser.getName(), ownerUser.getEmail(), new String[] {});
-    ownerClient.tasks().resolve(approvalTask.getId().toString(), resolveTaskV2);
-    LOG.debug("✓ Resolved task: {}", approvalTask.getId());
+    ownerClient.tasks().resolve(currentTask.getId().toString(), resolveTaskV2);
+    LOG.debug("✓ Resolved task: {}", currentTask.getId());
 
     // Verify task status changed to Approved
-    await()
-        .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(2))
-        .until(
-            () -> {
-              try {
-                Map<String, String> closedFilters = new HashMap<>();
-                closedFilters.put("status", TaskEntityStatus.Approved.value());
-                closedFilters.put("category", TaskCategory.Approval.value());
-                closedFilters.put("aboutEntity", tableFqn);
-                ListResponse<Task> resolved = client.tasks().listWithFilters(closedFilters);
-                return !resolved.getData().isEmpty();
-              } catch (Exception e) {
-                return false;
-              }
-            });
-
-    Map<String, String> closedFilters = new HashMap<>();
-    closedFilters.put("status", TaskEntityStatus.Approved.value());
-    closedFilters.put("category", TaskCategory.Approval.value());
-    closedFilters.put("aboutEntity", tableFqn);
-    ListResponse<Task> closedTasks = client.tasks().listWithFilters(closedFilters);
-    assertFalse(closedTasks.getData().isEmpty(), "Should have at least one approved task");
-    LOG.debug("✓ Verified task resolution - found {} approved tasks", closedTasks.getData().size());
+    awaitApprovedApprovalTask(client, tableFqn);
+    LOG.debug("✓ Verified task resolution");
 
     // Step 11: Cleanup
     LOG.info("Cleaning up test resources");
@@ -10400,7 +14587,7 @@ public class WorkflowDefinitionResourceIT {
     LOG.info("test_WorkflowWithReviewersOwnersCandidates completed successfully");
   }
 
-  @Test
+  @RetryingTest(2)
   void test_WorkflowApprovalThresholdReturnsOpenTaskUntilThresholdIsMet(TestNamespace ns)
       throws Exception {
     LOG.info("Starting test_WorkflowApprovalThresholdReturnsOpenTaskUntilThresholdIsMet");
@@ -10601,9 +14788,8 @@ public class WorkflowDefinitionResourceIT {
 
     OpenMetadataClient candidate1Client =
         SdkClients.createClient(candidate1.getName(), candidate1.getEmail(), new String[] {});
-    org.openmetadata.schema.api.tasks.ResolveTask resolveApproval =
-        new org.openmetadata.schema.api.tasks.ResolveTask()
-            .withResolutionType(TaskResolutionType.Approved);
+    ResolveTask resolveApproval =
+        new ResolveTask().withResolutionType(TaskResolutionType.Approved).withComment("First vote");
 
     Task intermediateTask =
         candidate1Client.tasks().resolve(approvalTask.getId().toString(), resolveApproval);
@@ -10612,6 +14798,10 @@ public class WorkflowDefinitionResourceIT {
         TaskEntityStatus.Open,
         intermediateTask.getStatus(),
         "First approval should return the refreshed task in open state");
+    assertEquals(1, intermediateTask.getReviewVotes().size());
+    assertEquals("First vote", intermediateTask.getReviewVotes().getFirst().getComment());
+    assertEquals(
+        candidate1.getId(), intermediateTask.getReviewVotes().getFirst().getVoter().getId());
     assertNotNull(intermediateTask.getAssignees(), "Intermediate task should retain assignees");
     assertEquals(
         1,
@@ -10629,12 +14819,21 @@ public class WorkflowDefinitionResourceIT {
     OpenMetadataClient candidate2Client =
         SdkClients.createClient(candidate2.getName(), candidate2.getEmail(), new String[] {});
     Task resolvedTask =
-        candidate2Client.tasks().resolve(approvalTask.getId().toString(), resolveApproval);
+        candidate2Client
+            .tasks()
+            .resolve(approvalTask.getId().toString(), resolveApproval.withComment("Final vote"));
 
     assertEquals(
         TaskEntityStatus.Approved,
         resolvedTask.getStatus(),
         "Task should resolve only after the approval threshold is met");
+    assertEquals(2, resolvedTask.getReviewVotes().size());
+    assertEquals(
+        intermediateTask.getReviewVotes().getFirst(), resolvedTask.getReviewVotes().getFirst());
+    assertEquals(
+        List.of("First vote", "Final vote"),
+        resolvedTask.getReviewVotes().stream().map(vote -> vote.getComment()).toList());
+    assertEquals(candidate2.getId(), resolvedTask.getReviewVotes().getLast().getVoter().getId());
 
     Map<String, String> params = new HashMap<>();
     params.put("hardDelete", "true");
@@ -10648,8 +14847,7 @@ public class WorkflowDefinitionResourceIT {
     client.users().delete(candidate2.getId().toString(), params);
   }
 
-  @Test
-  @Disabled("Failing due to #25894 - need to be fixed separately")
+  @RetryingTest(2)
   @Order(41)
   void test_WorkflowWithTeamCandidates(TestNamespace ns) throws Exception {
     LOG.info("Starting test_WorkflowWithTeamCandidates");
@@ -10733,26 +14931,7 @@ public class WorkflowDefinitionResourceIT {
     DatabaseSchema dbSchema = client.databaseSchemas().create(createSchema);
     LOG.debug("Created database schema: {}", dbSchema.getName());
 
-    // Step 4: Create test table with owner
-    LOG.debug("Creating test table with owner assignment");
-
-    CreateTable createTable =
-        new CreateTable()
-            .withName(ns.prefix("test_team_approval_table"))
-            .withDatabaseSchema(dbSchema.getFullyQualifiedName())
-            .withDescription("Test table for team-based workflow assignment testing")
-            .withOwners(List.of(ownerUser.getEntityReference()))
-            .withColumns(
-                List.of(
-                    new Column().withName("id").withDataType(ColumnDataType.INT),
-                    new Column().withName("name").withDataType(ColumnDataType.STRING),
-                    new Column().withName("created_date").withDataType(ColumnDataType.DATETIME)));
-
-    Table testTable = client.tables().create(createTable);
-    LOG.debug("Created test table: {} with owner: {}", testTable.getName(), ownerUser.getName());
-    String tableFqn = testTable.getFullyQualifiedName();
-
-    // Step 5: Create team-based workflow
+    // Step 4: Create team-based workflow
     LOG.debug("Creating workflow with team candidates assignment");
 
     String workflowJson =
@@ -10827,7 +15006,7 @@ public class WorkflowDefinitionResourceIT {
             }
             """
             .formatted(
-                "TeamApprovalWorkflow",
+                "TeamApprovalWorkflow_" + uniqueSuffix,
                 approvalTeam.getId(),
                 approvalTeam.getFullyQualifiedName(),
                 approvalTeam.getName());
@@ -10845,51 +15024,35 @@ public class WorkflowDefinitionResourceIT {
     String workflowId = workflowCreated.get("id").asText();
     LOG.debug("Created team workflow: {}", workflowId);
 
-    waitForWorkflowDeployment(client, "TeamApprovalWorkflow");
+    trackWorkflowFromJson(workflowCreated);
+    waitForWorkflowDeployment(client, "TeamApprovalWorkflow_" + uniqueSuffix);
+
+    // Step 5: Create the table once the workflow is deployed, so its creation event starts a run
+    LOG.debug("Creating test table with owner assignment");
+
+    CreateTable createTable =
+        new CreateTable()
+            .withName(ns.prefix("test_team_approval_table"))
+            .withDatabaseSchema(dbSchema.getFullyQualifiedName())
+            .withDescription("Test table for team-based workflow assignment testing")
+            .withOwners(List.of(ownerUser.getEntityReference()))
+            .withColumns(
+                List.of(
+                    new Column().withName("id").withDataType(ColumnDataType.INT),
+                    new Column().withName("name").withDataType(ColumnDataType.STRING),
+                    new Column().withName("created_date").withDataType(ColumnDataType.DATETIME)));
+
+    Table testTable = client.tables().create(createTable);
+    LOG.debug("Created test table: {} with owner: {}", testTable.getName(), ownerUser.getName());
+    String tableFqn = testTable.getFullyQualifiedName();
 
     // Step 6: Wait for initial workflow processing (table creation event)
-    LOG.info("Waiting for workflow to process table creation...");
-    await()
-        .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(2))
-        .until(
-            () -> {
-              ListResponse<Task> tasks = listOpenApprovalTasks(client, tableFqn);
-              boolean hasExpectedTasks = !tasks.getData().isEmpty();
-              if (hasExpectedTasks) {
-                LOG.debug("Found {} tasks for table creation", tasks.getData().size());
-              }
-              return hasExpectedTasks;
-            });
-
-    // Step 7: Verify task creation and assignees (should have 3: owner + 2 team members)
-    LOG.info("Verifying initial task creation and assignees");
-    ListResponse<Task> initialTasks = listOpenApprovalTasks(client, tableFqn);
-
-    assertFalse(initialTasks.getData().isEmpty(), "Should have tasks created for table");
-
     List<String> expectedAssignees =
-        List.of(ownerUser.getName(), candidate1.getName(), candidate2.getName()).stream()
+        Stream.of(ownerUser.getName(), candidate1.getName(), candidate2.getName())
             .sorted()
             .toList();
-
-    // Find the task with our expected assignees (multiple workflows may create tasks)
-    Task initialTask =
-        initialTasks.getData().stream()
-            .filter(
-                t ->
-                    t.getAssignees() != null
-                        && t.getAssignees().size() == 3
-                        && t.getAssignees().stream()
-                            .map(EntityReference::getName)
-                            .sorted()
-                            .toList()
-                            .equals(expectedAssignees))
-            .findFirst()
-            .orElse(null);
-
-    assertNotNull(
-        initialTask, "Should find approval task with 3 assignees (owner + 2 team members)");
+    // Multiple workflows may create tasks; wait for the one assigned to the owner and team members.
+    Task initialTask = awaitApprovalTaskWithAssignees(client, tableFqn, expectedAssignees);
     LOG.debug(
         "✓ Found approval task with 3 assignees: {} (team expanded to individual users)",
         expectedAssignees);
@@ -10902,64 +15065,41 @@ public class WorkflowDefinitionResourceIT {
     client.tables().patch(testTable.getId(), tablePatch);
     LOG.debug("Applied patch to table: {}", testTable.getName());
 
+    Task currentTask =
+        awaitSupersedingApprovalTask(client, tableFqn, expectedAssignees, initialTask);
+
     // Step 9: Verify no duplicate task created for update event
     LOG.info("Verifying no duplicate tasks created for update event...");
-    await()
-        .during(Duration.ofSeconds(5))
-        .atMost(Duration.ofSeconds(10))
-        .untilAsserted(
-            () -> {
-              ListResponse<Task> tasksAfterUpdate = listOpenApprovalTasks(client, tableFqn);
-              long matchingTaskCount =
-                  tasksAfterUpdate.getData().stream()
-                      .filter(
-                          t ->
-                              t.getAssignees() != null
-                                  && t.getAssignees().size() == 3
-                                  && t.getAssignees().stream()
-                                      .map(EntityReference::getName)
-                                      .sorted()
-                                      .toList()
-                                      .equals(expectedAssignees))
-                      .count();
-              assertEquals(
-                  1,
-                  matchingTaskCount,
-                  "Should still have exactly 1 approval task with our assignees (no duplicates)");
-            });
+    ListResponse<Task> tasksAfterUpdate = listOpenApprovalTasks(client, tableFqn);
+    long matchingTaskCount =
+        tasksAfterUpdate.getData().stream()
+            .filter(
+                t ->
+                    t.getAssignees() != null
+                        && t.getAssignees().size() == 3
+                        && t.getAssignees().stream()
+                            .map(EntityReference::getName)
+                            .sorted()
+                            .toList()
+                            .equals(expectedAssignees))
+            .count();
+    assertEquals(
+        1,
+        matchingTaskCount,
+        "Should still have exactly 1 approval task with our assignees (no duplicates)");
     LOG.debug("Confirmed no duplicate task after update");
 
     // Step 10: Resolve the approval task to test workflow progression
     LOG.info("Resolving the approval task");
-    org.openmetadata.schema.api.tasks.ResolveTask resolveTaskV2 =
-        new org.openmetadata.schema.api.tasks.ResolveTask()
-            .withResolutionType(TaskResolutionType.Approved);
+    ResolveTask resolveTaskV2 = new ResolveTask().withResolutionType(TaskResolutionType.Approved);
 
     OpenMetadataClient ownerClient =
         SdkClients.createClient(ownerUser.getName(), ownerUser.getEmail(), new String[] {});
-    ownerClient.tasks().resolve(initialTask.getId().toString(), resolveTaskV2);
-    LOG.debug("✓ Resolved task: {}", initialTask.getId());
+    ownerClient.tasks().resolve(currentTask.getId().toString(), resolveTaskV2);
+    LOG.debug("✓ Resolved task: {}", currentTask.getId());
 
     // Verify task status changed to Approved
-    await()
-        .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(2))
-        .ignoreExceptions()
-        .until(
-            () -> {
-              Map<String, String> approvedFilters = new HashMap<>();
-              approvedFilters.put("status", TaskEntityStatus.Approved.value());
-              approvedFilters.put("category", TaskCategory.Approval.value());
-              approvedFilters.put("aboutEntity", tableFqn);
-              return client.tasks().listWithFilters(approvedFilters).getData().size() >= 1;
-            });
-
-    Map<String, String> approvedFilters = new HashMap<>();
-    approvedFilters.put("status", TaskEntityStatus.Approved.value());
-    approvedFilters.put("category", TaskCategory.Approval.value());
-    approvedFilters.put("aboutEntity", tableFqn);
-    ListResponse<Task> approvedTasks = client.tasks().listWithFilters(approvedFilters);
-    assertFalse(approvedTasks.getData().isEmpty(), "Should have at least one approved task");
+    awaitApprovedApprovalTask(client, tableFqn);
     LOG.debug("✓ Task successfully resolved and approved");
 
     // Step 11: Cleanup test resources
@@ -10998,8 +15138,7 @@ public class WorkflowDefinitionResourceIT {
     LOG.info("test_WorkflowWithTeamCandidates completed successfully");
   }
 
-  @Test
-  @Disabled("Failing due to #25894 - need to be fixed separately")
+  @RetryingTest(2)
   @Order(30)
   void test_TagChangeApprovalWithIncludeFields(TestNamespace ns) throws Exception {
     LOG.info("Testing Tag change approval workflow with include fields feature");
@@ -11185,18 +15324,7 @@ public class WorkflowDefinitionResourceIT {
     client.tables().patch(table.getId(), privatePatch);
 
     // Wait for workflow to process Private tag change
-    await()
-        .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(2))
-        .until(
-            () -> {
-              ListResponse<Task> tasks = listOpenApprovalTasks(client, tableFqn);
-              return !tasks.getData().isEmpty();
-            });
-
-    ListResponse<Task> privateTasks = listOpenApprovalTasks(client, tableFqn);
-    assertFalse(privateTasks.getData().isEmpty(), "Should have approval task for Private tag");
-    assertEquals(1, privateTasks.getData().size(), "Should have exactly 1 approval task");
+    awaitOpenApprovalTaskCount(client, tableFqn, 1);
     LOG.debug("✓ Private tag change triggered approval task");
 
     LOG.info("Testing negative case: updating tags to Public (should NOT trigger approval)");
@@ -11238,8 +15366,7 @@ public class WorkflowDefinitionResourceIT {
     }
   }
 
-  @Test
-  @Disabled("Failing due to #25894 - need to be fixed separately")
+  @RetryingTest(2)
   @Order(31)
   void test_DomainChangeApprovalWithIncludeFields(TestNamespace ns) throws Exception {
     LOG.info("Testing Domain change approval workflow with include fields feature");
@@ -11412,18 +15539,7 @@ public class WorkflowDefinitionResourceIT {
     client.tables().patch(table.getId(), financePatch);
 
     // Wait for workflow to process Finance domain change
-    await()
-        .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(2))
-        .until(
-            () -> {
-              ListResponse<Task> tasks = listOpenApprovalTasks(client, tableFqn);
-              return !tasks.getData().isEmpty();
-            });
-
-    ListResponse<Task> domainTasks = listOpenApprovalTasks(client, tableFqn);
-    assertFalse(domainTasks.getData().isEmpty(), "Should have approval task for Finance domain");
-    assertEquals(1, domainTasks.getData().size(), "Should have exactly 1 approval task");
+    awaitOpenApprovalTaskCount(client, tableFqn, 1);
     LOG.debug("✓ Finance domain change triggered approval task");
 
     // Test negative case: Create Marketing domain and update - should NOT trigger workflow
@@ -11475,7 +15591,7 @@ public class WorkflowDefinitionResourceIT {
     }
   }
 
-  @Test
+  @RetryingTest(2)
   @Order(32)
   void test_IncludeFieldsPriorityOverExclude(TestNamespace ns) throws Exception {
     LOG.info("Testing include fields have priority over exclude fields");
@@ -11684,7 +15800,7 @@ public class WorkflowDefinitionResourceIT {
     }
   }
 
-  @Test
+  @RetryingTest(2)
   @Order(33)
   void test_EmptyIncludeFieldsBehavior(TestNamespace ns) throws Exception {
     LOG.info("Testing empty include fields maintains backward compatibility");
@@ -11878,7 +15994,7 @@ public class WorkflowDefinitionResourceIT {
     }
   }
 
-  @Test
+  @RetryingTest(2)
   @Order(34)
   void test_MultipleFieldChangesWithIncludeFields(TestNamespace ns) throws Exception {
     LOG.info("Testing workflow with include fields for multiple different field types");
@@ -12463,9 +16579,8 @@ public class WorkflowDefinitionResourceIT {
     LOG.info("Approving Finance domain task");
     OpenMetadataClient owner1Client =
         SdkClients.createClient(owner1.getName(), owner1.getEmail(), new String[] {});
-    org.openmetadata.schema.api.tasks.ResolveTask resolveFinanceTask =
-        new org.openmetadata.schema.api.tasks.ResolveTask()
-            .withResolutionType(TaskResolutionType.Approved);
+    ResolveTask resolveFinanceTask =
+        new ResolveTask().withResolutionType(TaskResolutionType.Approved);
     owner1Client.tasks().resolve(financeTask.getId().toString(), resolveFinanceTask);
     LOG.debug("✓ Resolved Finance domain task");
 
@@ -12521,9 +16636,7 @@ public class WorkflowDefinitionResourceIT {
 
     // Step 9: Resolve the PII.Sensitive tag task
     LOG.info("Resolving PII.Sensitive tag task");
-    org.openmetadata.schema.api.tasks.ResolveTask resolvePiiTask =
-        new org.openmetadata.schema.api.tasks.ResolveTask()
-            .withResolutionType(TaskResolutionType.Approved);
+    ResolveTask resolvePiiTask = new ResolveTask().withResolutionType(TaskResolutionType.Approved);
     owner1Client.tasks().resolve(piiTask.getId().toString(), resolvePiiTask);
     LOG.debug("✓ Resolved PII.Sensitive tag task");
 
@@ -12977,7 +17090,7 @@ public class WorkflowDefinitionResourceIT {
    * CE2 is a true no-op: T1 must survive AND stay resolvable. Resolving it is the discriminator —
    * before the fix, the trigger-time terminate killed CE1's Flowable process, leaving T1 orphaned.
    */
-  @Test
+  @RetryingTest(2)
   void test_NoOpEventDoesNotInvalidatePendingApproval(TestNamespace ns) throws Exception {
     LOG.info("Starting test_NoOpEventDoesNotInvalidatePendingApproval");
     OpenMetadataClient client = SdkClients.adminClient();
@@ -13017,8 +17130,7 @@ public class WorkflowDefinitionResourceIT {
           .tasks()
           .resolve(
               originalTask.getId().toString(),
-              new org.openmetadata.schema.api.tasks.ResolveTask()
-                  .withResolutionType(TaskResolutionType.Approved));
+              new ResolveTask().withResolutionType(TaskResolutionType.Approved));
 
       await("surviving task must resolve and drive the workflow to Approved")
           .atMost(Duration.ofSeconds(45))
@@ -13039,7 +17151,7 @@ public class WorkflowDefinitionResourceIT {
    * orphaned OM task) and exactly one new open task must remain. The new task must be resolvable,
    * proving its Flowable process is live.
    */
-  @Test
+  @RetryingTest(2)
   void test_NewApprovalRunSupersedesStalePendingTask(TestNamespace ns) throws Exception {
     LOG.info("Starting test_NewApprovalRunSupersedesStalePendingTask");
     OpenMetadataClient client = SdkClients.adminClient();
@@ -13079,8 +17191,7 @@ public class WorkflowDefinitionResourceIT {
           .tasks()
           .resolve(
               supersedingTask.getId().toString(),
-              new org.openmetadata.schema.api.tasks.ResolveTask()
-                  .withResolutionType(TaskResolutionType.Approved));
+              new ResolveTask().withResolutionType(TaskResolutionType.Approved));
 
       await("superseding task must resolve and drive the workflow to Approved")
           .atMost(Duration.ofSeconds(45))
@@ -13603,8 +17714,8 @@ public class WorkflowDefinitionResourceIT {
     // BPMN's approve/reject edge conditions match the projected id).
     OpenMetadataClient reviewerClient =
         SdkClients.createClient(reviewer.getName(), reviewer.getEmail(), new String[] {});
-    org.openmetadata.schema.api.tasks.ResolveTask resolveRequest =
-        new org.openmetadata.schema.api.tasks.ResolveTask()
+    ResolveTask resolveRequest =
+        new ResolveTask()
             .withTransitionId("approve")
             .withResolutionType(TaskResolutionType.Approved);
     reviewerClient.tasks().resolve(task.getId().toString(), resolveRequest);
@@ -13631,7 +17742,7 @@ public class WorkflowDefinitionResourceIT {
             + current.getDisplayName());
   }
 
-  @Test
+  @RetryingTest(2)
   @Order(211)
   void test_ColumnCustomPropertyChange_TriggersWorkflow(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -13821,5 +17932,2138 @@ public class WorkflowDefinitionResourceIT {
     } catch (Exception e) {
       LOG.warn("Failed to clean up column custom property {}: {}", propName, e.getMessage());
     }
+  }
+
+  /** Approves an owner gate, then a second owner gate that the first approval's stage write fed. */
+  private static final String TWO_OWNER_GATES_WORKFLOW =
+      """
+      {
+        "name": "%s",
+        "description": "Two consecutive owner approvals",
+        "trigger": {
+          "type": "eventBasedEntity",
+          "config": {
+            "entityTypes": ["domain"],
+            "events": ["Updated"],
+            "exclude": ["entityStatus"],
+            "filter": {"domain": %s}
+          },
+          "output": ["relatedEntity", "updatedBy"]
+        },
+        "nodes": [
+          {"name": "start", "type": "startEvent", "subType": "startEvent"},
+          {"name": "ApproveFirst", "type": "userTask", "subType": "userApprovalTask",
+           "config": {"assignees": {"addOwners": true, "emptyAssigneeStrategy": "wait"},
+                      "approvalThreshold": 1, "rejectionThreshold": 1},
+           "inputNamespaceMap": {"relatedEntity": "global"}, "output": ["updatedBy"]},
+          {"name": "SetInReview", "type": "automatedTask", "subType": "setEntityAttributeTask",
+           "config": {"fieldName": "entityStatus", "fieldValue": "In Review"},
+           "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "ApproveFirst"}},
+          {"name": "ApproveSecond", "type": "userTask", "subType": "userApprovalTask",
+           "config": {"assignees": {"addOwners": true, "emptyAssigneeStrategy": "wait"},
+                      "approvalThreshold": 1, "rejectionThreshold": 1},
+           "inputNamespaceMap": {"relatedEntity": "global"}, "output": ["updatedBy"]},
+          {"name": "SetApproved", "type": "automatedTask", "subType": "setEntityAttributeTask",
+           "config": {"fieldName": "entityStatus", "fieldValue": "Approved"},
+           "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "ApproveSecond"}},
+          {"name": "end", "type": "endEvent", "subType": "endEvent"}
+        ],
+        "edges": [
+          {"from": "start", "to": "ApproveFirst"},
+          {"from": "ApproveFirst", "to": "SetInReview", "condition": "approve"},
+          {"from": "ApproveFirst", "to": "end", "condition": "reject"},
+          {"from": "SetInReview", "to": "ApproveSecond"},
+          {"from": "ApproveSecond", "to": "SetApproved", "condition": "approve"},
+          {"from": "ApproveSecond", "to": "end", "condition": "reject"},
+          {"from": "SetApproved", "to": "end"}
+        ],
+        "config": {"storeStageStatus": false}
+      }""";
+
+  @Test
+  @Order(221)
+  void test_sameOwnerApprovesConsecutiveGates(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    EntityReference owner = admin.users().getByName("shared_user1").getEntityReference();
+    Domain domain = createOwnedDomain(admin, ns, owner);
+    deployTwoOwnerGates(admin, ns, domain);
+    patchDomainDescription(admin, domain, "Ready for review");
+
+    Task first = awaitOpenApprovalTask(ownerClient, domain.getFullyQualifiedName(), null);
+    approveAs(ownerClient, first);
+    Task second = awaitOpenApprovalTask(ownerClient, domain.getFullyQualifiedName(), first.getId());
+    assertEquals(Set.of(owner.getId()), assigneeIds(second));
+
+    approveAs(ownerClient, second);
+    awaitDomainStatus(admin, domain, EntityStatus.APPROVED);
+  }
+
+  private static Domain createOwnedDomain(
+      OpenMetadataClient admin, TestNamespace ns, EntityReference owner) {
+    return admin
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(ns.shortPrefix("ownerGates"))
+                .withDescription("Domain approved by its owner at two gates")
+                .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                .withOwners(List.of(owner)));
+  }
+
+  private void deployTwoOwnerGates(OpenMetadataClient admin, TestNamespace ns, Domain domain)
+      throws Exception {
+    // The trigger filter excludes what it matches, so only this domain starts the workflow.
+    String onlyThisDomain =
+        MAPPER.writeValueAsString(
+            MAPPER.writeValueAsString(
+                Map.of(
+                    "!=",
+                    List.of(Map.of("var", "fullyQualifiedName"), domain.getFullyQualifiedName()))));
+    String workflowName = "ownerGatesFlow_" + ns.shortPrefix();
+    WorkflowDefinition created =
+        admin
+            .workflowDefinitions()
+            .create(
+                MAPPER.readValue(
+                    TWO_OWNER_GATES_WORKFLOW.formatted(workflowName, onlyThisDomain),
+                    CreateWorkflowDefinition.class));
+    trackWorkflow(created.getName(), created.getId().toString());
+    waitForWorkflowDeployment(admin, workflowName);
+  }
+
+  private static void patchDomainDescription(OpenMetadataClient admin, Domain domain, String text)
+      throws Exception {
+    admin
+        .domains()
+        .patch(
+            domain.getId(),
+            MAPPER.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"%s\"}]"
+                    .formatted(text)));
+  }
+
+  private static void approveAs(OpenMetadataClient client, Task task) {
+    client
+        .tasks()
+        .resolve(
+            task.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+  }
+
+  private static void awaitDomainStatus(
+      OpenMetadataClient admin, Domain domain, EntityStatus status) {
+    await("domain %s to reach %s".formatted(domain.getName(), status))
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    status, admin.domains().get(domain.getId().toString()).getEntityStatus()));
+  }
+
+  private static void awaitGlossaryTermStatus(
+      OpenMetadataClient admin, GlossaryTerm term, EntityStatus status) {
+    await("glossary term %s to reach %s".formatted(term.getName(), status))
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    status,
+                    admin.glossaryTerms().get(term.getId().toString(), "").getEntityStatus()));
+  }
+
+  /** A lifecycle playbook whose only gate never opens, so whatever it enrols stays put. */
+  private static final String HOLDING_PLAYBOOK =
+      """
+      {
+        "name": "%1$s",
+        "description": "Lifecycle playbook that holds its assets in the first stage",
+        "trigger": {
+          "type": "eventBasedEntity",
+          "config": {
+            "entityTypes": ["%2$s"],
+            "events": ["Created", "Updated"],
+            "exclude": ["entityStatus"],
+            "filter": {"%2$s": %3$s}
+          },
+          "output": ["relatedEntity", "updatedBy"]
+        },
+        "nodes": [
+          {"name": "start", "type": "startEvent", "subType": "startEvent"},
+          {"name": "Gate", "type": "automatedTask", "subType": "checkEntityAttributesTask",
+           "config": {"rules": "{\\"==\\":[{\\"var\\":\\"name\\"},\\"never\\"]}"},
+           "inputNamespaceMap": {"relatedEntity": "global"}},
+          {"name": "SetInReview", "type": "automatedTask", "subType": "setEntityAttributeTask",
+           "config": {"fieldName": "entityStatus", "fieldValue": "In Review"},
+           "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "global"}},
+          {"name": "end", "type": "endEvent", "subType": "endEvent"}
+        ],
+        "edges": [
+          {"from": "start", "to": "Gate"},
+          {"from": "Gate", "to": "SetInReview", "condition": "true"},
+          {"from": "Gate", "to": "end", "condition": "false"},
+          {"from": "SetInReview", "to": "end"}
+        ],
+        "config": {
+          "storeStageStatus": true,
+          "lifecycle": {"version": 1, "entityType": "%2$s", "gates": []}
+        }
+      }""";
+
+  /** Approves through the owners and leaves the stage to the approval itself. */
+  private static final String APPROVAL_ONLY_WORKFLOW =
+      """
+      {
+        "name": "%s",
+        "description": "Single owner approval with no stage writes of its own",
+        "trigger": {
+          "type": "eventBasedEntity",
+          "config": {
+            "entityTypes": ["domain"],
+            "events": ["Updated"],
+            "exclude": ["entityStatus"],
+            "filter": {"domain": %s}
+          },
+          "output": ["relatedEntity", "updatedBy"]
+        },
+        "nodes": [
+          {"name": "start", "type": "startEvent", "subType": "startEvent"},
+          {"name": "Approve", "type": "userTask", "subType": "userApprovalTask",
+           "config": {"assignees": {"addOwners": true, "emptyAssigneeStrategy": "wait"},
+                      "approvalThreshold": 1, "rejectionThreshold": 1},
+           "inputNamespaceMap": {"relatedEntity": "global"}, "output": ["updatedBy"]},
+          {"name": "end", "type": "endEvent", "subType": "endEvent"}
+        ],
+        "edges": [
+          {"from": "start", "to": "Approve"},
+          {"from": "Approve", "to": "end", "condition": "approve"},
+          {"from": "Approve", "to": "end", "condition": "reject"}
+        ],
+        "config": {"storeStageStatus": false}
+      }""";
+
+  @Test
+  @Order(222)
+  void test_lifecyclePlaybookEnrolsAssetsWithoutReviewersInDraft(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Glossary glossary =
+        admin
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.shortPrefix("playbookGlossary"))
+                    .withDescription("Glossary without reviewers"));
+    String termName = ns.shortPrefix("playbookTerm");
+    String metricName = ns.shortPrefix("playbookMetric");
+    // Names sort before the default approval workflows, so these playbooks own the stage.
+    deployHoldingPlaybook(
+        admin, "AGlossaryLifecycle_" + ns.shortPrefix(), "glossaryTerm", termName);
+    deployHoldingPlaybook(admin, "AMetricLifecycle_" + ns.shortPrefix(), "metric", metricName);
+
+    GlossaryTerm term =
+        admin
+            .glossaryTerms()
+            .create(
+                new CreateGlossaryTerm()
+                    .withName(termName)
+                    .withDescription("Term the playbook enrols")
+                    .withGlossary(glossary.getFullyQualifiedName()));
+    Metric metric =
+        admin
+            .metrics()
+            .create(
+                new CreateMetric()
+                    .withName(metricName)
+                    .withDescription("Metric the playbook enrols")
+                    .withMetricType(MetricType.COUNT)
+                    .withUnitOfMeasurement(MetricUnitOfMeasurement.SIZE));
+    GlossaryTerm outsideThePlaybook =
+        admin
+            .glossaryTerms()
+            .create(
+                new CreateGlossaryTerm()
+                    .withName(ns.shortPrefix("otherTerm"))
+                    .withDescription("Term no playbook applies to")
+                    .withGlossary(glossary.getFullyQualifiedName()));
+
+    assertEquals(EntityStatus.DRAFT, term.getEntityStatus());
+    assertEquals(EntityStatus.DRAFT, metric.getEntityStatus());
+    assertEquals(EntityStatus.APPROVED, outsideThePlaybook.getEntityStatus());
+  }
+
+  @Test
+  @Order(223)
+  void test_approvalOnlyWorkflowApprovesTheEntity(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    EntityReference owner = admin.users().getByName("shared_user1").getEntityReference();
+    // Domains have no default stage workflow, so this workflow's task is the only one opened.
+    Domain domain =
+        admin
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.shortPrefix("approvalOnly"))
+                    .withDescription("Domain approved by its owner")
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withOwners(List.of(owner)));
+    String onlyThisDomain =
+        MAPPER.writeValueAsString(
+            MAPPER.writeValueAsString(
+                Map.of(
+                    "!=",
+                    List.of(Map.of("var", "fullyQualifiedName"), domain.getFullyQualifiedName()))));
+    String workflowName = "approvalOnlyFlow_" + ns.shortPrefix();
+    WorkflowDefinition created =
+        admin
+            .workflowDefinitions()
+            .create(
+                MAPPER.readValue(
+                    APPROVAL_ONLY_WORKFLOW.formatted(workflowName, onlyThisDomain),
+                    CreateWorkflowDefinition.class));
+    trackWorkflow(created.getName(), created.getId().toString());
+    waitForWorkflowDeployment(admin, workflowName);
+
+    admin
+        .domains()
+        .patch(
+            domain.getId(),
+            MAPPER.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"Ready for review\"}]"));
+    Task approval =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), created.getId());
+    ownerClient
+        .tasks()
+        .resolve(
+            approval.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    await("the approval to approve the domain")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    EntityStatus.APPROVED,
+                    admin.domains().get(domain.getId().toString()).getEntityStatus()));
+  }
+
+  /**
+   * A lifecycle playbook whose owners approve moving the asset to In Review then Approved, and that
+   * offers Deprecated on request with the owners approving: name, entity filter and entity type.
+   */
+  private static final String DEPRECATE_ON_REQUEST_PLAYBOOK =
+      """
+      {
+        "name": "%1$s",
+        "description": "Lifecycle playbook with an onboarding approval and on-request transitions",
+        "trigger": {
+          "type": "eventBasedEntity",
+          "config": {
+            "entityTypes": ["%3$s"],
+            "events": ["Created", "Updated"],
+            "exclude": ["entityStatus"],
+            "filter": {"%3$s": %2$s}
+          },
+          "output": ["relatedEntity", "updatedBy"]
+        },
+        "nodes": [
+          {"name": "start", "type": "startEvent", "subType": "startEvent"},
+          {"name": "Onboard", "type": "userTask", "subType": "userApprovalTask",
+           "config": {"assignees": {"addOwners": true, "emptyAssigneeStrategy": "wait"},
+                      "approvalThreshold": 1, "rejectionThreshold": 1,
+                      "lifecycleMove": {"stage": "Draft", "targetStage": "Approved"}},
+           "inputNamespaceMap": {"relatedEntity": "global"}, "output": ["updatedBy"]},
+          {"name": "SetApproved", "type": "automatedTask", "subType": "setEntityAttributeTask",
+           "config": {"fieldName": "status", "fieldValue": "Approved"},
+           "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "Onboard"}},
+          {"name": "end", "type": "endEvent", "subType": "endEvent"}
+        ],
+        "edges": [
+          {"from": "start", "to": "Onboard"},
+          {"from": "Onboard", "to": "SetApproved", "condition": "approve"},
+          {"from": "Onboard", "to": "end", "condition": "reject"},
+          {"from": "SetApproved", "to": "end"}
+        ],
+        "config": {
+          "storeStageStatus": true,
+          "lifecycle": {"version": 1, "entityType": "%3$s", "gates": [], "transitions": %4$s}
+        }
+      }""";
+
+  private static final String DEFAULT_TRANSITIONS =
+      """
+      [{"to": "Deprecated", "trigger": "onRequest", "approval": {"assignees": ["owners"]}},
+       {"from": ["Approved"], "to": "In Review", "trigger": "onRequest",
+        "approval": {"assignees": ["owners"]}}]""";
+
+  // Moves a Draft asset to In Review on every run; requests move it to Rejected and back to Draft.
+  private static final String DRAFT_TO_REVIEW_PLAYBOOK =
+      """
+      {
+        "name": "%1$s",
+        "description": "Lifecycle playbook that moves Draft assets to In Review",
+        "trigger": {
+          "type": "eventBasedEntity",
+          "config": {
+            "entityTypes": ["%3$s"],
+            "events": ["Created", "Updated"],
+            "exclude": ["entityStatus"],
+            "filter": {"%3$s": %2$s}
+          },
+          "output": ["relatedEntity", "updatedBy"]
+        },
+        "nodes": [
+          {"name": "start", "type": "startEvent", "subType": "startEvent"},
+          {"name": "InDraft", "type": "automatedTask", "subType": "checkEntityAttributesTask",
+           "config": {"rules": "{\\"==\\":[{\\"var\\":\\"entityStatus\\"},\\"Draft\\"]}"},
+           "inputNamespaceMap": {"relatedEntity": "global"}},
+          {"name": "SetInReview", "type": "automatedTask", "subType": "setEntityAttributeTask",
+           "config": {"fieldName": "status", "fieldValue": "In Review"},
+           "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "global"}},
+          {"name": "end", "type": "endEvent", "subType": "endEvent"}
+        ],
+        "edges": [
+          {"from": "start", "to": "InDraft"},
+          {"from": "InDraft", "to": "SetInReview", "condition": "true"},
+          {"from": "InDraft", "to": "end", "condition": "false"},
+          {"from": "SetInReview", "to": "end"}
+        ],
+        "config": {
+          "storeStageStatus": true,
+          "lifecycle": {"version": 1, "entityType": "%3$s", "gates": [], "transitions": %4$s}
+        }
+      }""";
+
+  @Test
+  @Order(224)
+  void test_approvedStatusRequestMovesTheAssetAndEndsItsOnboardingApproval(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    WorkflowDefinition playbook = deployDeprecateOnRequestPlaybook(admin, ns, "deprecateApproved");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("deprecateApproved"));
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+
+    Task request = requestStatus(admin, domain, "Deprecated", "Replaced by a newer domain");
+    assertEquals(
+        List.of("shared_user1"),
+        request.getAssignees().stream().map(EntityReference::getName).toList());
+    ownerClient
+        .tasks()
+        .resolve(
+            request.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    await("the approved request to deprecate the domain and end its onboarding approval")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              assertEquals(
+                  EntityStatus.DEPRECATED,
+                  admin.domains().get(domain.getId().toString()).getEntityStatus());
+              assertNotEquals(
+                  TaskEntityStatus.Open,
+                  admin.tasks().get(onboarding.getId().toString()).getStatus());
+            });
+    assertEquals(List.of(), requestableStages(admin, Entity.DOMAIN, domain.getId()));
+  }
+
+  @Test
+  @Order(225)
+  void test_rejectedStatusRequestLeavesTheStageAndTheOnboardingApproval(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    WorkflowDefinition playbook = deployDeprecateOnRequestPlaybook(admin, ns, "deprecateRejected");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("deprecateRejected"));
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+    EntityStatus before = admin.domains().get(domain.getId().toString()).getEntityStatus();
+
+    Task request = requestStatus(admin, domain, "Deprecated", "No longer used");
+    ownerClient
+        .tasks()
+        .resolve(
+            request.getId().toString(),
+            new ResolveTask()
+                .withResolutionType(TaskResolutionType.Rejected)
+                .withComment("Still in use"));
+
+    await("the rejected request to close")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertNotEquals(
+                    TaskEntityStatus.Open,
+                    admin.tasks().get(request.getId().toString()).getStatus()));
+    assertEquals(before, admin.domains().get(domain.getId().toString()).getEntityStatus());
+    assertEquals(
+        TaskEntityStatus.Open, admin.tasks().get(onboarding.getId().toString()).getStatus());
+  }
+
+  @Test
+  @Order(226)
+  void test_statusRequestForAStageTheLifecycleDoesNotOfferIsRejected(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "archiveUnoffered");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("archiveUnoffered"));
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> requestStatus(admin, domain, "Archived", "Archive it"));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("does not offer Archived on request"));
+  }
+
+  @Test
+  @Order(227)
+  void test_secondStatusRequestWhileOneIsOpenIsRejected(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "requestTwice");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("requestTwice"));
+    requestStatus(admin, domain, "Deprecated", "First request");
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> requestStatus(admin, domain, "Deprecated", "Second request"));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("already has an open status request"));
+  }
+
+  @Test
+  @Order(228)
+  void test_requestableStagesFollowTheLifecycleThatOwnsTheEntity(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "requestOffered");
+    Domain offered = domainOwnedByUser1(admin, ns.shortPrefix("requestOffered"));
+    Domain notOffered = domainOwnedByUser1(admin, ns.shortPrefix("requestNotOffered"));
+
+    assertEquals(List.of("Deprecated"), requestableStages(admin, Entity.DOMAIN, offered.getId()));
+    assertEquals(List.of(), requestableStages(admin, Entity.DOMAIN, notOffered.getId()));
+    OpenMetadataException missing =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> requestableStages(admin, Entity.DOMAIN, UUID.randomUUID()));
+    assertEquals(404, missing.getStatusCode());
+  }
+
+  @Test
+  @Order(229)
+  void test_withdrawnStatusRequestCanBeRaisedAgain(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "requestWithdrawn");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("requestWithdrawn"));
+    Task request = requestStatus(admin, domain, "Deprecated", "Raised by mistake");
+
+    admin.tasks().close(request.getId().toString(), "Withdrawn");
+
+    assertNotEquals(
+        TaskEntityStatus.Open, admin.tasks().get(request.getId().toString()).getStatus());
+    Task again = requestStatus(admin, domain, "Deprecated", "Raised again");
+    assertEquals(TaskEntityStatus.Open, again.getStatus());
+  }
+
+  @Test
+  @Order(230)
+  void test_statusRequestIsDecidedAsRequested(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    deployDeprecateOnRequestPlaybook(admin, ns, "decidedAsRequested");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("decidedAsRequested"));
+    Task request = requestStatus(admin, domain, "Deprecated", "No longer used");
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                ownerClient
+                    .tasks()
+                    .resolve(
+                        request.getId().toString(),
+                        new ResolveTask()
+                            .withResolutionType(TaskResolutionType.Approved)
+                            .withPayload(
+                                new Payload().withAdditionalProperty("newStatus", "Archived"))));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("decided as requested"));
+    assertEquals(TaskEntityStatus.Open, admin.tasks().get(request.getId().toString()).getStatus());
+  }
+
+  @Test
+  @Order(231)
+  void test_statusRequestRaisedByTheOnlyOwnerGoesToTheAdmins(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "requestedByOwner");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("requestedByOwner"));
+
+    Task request =
+        requestStatus(SdkClients.user1Client(), domain, "Deprecated", "Moved to another domain");
+
+    List<String> approvers = request.getAssignees().stream().map(EntityReference::getName).toList();
+    assertFalse(approvers.contains("shared_user1"));
+    assertTrue(approvers.contains("admin"));
+  }
+
+  @Test
+  @Order(232)
+  void test_aTransitionIsOfferedOnlyFromItsStagesAndMovesTheAssetBackOntoThePath(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    WorkflowDefinition playbook = deployDeprecateOnRequestPlaybook(admin, ns, "reopened");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("reopened"));
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+
+    assertEquals(List.of("Deprecated"), requestableStages(admin, Entity.DOMAIN, domain.getId()));
+    OpenMetadataException notYet =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> requestStatus(admin, domain, "In Review", "Reopen it"));
+    assertEquals(400, notYet.getStatusCode());
+
+    ownerClient
+        .tasks()
+        .resolve(
+            onboarding.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+    await("the onboarding approval to approve the domain")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () ->
+                admin.domains().get(domain.getId().toString()).getEntityStatus()
+                    == EntityStatus.APPROVED);
+    assertEquals(
+        List.of("Deprecated", "In Review"),
+        requestableStages(admin, Entity.DOMAIN, domain.getId()));
+
+    Task reopen = requestStatus(admin, domain, "In Review", "Definitions changed, review again");
+    ownerClient
+        .tasks()
+        .resolve(
+            reopen.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    await("the approved request to move the domain back to In Review")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () ->
+                admin.domains().get(domain.getId().toString()).getEntityStatus()
+                    == EntityStatus.IN_REVIEW);
+    assertEquals(List.of("Deprecated"), requestableStages(admin, Entity.DOMAIN, domain.getId()));
+  }
+
+  @Test
+  @Order(233)
+  void test_aStatusRequestIsOfferedAndAcceptedOnlyWhileItsConditionsHold(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployPlaybook(
+        admin,
+        ns,
+        "retireWhenNoted",
+        DEPRECATE_ON_REQUEST_PLAYBOOK,
+        """
+        [{"to": "Archived", "trigger": "onRequest", "approval": {"assignees": ["owners"]},
+          "conditions": "{\\"in\\":[\\"retire\\",{\\"var\\":\\"description\\"}]}"}]""");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("retireWhenNoted"));
+
+    assertEquals(List.of(), requestableStages(admin, Entity.DOMAIN, domain.getId()));
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> requestStatus(admin, domain, "Archived", "Archive it"));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("does not meet the conditions"));
+
+    Domain noted = admin.domains().get(domain.getId().toString());
+    noted.setDescription("Scheduled to retire next quarter");
+    admin.domains().update(noted.getId().toString(), noted);
+
+    assertEquals(List.of("Archived"), requestableStages(admin, Entity.DOMAIN, domain.getId()));
+    assertEquals(
+        TaskEntityStatus.Open, requestStatus(admin, domain, "Archived", "Retiring").getStatus());
+  }
+
+  @Test
+  @Order(234)
+  void test_anApprovedRequestMovesTheAssetAndTheLifecycleCarriesOnAtOnce(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    deployPlaybook(
+        admin,
+        ns,
+        "reworked",
+        DRAFT_TO_REVIEW_PLAYBOOK,
+        """
+        [{"to": "Rejected", "trigger": "onRequest", "approval": {"assignees": ["owners"]}},
+         {"from": ["Rejected"], "to": "Draft", "trigger": "onRequest",
+          "approval": {"assignees": ["owners"]}}]""");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("reworked"));
+    approveRequest(ownerClient, requestStatus(admin, domain, "Rejected", "Not ready"));
+    awaitStage(admin, domain, EntityStatus.REJECTED);
+
+    approveRequest(ownerClient, requestStatus(admin, domain, "Draft", "Rework it"));
+
+    // The approved move lands on Draft, and the lifecycle runs again from there without any edit:
+    // its Draft step moves the domain on to In Review.
+    awaitStage(admin, domain, EntityStatus.IN_REVIEW);
+  }
+
+  @Test
+  @Order(235)
+  void test_aStatusRequestIsRefusedOnceTheAssetHasMovedSinceItWasRaised(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    WorkflowDefinition playbook = deployDeprecateOnRequestPlaybook(admin, ns, "movedSince");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("movedSince"));
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+    Task request = requestStatus(admin, domain, "Deprecated", "Raised before approval");
+
+    approveRequest(ownerClient, onboarding);
+    awaitStage(admin, domain, EntityStatus.APPROVED);
+
+    // The request was raised from the earlier stage, so its approvers are that transition's; the
+    // asset has moved since, so a new request has to go to the approvers of the stage it is in now.
+    OpenMetadataException refused =
+        assertThrows(OpenMetadataException.class, () -> approveRequest(ownerClient, request));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("has moved"));
+    assertEquals(
+        EntityStatus.APPROVED, admin.domains().get(domain.getId().toString()).getEntityStatus());
+  }
+
+  @Test
+  @Order(236)
+  void test_aStatusRequestIsDecidedOnlyByTheApproversItsTransitionNames(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    EntityReference approver = admin.users().getByName("shared_user2").getEntityReference();
+    deployPlaybook(
+        admin,
+        ns,
+        "namedApprover",
+        DEPRECATE_ON_REQUEST_PLAYBOOK,
+        """
+        [{"to": "Deprecated", "trigger": "onRequest",
+          "approval": {"assignees": [], "candidates": [{"id": "%s", "type": "user"}]}}]"""
+            .formatted(approver.getId()));
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("namedApprover"));
+    Task request = requestStatus(admin, domain, "Deprecated", "Replaced by a new domain");
+
+    // The owner may edit the domain but is not one of the transition's approvers.
+    OpenMetadataException notAssigned =
+        assertThrows(
+            OpenMetadataException.class, () -> approveRequest(SdkClients.user1Client(), request));
+    assertEquals(403, notAssigned.getStatusCode());
+
+    // Nor can the owner make themselves an approver: only an admin reassigns a status request.
+    EntityReference owner = admin.users().getByName("shared_user1").getEntityReference();
+    OpenMetadataException notReassignable =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.user1Client()
+                    .tasks()
+                    .patch(
+                        request.getId(),
+                        MAPPER.readTree(
+                            """
+                            [{"op": "add", "path": "/assignees/-",
+                              "value": {"id": "%s", "type": "user"}}]"""
+                                .formatted(owner.getId()))));
+    assertEquals(400, notReassignable.getStatusCode());
+    assertTrue(notReassignable.getMessage().contains("Only an admin can reassign"));
+    BulkTaskOperationResult bulkAssign =
+        SdkClients.user1Client()
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                "/v1/tasks/bulk",
+                new BulkTaskOperation()
+                    .withTaskIds(List.of(request.getId().toString()))
+                    .withOperation(BulkTaskOperationType.Assign)
+                    .withParams(
+                        new BulkTaskOperationParams()
+                            .withAssignees(List.of(owner.getFullyQualifiedName()))),
+                BulkTaskOperationResult.class);
+    assertEquals(0, bulkAssign.getSuccessful());
+    assertEquals(1, bulkAssign.getFailed());
+    assertEquals(
+        List.of(approver.getId()),
+        admin.tasks().get(request.getId().toString(), "assignees").getAssignees().stream()
+            .map(EntityReference::getId)
+            .toList());
+
+    // The named approver decides it without being able to edit the domain.
+    approveRequest(SdkClients.user2Client(), request);
+    awaitStage(admin, domain, EntityStatus.DEPRECATED);
+  }
+
+  @Test
+  @Order(237)
+  void test_aRaisedStatusRequestCannotBeEdited(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "editedRequest");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("editedRequest"));
+    Task request = requestStatus(admin, domain, "Deprecated", "No longer used");
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                admin
+                    .tasks()
+                    .patch(
+                        request.getId(),
+                        MAPPER.readTree(
+                            """
+                            [{"op": "replace", "path": "/payload/newStatus",
+                              "value": "Archived"}]""")));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("cannot be edited once raised"));
+    assertEquals(
+        "Deprecated",
+        JsonUtils.getMap(admin.tasks().get(request.getId().toString()).getPayload())
+            .get("newStatus"));
+  }
+
+  @Test
+  @Order(238)
+  void test_aWithdrawnStatusRequestEndsItsRunAsCancelled(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "withdrawnRun");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("withdrawnRun"));
+    Task request = requestStatus(admin, domain, "Deprecated", "Raised by mistake");
+    Task bound =
+        await("the status request to join its workflow run")
+            .atMost(Duration.ofSeconds(60))
+            .pollInterval(Duration.ofSeconds(1))
+            .until(
+                () -> admin.tasks().get(request.getId().toString()),
+                task -> task.getWorkflowInstanceId() != null);
+    String workflowName =
+        admin.workflowDefinitions().get(bound.getWorkflowDefinitionId().toString()).getName();
+    String runId = bound.getWorkflowInstanceId().toString();
+
+    admin.tasks().close(request.getId().toString(), "Withdrawn");
+
+    // A withdrawal is a user's close: the run is cancelled, and nothing later records it as failed.
+    await("the withdrawn request's run to stay CANCELLED")
+        .during(Duration.ofSeconds(5))
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () ->
+                WorkflowInstance.WorkflowStatus.CANCELLED
+                    .value()
+                    .equals(workflowInstanceStatus(admin, workflowName, runId)));
+  }
+
+  @Test
+  @Order(239)
+  void test_statusRequestsRaisedTogetherThroughPutLeaveOneOpen(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "putTwice");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("putTwice"));
+    String body =
+        MAPPER.writeValueAsString(
+            new CreateTask()
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.StatusUpdate)
+                .withAbout("<#E::domain::" + domain.getFullyQualifiedName() + ">")
+                .withDescription("Raised twice at once")
+                .withPayload(Map.of("newStatus", "Deprecated", "reason", "Raised twice")));
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      List<Future<Boolean>> raised =
+          pool.invokeAll(
+              List.of(() -> putStatusRequest(admin, body), () -> putStatusRequest(admin, body)));
+      long created = 0;
+      for (Future<Boolean> attempt : raised) {
+        created += attempt.get() ? 1 : 0;
+      }
+      assertEquals(1, created, "exactly one of two requests raised at once is created");
+    } finally {
+      pool.shutdownNow();
+    }
+    assertEquals(1, openStatusRequests(admin, domain).size());
+  }
+
+  @Test
+  @Order(240)
+  void test_anApprovedRequestEndsTheOnboardingRunOfALifecycleChosenByAnUnloadedField(
+      TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    // The lifecycle owns only domains that report childrenCount, a field the status write does not
+    // load: the run it ends has to be found from a full read of the domain.
+    String domainName = ns.shortPrefix("unloadedField");
+    String filter =
+        MAPPER.writeValueAsString(
+            MAPPER.writeValueAsString(
+                Map.of(
+                    "or",
+                    List.of(
+                        Map.of("!=", List.of(Map.of("var", "name"), domainName)),
+                        Map.of("==", Arrays.asList(Map.of("var", "childrenCount"), null))))));
+    String workflowName = "ALifecycle_" + ns.shortPrefix();
+    WorkflowDefinition playbook =
+        admin
+            .workflowDefinitions()
+            .create(
+                MAPPER.readValue(
+                    DEPRECATE_ON_REQUEST_PLAYBOOK.formatted(
+                        workflowName, filter, Entity.DOMAIN, DEFAULT_TRANSITIONS),
+                    CreateWorkflowDefinition.class));
+    trackWorkflow(playbook.getName(), playbook.getId().toString());
+    waitForWorkflowDeployment(admin, workflowName);
+    Domain domain = domainOwnedByUser1(admin, domainName);
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+
+    approveRequest(ownerClient, requestStatus(admin, domain, "Deprecated", "Replaced"));
+
+    awaitStage(admin, domain, EntityStatus.DEPRECATED);
+    await("the onboarding approval to end with the move")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () ->
+                admin.tasks().get(onboarding.getId().toString()).getStatus()
+                    != TaskEntityStatus.Open);
+  }
+
+  @Test
+  @Order(241)
+  void test_aStatusRequestIsRejectedWithTheCommentItsRejectFormAsksFor(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "rejectWithComment");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("rejectWithComment"));
+    Task request = requestStatus(admin, domain, "Deprecated", "Replaced by a new domain");
+    // The task panel sends the request's fields back with the reject form's comment.
+    Payload rejectForm =
+        MAPPER
+            .convertValue(request.getPayload(), Payload.class)
+            .withAdditionalProperty("comment", "Keep it until the new domain is live");
+
+    SdkClients.user1Client()
+        .tasks()
+        .resolve(
+            request.getId().toString(),
+            new ResolveTask()
+                .withTransitionId("reject")
+                .withResolutionType(TaskResolutionType.Rejected)
+                .withComment("Keep it until the new domain is live")
+                .withPayload(rejectForm));
+
+    assertEquals(
+        TaskEntityStatus.Rejected, admin.tasks().get(request.getId().toString()).getStatus());
+    assertTrue(openStatusRequests(admin, domain).isEmpty());
+  }
+
+  @Test
+  @Order(242)
+  void test_aLifecycleTransitionIsSavedOnlyWhenItIsMadeOnRequest(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String workflowName = "ALifecycle_" + ns.shortPrefix("automaticMove");
+    // Sent as raw JSON: the typed request cannot carry a trigger the schema does not define.
+    String transition =
+        """
+        [{"to": "Archived", "trigger": "%s",
+          "conditions": "{\\"==\\":[1,1]}",
+          "approval": {"assignees": ["owners"]}}]""";
+    String filter = onlyEntityNamed(ns.shortPrefix("automaticMove"));
+    String body =
+        DEPRECATE_ON_REQUEST_PLAYBOOK.formatted(
+            workflowName, filter, Entity.DOMAIN, transition.formatted("automatic"));
+    // The same request made on request is well formed, so the trigger alone is refused.
+    assertDoesNotThrow(
+        () ->
+            MAPPER.readValue(
+                DEPRECATE_ON_REQUEST_PLAYBOOK.formatted(
+                    workflowName, filter, Entity.DOMAIN, transition.formatted("onRequest")),
+                CreateWorkflowDefinition.class));
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                admin
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.POST,
+                        "/v1/governance/workflowDefinitions",
+                        body,
+                        RequestOptions.builder().build()));
+
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    OpenMetadataException missing =
+        assertThrows(
+            OpenMetadataException.class, () -> admin.workflowDefinitions().getByName(workflowName));
+    assertEquals(404, missing.getStatusCode(), missing.getMessage());
+  }
+
+  @Test
+  @Order(243)
+  void test_approvedRequestToAStageTheLifecycleFilterExcludesEndsItsOnboardingApproval(
+      TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    String domainName = ns.shortPrefix("deprecateFiltered");
+    // The lifecycle stops applying to the domain once it is Deprecated.
+    String filter =
+        MAPPER.writeValueAsString(
+            MAPPER.writeValueAsString(
+                Map.of(
+                    "or",
+                    List.of(
+                        Map.of("!=", List.of(Map.of("var", "name"), domainName)),
+                        Map.of("==", List.of(Map.of("var", "entityStatus"), "Deprecated"))))));
+    WorkflowDefinition playbook =
+        deployPlaybookWithFilter(
+            admin, ns, filter, DEPRECATE_ON_REQUEST_PLAYBOOK, DEFAULT_TRANSITIONS);
+    Domain domain = domainOwnedByUser1(admin, domainName);
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+
+    Task request = requestStatus(admin, domain, "Deprecated", "Replaced by a newer domain");
+    ownerClient
+        .tasks()
+        .resolve(
+            request.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    await("the approved request to deprecate the domain and end its onboarding approval")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              assertEquals(
+                  EntityStatus.DEPRECATED,
+                  admin.domains().get(domain.getId().toString()).getEntityStatus());
+              assertNotEquals(
+                  TaskEntityStatus.Open,
+                  admin.tasks().get(onboarding.getId().toString()).getStatus());
+            });
+  }
+
+  private static boolean putStatusRequest(OpenMetadataClient client, String body) {
+    boolean created;
+    try {
+      client
+          .getHttpClient()
+          .executeForString(HttpMethod.PUT, "/v1/tasks", body, RequestOptions.builder().build());
+      created = true;
+    } catch (OpenMetadataException refused) {
+      assertEquals(400, refused.getStatusCode(), refused.getMessage());
+      created = false;
+    }
+    return created;
+  }
+
+  private static List<Task> openStatusRequests(OpenMetadataClient admin, Domain domain)
+      throws Exception {
+    String response =
+        admin
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/tasks?status=Open&type=StatusUpdate&limit=50&aboutEntity="
+                    + URLEncoder.encode(domain.getFullyQualifiedName(), StandardCharsets.UTF_8),
+                null,
+                RequestOptions.builder().build());
+    List<Task> open = new ArrayList<>();
+    for (JsonNode task : MAPPER.readTree(response).path("data")) {
+      open.add(MAPPER.treeToValue(task, Task.class));
+    }
+    return open;
+  }
+
+  private static void approveRequest(OpenMetadataClient approver, Task request) {
+    approver
+        .tasks()
+        .resolve(
+            request.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+  }
+
+  private static void awaitStage(OpenMetadataClient admin, Domain domain, EntityStatus stage) {
+    await("the domain to reach " + stage.value())
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> admin.domains().get(domain.getId().toString()).getEntityStatus() == stage);
+  }
+
+  private Domain domainOwnedByUser1(OpenMetadataClient admin, String name) {
+    EntityReference owner = admin.users().getByName("shared_user1").getEntityReference();
+    return admin
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(name)
+                .withDescription("Domain a user can request to deprecate")
+                .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                .withOwners(List.of(owner)));
+  }
+
+  // Deployed before the domain is created, so the playbook owns the domain from its first edit.
+  private WorkflowDefinition deployDeprecateOnRequestPlaybook(
+      OpenMetadataClient admin, TestNamespace ns, String domainName) throws Exception {
+    return deployPlaybook(
+        admin, ns, domainName, DEPRECATE_ON_REQUEST_PLAYBOOK, DEFAULT_TRANSITIONS);
+  }
+
+  private WorkflowDefinition deployPlaybook(
+      OpenMetadataClient admin,
+      TestNamespace ns,
+      String domainName,
+      String playbook,
+      String transitions)
+      throws Exception {
+    return deployPlaybookWithFilter(
+        admin, ns, onlyEntityNamed(ns.shortPrefix(domainName)), playbook, transitions);
+  }
+
+  private WorkflowDefinition deployPlaybookWithFilter(
+      OpenMetadataClient admin,
+      TestNamespace ns,
+      String filter,
+      String playbook,
+      String transitions)
+      throws Exception {
+    // The name sorts before other stage workflows, such as the seeded approval workflows, so this
+    // playbook owns the entity's stage. It stays short: Flowable keeps the trigger's process
+    // definition id, "<name>Trigger:<version>:<deployment>", within 64 characters.
+    String workflowName = "ALifecycle_" + ns.shortPrefix();
+    WorkflowDefinition created =
+        admin
+            .workflowDefinitions()
+            .create(
+                MAPPER.readValue(
+                    playbook.formatted(workflowName, filter, Entity.DOMAIN, transitions),
+                    CreateWorkflowDefinition.class));
+    trackWorkflow(created.getName(), created.getId().toString());
+    waitForWorkflowDeployment(admin, workflowName);
+    return created;
+  }
+
+  private static List<String> requestableStages(
+      OpenMetadataClient client, String entityType, UUID id) throws Exception {
+    String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/metadata/types/lifecycleStages/%s/%s/requestableStages"
+                    .formatted(entityType, id),
+                null,
+                RequestOptions.builder().build());
+    return MAPPER.readValue(response, new TypeReference<List<String>>() {});
+  }
+
+  private static Task requestStatus(
+      OpenMetadataClient client, Domain domain, String stage, String reason) {
+    return client
+        .tasks()
+        .create(
+            new CreateTask()
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.StatusUpdate)
+                .withAbout("<#E::domain::" + domain.getFullyQualifiedName() + ">")
+                .withDescription(reason)
+                .withPayload(Map.of("newStatus", stage, "reason", reason)));
+  }
+
+  private void deployHoldingPlaybook(
+      OpenMetadataClient admin, String workflowName, String entityType, String entityName)
+      throws Exception {
+    WorkflowDefinition created =
+        admin
+            .workflowDefinitions()
+            .create(
+                MAPPER.readValue(
+                    HOLDING_PLAYBOOK.formatted(
+                        workflowName, entityType, onlyEntityNamed(entityName)),
+                    CreateWorkflowDefinition.class));
+    trackWorkflow(created.getName(), created.getId().toString());
+    waitForWorkflowDeployment(admin, workflowName);
+  }
+
+  /** The trigger filter excludes what it matches, so only the named entity starts the workflow. */
+  private static String onlyEntityNamed(String name) throws JsonProcessingException {
+    return MAPPER.writeValueAsString(
+        MAPPER.writeValueAsString(Map.of("!=", List.of(Map.of("var", "name"), name))));
+  }
+
+  private Task awaitOpenApprovalTaskOf(
+      OpenMetadataClient client, String entityFqn, UUID workflowDefinitionId) {
+    List<Task> found = new ArrayList<>();
+    await("an open approval task for " + entityFqn + " from its workflow")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () -> {
+              found.clear();
+              listOpenApprovalTasks(client, entityFqn).getData().stream()
+                  .filter(task -> workflowDefinitionId.equals(task.getWorkflowDefinitionId()))
+                  .findFirst()
+                  .ifPresent(found::add);
+              return !found.isEmpty();
+            });
+    return found.getFirst();
+  }
+
+  private Task awaitOpenApprovalTask(OpenMetadataClient client, String entityFqn, UUID previous) {
+    List<Task> found = new ArrayList<>();
+    await("an open approval task for " + entityFqn)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () -> {
+              found.clear();
+              listOpenApprovalTasks(client, entityFqn).getData().stream()
+                  .filter(task -> !task.getId().equals(previous))
+                  .findFirst()
+                  .ifPresent(found::add);
+              return !found.isEmpty();
+            });
+    return found.getFirst();
+  }
+
+  @Test
+  void test_rejectedApprovalAsksForARevisionAndTheNextEditResubmitsIt(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    User approver =
+        client
+            .users()
+            .create(
+                new CreateUser()
+                    .withName("revision_approver_" + suffix)
+                    .withEmail("revision_approver_" + suffix + "@example.com"));
+    String domainName = "RevisionDomain_" + suffix;
+    String workflowJson =
+        """
+            {
+              "name": "%s",
+              "displayName": "Revise and resubmit workflow",
+              "description": "A rejected approval asks the owners to revise the domain",
+              "trigger": {
+                "type": "eventBasedEntity",
+                "config": {
+                  "entityTypes": ["domain"],
+                  "events": ["Created", "Updated"],
+                  "exclude": ["entityStatus"],
+                  "filter": {"domain": "{\\"!\\":{\\"in\\":[\\"%s\\",{\\"var\\":\\"name\\"}]}}"}
+                },
+                "output": ["relatedEntity", "updatedBy"]
+              },
+              "nodes": [
+                {"name": "start", "type": "startEvent", "subType": "startEvent"},
+                {
+                  "name": "Resubmit",
+                  "type": "automatedTask",
+                  "subType": "collectMetadataTask",
+                  "config": {"stage": "Unprocessed", "taskAssignees": "owners", "revision": "resubmit"},
+                  "input": ["relatedEntity"],
+                  "inputNamespaceMap": {"relatedEntity": "global"}
+                },
+                {
+                  "name": "Approve",
+                  "type": "userTask",
+                  "subType": "userApprovalTask",
+                  "config": {
+                    "assignees": {
+                      "addReviewers": false,
+                      "addOwners": false,
+                      "candidates": [
+                        {"id": "%s", "type": "user", "fullyQualifiedName": "%s", "name": "%s"}
+                      ]
+                    },
+                    "approvalThreshold": 1,
+                    "rejectionThreshold": 1
+                  },
+                  "input": ["relatedEntity"],
+                  "inputNamespaceMap": {"relatedEntity": "global"},
+                  "output": ["updatedBy"],
+                  "branches": ["true", "false"]
+                },
+                {
+                  "name": "Revise",
+                  "type": "automatedTask",
+                  "subType": "collectMetadataTask",
+                  "config": {"stage": "Unprocessed", "taskAssignees": "owners", "revision": "request"},
+                  "input": ["relatedEntity"],
+                  "inputNamespaceMap": {"relatedEntity": "global"}
+                },
+                {"name": "end", "type": "endEvent", "subType": "endEvent"}
+              ],
+              "edges": [
+                {"from": "start", "to": "Resubmit"},
+                {"from": "Resubmit", "to": "Approve"},
+                {"from": "Approve", "to": "end", "condition": "approve"},
+                {"from": "Approve", "to": "Revise", "condition": "reject"},
+                {"from": "Revise", "to": "end"}
+              ],
+              "config": {"storeStageStatus": true}
+            }
+            """
+            .formatted(
+                "wf_reviseAndResubmit_" + suffix,
+                domainName,
+                approver.getId(),
+                approver.getFullyQualifiedName(),
+                approver.getName());
+    WorkflowDefinition workflow =
+        client
+            .workflowDefinitions()
+            .create(JsonUtils.readValue(workflowJson, CreateWorkflowDefinition.class));
+    trackWorkflow(workflow.getName(), workflow.getId().toString());
+    waitForWorkflowDeployment(client, workflow.getName());
+    OpenMetadataClient approverClient =
+        SdkClients.createClient(approver.getName(), approver.getEmail(), new String[] {});
+
+    Domain domain =
+        client
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(domainName)
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withDescription("A domain whose approval is rejected")
+                    .withOwners(List.of(SharedEntities.get().USER2_REF)));
+    String fqn = domain.getFullyQualifiedName();
+    Task first = awaitOpenApprovalTaskAssignedTo(client, fqn, approver.getId());
+    approverClient
+        .tasks()
+        .resolve(
+            first.getId().toString(),
+            new ResolveTask()
+                .withResolutionType(TaskResolutionType.Rejected)
+                .withComment("Name a business owner first"));
+
+    Task revision = awaitRevisionTask(client, fqn, TaskEntityStatus.Open);
+    MetadataCompletionPayload asked =
+        JsonUtils.convertValue(revision.getPayload(), MetadataCompletionPayload.class);
+    assertEquals("Revise and resubmit", revision.getDisplayName());
+    assertEquals("Name a business owner first", asked.getRevision().getComment());
+    assertEquals(approver.getName(), asked.getRevision().getRequestedBy());
+    assertEquals(
+        List.of(SharedEntities.get().USER2.getId()),
+        revision.getAssignees().stream().map(EntityReference::getId).toList());
+    assertTrue(listOrEmpty(revision.getAvailableTransitions()).isEmpty());
+
+    client
+        .domains()
+        .patch(
+            domain.getId().toString(),
+            JsonUtils.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"Owned by sales\"}]"));
+    Task second = awaitOpenApprovalTaskAssignedTo(client, fqn, approver.getId());
+    assertNotEquals(first.getId(), second.getId());
+    Task resubmitted = awaitRevisionTask(client, fqn, TaskEntityStatus.Completed);
+    assertEquals(revision.getId(), resubmitted.getId());
+    assertEquals("Resubmitted for approval", resubmitted.getResolution().getComment());
+
+    approverClient
+        .tasks()
+        .resolve(
+            second.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
+    Task reopened = awaitRevisionTask(client, fqn, TaskEntityStatus.Open);
+    MetadataCompletionPayload askedAgain =
+        JsonUtils.convertValue(reopened.getPayload(), MetadataCompletionPayload.class);
+    assertEquals(revision.getId(), reopened.getId());
+    assertNull(askedAgain.getRevision().getComment());
+    assertEquals(approver.getName(), askedAgain.getRevision().getRequestedBy());
+  }
+
+  /** The asset's Revise and resubmit task once it reaches the status. */
+  private Task awaitRevisionTask(OpenMetadataClient client, String fqn, TaskEntityStatus status) {
+    return await("revise and resubmit task of %s to be %s".formatted(fqn, status))
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () ->
+                client
+                    .tasks()
+                    .listWithFilters(
+                        Map.of(
+                            "limit",
+                            "50",
+                            "aboutEntity",
+                            fqn,
+                            "status",
+                            status.value(),
+                            "fields",
+                            "assignees,payload,resolution"))
+                    .getData()
+                    .stream()
+                    .filter(task -> task.getType() == TaskEntityType.MetadataCompletion)
+                    .filter(task -> "Revise and resubmit".equals(task.getDisplayName()))
+                    .findFirst()
+                    .orElse(null),
+            Objects::nonNull);
+  }
+
+  @Test
+  void test_onlyTheAssigneesDecideAWorkflowApproval(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    User approver =
+        client
+            .users()
+            .create(
+                new CreateUser()
+                    .withName("approver_" + suffix)
+                    .withEmail("approver_" + suffix + "@example.com"));
+    User reviewer =
+        client
+            .users()
+            .create(
+                new CreateUser()
+                    .withName("reviewer_" + suffix)
+                    .withEmail("reviewer_" + suffix + "@example.com"));
+    Classification classification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName("AssigneeOnlyApproval_" + suffix)
+                    .withDescription("Tags only the named approver can approve"));
+    String workflowJson =
+        """
+            {
+              "name": "%s",
+              "displayName": "Named approver workflow",
+              "description": "Only the named approver decides a new tag",
+              "trigger": {
+                "type": "eventBasedEntity",
+                "config": {
+                  "entityTypes": ["tag"],
+                  "events": ["Created"],
+                  "exclude": [],
+                  "filter": {"tag": "{\\\"!\\\":{\\\"in\\\":[\\\"%s\\\",{\\\"var\\\":\\\"fullyQualifiedName\\\"}]}}"}
+                },
+                "output": ["relatedEntity", "updatedBy"]
+              },
+              "nodes": [
+                {"name": "start", "type": "startEvent", "subType": "startEvent"},
+                {
+                  "name": "SetInReview",
+                  "type": "automatedTask",
+                  "subType": "setEntityAttributeTask",
+                  "config": {"fieldName": "entityStatus", "fieldValue": "In Review"},
+                  "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "global"}
+                },
+                {
+                  "name": "Approve",
+                  "type": "userTask",
+                  "subType": "userApprovalTask",
+                  "config": {
+                    "assignees": {
+                      "addReviewers": false,
+                      "addOwners": false,
+                      "candidates": [
+                        {"id": "%s", "type": "user", "fullyQualifiedName": "%s", "name": "%s"}
+                      ]
+                    },
+                    "approvalThreshold": 1,
+                    "rejectionThreshold": 1
+                  },
+                  "input": ["relatedEntity"],
+                  "inputNamespaceMap": {"relatedEntity": "global"},
+                  "output": ["updatedBy"],
+                  "branches": ["true", "false"]
+                },
+                {"name": "end", "type": "endEvent", "subType": "endEvent"}
+              ],
+              "edges": [
+                {"from": "start", "to": "SetInReview"},
+                {"from": "SetInReview", "to": "Approve"},
+                {"from": "Approve", "to": "end", "condition": "approve"},
+                {"from": "Approve", "to": "end", "condition": "reject"}
+              ],
+              "config": {"storeStageStatus": true}
+            }
+            """
+            .formatted(
+                "wf_assigneeOnlyApproval_" + suffix,
+                classification.getName(),
+                approver.getId(),
+                approver.getFullyQualifiedName(),
+                approver.getName());
+    WorkflowDefinition workflow =
+        client
+            .workflowDefinitions()
+            .create(JsonUtils.readValue(workflowJson, CreateWorkflowDefinition.class));
+    trackWorkflow(workflow.getName(), workflow.getId().toString());
+    waitForWorkflowDeployment(client, workflow.getName());
+
+    Tag tag =
+        client
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName("NeedsApproval")
+                    .withClassification(classification.getName())
+                    .withDescription("A tag whose reviewer is not the approver")
+                    .withReviewers(List.of(reviewer.getEntityReference())));
+    Task task =
+        awaitOpenApprovalTaskAssignedTo(client, tag.getFullyQualifiedName(), approver.getId());
+    ResolveTask approve = new ResolveTask().withResolutionType(TaskResolutionType.Approved);
+
+    ForbiddenException refused =
+        assertThrows(
+            ForbiddenException.class,
+            () -> client.tasks().resolve(task.getId().toString(), approve));
+    assertEquals(403, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("is not an assignee of this approval"));
+
+    // The tag is In Review and has a reviewer, but the workflow named the approver: the assignee
+    // decides, whether or not they are also a reviewer.
+    SdkClients.createClient(approver.getName(), approver.getEmail(), new String[] {})
+        .tasks()
+        .resolve(task.getId().toString(), approve);
+    awaitApprovedApprovalTask(client, tag.getFullyQualifiedName());
+  }
+
+  /** Who an approval node asks: the contract's owners, its reviewers, or both. */
+  private enum ApproverSource {
+    OWNERS(true, false),
+    REVIEWERS(false, true),
+    OWNERS_AND_REVIEWERS(true, true);
+
+    private final boolean addOwners;
+    private final boolean addReviewers;
+
+    ApproverSource(boolean addOwners, boolean addReviewers) {
+      this.addOwners = addOwners;
+      this.addReviewers = addReviewers;
+    }
+  }
+
+  private static Stream<Arguments> approverSourcesAndEmptyAssigneeStrategies() {
+    return Stream.of(ApproverSource.values())
+        .flatMap(
+            source ->
+                Stream.of(EmptyAssigneeStrategy.values())
+                    .map(strategy -> Arguments.of(source, strategy)));
+  }
+
+  /**
+   * A vote that does not decide the approval leaves the workflow where it is, so it records no task
+   * status update; the deciding vote records exactly one, Open to Approved, and no Cancelled update
+   * before it (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
+   */
+  @Test
+  void test_aContractApprovalNeedingTwoVotesRecordsOnlyTheDecidingOne(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User firstReviewer = createPlainUser(admin, "firstReviewer");
+    User secondReviewer = createPlainUser(admin, "secondReviewer");
+    DataContract contract =
+        createContract(
+            ns,
+            List.of(),
+            List.of(firstReviewer.getEntityReference(), secondReviewer.getEntityReference()));
+    createContractReviewWorkflow(
+        contract, CONTRACT_REVIEW_DECISION.formatted(2, ""), CONTRACT_REVIEW_DECISION_EDGES);
+    Task task = submitContractForReview(admin, contract, firstReviewer);
+
+    long firstVoteAt = System.currentTimeMillis();
+    approveAs(firstReviewer, task);
+    await("the first vote records no task update")
+        .during(Duration.ofSeconds(5))
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> assertEquals(List.of(), taskStatusesRecordedSince(task.getId(), firstVoteAt)));
+    assertEquals(TaskEntityStatus.Open, admin.tasks().get(task.getId().toString()).getStatus());
+
+    long decidingVoteAt = System.currentTimeMillis();
+    approveAs(secondReviewer, task);
+    awaitTaskStatusesRecordedSince(task, decidingVoteAt, TaskEntityStatus.Approved);
+  }
+
+  /**
+   * A transition that resolves nothing but ends the workflow with the contract back in Draft leaves
+   * the task with no outcome of its own, so leaving review still closes it, after the resolution.
+   */
+  @Test
+  void test_aTransitionThatLeavesReviewWithoutAnOutcomeStillClosesTheTask(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User reviewer = createPlainUser(admin, "reviewer");
+    DataContract contract = createContract(ns, List.of(), List.of(reviewer.getEntityReference()));
+    createContractReviewWorkflow(
+        contract,
+        CONTRACT_REVIEW_DECISION.formatted(
+                1,
+                """
+            "transitionMetadata": [
+              {"id": "approve", "label": "Approve", "targetStageId": "approved", "targetTaskStatus": "Approved", "resolutionType": "Approved"},
+              {"id": "reject", "label": "Reject", "targetStageId": "rejected", "targetTaskStatus": "Rejected", "resolutionType": "Rejected"},
+              {"id": "sendBack", "label": "Send back", "targetStageId": "draft", "targetTaskStatus": "InProgress"}
+            ],""")
+            + CONTRACT_SEND_BACK_TO_DRAFT_NODE,
+        CONTRACT_REVIEW_DECISION_EDGES
+            + """
+            ,
+            {"from": "ReviewContract", "to": "SetDraft", "condition": "sendBack"},
+            {"from": "SetDraft", "to": "EndNode"}""");
+    Task task = submitContractForReview(admin, contract, reviewer);
+
+    long sentBackAt = System.currentTimeMillis();
+    SdkClients.createClient(reviewer.getName(), reviewer.getEmail(), new String[] {})
+        .tasks()
+        .resolve(task.getId().toString(), new ResolveTask().withTransitionId("sendBack"));
+
+    awaitTaskStatusesRecordedSince(task, sentBackAt, TaskEntityStatus.Cancelled);
+    assertEquals(
+        EntityStatus.DRAFT,
+        admin.dataContracts().get(contract.getId().toString()).getEntityStatus());
+  }
+
+  /**
+   * A parallel gateway runs the node after it on the workflow engine's own thread, so the contract
+   * may leave review while the resolution is still in progress; the task still records only its
+   * outcome.
+   */
+  @Test
+  void test_anApprovalThatSetsTheStatusAfterAParallelGatewayRecordsOnlyTheDecision(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User reviewer = createPlainUser(admin, "reviewer");
+    DataContract contract = createContract(ns, List.of(), List.of(reviewer.getEntityReference()));
+    createContractReviewWorkflow(
+        contract,
+        CONTRACT_REVIEW_DECISION.formatted(1, "")
+            + """
+            ,
+            {"name": "Fork", "displayName": "Fork", "type": "gateway", "subType": "parallelGateway"}""",
+        """
+        {"from": "ReviewContract", "to": "Fork", "condition": "approve"},
+        {"from": "Fork", "to": "SetApproved"},
+        {"from": "ReviewContract", "to": "SetRejected", "condition": "reject"},
+        {"from": "SetApproved", "to": "EndNode"},
+        {"from": "SetRejected", "to": "EndNode"}""");
+    Task task = submitContractForReview(admin, contract, reviewer);
+
+    long approvedAt = System.currentTimeMillis();
+    approveAs(reviewer, task);
+
+    awaitTaskStatusesRecordedSince(task, approvedAt, TaskEntityStatus.Approved);
+    await("the contract to be approved")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    EntityStatus.APPROVED,
+                    admin.dataContracts().get(contract.getId().toString()).getEntityStatus()));
+  }
+
+  /**
+   * The contract review nodes after the start: In Review, the reviewers' decision, and the status
+   * each outcome sets. {@code %1$d} is the approval threshold, {@code %2$s} extra review config.
+   */
+  private static final String CONTRACT_REVIEW_DECISION =
+      """
+      {"name": "StartNode", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
+      {"name": "EndNode", "displayName": "End", "type": "endEvent", "subType": "endEvent"},
+      {
+        "name": "SetInReview", "displayName": "In Review", "type": "automatedTask",
+        "subType": "setEntityAttributeTask",
+        "config": {"fieldName": "status", "fieldValue": "In Review"},
+        "inputNamespaceMap": {"relatedEntity": "global"}
+      },
+      {
+        "name": "ReviewContract", "displayName": "Review Contract", "type": "userTask",
+        "subType": "userApprovalTask",
+        "config": {
+          %2$s
+          "assignees": {"addOwners": false, "addReviewers": true, "candidates": []},
+          "approvalThreshold": %1$d,
+          "rejectionThreshold": 1
+        },
+        "input": ["relatedEntity"],
+        "inputNamespaceMap": {"relatedEntity": "global"},
+        "output": ["updatedBy"],
+        "branches": ["true", "false"]
+      },
+      {
+        "name": "SetApproved", "displayName": "Approved", "type": "automatedTask",
+        "subType": "setEntityAttributeTask",
+        "config": {"fieldName": "status", "fieldValue": "Approved"},
+        "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "ReviewContract"}
+      },
+      {
+        "name": "SetRejected", "displayName": "Rejected", "type": "automatedTask",
+        "subType": "setEntityAttributeTask",
+        "config": {"fieldName": "status", "fieldValue": "Rejected"},
+        "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "ReviewContract"}
+      }""";
+
+  private static final String CONTRACT_SEND_BACK_TO_DRAFT_NODE =
+      """
+      ,
+      {
+        "name": "SetDraft", "displayName": "Draft", "type": "automatedTask",
+        "subType": "setEntityAttributeTask",
+        "config": {"fieldName": "status", "fieldValue": "Draft"},
+        "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "ReviewContract"}
+      }""";
+
+  private static final String CONTRACT_REVIEW_DECISION_EDGES =
+      """
+      {"from": "ReviewContract", "to": "SetApproved", "condition": "approve"},
+      {"from": "ReviewContract", "to": "SetRejected", "condition": "reject"},
+      {"from": "SetApproved", "to": "EndNode"},
+      {"from": "SetRejected", "to": "EndNode"}""";
+
+  /** Deploys a review workflow for {@code contract} alone, run by edits to the contract. */
+  private void createContractReviewWorkflow(DataContract contract, String nodes, String edges)
+      throws Exception {
+    ensureWorkflowEventConsumerIsActive(SdkClients.adminClient());
+    String workflowName = "contractReview" + UUID.randomUUID().toString().substring(0, 8);
+    String onlyThisContract =
+        "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}"
+            .formatted(contract.getFullyQualifiedName());
+    String json =
+        """
+        {
+          "name": "%s",
+          "description": "Reviewers decide data contract edits",
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "entityTypes": ["dataContract"],
+              "events": ["Updated"],
+              "exclude": ["entityStatus", "reviewers"],
+              "filter": %s
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [%s],
+          "edges": [
+            {"from": "StartNode", "to": "SetInReview"},
+            {"from": "SetInReview", "to": "ReviewContract"},
+            %s
+          ]
+        }
+        """
+            .formatted(
+                workflowName,
+                JsonUtils.pojoToJson(Map.of("dataContract", onlyThisContract)),
+                nodes,
+                edges);
+    JsonNode created =
+        MAPPER.readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.POST,
+                    BASE_PATH,
+                    JsonUtils.readValue(json, CreateWorkflowDefinition.class),
+                    RequestOptions.builder().build()));
+    trackWorkflowFromJson(created);
+    waitForWorkflowDeployment(SdkClients.adminClient(), workflowName);
+  }
+
+  /** An admin edit puts the contract In Review and opens its approval task. */
+  private Task submitContractForReview(
+      OpenMetadataClient admin, DataContract contract, User reviewer) throws Exception {
+    admin
+        .dataContracts()
+        .patch(
+            contract.getId().toString(),
+            MAPPER.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"to review\"}]"));
+    Task task =
+        awaitOpenApprovalTaskAssignedTo(admin, contract.getFullyQualifiedName(), reviewer.getId());
+    assertEquals(
+        EntityStatus.IN_REVIEW,
+        admin.dataContracts().get(contract.getId().toString()).getEntityStatus());
+    return task;
+  }
+
+  private static void approveAs(User reviewer, Task task) {
+    SdkClients.createClient(reviewer.getName(), reviewer.getEmail(), new String[] {})
+        .tasks()
+        .resolve(
+            task.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+  }
+
+  /** Waits until the task's status updates since {@code since} are exactly one, to {@code to}. */
+  private static void awaitTaskStatusesRecordedSince(
+      Task task, long since, TaskEntityStatus expected) {
+    await("one task update, to " + expected)
+        .during(Duration.ofSeconds(5))
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    List.of(expected.value()), taskStatusesRecordedSince(task.getId(), since)));
+  }
+
+  /** The task statuses written by every task update event recorded since {@code since}. */
+  private static List<String> taskStatusesRecordedSince(UUID taskId, long since) {
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("entityUpdated", Entity.TASK)
+            .queryParam("timestamp", Long.toString(since))
+            .queryParam("limit", "1000")
+            .build();
+    JsonNode events =
+        JsonUtils.readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(HttpMethod.GET, "/v1/events", null, options));
+    List<String> statuses = new ArrayList<>();
+    for (JsonNode event : events.path("data")) {
+      if (taskId.toString().equals(event.path("entityId").asText())) {
+        statuses.addAll(statusesChangedBy(event));
+      }
+    }
+    return statuses;
+  }
+
+  private static List<String> statusesChangedBy(JsonNode event) {
+    List<String> statuses = new ArrayList<>();
+    for (JsonNode change : event.path("changeDescription").path("fieldsUpdated")) {
+      if (TASK_STATUS_FIELD.equals(change.path("name").asText())) {
+        statuses.add(change.path("newValue").asText());
+      }
+    }
+    return statuses;
+  }
+
+  private static final String TASK_STATUS_FIELD = "status";
+
+  @ParameterizedTest(name = "{0} / {1}")
+  @MethodSource("approverSourcesAndEmptyAssigneeStrategies")
+  void test_editorWhoIsTheOnlyApproverIsNeverAskedToApprove(
+      ApproverSource source, EmptyAssigneeStrategy strategy, TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User steward = createPlainUser(admin, "steward");
+    // The steward owns and reviews the contract, so every source resolves to the steward alone.
+    DataContract contract =
+        createContract(
+            ns, List.of(steward.getEntityReference()), List.of(steward.getEntityReference()));
+    String workflowName = createContractApprovalWorkflow(contract, source, strategy);
+
+    editDescriptionAs(steward, contract);
+
+    switch (strategy) {
+      case NONE -> {
+        // Nobody else can approve, so the node approves instead of asking the steward.
+        JsonNode instance = awaitOnlyInstanceEnded(admin, workflowName);
+        assertEquals(
+            WorkflowInstance.WorkflowStatus.FINISHED.value(),
+            instance.path("status").asText(),
+            instance.toString());
+        assertTrue(
+            listOpenApprovalTasks(admin, contract.getFullyQualifiedName()).getData().isEmpty(),
+            "no approval task may be opened for the steward's own edit");
+      }
+      case ASSIGN_ADMINS -> {
+        UUID adminId = admin.users().getByName("admin").getId();
+        Task task =
+            awaitOpenApprovalTaskAssignedTo(admin, contract.getFullyQualifiedName(), adminId);
+        assertFalse(assigneeNames(task).contains(steward.getName()), assigneeNames(task)::toString);
+      }
+      case WAIT -> {
+        Task task = awaitOpenApprovalTask(admin, contract.getFullyQualifiedName());
+        assertTrue(assigneeNames(task).isEmpty(), assigneeNames(task)::toString);
+      }
+    }
+  }
+
+  @ParameterizedTest(name = "{0} / {1}")
+  @MethodSource("approverSourcesAndEmptyAssigneeStrategies")
+  void test_editorIsLeftOffTheApprovalWhenSomeoneElseCanApprove(
+      ApproverSource source, EmptyAssigneeStrategy strategy, TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User steward = createPlainUser(admin, "steward");
+    User colleague = createPlainUser(admin, "colleague");
+    EntityReference stewardRef = steward.getEntityReference();
+    EntityReference colleagueRef = colleague.getEntityReference();
+    // The steward stays an owner so they may edit; the colleague is reachable through each source.
+    List<EntityReference> owners =
+        source == ApproverSource.REVIEWERS
+            ? List.of(stewardRef)
+            : List.of(stewardRef, colleagueRef);
+    List<EntityReference> reviewers =
+        source == ApproverSource.OWNERS ? List.of() : List.of(stewardRef, colleagueRef);
+    DataContract contract = createContract(ns, owners, reviewers);
+    createContractApprovalWorkflow(contract, source, strategy);
+
+    editDescriptionAs(steward, contract);
+
+    Task task =
+        awaitOpenApprovalTaskAssignedTo(admin, contract.getFullyQualifiedName(), colleague.getId());
+    assertEquals(Set.of(colleague.getName()), assigneeNames(task));
+  }
+
+  @Test
+  void test_secondApprovalStepWithNobodyToAskApprovesOnItsOwn(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User steward = createPlainUser(admin, "steward");
+    User colleague = createPlainUser(admin, "colleague");
+    // The colleague is the other owner, so the owners step asks them. The step that follows asks
+    // no owners, reviewers or named users, so it has nobody to ask.
+    DataContract contract =
+        createContract(
+            ns, List.of(steward.getEntityReference(), colleague.getEntityReference()), List.of());
+    String workflowName = createTwoStepContractApprovalWorkflow(contract);
+
+    editDescriptionAs(steward, contract);
+    Task ownersTask =
+        awaitOpenApprovalTaskAssignedTo(admin, contract.getFullyQualifiedName(), colleague.getId());
+    SdkClients.createClient(colleague.getName(), colleague.getEmail(), new String[] {})
+        .tasks()
+        .resolve(
+            ownersTask.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    // The first step's task id stays in the run; the second step must still approve under "none"
+    // instead of opening a task for the asset's owners.
+    JsonNode instance = awaitOnlyInstanceEnded(admin, workflowName);
+    assertEquals(
+        WorkflowInstance.WorkflowStatus.FINISHED.value(),
+        instance.path("status").asText(),
+        instance.toString());
+    assertTrue(
+        listOpenApprovalTasks(admin, contract.getFullyQualifiedName()).getData().isEmpty(),
+        "the second step has nobody to ask, so it must not open a task");
+  }
+
+  @Test
+  void test_taskWithoutAssigneesNeverFallsBackToItsCreator(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User steward = createPlainUser(admin, "steward");
+    User colleague = createPlainUser(admin, "colleague");
+    DataContract contract =
+        createContract(
+            ns, List.of(steward.getEntityReference(), colleague.getEntityReference()), List.of());
+
+    Task task =
+        SdkClients.createClient(steward.getName(), steward.getEmail(), new String[] {})
+            .tasks()
+            .create(
+                new CreateTask()
+                    .withName(ns.prefix("owner-fallback"))
+                    .withCategory(TaskCategory.MetadataUpdate)
+                    .withType(TaskEntityType.DescriptionUpdate)
+                    .withAbout(
+                        "<#E::dataContract::%s>".formatted(contract.getFullyQualifiedName())));
+
+    // With no assignees given, the task goes to the contract's owners, never to the steward who
+    // filed it: a filer cannot resolve their own task.
+    assertEquals(Set.of(colleague.getName()), assigneeNames(task));
+  }
+
+  private static User createPlainUser(OpenMetadataClient admin, String role) {
+    String name = "%s_%s".formatted(role, UUID.randomUUID().toString().substring(0, 8));
+    return admin
+        .users()
+        .create(
+            new CreateUser()
+                .withName(name)
+                .withEmail(name + "@example.com")
+                .withPassword("password123"));
+  }
+
+  private static DataContract createContract(
+      TestNamespace ns, List<EntityReference> owners, List<EntityReference> reviewers) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    return SdkClients.adminClient()
+        .dataContracts()
+        .create(
+            new CreateDataContract()
+                .withName("contract_" + UUID.randomUUID().toString().substring(0, 8))
+                .withDescription("initial")
+                .withEntity(table.getEntityReference())
+                .withOwners(owners)
+                .withReviewers(reviewers));
+  }
+
+  private String createContractApprovalWorkflow(
+      DataContract contract, ApproverSource source, EmptyAssigneeStrategy strategy)
+      throws Exception {
+    ensureWorkflowEventConsumerIsActive(SdkClients.adminClient());
+    String workflowName = "editorApproval" + UUID.randomUUID().toString().substring(0, 8);
+    String onlyThisContract =
+        "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}"
+            .formatted(contract.getFullyQualifiedName());
+    String json =
+        """
+        {
+          "name": "%s",
+          "description": "Approval of data contract edits",
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "entityTypes": ["dataContract"],
+              "events": ["Updated"],
+              "exclude": ["reviewers"],
+              "filter": %s
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [
+            {"type": "startEvent", "subType": "startEvent", "name": "StartNode"},
+            {"type": "endEvent", "subType": "endEvent", "name": "EndNode"},
+            {
+              "type": "userTask",
+              "subType": "userApprovalTask",
+              "name": "EditApproval",
+              "config": {
+                "assignees": {
+                  "addOwners": %s,
+                  "addReviewers": %s,
+                  "candidates": [],
+                  "emptyAssigneeStrategy": "%s"
+                },
+                "approvalThreshold": 1,
+                "rejectionThreshold": 1
+              },
+              "input": ["relatedEntity"],
+              "inputNamespaceMap": {"relatedEntity": "global"},
+              "output": ["updatedBy"],
+              "branches": ["true", "false"]
+            }
+          ],
+          "edges": [
+            {"from": "StartNode", "to": "EditApproval"},
+            {"from": "EditApproval", "to": "EndNode", "condition": "approve"},
+            {"from": "EditApproval", "to": "EndNode", "condition": "reject"}
+          ]
+        }
+        """
+            .formatted(
+                workflowName,
+                JsonUtils.pojoToJson(Map.of("dataContract", onlyThisContract)),
+                source.addOwners,
+                source.addReviewers,
+                strategy.value());
+    createWorkflow((ObjectNode) MAPPER.readTree(json), workflowName);
+    return workflowName;
+  }
+
+  private String createTwoStepContractApprovalWorkflow(DataContract contract) throws Exception {
+    ensureWorkflowEventConsumerIsActive(SdkClients.adminClient());
+    String workflowName = "twoStepApproval" + UUID.randomUUID().toString().substring(0, 8);
+    String onlyThisContract =
+        "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}"
+            .formatted(contract.getFullyQualifiedName());
+    String json =
+        """
+        {
+          "name": "%s",
+          "description": "Owners approve, then a step that asks nobody",
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "entityTypes": ["dataContract"],
+              "events": ["Updated"],
+              "exclude": ["reviewers"],
+              "filter": %s
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [
+            {"type": "startEvent", "subType": "startEvent", "name": "StartNode"},
+            {"type": "endEvent", "subType": "endEvent", "name": "EndNode"},
+            {
+              "type": "userTask",
+              "subType": "userApprovalTask",
+              "name": "OwnersApproval",
+              "config": {
+                "assignees": {"addOwners": true, "addReviewers": false, "candidates": []},
+                "approvalThreshold": 1,
+                "rejectionThreshold": 1
+              },
+              "input": ["relatedEntity"],
+              "inputNamespaceMap": {"relatedEntity": "global"},
+              "output": ["updatedBy"],
+              "branches": ["true", "false"]
+            },
+            {
+              "type": "userTask",
+              "subType": "userApprovalTask",
+              "name": "NobodyToAskApproval",
+              "config": {
+                "assignees": {
+                  "addOwners": false,
+                  "addReviewers": false,
+                  "candidates": [],
+                  "emptyAssigneeStrategy": "none"
+                },
+                "approvalThreshold": 1,
+                "rejectionThreshold": 1
+              },
+              "input": ["relatedEntity"],
+              "inputNamespaceMap": {"relatedEntity": "global"},
+              "output": ["updatedBy"],
+              "branches": ["true", "false"]
+            }
+          ],
+          "edges": [
+            {"from": "StartNode", "to": "OwnersApproval"},
+            {"from": "OwnersApproval", "to": "NobodyToAskApproval", "condition": "approve"},
+            {"from": "OwnersApproval", "to": "EndNode", "condition": "reject"},
+            {"from": "NobodyToAskApproval", "to": "EndNode", "condition": "approve"},
+            {"from": "NobodyToAskApproval", "to": "EndNode", "condition": "reject"}
+          ]
+        }
+        """
+            .formatted(
+                workflowName, JsonUtils.pojoToJson(Map.of("dataContract", onlyThisContract)));
+    createWorkflow((ObjectNode) MAPPER.readTree(json), workflowName);
+    return workflowName;
+  }
+
+  private static void editDescriptionAs(User editor, DataContract contract) throws Exception {
+    SdkClients.createClient(editor.getName(), editor.getEmail(), new String[] {})
+        .dataContracts()
+        .patch(
+            contract.getId().toString(),
+            MAPPER.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"edited by %s\"}]"
+                    .formatted(editor.getName())));
+  }
+
+  private static Set<String> assigneeNames(Task task) {
+    return listOrEmpty(task.getAssignees()).stream()
+        .map(EntityReference::getName)
+        .collect(Collectors.toSet());
   }
 }

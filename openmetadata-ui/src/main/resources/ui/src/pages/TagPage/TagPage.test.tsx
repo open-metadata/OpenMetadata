@@ -11,11 +11,11 @@
  *  limitations under the License.
  */
 
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { EntityTabs } from '../../enums/entity.enum';
 import { useFqn } from '../../hooks/useFqn';
 import { searchQuery } from '../../rest/searchAPI';
-import { getTagByFqn } from '../../rest/tagAPI';
+import { getTagByFqn, patchTag } from '../../rest/tagAPI';
 import { renderWithQueryClient } from '../../test/unit/test-utils';
 import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import tagClassBase from '../../utils/TagClassBase';
@@ -50,12 +50,22 @@ const setMockTagPermissions = (
   });
 };
 
+jest.mock('../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
+}));
+
 jest.mock('../../hooks/useEntityPermissions/useEntityPermissions', () => ({
   useEntityPermissions: (...args: unknown[]) =>
     mockUseEntityPermissions(...args),
 }));
 
 jest.mock('@openmetadata/ui-core-components', () => ({
+  Badge: jest.requireActual('@openmetadata/ui-core-components').Badge,
   Box: jest.requireActual('@openmetadata/ui-core-components').Box,
   Tabs: jest.requireActual('@openmetadata/ui-core-components').Tabs,
   Divider: jest.requireActual('@openmetadata/ui-core-components').Divider,
@@ -177,6 +187,11 @@ jest.mock('../../rest/tagAPI', () => ({
     name: 'NonSensitive',
     fullyQualifiedName: 'PII.NonSensitive',
   }),
+  patchTag: jest.fn().mockResolvedValue({
+    name: 'NonSensitive',
+    fullyQualifiedName: 'PII.NonSensitive',
+    description: 'Updated',
+  }),
 }));
 
 jest.mock('../../rest/searchAPI', () => ({
@@ -234,7 +249,7 @@ jest.mock(
       updateFeed: jest.fn(),
     }),
     __esModule: true,
-    default: ({ children }) => <>{children}</>,
+    default: ({ children }: React.PropsWithChildren) => <>{children}</>,
   })
 );
 
@@ -268,10 +283,9 @@ jest.mock('../../components/common/ResizablePanels/ResizablePanels', () => {
   return jest.fn().mockImplementation(({ children }) => <div>{children}</div>);
 });
 
-jest.mock(
-  '../../components/Entity/EntityHeaderTitle/EntityHeaderTitle.component',
-  () => jest.fn().mockImplementation(() => <div>EntityHeader</div>)
-);
+jest.mock('../../components/Entity/EntityPageTitle/EntityPageTitle', () => ({
+  EntityPageTitle: jest.fn().mockImplementation(() => <div>EntityHeader</div>),
+}));
 
 jest.mock(
   '../../components/Explore/EntitySummaryPanel/EntitySummaryPanel.component',
@@ -311,6 +325,31 @@ jest.mock(
   })
 );
 
+const mockGenericProvider = jest.fn();
+const mockGenericProviderUpdate = jest.fn();
+
+jest.mock(
+  '../../components/Customization/GenericProvider/GenericProvider',
+  () => {
+    const actual = jest.requireActual(
+      '../../components/Customization/GenericProvider/GenericProvider'
+    );
+
+    return {
+      ...actual,
+      GenericProvider: (props: {
+        permissions: unknown;
+        onUpdate: (tag: unknown) => Promise<void>;
+      }) => {
+        mockGenericProvider(props.permissions);
+        mockGenericProviderUpdate.mockImplementation(props.onUpdate);
+
+        return actual.GenericProvider(props);
+      },
+    };
+  }
+);
+
 describe('TagPage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -345,6 +384,27 @@ describe('TagPage', () => {
     expect(header).toContainElement(breadcrumb);
     expect(breadcrumb).toHaveTextContent('label.classification-plural');
     expect(breadcrumb).toHaveTextContent('NonSensitive');
+  });
+
+  it('reloads the feed counts after the tag is updated', async () => {
+    const { getEntityFeedCount } = jest
+      .requireMock('../../hooks/useEntityFeedCounts')
+      .useEntityFeedCounts();
+    (useFqn as jest.Mock).mockReturnValue({ fqn: 'PII.NonSensitive' });
+
+    render(<TagPage />);
+
+    await waitFor(() => expect(mockGenericProvider).toHaveBeenCalled());
+    await act(() =>
+      mockGenericProviderUpdate({
+        name: 'NonSensitive',
+        fullyQualifiedName: 'PII.NonSensitive',
+        description: 'Updated',
+      })
+    );
+
+    expect(patchTag).toHaveBeenCalled();
+    expect(getEntityFeedCount).toHaveBeenCalled();
   });
 
   it('should call getTagData and fetchClassificationTagAssets when tagFqn changes', async () => {
@@ -419,18 +479,6 @@ describe('TagPage', () => {
       });
     });
 
-    it('passes className as data-quality-governance-tab-wrapper to DataQualityDashboard', async () => {
-      render(<TagPage />);
-
-      await waitFor(() => {
-        expect(mockDataQualityDashboard).toHaveBeenCalledWith(
-          expect.objectContaining({
-            className: 'data-quality-governance-tab-wrapper',
-          })
-        );
-      });
-    });
-
     it('passes initialFilters with tag fqn when tag has a fullyQualifiedName', async () => {
       render(<TagPage />);
 
@@ -472,6 +520,73 @@ describe('TagPage', () => {
       expect(
         screen.queryByTestId('data-classification-add-button')
       ).not.toBeInTheDocument();
+    });
+
+    it('denies owner and domain edits on a disabled tag even with EditDomains', async () => {
+      setMockTagPermissions({
+        EditAll: true,
+        EditOwners: true,
+        EditDomains: true,
+      });
+      (getTagByFqn as jest.Mock).mockResolvedValueOnce({
+        id: 'tag-id',
+        name: 'NonSensitive',
+        fullyQualifiedName: 'PII.NonSensitive',
+        disabled: true,
+      });
+
+      render(<TagPage />);
+
+      await waitFor(() => {
+        expect(mockGenericProvider).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            EditAll: false,
+            EditOwners: false,
+            EditDomains: false,
+          })
+        );
+      });
+    });
+
+    it('keeps an explicit EditDomains deny on an enabled tag with EditAll', async () => {
+      setMockTagPermissions({ EditAll: true, EditDomains: false });
+      (getTagByFqn as jest.Mock).mockResolvedValueOnce({
+        id: 'tag-id',
+        name: 'NonSensitive',
+        fullyQualifiedName: 'PII.NonSensitive',
+      });
+
+      render(<TagPage />);
+
+      await waitFor(() => {
+        expect(mockGenericProvider).toHaveBeenLastCalledWith(
+          expect.objectContaining({ EditAll: true, EditDomains: false })
+        );
+      });
+    });
+
+    it('configures EntityNameModal rename length bounds to 1..256 matching entityName schema', async () => {
+      const EntityNameModalMock = jest.requireMock(
+        '../../components/Modals/EntityNameModal/EntityNameModal.component'
+      ) as jest.Mock;
+
+      setMockTagPermissions({ EditAll: true });
+      render(<TagPage />);
+
+      await waitFor(() => {
+        expect(EntityNameModalMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            allowRename: true,
+            nameValidationRules: [
+              expect.objectContaining({
+                min: 1,
+                max: 256,
+              }),
+            ],
+          }),
+          expect.anything()
+        );
+      });
     });
   });
 });

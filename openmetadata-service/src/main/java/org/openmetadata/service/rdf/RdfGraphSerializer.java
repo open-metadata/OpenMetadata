@@ -16,10 +16,16 @@ package org.openmetadata.service.rdf;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import org.apache.jena.graph.Graph;
 import org.apache.jena.graph.Triple;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.riot.RDFDataMgr;
+import org.apache.jena.riot.RDFFormat;
+import org.apache.jena.riot.RDFWriter;
+import org.apache.jena.riot.SysRIOT;
+import org.apache.jena.shared.JenaException;
+import org.apache.jena.shared.WrappedIOException;
 import org.apache.jena.util.iterator.ExtendedIterator;
 
 /**
@@ -45,7 +51,44 @@ public final class RdfGraphSerializer {
   public static void write(
       final OutputStream output, final Model model, final RdfSerializationFormat format) {
     requireExpressible(model, format);
-    RDFDataMgr.write(output, model, format.rdfFormat());
+    if (format == RdfSerializationFormat.RDF_XML) {
+      final var writer = model.getWriter("RDF/XML-ABBREV");
+      writer.setProperty("allowBadURIs", "true");
+      writeRdfXml(() -> writer.write(model, output, null));
+    } else {
+      RDFDataMgr.write(output, model, format.rdfFormat());
+    }
+  }
+
+  /** Explicit blank node references let OWL readers reconstruct disjoint and restriction lists. */
+  static String ontologyRdfXml(final Model model) {
+    final ByteArrayOutputStream output = new ByteArrayOutputStream();
+    final var writer =
+        RDFWriter.create()
+            .source(model)
+            .format(RDFFormat.RDFXML_PLAIN)
+            .set(SysRIOT.sysRdfWriterProperties, Map.of("allowBadURIs", "true"));
+    writeRdfXml(() -> writer.output(output));
+    return output.toString(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * Jena's RDF/XML writer checks every {@code rdf:about} against RFC 8141 and aborts on an IRI such
+   * as a bare {@code urn:orders}, which Turtle, N-Triples and JSON-LD write without complaint and
+   * which the ontology API accepts. The IRI is still a valid RDF term, and the importer reads it
+   * back, so the check is switched off rather than letting one format refuse what the others
+   * carry. A predicate that cannot be split into an XML name has no RDF/XML form and still fails.
+   */
+  private static void writeRdfXml(final Runnable write) {
+    try {
+      write.run();
+    } catch (WrappedIOException e) {
+      // A client that disconnects mid-write is an I/O failure, not a graph the format cannot carry.
+      throw e;
+    } catch (JenaException e) {
+      throw new UnsupportedRdfSerializationException(
+          RdfSerializationFormat.RDF_XML, e.getMessage());
+    }
   }
 
   /** True when the format can represent every term in the graph. */

@@ -4,18 +4,23 @@ import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.json.stream.JsonParser;
 import java.io.IOException;
 import java.io.StringReader;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.search.IndexManagementClient;
+import org.openmetadata.service.search.PrimaryShardReadiness;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
+import os.org.opensearch.client.opensearch._types.HealthStatus;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
 import os.org.opensearch.client.opensearch._types.mapping.TypeMapping;
+import os.org.opensearch.client.opensearch.cluster.HealthResponse;
 import os.org.opensearch.client.opensearch.indices.CreateIndexRequest;
 import os.org.opensearch.client.opensearch.indices.CreateIndexResponse;
 import os.org.opensearch.client.opensearch.indices.DeleteIndexRequest;
@@ -48,6 +53,14 @@ public class OpenSearchIndexManager implements IndexManagementClient {
     this.client = client;
     this.clusterAlias = clusterAlias != null ? clusterAlias : "";
     this.isClientAvailable = client != null;
+  }
+
+  @Override
+  public void refreshIndex(final String indexName) throws IOException {
+    final var response = client.indices().refresh(request -> request.index(indexName));
+    if (response.shards().failed() > 0) {
+      throw new IOException("Failed to refresh shards for index " + indexName);
+    }
   }
 
   @Override
@@ -190,47 +203,10 @@ public class OpenSearchIndexManager implements IndexManagementClient {
   private void createIndexInternal(String indexName, String indexMappingContent)
       throws IOException {
     if (indexMappingContent != null && !indexMappingContent.isEmpty()) {
-      // Transform mapping content for OpenSearch compatibility (e.g., flattened -> flat_object)
-      String transformedContent = OsUtils.enrichIndexMappingForOpenSearch(indexMappingContent);
-
-      // Parse the mapping content
-      JsonNode rootNode = JsonUtils.readTree(transformedContent);
-      JsonNode mappingsNode = rootNode.get("mappings");
-      JsonNode settingsNode = rootNode.get("settings");
-
-      // Build the request with mappings and settings
-      CreateIndexRequest createIndexRequest =
-          CreateIndexRequest.of(
-              builder -> {
-                builder.index(indexName);
-
-                // Add mappings if present
-                if (mappingsNode != null && !mappingsNode.isNull()) {
-                  try {
-                    // Parse the mappings JSON into TypeMapping
-                    TypeMapping parseTypeMapping = parseTypeMapping(mappingsNode);
-                    builder.mappings(parseTypeMapping);
-                  } catch (Exception e) {
-                    LOG.warn("Failed to parse mappings, creating index without mappings", e);
-                  }
-                }
-
-                // Add settings if present
-                if (settingsNode != null && !settingsNode.isNull()) {
-                  try {
-                    IndexSettings settings = parseIndexSettings(settingsNode);
-                    builder.settings(settings);
-                  } catch (Exception e) {
-                    LOG.warn("Failed to parse settings, creating index without settings", e);
-                  }
-                }
-
-                return builder;
-              });
-
-      CreateIndexResponse response = client.indices().create(createIndexRequest);
-
-      LOG.info("{} Created {}", indexName, response.acknowledged());
+      OsUtils.provisionEntityMapping(
+          indexName,
+          indexMappingContent,
+          (content, intended) -> createMappedIndex(indexName, content));
     } else {
       // Create index without mappings
       CreateIndexRequest createIndexRequest =
@@ -239,6 +215,47 @@ public class OpenSearchIndexManager implements IndexManagementClient {
 
       LOG.info("{} Created without mappings {}", indexName, response.acknowledged());
     }
+  }
+
+  private void createMappedIndex(String indexName, String transformedContent) throws IOException {
+    // Parse the mapping content
+    JsonNode rootNode = JsonUtils.readTree(transformedContent);
+    JsonNode mappingsNode = rootNode.get("mappings");
+    JsonNode settingsNode = rootNode.get("settings");
+
+    // Build the request with mappings and settings
+    CreateIndexRequest createIndexRequest =
+        CreateIndexRequest.of(
+            builder -> {
+              builder.index(indexName);
+
+              // Add mappings if present
+              if (mappingsNode != null && !mappingsNode.isNull()) {
+                try {
+                  // Parse the mappings JSON into TypeMapping
+                  TypeMapping parseTypeMapping = parseTypeMapping(mappingsNode);
+                  builder.mappings(parseTypeMapping);
+                } catch (Exception e) {
+                  LOG.warn("Failed to parse mappings, creating index without mappings", e);
+                }
+              }
+
+              // Add settings if present
+              if (settingsNode != null && !settingsNode.isNull()) {
+                try {
+                  IndexSettings settings = parseIndexSettings(settingsNode);
+                  builder.settings(settings);
+                } catch (Exception e) {
+                  LOG.warn("Failed to parse settings, creating index without settings", e);
+                }
+              }
+
+              return builder;
+            });
+
+    CreateIndexResponse response = client.indices().create(createIndexRequest);
+
+    LOG.info("{} Created {}", indexName, response.acknowledged());
   }
 
   @Override
@@ -642,13 +659,17 @@ public class OpenSearchIndexManager implements IndexManagementClient {
   @Override
   public void updateIndexSettings(String indexName, String settingsJson) {
     if (!isClientAvailable) {
-      LOG.error("OpenSearch client is not available. Cannot update settings for {}.", indexName);
-      return;
+      throw new IllegalStateException(
+          "OpenSearch client is not available. Cannot update settings for " + indexName);
     }
     if (settingsJson == null || settingsJson.isBlank()) {
       LOG.debug("No settings to apply for index {}, skipping.", indexName);
-      return;
+    } else {
+      putIndexSettings(indexName, settingsJson);
     }
+  }
+
+  private void putIndexSettings(String indexName, String settingsJson) {
     try {
       IndexSettings settings = parseIndexSettingsFromJson(settingsJson);
       PutIndicesSettingsRequest request =
@@ -659,9 +680,37 @@ public class OpenSearchIndexManager implements IndexManagementClient {
           indexName,
           response.acknowledged(),
           settingsJson);
-    } catch (Exception e) {
-      LOG.error("Failed to update settings on index {}: {}", indexName, e.getMessage(), e);
+    } catch (IOException | RuntimeException e) {
+      // Every failure becomes the IllegalStateException the interface documents.
+      throw new IllegalStateException(
+          "Failed to update settings on index " + indexName + ": " + e.getMessage(), e);
     }
+  }
+
+  @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    Optional<String> notReady = Optional.empty();
+    if (isClientAvailable) {
+      try {
+        final HealthResponse response =
+            client
+                .cluster()
+                .health(
+                    h ->
+                        h.index(indexName)
+                            .waitForStatus(HealthStatus.Yellow)
+                            .timeout(t -> t.time(timeout.toSeconds() + "s")));
+        notReady =
+            PrimaryShardReadiness.notReadyReason(
+                response.timedOut(),
+                response.status() == HealthStatus.Red,
+                response.status().jsonValue(),
+                timeout);
+      } catch (OpenSearchException | IOException e) {
+        notReady = PrimaryShardReadiness.unanswered(indexName, e);
+      }
+    }
+    return notReady;
   }
 
   @Override

@@ -10,6 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Copy01, Trash01 } from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
 import { useCallback, useEffect, useRef } from 'react';
 import tippy, { Instance } from 'tippy.js';
 
@@ -18,13 +20,16 @@ import type { Editor } from '@tiptap/react';
 import { NodeSelection } from '@tiptap/pm/state';
 import { isUndefined } from 'lodash';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as DeleteIcon } from '../../../assets/svg/ic-delete.svg';
-import { ReactComponent as DuplicateIcon } from '../../../assets/svg/ic-duplicate.svg';
 import {
   nodeDOMAtCoords,
   nodePosAtDOM,
 } from '../Extensions/BlockAndDragDrop/helpers';
 import './block-menu.less';
+
+const ACTION_CLASS = classNames(
+  'action tw:flex tw:cursor-pointer tw:text-primary tw:items-center tw:gap-2 tw:border-none tw:bg-transparent tw:px-3 tw:py-1',
+  'tw:transition-all tw:duration-200 tw:ease-[ease] tw:hover:bg-tertiary tw:disabled:cursor-not-allowed'
+);
 
 interface BlockMenuProps {
   editor: Editor;
@@ -165,27 +170,39 @@ export const BlockMenu = (props: BlockMenuProps) => {
     };
   }, [handleClickDragHandle, handleKeyDown]);
 
+  // tippy moves menuRef's node into its popper. React must only ever remove the
+  // wrapper, which stays put; removing the moved node throws NotFoundError when
+  // the menu unmounts while the editor stays mounted (editable flips to false).
   return (
-    <div className="block-menu" data-testid="menu-container" ref={menuRef}>
-      <button
-        className="action"
-        data-testid="delete-btn"
-        onClick={handleDelete}>
-        <div className="action-icon-container">
-          <DeleteIcon width={16} />
-        </div>
-        <div className="action-name">{t('label.delete')}</div>
-      </button>
+    <div>
+      <div
+        className="block-menu tw:flex tw:max-h-75 tw:flex-col tw:gap-1 tw:overflow-y-auto tw:rounded-sm tw:border tw:border-utility-gray-blue-100 tw:bg-floating tw:py-3"
+        data-testid="menu-container"
+        ref={menuRef}>
+        <button
+          className={ACTION_CLASS}
+          data-testid="delete-btn"
+          onClick={handleDelete}>
+          <div className="action-icon-container tw:flex tw:items-center tw:justify-center">
+            <Trash01 size={16} />
+          </div>
+          <div className="action-name tw:font-[inherit] tw:text-(length:--tw-text-md)">
+            {t('label.delete')}
+          </div>
+        </button>
 
-      <button
-        className="action"
-        data-testid="duplicate-btn"
-        onClick={handleDuplicate}>
-        <div className="action-icon-container">
-          <DuplicateIcon width={16} />
-        </div>
-        <div className="action-name">{t('label.duplicate')}</div>
-      </button>
+        <button
+          className={ACTION_CLASS}
+          data-testid="duplicate-btn"
+          onClick={handleDuplicate}>
+          <div className="action-icon-container tw:flex tw:items-center tw:justify-center">
+            <Copy01 size={16} />
+          </div>
+          <div className="action-name tw:font-[inherit] tw:text-(length:--tw-text-md)">
+            {t('label.duplicate')}
+          </div>
+        </button>
+      </div>
     </div>
   );
 };

@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -36,6 +37,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import io.dropwizard.configuration.SubstitutingSourceProvider;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.apis.BatchV1Api;
@@ -51,14 +54,22 @@ import io.kubernetes.client.openapi.models.V1JobList;
 import io.kubernetes.client.openapi.models.V1JobStatus;
 import io.kubernetes.client.openapi.models.V1ObjectMeta;
 import io.kubernetes.client.openapi.models.V1PodList;
+import io.kubernetes.client.openapi.models.V1PodSecurityContext;
 import io.kubernetes.client.openapi.models.V1PodSpec;
+import io.kubernetes.client.openapi.models.V1SeccompProfile;
 import io.kubernetes.client.openapi.models.V1Secret;
+import io.kubernetes.client.openapi.models.V1SecurityContext;
 import io.kubernetes.client.openapi.models.V1Status;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.ConnectException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -72,10 +83,14 @@ import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.text.StringSubstitutor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -96,6 +111,7 @@ import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
 import org.openmetadata.schema.metadataIngestion.TestSuitePipeline;
 import org.openmetadata.schema.security.client.OpenMetadataJWTClientConfig;
+import org.openmetadata.schema.security.ssl.VerifySSL;
 import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
 import org.openmetadata.schema.type.EntityReference;
@@ -344,6 +360,93 @@ class K8sPipelineClientTest {
   }
 
   @Test
+  void testConfiguredLabelsAndAnnotationsOnCronOMJob() {
+    String podLabels = "app.kubernetes.io/instance=argocd-app,app.kubernetes.io/component=x";
+    String podAnnotations =
+        "argocd.argoproj.io/compare-options=IgnoreExtraneous,"
+            + "argocd.argoproj.io/sync-options=Prune=false";
+    K8sPipelineClient clientWithMetadata =
+        createClientWithParams(
+            Map.of(
+                "useOMJobOperator",
+                "true",
+                "podLabels",
+                podLabels,
+                "podAnnotations",
+                podAnnotations));
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+
+    CronOMJob cronOMJob = clientWithMetadata.buildCronOMJob(pipeline);
+
+    Map<String, String> labels = cronOMJob.getMetadata().getLabels();
+    assertEquals("argocd-app", labels.get("app.kubernetes.io/instance"));
+    assertEquals("ingestion", labels.get("app.kubernetes.io/component"));
+    Map<String, String> annotations = cronOMJob.getMetadata().getAnnotations();
+    assertEquals("IgnoreExtraneous", annotations.get("argocd.argoproj.io/compare-options"));
+    assertEquals("Prune=false", annotations.get("argocd.argoproj.io/sync-options"));
+
+    OMJob.OMJobSpec omJobSpec = cronOMJob.getSpec().getOmJobSpec();
+    for (OMJob.OMJobPodSpec pod :
+        List.of(omJobSpec.getMainPodSpec(), omJobSpec.getExitHandlerSpec())) {
+      assertEquals("argocd-app", pod.getLabels().get("app.kubernetes.io/instance"));
+      assertEquals("ingestion", pod.getLabels().get("app.kubernetes.io/component"));
+      assertEquals(
+          "IgnoreExtraneous", pod.getAnnotations().get("argocd.argoproj.io/compare-options"));
+    }
+  }
+
+  @Test
+  void testConfiguredLabelsAndAnnotationsOnPlainCronJobResources() throws Exception {
+    K8sPipelineClient plainClient =
+        createClientWithParams(
+            Map.of(
+                "useOMJobOperator",
+                "false",
+                "podLabels",
+                "app.kubernetes.io/instance=argocd-app",
+                "podAnnotations",
+                "argocd.argoproj.io/compare-options=IgnoreExtraneous"));
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+
+    when(coreApi.readNamespacedConfigMap(any(), eq(NAMESPACE))).thenReturn(readConfigMapRequest);
+    when(readConfigMapRequest.execute()).thenThrow(new ApiException(404, "Not found"));
+    when(coreApi.createNamespacedConfigMap(eq(NAMESPACE), any()))
+        .thenReturn(createConfigMapRequest);
+    when(createConfigMapRequest.execute()).thenReturn(new V1ConfigMap());
+    when(coreApi.readNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(readSecretRequest);
+    when(readSecretRequest.execute()).thenThrow(new ApiException(404, "Not found"));
+    when(coreApi.createNamespacedSecret(eq(NAMESPACE), any())).thenReturn(createSecretRequest);
+    when(createSecretRequest.execute()).thenReturn(new V1Secret());
+    when(batchApi.readNamespacedCronJob(any(), eq(NAMESPACE))).thenReturn(readCronJobRequest);
+    when(readCronJobRequest.execute()).thenThrow(new ApiException(404, "Not found"));
+    when(batchApi.createNamespacedCronJob(eq(NAMESPACE), any())).thenReturn(createCronJobRequest);
+    when(createCronJobRequest.execute()).thenReturn(new V1CronJob());
+
+    plainClient.deployPipeline(pipeline, testService);
+
+    ArgumentCaptor<V1ConfigMap> configMapCaptor = ArgumentCaptor.forClass(V1ConfigMap.class);
+    ArgumentCaptor<V1Secret> secretCaptor = ArgumentCaptor.forClass(V1Secret.class);
+    ArgumentCaptor<V1CronJob> cronJobCaptor = ArgumentCaptor.forClass(V1CronJob.class);
+    verify(coreApi).createNamespacedConfigMap(eq(NAMESPACE), configMapCaptor.capture());
+    verify(coreApi).createNamespacedSecret(eq(NAMESPACE), secretCaptor.capture());
+    verify(batchApi).createNamespacedCronJob(eq(NAMESPACE), cronJobCaptor.capture());
+
+    V1CronJob cronJob = cronJobCaptor.getValue();
+    List<V1ObjectMeta> allMetadata =
+        List.of(
+            configMapCaptor.getValue().getMetadata(),
+            secretCaptor.getValue().getMetadata(),
+            cronJob.getMetadata(),
+            cronJob.getSpec().getJobTemplate().getMetadata(),
+            cronJob.getSpec().getJobTemplate().getSpec().getTemplate().getMetadata());
+    for (V1ObjectMeta metadata : allMetadata) {
+      assertEquals("argocd-app", metadata.getLabels().get("app.kubernetes.io/instance"));
+      assertEquals(
+          "IgnoreExtraneous", metadata.getAnnotations().get("argocd.argoproj.io/compare-options"));
+    }
+  }
+
+  @Test
   void testBuildCronOMJobWithCustomTimezone() {
     K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
@@ -513,6 +616,106 @@ class K8sPipelineClientTest {
   }
 
   @Test
+  void testDeletePipelineWithOMJobOperatorDeletesItsOMJobsAfterTheCronOMJob() throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineJobSecretAndConfigMapDeletion();
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline")))
+        .thenReturn(deleteCustomObjectRequest);
+    stubPipelineOMJobs(
+        Map.of(
+            "items",
+            List.of(
+                Map.of("metadata", Map.of("name", "om-job-test-pipeline-1")),
+                Map.of("metadata", Map.of("name", "om-cronomjob-test-pipeline-2")))));
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.propagationPolicy(eq("Background")))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.execute()).thenReturn(Map.of("status", "deleted"));
+
+    PipelineServiceClientResponse response = clientWithOMJob.deletePipeline(pipeline);
+
+    assertEquals(200, response.getCode());
+    InOrder order = inOrder(customObjectsApi);
+    order
+        .verify(customObjectsApi)
+        .deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline"));
+    order
+        .verify(customObjectsApi)
+        .listNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"));
+    for (String omJobName : List.of("om-job-test-pipeline-1", "om-cronomjob-test-pipeline-2")) {
+      verify(customObjectsApi)
+          .deleteNamespacedCustomObject(
+              eq("pipelines.openmetadata.org"),
+              eq("v1"),
+              eq(NAMESPACE),
+              eq("omjobs"),
+              eq(omJobName));
+    }
+  }
+
+  @Test
+  void testDeletePipelineWithOMJobOperatorReportsOMJobDeletionFailure() throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineJobSecretAndConfigMapDeletion();
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline")))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.execute()).thenReturn(Map.of("status", "deleted"));
+    when(customObjectsApi.listNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.labelSelector(eq("app.kubernetes.io/pipeline=test-pipeline")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.execute()).thenThrow(new ApiException(500, "list failure"));
+
+    PipelineServiceClientResponse response = clientWithOMJob.deletePipeline(pipeline);
+
+    assertEquals(500, response.getCode());
+    assertTrue(response.getReason().contains("Failed to delete omjobs"));
+    verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
+    verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  private void stubPipelineJobSecretAndConfigMapDeletion() throws ApiException {
+    when(batchApi.listNamespacedJob(eq(NAMESPACE))).thenReturn(listJobRequest);
+    when(listJobRequest.labelSelector(any())).thenReturn(listJobRequest);
+    when(listJobRequest.execute()).thenReturn(new V1JobList().items(List.of()));
+    when(coreApi.deleteNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(deleteSecretRequest);
+    when(deleteSecretRequest.execute()).thenReturn(new V1Status());
+    when(coreApi.deleteNamespacedConfigMap(any(), eq(NAMESPACE)))
+        .thenReturn(deleteConfigMapRequest);
+    when(deleteConfigMapRequest.execute()).thenReturn(new V1Status());
+  }
+
+  private void stubPipelineOMJobs(Map<String, Object> omJobs) throws ApiException {
+    when(customObjectsApi.listNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.labelSelector(eq("app.kubernetes.io/pipeline=test-pipeline")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.execute()).thenReturn(omJobs);
+  }
+
+  @Test
   void testDeployPipelineRollbackOnCronJobFailure() throws Exception {
     // Tests P0: Resource cleanup on partial deployment failure
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
@@ -619,29 +822,70 @@ class K8sPipelineClientTest {
     ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
     verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
 
-    V1Job createdJob = jobCaptor.getValue();
-    V1PodSpec podSpec = createdJob.getSpec().getTemplate().getSpec();
+    assertSecurityContextIsSet(jobCaptor.getValue());
+  }
 
-    // Verify pod security context
-    assertNotNull(podSpec.getSecurityContext());
-    assertTrue(podSpec.getSecurityContext().getRunAsNonRoot());
-    assertEquals(1000L, podSpec.getSecurityContext().getRunAsUser());
-    assertEquals(1000L, podSpec.getSecurityContext().getRunAsGroup());
-    assertEquals(1000L, podSpec.getSecurityContext().getFsGroup());
+  @ParameterizedTest
+  @CsvSource(
+      value = {
+        "||",
+        "''||",
+        "null||",
+        "{\"type\":\"RuntimeDefault\"}|RuntimeDefault|",
+        "{\"type\":\"Unconfined\"}|Unconfined|",
+        "{\"type\":\"Localhost\",\"localhostProfile\":\"profiles/ingestion.json\"}|Localhost|profiles/ingestion.json"
+      },
+      delimiter = '|')
+  void testSeccompConfigurationFromYamlIsSetOnJob(
+      String seccompEnv, String type, String localhostProfile) throws Exception {
+    String seccompConfiguration =
+        Files.readAllLines(Path.of("..", "conf", "openmetadata.yaml")).stream()
+            .map(String::strip)
+            .filter(line -> line.startsWith("seccomp:"))
+            .findFirst()
+            .orElseThrow();
+    String yaml =
+        """
+        enabled: true
+        metadataApiEndpoint: http://localhost:8585/api
+        parameters:
+          namespace: openmetadata-pipelines
+          skipInit: true
+          %s
+        """
+            .formatted(seccompConfiguration);
+    StringSubstitutor substitutor =
+        new StringSubstitutor(seccompEnv == null ? Map.of() : Map.of("K8S_SECCOMP", seccompEnv));
+    substitutor.setEnableSubstitutionInVariables(true);
+    SubstitutingSourceProvider sourceProvider =
+        new SubstitutingSourceProvider(
+            ignored -> new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)),
+            substitutor);
+    PipelineServiceClientConfiguration config;
+    try (InputStream input = sourceProvider.open("seccomp-config")) {
+      config =
+          new ObjectMapper(new YAMLFactory())
+              .readValue(input, PipelineServiceClientConfiguration.class);
+    }
+    client = new K8sPipelineClient(config);
+    client.setBatchApi(batchApi);
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(new V1Job());
 
-    // Verify container security context
-    assertNotNull(podSpec.getContainers().get(0).getSecurityContext());
-    assertTrue(podSpec.getContainers().get(0).getSecurityContext().getRunAsNonRoot());
-    assertFalse(podSpec.getContainers().get(0).getSecurityContext().getAllowPrivilegeEscalation());
-    assertNotNull(podSpec.getContainers().get(0).getSecurityContext().getCapabilities());
-    assertTrue(
-        podSpec
-            .getContainers()
-            .get(0)
-            .getSecurityContext()
-            .getCapabilities()
-            .getDrop()
-            .contains("ALL"));
+    client.runPipeline(createTestPipeline("test-pipeline", null), testService);
+
+    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
+    V1PodSpec podSpec = jobCaptor.getValue().getSpec().getTemplate().getSpec();
+    V1SeccompProfile expected =
+        type == null ? null : new V1SeccompProfile().type(type).localhostProfile(localhostProfile);
+    assertEquals(expected, podSpec.getSecurityContext().getSeccompProfile());
+    assertEquals(expected, podSpec.getContainers().get(0).getSecurityContext().getSeccompProfile());
+
+    CronOMJob cronOMJob = client.buildCronOMJob(createTestPipeline("test-pipeline", "0 * * * *"));
+    OMJob.OMJobSpec omJobSpec = cronOMJob.getSpec().getOmJobSpec();
+    assertEquals(expected, omJobSpec.getMainPodSpec().getSecurityContext().getSeccompProfile());
+    assertEquals(expected, omJobSpec.getExitHandlerSpec().getSecurityContext().getSeccompProfile());
   }
 
   @Test
@@ -1264,6 +1508,79 @@ class K8sPipelineClientTest {
   }
 
   @Test
+  void testSecurityContextIsSetOnAutomationJob() throws Exception {
+    // Automation jobs must satisfy the same admission policies as ingestion jobs
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(new V1Job());
+
+    client.runAutomationsWorkflow(createTestWorkflow("Nightly Cleanup"));
+
+    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
+
+    assertSecurityContextIsSet(jobCaptor.getValue());
+  }
+
+  @Test
+  void testSecurityContextIsSetOnApplicationJob() throws Exception {
+    // Application jobs must satisfy the same admission policies as ingestion jobs
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(new V1Job());
+
+    client.runApplicationFlow(createTestApplication("Query Runner"));
+
+    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
+
+    assertSecurityContextIsSet(jobCaptor.getValue());
+  }
+
+  @Test
+  void testConfiguredLabelsAndAnnotationsOnAutomationAndApplicationJobs() throws Exception {
+    K8sPipelineClient clientWithMetadata =
+        createClientWithParams(
+            Map.of(
+                "useOMJobOperator",
+                "false",
+                "podLabels",
+                "app.kubernetes.io/instance=argocd-app,app.kubernetes.io/component=x",
+                "podAnnotations",
+                "argocd.argoproj.io/compare-options=IgnoreExtraneous"));
+
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(new V1Job());
+
+    clientWithMetadata.runAutomationsWorkflow(createTestWorkflow("Nightly Cleanup"));
+
+    ArgumentCaptor<V1Job> workflowJobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), workflowJobCaptor.capture());
+    assertConfiguredMetadataOnJobAndPod(workflowJobCaptor.getValue(), "automation");
+
+    reset(batchApi, createJobRequest);
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(new V1Job());
+
+    clientWithMetadata.runApplicationFlow(createTestApplication("Query Runner"));
+
+    ArgumentCaptor<V1Job> applicationJobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), applicationJobCaptor.capture());
+    assertConfiguredMetadataOnJobAndPod(applicationJobCaptor.getValue(), "application");
+  }
+
+  private static void assertConfiguredMetadataOnJobAndPod(V1Job job, String builtInComponent) {
+    for (V1ObjectMeta metadata :
+        List.of(job.getMetadata(), job.getSpec().getTemplate().getMetadata())) {
+      assertEquals("argocd-app", metadata.getLabels().get("app.kubernetes.io/instance"));
+      assertEquals(
+          builtInComponent,
+          metadata.getLabels().get("app.kubernetes.io/component"),
+          "a built-in label wins over the configured value for the same key");
+      assertEquals(
+          "IgnoreExtraneous", metadata.getAnnotations().get("argocd.argoproj.io/compare-options"));
+    }
+  }
+
+  @Test
   void testRunAutomationAndApplicationFlowsSurfaceApiFailures() throws Exception {
     when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
     when(createJobRequest.execute()).thenThrow(new ApiException(500, "job create failed"));
@@ -1656,6 +1973,8 @@ class K8sPipelineClientTest {
 
       assertEquals("http://localhost:8585/api", connection.getHostPort());
       assertEquals(AuthProvider.OPENMETADATA, connection.getAuthProvider());
+      assertEquals(VerifySSL.NO_SSL, connection.getVerifySSL());
+      assertNull(connection.getSslConfig());
       assertEquals("ingestion-token", connection.getSecurityConfig().getJwtToken());
     }
   }
@@ -1913,13 +2232,17 @@ class K8sPipelineClientTest {
   }
 
   private K8sPipelineClient createClientWithUseOMJobOperator(boolean enabled) {
+    return createClientWithParams(Map.of("useOMJobOperator", Boolean.toString(enabled)));
+  }
+
+  private K8sPipelineClient createClientWithParams(Map<String, String> extraParams) {
     Parameters params = new Parameters();
     params.setAdditionalProperty("namespace", NAMESPACE);
     params.setAdditionalProperty("inCluster", "false");
     params.setAdditionalProperty("skipInit", "true");
     params.setAdditionalProperty("ingestionImage", "openmetadata/ingestion:test");
     params.setAdditionalProperty("serviceAccountName", "test-sa");
-    params.setAdditionalProperty("useOMJobOperator", Boolean.toString(enabled));
+    extraParams.forEach(params::setAdditionalProperty);
 
     PipelineServiceClientConfiguration config = new PipelineServiceClientConfiguration();
     config.setEnabled(true);
@@ -2066,6 +2389,28 @@ class K8sPipelineClientTest {
     Call listCall = mock(Call.class);
     when(listCall.execute()).thenReturn(jsonResponse(podListJson));
     when(httpClient.newCall(any(Request.class))).thenReturn(listCall);
+  }
+
+  private static void assertSecurityContextIsSet(V1Job job) {
+    V1PodSpec podSpec = job.getSpec().getTemplate().getSpec();
+
+    V1PodSecurityContext podSecurityContext = podSpec.getSecurityContext();
+    assertNotNull(podSecurityContext);
+    assertNull(podSecurityContext.getSeccompProfile());
+    assertTrue(podSecurityContext.getRunAsNonRoot());
+    assertEquals(1000L, podSecurityContext.getRunAsUser());
+    assertEquals(1000L, podSecurityContext.getRunAsGroup());
+    assertEquals(1000L, podSecurityContext.getFsGroup());
+
+    V1SecurityContext containerSecurityContext =
+        podSpec.getContainers().get(0).getSecurityContext();
+    assertNotNull(containerSecurityContext);
+    assertNull(containerSecurityContext.getSeccompProfile());
+    assertTrue(containerSecurityContext.getRunAsNonRoot());
+    assertEquals(1000L, containerSecurityContext.getRunAsUser());
+    assertFalse(containerSecurityContext.getAllowPrivilegeEscalation());
+    assertNotNull(containerSecurityContext.getCapabilities());
+    assertTrue(containerSecurityContext.getCapabilities().getDrop().contains("ALL"));
   }
 
   private static Workflow createTestWorkflow(String name) {

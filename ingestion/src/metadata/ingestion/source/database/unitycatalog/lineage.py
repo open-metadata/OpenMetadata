@@ -15,8 +15,8 @@ Databricks Unity Catalog Lineage Source Module
 import json
 import traceback
 from collections import defaultdict
-from collections.abc import Iterable
-from typing import TYPE_CHECKING, cast
+from collections.abc import Iterable, Iterator
+from typing import TYPE_CHECKING, Any, cast
 
 from cachetools import LRUCache
 from sqlalchemy import text
@@ -28,6 +28,9 @@ from metadata.generated.schema.entity.data.metric import Metric
 from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.connections.database.unityCatalogConnection import (
     UnityCatalogConnection,
+)
+from metadata.generated.schema.entity.services.ingestionPipelines.status import (
+    StackTraceError,
 )
 from metadata.generated.schema.metadataIngestion.databaseServiceQueryLineagePipeline import (
     DatabaseServiceQueryLineagePipeline,
@@ -43,8 +46,9 @@ from metadata.generated.schema.type.entityLineage import (
 )
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.generated.schema.type.tableQuery import TableQuery
 from metadata.ingestion.api.models import Either
-from metadata.ingestion.api.steps import InvalidSourceException, Source
+from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
@@ -53,6 +57,9 @@ from metadata.ingestion.source.connections import (
     create_connection,
     run_test_connection,
     test_connection_common,
+)
+from metadata.ingestion.source.database.lineage_source import (
+    LineageSource as DatabaseLineageSource,
 )
 from metadata.ingestion.source.database.unitycatalog.metric_view_lineage import (
     UnitycatalogMetricViewLineage,
@@ -63,7 +70,9 @@ from metadata.ingestion.source.database.unitycatalog.path_utils import (
 )
 from metadata.ingestion.source.database.unitycatalog.queries import (
     UNITY_CATALOG_EXTERNAL_TABLES,
+    UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH,
     UNITY_CATALOG_QUERY_HISTORY_PROBE,
+    native_lineage_target_in_catalog,
     unity_catalog_native_lineage_query,
 )
 from metadata.utils import fqn
@@ -86,9 +95,13 @@ TABLE_CACHE_MAX_SIZE = 500
 LINEAGE_ROW_BUFFER_SIZE = 1000
 
 
-class UnitycatalogLineageSource(Source):
+class UnitycatalogLineageSource(DatabaseLineageSource):
     """
     Lineage Unity Catalog Source
+
+    View lineage, the per-step toggles and their order come from `LineageSource`; only
+    the query lineage step is Unity Catalog's own, read from the system tables instead
+    of parsed from a query log.
     """
 
     @retry_with_docker_host()
@@ -97,10 +110,7 @@ class UnitycatalogLineageSource(Source):
         config: WorkflowSource,
         metadata: OpenMetadata,
     ):
-        super().__init__()
-        self.config = config
-        self.metadata = metadata
-        self.service_connection = self.config.serviceConnection.root.config
+        super().__init__(config, metadata, get_engine=False)
         self.source_config = cast("DatabaseServiceQueryLineagePipeline", self.config.sourceConfig.config)
         self._connection = create_connection(self.service_connection)
         connection = cast("UnityCatalogConnectionHandler", self._connection)
@@ -112,6 +122,8 @@ class UnitycatalogLineageSource(Source):
         # A table can be both a lineage target and an external table; the run summary
         # should still name it once.
         self._filter_reported: set[str] = set()
+        self._unresolved_reported: set[str] = set()
+        self._upstream_service_names = self._get_upstream_service_names()
         # Composed, not inherited: metric-view lineage is a self-contained pass that
         # needs this source only for its three I/O seams.
         self.metric_view_lineage = UnitycatalogMetricViewLineage(
@@ -122,6 +134,7 @@ class UnitycatalogLineageSource(Source):
             resolve_table_by_fqn=self._get_table_by_fqn,
             resolve_metric_by_name=self._get_metric_by_name,
             list_databases=self._list_databases,
+            report_filtered=self._report_filtered,
         )
         with close_on_failure(self._connection):
             self.test_connection()
@@ -153,13 +166,13 @@ class UnitycatalogLineageSource(Source):
         return self.metadata.list_all_entities(entity=Database, params={"service": model_str(self.config.serviceName)})
 
     def close(self):
+        super().close()
         if self._connection is not None:
             self._connection.close()
 
-    def prepare(self):
-        """
-        By default, there's nothing to prepare
-        """
+    def get_table_query(self) -> Iterator[TableQuery]:
+        """Native lineage is read whole from the system tables, there is no query log to parse."""
+        return iter(())
 
     @classmethod
     def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):
@@ -242,7 +255,66 @@ class UnitycatalogLineageSource(Source):
 
     def _stream_native_lineage(self) -> Iterable[Either[AddLineageRequest]]:
         """
-        Emit native lineage one target at a time, as its rows arrive.
+        Emit native lineage one catalog at a time.
+
+        Each read is a result held open on the warehouse while every target in it is
+        looked up, and Databricks drops a result held open for hours
+        (`RESOURCE_DOES_NOT_EXIST: Command ... does not exist`). Read over the whole
+        metastore at once, every catalog sorted after the point it was dropped got no
+        lineage at all; read per catalog, a drop costs that catalog alone, and it is
+        reported as a failure instead of passing for a complete run.
+        """
+        query_log_duration = self.source_config.queryLogDuration or 1
+        include_query_history = self._probe_query_history()
+        logger.info(
+            "Reading native lineage from system tables (lookback: %s days, SQL text: %s)",
+            query_log_duration,
+            "yes" if include_query_history else "no",
+        )
+        try:
+            scopes = self._native_lineage_scopes()
+        except Exception as exc:
+            yield Either(
+                left=StackTraceError(
+                    name="Native lineage",
+                    error=f"Failed to list the catalogs to read native lineage for: {exc}",
+                    stackTrace=traceback.format_exc(),
+                ),
+                right=None,
+            )
+            return
+        for scope, target_filter in scopes:
+            query = unity_catalog_native_lineage_query(query_log_duration, include_query_history, target_filter)
+            yield from self._stream_native_lineage_scope(scope, query)
+
+    def _native_lineage_scopes(self) -> list[tuple[str, str]]:
+        """
+        The reads native lineage is split into, each with the filter that scopes it.
+
+        Only the catalogs ingested in this service and kept by the catalog filter are
+        read: a target is always one of this service's tables, so the targets of any
+        other catalog have nothing to draw an edge to.
+
+        Targets named by path alone are read first, as the single read ordered them
+        (NULL target names sort first): an edge reported both by path and by name is
+        sent twice, `addLineage` keeps the last request's details, and the named rows
+        are the ones that carry the column mappings. Without an external table to
+        resolve such a path to there is nothing to read them for.
+        """
+        scopes = []
+        if self.path_to_table_map:
+            scopes.append(("targets named by path", UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH))
+        for database in sorted(self._list_databases(), key=lambda database: model_str(database.name)):
+            catalog = model_str(database.name)
+            if filter_by_database(self.source_config.databaseFilterPattern, catalog):
+                self._report_filtered(model_str(database.fullyQualifiedName), "Catalog Filtered Out")
+            else:
+                scopes.append((catalog, native_lineage_target_in_catalog(catalog)))
+        return scopes
+
+    def _stream_native_lineage_scope(self, scope: str, query: str) -> Iterable[Either[AddLineageRequest]]:
+        """
+        Emit the native lineage of one read, one target at a time, as its rows arrive.
 
         The rows are ordered by target, so a target's edges are complete as soon as the
         next target appears and nothing needs to be held past the target in hand.
@@ -252,14 +324,6 @@ class UnitycatalogLineageSource(Source):
         edge's details instead of merging them: a second request for a pair already sent
         would drop the column mappings of the first.
         """
-        query_log_duration = self.source_config.queryLogDuration or 1
-        include_query_history = self._probe_query_history()
-        logger.info(
-            "Reading native lineage from system tables (lookback: %s days, SQL text: %s)",
-            query_log_duration,
-            "yes" if include_query_history else "no",
-        )
-
         target: tuple[str | None, str | None] | None = None
         upstream_columns: dict[str, dict[tuple[str, str], None]] = {}
         upstream_sql: dict[str, str] = {}
@@ -270,7 +334,7 @@ class UnitycatalogLineageSource(Source):
         try:
             with self.engine.connect() as conn:
                 rows = conn.execution_options(stream_results=True, max_row_buffer=LINEAGE_ROW_BUFFER_SIZE).execute(
-                    text(unity_catalog_native_lineage_query(query_log_duration, include_query_history))
+                    text(query)
                 )
 
                 for row in rows:
@@ -303,10 +367,16 @@ class UnitycatalogLineageSource(Source):
                         emitted += 1
                         yield either
 
-            logger.info("Native lineage: emitted %s edges over %s targets", emitted, targets)
+            logger.info("Native lineage of %s: emitted %s edges over %s targets", scope, emitted, targets)
         except Exception as exc:
-            logger.debug(traceback.format_exc())
-            logger.warning("Failed to read native lineage: %s", exc)
+            yield Either(
+                left=StackTraceError(
+                    name=f"Native lineage of {scope}",
+                    error=f"Failed to read native lineage of {scope}, its lineage is incomplete: {exc}",
+                    stackTrace=traceback.format_exc(),
+                ),
+                right=None,
+            )
 
     def _process_target_lineage(
         self,
@@ -362,39 +432,104 @@ class UnitycatalogLineageSource(Source):
             logger.debug(traceback.format_exc())
             logger.warning(f"Failed to cache external table locations: {exc}")
 
-    def _get_table_entity(self, databricks_table_fqn: str) -> Table | None:
+    def _get_upstream_service_names(self) -> list[str]:
         """
-        Resolve a `catalog.schema.table` name to the table ingested for it.
+        The services an upstream is looked up in: this one, then the cross database
+        services in the order they are configured.
 
-        A hot upstream is named by many edges and an upstream that was never ingested
-        is named just as often, so both answers are cached; a lookup that failed is
-        not, since one unreachable call would otherwise blind the rest of the run.
+        The system tables cover the whole metastore, so an edge into this service can
+        start at a table another service ingested. Only the upstream side looks further:
+        a target is always this service's own, since the other service's run emits the
+        edges that end in its tables (ADR:2026-10-19-unity-catalog-lineage-resolves-only-upstreams-across-services).
+        """
+        service_names = [model_str(self.config.serviceName)]
+        if self.source_config.processCrossDatabaseLineage and self.source_config.crossDatabaseServiceNames:
+            service_names.extend(self.source_config.crossDatabaseServiceNames)
+        return list(dict.fromkeys(service_names))
+
+    def _get_table_entity(self, databricks_table_fqn: str) -> Table | None:
+        """Resolve a `catalog.schema.table` name in this service, `None` when it cannot be."""
+        try:
+            return self._find_table(databricks_table_fqn, [model_str(self.config.serviceName)])
+        except Exception as exc:
+            logger.debug("Failed to resolve table %s: %s", databricks_table_fqn, exc)
+            logger.debug(traceback.format_exc())
+            return None
+
+    def _find_table(self, databricks_table_fqn: str, service_names: list[str]) -> Table | None:
+        """
+        Resolve a `catalog.schema.table` name to the table ingested for it, trying each
+        of `service_names` in turn.
+
+        Only a confirmed miss moves on to the next service. A failed request raises
+        instead: the table may well exist in the service that failed, and falling
+        through would link a same-named table in a later one.
 
         The name is built rather than searched for: Unity Catalog normalises its
         identifiers, so the three parts the system tables report are the three parts
         the table was ingested under, and `fqn.build` would spend an Elasticsearch
         search per table to arrive at the same string.
         """
-        if databricks_table_fqn in self._table_cache:
-            return self._table_cache[databricks_table_fqn]
-
         parts = databricks_table_fqn.split(".")
         if len(parts) != 3:
             logger.debug("Skipping malformed table name: %s", databricks_table_fqn)
             return None
-        catalog_name, schema_name, table_name = parts
 
-        entity_fqn = fqn._build(self.config.serviceName, catalog_name, schema_name, table_name)
+        for service_name in service_names:
+            entity = self._get_table_by_entity_fqn(fqn._build(service_name, *parts))
+            if entity:
+                return entity
+        return None
 
+    def _get_table_by_entity_fqn(self, entity_fqn: str) -> Table | None:
+        """
+        Fetch the table ingested under `entity_fqn`.
+
+        A hot upstream is named by many edges and an upstream that was never ingested
+        is named just as often, so both answers are cached; a request that failed
+        raises and is not cached, since one unreachable call would otherwise blind
+        the rest of the run.
+
+        The cache is keyed by the full name, service included: a table missing from this
+        service can still be found in a cross database service.
+        """
+        if entity_fqn not in self._table_cache:
+            self._table_cache[entity_fqn] = self.metadata.get_by_name(entity=Table, fqn=entity_fqn)
+        return self._table_cache[entity_fqn]
+
+    def _resolve_upstream(self, source_table_full_name: str, databricks_table_fqn: str) -> Table | None:
+        """
+        Resolve an upstream across the searched services, reporting it when it cannot be.
+
+        An edge into an ingested table that loses its upstream is lost lineage, not
+        noise, whether no service holds the table or the lookup failed, so either
+        reaches the run status rather than the debug log.
+        """
         try:
-            entity = self.metadata.get_by_name(entity=Table, fqn=entity_fqn)
+            from_entity = self._find_table(source_table_full_name, self._upstream_service_names)
         except Exception as exc:
-            logger.debug("Failed to resolve table %s: %s", databricks_table_fqn, exc)
             logger.debug(traceback.format_exc())
+            self._report_skipped_upstream(
+                source_table_full_name,
+                f"Failed to look up upstream table: {exc}; lineage to {databricks_table_fqn} skipped.",
+            )
             return None
 
-        self._table_cache[databricks_table_fqn] = entity
-        return entity
+        if not from_entity:
+            self._report_skipped_upstream(
+                source_table_full_name,
+                f"Upstream table not found in services {self._upstream_service_names};"
+                f" lineage to {databricks_table_fqn} skipped. Ingest the table, or add its"
+                " service to Cross Database Service Names with Process Cross Database Lineage on.",
+            )
+        return from_entity
+
+    def _report_skipped_upstream(self, source_table_full_name: str, reason: str) -> None:
+        """Warn once per upstream: a hot upstream feeds many targets."""
+        logger.debug("Skipping upstream %s: %s", source_table_full_name, reason)
+        if source_table_full_name not in self._unresolved_reported:
+            self._unresolved_reported.add(source_table_full_name)
+            self.status.warning(source_table_full_name, reason)
 
     def _get_data_model_column_fqn(self, data_model_entity: ContainerDataModel, column: str) -> str | None:
         if not data_model_entity:
@@ -565,9 +700,8 @@ class UnitycatalogLineageSource(Source):
             if source_table_full_name == databricks_table_fqn:
                 continue
             try:
-                from_entity = self._get_table_entity(source_table_full_name)
+                from_entity = self._resolve_upstream(source_table_full_name, databricks_table_fqn)
                 if not from_entity:
-                    logger.debug(f"Unable to find upstream entity: {source_table_full_name} -> {databricks_table_fqn}")
                     continue
 
                 lineage_details = self._get_column_lineage_details(
@@ -617,7 +751,9 @@ class UnitycatalogLineageSource(Source):
             self._filter_reported.add(entity_fqn)
             self.status.filter(entity_fqn, reason)
 
-    def _iter(self, *_, **__) -> Iterable[Either[AddLineageRequest]]:
+    # `Either` is invariant, so the narrower edges these steps yield are typed as the
+    # base steps' records only through `Any`.
+    def yield_query_lineage(self) -> Iterable[Either[Any]]:
         """
         Fetch lineage from system tables for both table-to-table
         and external location lineage.
@@ -638,6 +774,9 @@ class UnitycatalogLineageSource(Source):
                 continue
 
             yield from self._process_external_location_lineage(databricks_table_fqn)
+
+    def _iter(self, *_, **__) -> Iterable[Either[Any]]:
+        yield from super()._iter()
 
         # Metric views last: their definition is YAML rather than the SQL the system
         # tables record, so nothing above can see the relations they read. Behind the

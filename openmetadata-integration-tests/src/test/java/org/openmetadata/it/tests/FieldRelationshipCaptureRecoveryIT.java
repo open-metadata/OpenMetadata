@@ -32,6 +32,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.FieldRelationshipDAO;
 import org.openmetadata.service.projection.ProjectionTarget;
 
@@ -197,7 +198,7 @@ class FieldRelationshipCaptureRecoveryIT extends FieldRelationshipCaptureTestBas
                     () ->
                         handle
                             .attach(FieldRelationshipDAO.class)
-                            .deleteAllByPrefix("service.table"));
+                            .deleteAllByPrefix("service.table", Entity.TABLE));
                 assertEquals(
                     205,
                     handle
@@ -258,7 +259,7 @@ class FieldRelationshipCaptureRecoveryIT extends FieldRelationshipCaptureTestBas
                         handle ->
                             handle
                                 .attach(FieldRelationshipDAO.class)
-                                .deleteAllByPrefix("service.table")),
+                                .deleteAllByPrefix("service.table", Entity.TABLE)),
             DedicatedThreads.EXECUTOR);
     try {
       selected.orTimeout(30, TimeUnit.SECONDS).join();

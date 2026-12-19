@@ -63,37 +63,55 @@ public class PolicyEvaluator {
       @NonNull SubjectContext subjectContext,
       @NonNull ResourceContextInterface resourceContext,
       @NonNull OperationContext operationContext) {
+    hasPermission(subjectContext, resourceContext, operationContext, false);
+  }
+
+  /**
+   * Whether one of the subject's own policies allows {@code operation} on {@code resource} under a
+   * condition. A request about the type alone cannot decide such a rule, as its condition may read
+   * an entity (its owners, domains or tags), so the subject may still be allowed some entities.
+   */
+  public static boolean hasConditionalAllow(
+      @NonNull SubjectContext subjectContext, String resource, MetadataOperation operation) {
+    Iterator<PolicyContext> policies = subjectContext.getPolicies(null);
+    boolean found = false;
+    while (!found && policies.hasNext()) {
+      found =
+          policies.next().getRules().stream()
+              .anyMatch(rule -> isConditionalAllow(rule, resource, operation));
+    }
+    return found;
+  }
+
+  private static boolean isConditionalAllow(
+      CompiledRule rule, String resource, MetadataOperation operation) {
+    return rule.getEffect() == Rule.Effect.ALLOW
+        && !nullOrEmpty(rule.getCondition())
+        && rule.appliesTo(resource, operation);
+  }
+
+  /**
+   * Deny rules always apply; Allow rules are not needed when the caller is already allowed without
+   * them (e.g. a reviewer of the entity).
+   */
+  public static void hasPermission(
+      @NonNull SubjectContext subjectContext,
+      @NonNull ResourceContextInterface resourceContext,
+      @NonNull OperationContext operationContext,
+      boolean allowedWithoutRules) {
     // First run through all the DENY policies
     evaluateDenySubjectPolicies(subjectContext, resourceContext, operationContext);
 
-    // Next run through all the ALLOW policies based on the user
-    evaluateAllowSubjectPolicies(subjectContext, resourceContext, operationContext);
+    if (!allowedWithoutRules) {
+      // Next run through all the ALLOW policies based on the user
+      evaluateAllowSubjectPolicies(subjectContext, resourceContext, operationContext);
 
-    if (!operationContext
-        .getOperations(resourceContext)
-        .isEmpty()) { // Some operations have not been allowed
-      throw new AuthorizationException(
-          CatalogExceptionMessage.permissionNotAllowed(
-              subjectContext.user().getName(), operationContext.getOperations(resourceContext)));
-    }
-  }
-
-  /** Checks if the subjectContext has the domain permissions for the resourceContext. */
-  public static void hasDomainPermission(
-      @NonNull SubjectContext subjectContext,
-      @NonNull ResourceContextInterface resourceContext,
-      OperationContext operationContext) {
-    // If the Resource Does not belong to any Domain, then evaluate via other permissions
-    if (!nullOrEmpty(resourceContext.getDomains())
-        && !subjectContext.isAdmin()
-        && !subjectContext.isBot()) {
-      List<EntityReference> domains = resourceContext.getDomains();
-      if (!subjectContext.hasDomains(domains)) {
+      if (!operationContext
+          .getOperations(resourceContext)
+          .isEmpty()) { // Some operations have not been allowed
         throw new AuthorizationException(
-            CatalogExceptionMessage.domainPermissionNotAllowed(
-                subjectContext.user().getName(),
-                domains,
-                operationContext.getOperations(resourceContext)));
+            CatalogExceptionMessage.permissionNotAllowed(
+                subjectContext.user().getName(), operationContext.getOperations(resourceContext)));
       }
     }
   }
@@ -284,7 +302,7 @@ public class PolicyEvaluator {
         permissionIterator.remove();
       } else if (editAllPermission
           && permission.getOperation() != MetadataOperation.EDIT_ALL
-          && permission.getOperation().value().startsWith("Edit")) {
+          && OperationContext.isEditOperation(permission.getOperation())) {
         permissionIterator.remove();
       }
     }

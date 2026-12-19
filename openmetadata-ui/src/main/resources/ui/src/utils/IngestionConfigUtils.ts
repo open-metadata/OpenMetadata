@@ -11,19 +11,17 @@
  *  limitations under the License.
  */
 
-import { isEmpty, isUndefined, startCase, uniq } from 'lodash';
+import type { Operation } from 'fast-json-patch';
+import { isEmpty, isNil, isUndefined, pick, startCase, uniq } from 'lodash';
 import type { ServicesUpdateRequest } from 'Models';
-import {
-  GlobalSettingOptions,
-  GlobalSettingsMenuCategory,
-} from '../constants/GlobalSettings.constants';
+import { DATA_INSIGHTS_APP_NAME } from '../constants/Applications.constant';
+import { SEARCH_INDEXING_APPLICATION } from '../constants/explore.constants';
 import {
   INGESTION_ACTION_TYPE,
   PIPELINE_TYPE_LOCALIZATION,
 } from '../constants/Ingestions.constant';
 import { SERVICE_FILTER_PATTERN_FIELDS } from '../constants/ServiceConnection.constants';
 import { SERVICE_INGESTION_PIPELINE_TYPES } from '../constants/Services.constant';
-import { ELASTIC_SEARCH_RE_INDEX_PAGE_TABS } from '../enums/ElasticSearch.enum';
 import { EntityTabs } from '../enums/entity.enum';
 import { ServiceAgentSubTabs, ServiceCategory } from '../enums/service.enum';
 import { ServiceConnectionFilterPatternFields } from '../enums/ServiceConnection.enum';
@@ -42,9 +40,8 @@ import { getDayCron } from './CronExpressionUtils';
 import i18n from './i18next/LocalUtil';
 import { getSchemaByWorkflowType } from './IngestionWorkflowUtils';
 import {
+  getApplicationDetailsPath,
   getServiceDetailsPath,
-  getSettingPath,
-  getSettingsPathWithFqn,
 } from './RouterUtils';
 import { getFilteredSchema } from './ServiceConnectionUtils';
 import {
@@ -52,6 +49,7 @@ import {
   getServiceCategoryLabel,
 } from './ServicePureUtils';
 import serviceUtilClassBase from './ServiceUtilClassBase';
+import { getSettingsLink } from './SettingsModalLinkUtils';
 
 export const getIngestionHeadingName = (
   ingestionType: string,
@@ -74,24 +72,17 @@ export const getIngestionHeadingName = (
       });
 };
 
-export const getSettingsPathFromPipelineType = (pipelineType: string) => {
-  switch (pipelineType) {
-    case PipelineType.DataInsight: {
-      return getSettingPath(
-        GlobalSettingsMenuCategory.PREFERENCES,
-        GlobalSettingOptions.DATA_INSIGHT
-      );
-    }
-    case PipelineType.ElasticSearchReindex:
-    default: {
-      return getSettingsPathWithFqn(
-        GlobalSettingsMenuCategory.PREFERENCES,
-        GlobalSettingOptions.SEARCH,
-        ELASTIC_SEARCH_RE_INDEX_PAGE_TABS.SCHEDULE
-      );
-    }
-  }
-};
+// Data Insights and search reindexing run as applications now; their old
+// preferences pages are gone, so a "settings pipeline" leads to its app (the
+// settings modal's applications tab in AI mode, via getSettingsLink).
+export const getSettingsPathFromPipelineType = (pipelineType: string) =>
+  getSettingsLink(
+    getApplicationDetailsPath(
+      pipelineType === PipelineType.DataInsight
+        ? DATA_INSIGHTS_APP_NAME
+        : SEARCH_INDEXING_APPLICATION
+    )
+  );
 
 export const getBreadCrumbsArray = (
   isSettingsPipeline: boolean,
@@ -289,6 +280,88 @@ export const getDefaultFilterPropertyValues = ({
       return acc;
     }, {} as Record<string, unknown>);
   }
+};
+
+// The entity's PipelineType and the create request's are separate generated
+// enums with the same values.
+const getPipelineFilterFields = (
+  pipeline: IngestionPipeline,
+  serviceCategory: ServiceCategory
+) =>
+  getDefaultFilterPropertyFieldsFromSchema(
+    pipeline.pipelineType as string as PipelineType,
+    serviceCategory
+  );
+
+/**
+ * The filter fields a pipeline can take from its connection: those both the
+ * pipeline's schema and the connection form carry.
+ */
+export const getSyncedFilterFields = (
+  pipeline: IngestionPipeline,
+  serviceCategory: ServiceCategory,
+  connectionFilterFields: string[]
+) =>
+  getPipelineFilterFields(pipeline, serviceCategory).filter((field) =>
+    connectionFilterFields.includes(field)
+  );
+
+// The filters form holds every field, so an empty pattern is not a filter the
+// user set and must not overwrite one tuned on a pipeline.
+const isFilterPatternSet = (value: unknown) => {
+  const pattern = value as
+    | { includes?: string[]; excludes?: string[] }
+    | undefined;
+
+  return !isEmpty(pattern?.includes) || !isEmpty(pattern?.excludes);
+};
+
+/**
+ * The JSON patch that copies a service connection's filter patterns onto a
+ * pipeline. Each synced field with at least one include or exclude on the
+ * connection is written whole with an `add`, which replaces the pipeline's
+ * value or creates it; it is sent even when the page's copy of the pipeline
+ * already matches, since that copy may be stale. An empty or missing
+ * connection filter, and a pipeline field the connection form never offers,
+ * leave the pipeline's value alone.
+ */
+export const getPipelineFilterPatternPatch = ({
+  pipeline,
+  connectionConfig,
+  connectionFilterFields,
+  serviceCategory,
+}: {
+  pipeline: IngestionPipeline;
+  connectionConfig: Record<string, unknown>;
+  connectionFilterFields: string[];
+  serviceCategory: ServiceCategory;
+}): Operation[] => {
+  const fields = getSyncedFilterFields(
+    pipeline,
+    serviceCategory,
+    connectionFilterFields
+  ).filter((field) => isFilterPatternSet(connectionConfig[field]));
+
+  if (isEmpty(fields)) {
+    return [];
+  }
+
+  // `add` needs the parent to exist; a pipeline without a config gets one.
+  if (isNil(pipeline.sourceConfig?.config)) {
+    return [
+      {
+        op: 'add',
+        path: '/sourceConfig/config',
+        value: pick(connectionConfig, fields),
+      },
+    ];
+  }
+
+  return fields.map((field) => ({
+    op: 'add',
+    path: `/sourceConfig/config/${field}`,
+    value: connectionConfig[field],
+  }));
 };
 
 export const getTypeAndStatusMenuItems = () => {

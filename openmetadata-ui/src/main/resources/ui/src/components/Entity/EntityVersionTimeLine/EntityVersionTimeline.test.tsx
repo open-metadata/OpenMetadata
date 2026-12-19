@@ -11,7 +11,10 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
+import { useLimitStore } from '../../../context/LimitsProvider/useLimitsStore';
+import { EntityType } from '../../../enums/entity.enum';
 import { ChangeDescription } from '../../../generated/entity/type';
+import EntityVersionTimeLine from './EntityVersionTimeLine';
 import { VersionButton } from './VersionButton';
 
 jest.mock('../../common/PopOverCard/UserPopOverCard', () => ({
@@ -28,10 +31,10 @@ jest.mock('../../../hooks/user-profile/useUserProfile', () => ({
   useUserProfile: jest.fn().mockImplementation(() => [false, false, user]),
 }));
 
-jest.mock('../../../utils/EntityVersionUtils', () => ({
-  __esModule: true,
-  getSummary: jest.fn().mockReturnValue('Some change description'),
-  isMajorVersion: jest.fn().mockReturnValue(false),
+jest.mock('../../../context/LimitsProvider/useLimitsStore', () => ({
+  useLimitStore: jest
+    .fn()
+    .mockReturnValue({ resourceLimit: {}, getResourceLimit: jest.fn() }),
 }));
 
 describe('VersionButton', () => {
@@ -93,6 +96,43 @@ describe('VersionButton', () => {
     expect(ownerDisplayName).toBeInTheDocument();
   });
 
+  it('should name the bot that made the change on behalf of the author', () => {
+    render(
+      <VersionButton
+        isMajorVersion={isMajorVersion}
+        selected={selected}
+        summary="Some change description"
+        version={{ ...version, impersonatedBy: 'caip-bot' }}
+        onVersionSelect={onVersionSelect}
+      />
+    );
+
+    const impersonation = screen.getByTestId('version-impersonated-by');
+
+    expect(impersonation).toHaveTextContent('label.impersonated-by-with-colon');
+    expect(impersonation).toHaveTextContent('caip-bot');
+  });
+
+  it.each([
+    ['a direct change', undefined],
+    ['a legacy CSV import', version.updatedBy],
+  ])('does not render an impersonation row for %s', (_, impersonatedBy) => {
+    render(
+      <VersionButton
+        isMajorVersion={isMajorVersion}
+        selected={selected}
+        summary="Some change description"
+        version={{ ...version, impersonatedBy }}
+        onVersionSelect={onVersionSelect}
+      />
+    );
+
+    expect(screen.getByText(version.updatedBy)).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('version-impersonated-by')
+    ).not.toBeInTheDocument();
+  });
+
   it('calls onVersionSelect when clicked', () => {
     render(
       <VersionButton
@@ -107,5 +147,128 @@ describe('VersionButton', () => {
     fireEvent.click(versionButton);
 
     expect(onVersionSelect).toHaveBeenCalledWith('1.0');
+  });
+
+  it('marks a major version with a badge', () => {
+    render(
+      <VersionButton
+        isMajorVersion
+        selected={selected}
+        version={version}
+        onVersionSelect={onVersionSelect}
+      />
+    );
+
+    expect(screen.getByText('label.major')).toBeInTheDocument();
+  });
+
+  it('renders a read-only row with its action when no select handler is given', () => {
+    const onRestore = jest.fn();
+    render(
+      <VersionButton
+        action={<button onClick={onRestore}>restore</button>}
+        version={version}
+      />
+    );
+
+    expect(
+      screen.queryByRole('button', { name: 'v1.0' })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('restore'));
+
+    expect(onRestore).toHaveBeenCalled();
+  });
+});
+
+describe('EntityVersionTimeLine', () => {
+  const entry = (v: number, previousVersion: number) =>
+    JSON.stringify({
+      updatedBy: 'John Doe',
+      version: v,
+      updatedAt: 123,
+      changeDescription: { previousVersion },
+    });
+
+  it('lists every version without a Current badge', () => {
+    render(
+      <EntityVersionTimeLine
+        currentVersion="0.1"
+        versionHandler={jest.fn()}
+        versionList={{
+          entityType: 'table',
+          versions: [entry(0.2, 0.1), entry(0.1, 0.1)],
+        }}
+        onBack={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('version-entry-v0.2')).toBeInTheDocument();
+    expect(screen.getByTestId('version-entry-v0.1')).toBeInTheDocument();
+    expect(screen.queryByText('label.current')).not.toBeInTheDocument();
+    expect(screen.getByTestId('version-history-close')).toBeInTheDocument();
+  });
+
+  it('shows a version label in place of the number and keeps the bare number beside it', () => {
+    render(
+      <EntityVersionTimeLine
+        currentVersion="0.2"
+        versionHandler={jest.fn()}
+        versionLabels={new Map([[0.2, 'Published 3']])}
+        versionList={{
+          entityType: 'table',
+          versions: [entry(0.2, 0.1), entry(0.1, 0.1)],
+        }}
+        onBack={jest.fn()}
+      />
+    );
+
+    const labelled = screen.getByTestId('version-entry-v0.2');
+
+    expect(labelled).toHaveAccessibleName('Published 3 0.2');
+    expect(labelled).toHaveTextContent('Published 30.2');
+    expect(screen.getByTestId('version-entry-v0.1')).toHaveAccessibleName(
+      'v0.1'
+    );
+  });
+
+  it('keeps the connector under the last visible row when hidden versions follow', () => {
+    (useLimitStore as unknown as jest.Mock).mockReturnValueOnce({
+      resourceLimit: { table: { configuredLimit: { maxVersions: 1 } } },
+      getResourceLimit: jest.fn(),
+    });
+
+    render(
+      <EntityVersionTimeLine
+        currentVersion="0.2"
+        entityType={EntityType.TABLE}
+        versionHandler={jest.fn()}
+        versionList={{
+          entityType: 'table',
+          versions: [entry(0.2, 0.1), entry(0.1, 0.1)],
+        }}
+        onBack={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('version-connector-v0.2')).not.toHaveClass(
+      'tw:group-last:hidden'
+    );
+    expect(screen.getByTestId('version-connector-v0.1')).toHaveClass(
+      'tw:group-last:hidden'
+    );
+  });
+
+  it('renders as the fixed full-height overlay dialog', () => {
+    render(
+      <EntityVersionTimeLine
+        currentVersion="0.1"
+        versionHandler={jest.fn()}
+        versionList={{ entityType: 'table', versions: [entry(0.1, 0.1)] }}
+        onBack={jest.fn()}
+      />
+    );
+
+    expect(screen.getByRole('dialog')).toHaveClass('tw:fixed', 'tw:inset-y-0');
   });
 });

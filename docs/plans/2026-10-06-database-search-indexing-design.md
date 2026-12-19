@@ -1280,14 +1280,12 @@ since; looks their ids up in the entity table 1,000 at a time; and deletes the m
 their vector chunks. Report-data indexes have no id column and are not swept. Configured live index
 settings are reapplied. A failed cleanup reports the run as completed with errors.
 
-New-index runs keep the staged flow, but its write routing is now shared
-([`StagedIndexRoutes`](../../openmetadata-service/src/main/java/org/openmetadata/service/search/StagedIndexRoutes.java)).
-The coordinator records each staged index in `search_index_write_route` with a 30-second lease that
-it renews every second. Every server reads the table every second and sends its live writes, child
-propagation, lineage, embedding and untargeted bulk writes to the serving index and there (both
-since 2026-10-11). The run waits three refresh intervals before reading its first row. A staged
-index that will not be promoted is unregistered, given the same interval, then deleted, so a late
-write cannot recreate it as a bare index; a run that fails midway does the same.
+New-index runs keep the staged flow. Every server learns the staged indexes from the running job and
+sends its live writes to the serving index and there, as
+ADR:2026-12-16-live-writes-reach-both-the-live-and-the-staged-index-on-every-server decides; that
+replaced the `search_index_write_route` table this section first described, which was never released.
+A live edit made while a staged index exists writes the whole document, because the staged index may
+not hold it yet.
 
 Known limits of this interim scheme:
 

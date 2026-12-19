@@ -13,21 +13,6 @@
 
 @import (reference) '../../../styles/variables.less';
 
-.task-feed-card-v1 {
-  padding: var(--om-space-18) var(--om-space-12);
-
-  &.active {
-    border-left: 4px solid @info-color;
-  }
-
-  .task-feed-body {
-    padding-left: var(--om-space-24);
-  }
-  .assignee-item {
-    margin: 0;
-    margin-right: var(--om-space-4);
-  }
-}
 .task-feed-card-v1-new {
   padding: var(--om-space-20);
   background: var(--tw-color-bg-surface);
@@ -40,7 +25,7 @@
     border-left: 4px solid @primary-color;
     background: @primary-50;
 
-    // --ant-primary-50 is injected theme-agnostic (near-white in dark); use
+    // --theme-primary-50 is injected theme-agnostic (near-white in dark); use
     // the AI sidebar's selected nav surface.
     .dark-mode & {
       background: var(--om-color-bg-brand);
@@ -60,37 +45,8 @@
     font-weight: var(--om-font-weight-regular);
     line-height: 16px;
   }
-  .task-feed-card-footer {
-    margin-top: var(--om-space-2);
-    .action-buttons {
-      display: flex;
-      gap: var(--om-space-8);
-    }
-  }
-
-  .assignee-item {
-    margin: 0;
-    margin-right: var(--om-space-4);
-  }
-  .task-body {
-    padding: 0 @size-sm;
-    background-color: @grey-9;
-    border-radius: @size-sm;
-  }
-}
-.no-bg-border {
-  background: var(--tw-color-bg-primary);
-  border: none;
-  padding: var(--om-space-10);
 }
 .text-wrap {
   word-wrap: break-word;
   white-space: normal;
-}
-.task-feed-desc-diff {
-  background-color: var(--tw-color-bg-primary);
-  margin-top: var(--om-space-14);
-}
-.task-card-assignee {
-  margin-left: var(--om-space-18);
 }

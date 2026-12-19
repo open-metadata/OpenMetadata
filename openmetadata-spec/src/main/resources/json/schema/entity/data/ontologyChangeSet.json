@@ -6,12 +6,20 @@
   "$comment": "@om-entity-type",
   "type": "object",
   "javaType": "org.openmetadata.schema.entity.data.OntologyChangeSet",
-  "javaInterfaces": ["org.openmetadata.schema.EntityInterface<org.openmetadata.schema.type.EntityStatus>"],
+  "javaInterfaces": [
+    "org.openmetadata.schema.EntityInterface<org.openmetadata.schema.type.EntityStatus>"
+  ],
   "definitions": {
     "state": {
       "javaType": "org.openmetadata.schema.type.OntologyChangeSetState",
       "type": "string",
-      "enum": ["DRAFT", "SUBMITTED", "APPLIED", "APPLY_FAILED", "DISCARDED"],
+      "enum": [
+        "DRAFT",
+        "SUBMITTED",
+        "APPLIED",
+        "APPLY_FAILED",
+        "DISCARDED"
+      ],
       "default": "DRAFT"
     }
   },
@@ -39,11 +47,13 @@
       "$ref": "#/definitions/state"
     },
     "operations": {
+      "description": "The operations of the draft. Reads that ask the draft read right return them. A stored change event never holds them, because an event reaches every subscriber and the server cannot know who may read the draft.",
       "type": "array",
       "items": {
         "$ref": "../../type/ontologyChangeOperation.json"
       },
-      "default": []
+      "default": [],
+      "mask": true
     },
     "undoCursor": {
       "description": "Number of active operations at the current undo/redo position.",
@@ -85,6 +95,20 @@
     },
     "provider": {
       "$ref": "../../type/basic.json#/definitions/providerType"
+    },
+    "ontology": {
+      "description": "Native ontology scope. Mutually exclusive with glossaries.",
+      "$ref": "../../type/entityReference.json"
+    },
+    "baseWorkingRevision": {
+      "description": "Native working revision against which all operations were proposed. Required for native scope.",
+      "type": "integer",
+      "existingJavaType": "java.lang.Long",
+      "minimum": 0
+    },
+    "sourcePack": {
+      "description": "Library pack selection this native change set installs. Applying it records the pack in the ontology's installedPacks.",
+      "$ref": "../../type/ontologyPackSource.json"
     }
   },
   "required": [
@@ -93,7 +117,6 @@
     "displayName",
     "fullyQualifiedName",
     "description",
-    "glossaries",
     "state",
     "operations",
     "undoCursor"

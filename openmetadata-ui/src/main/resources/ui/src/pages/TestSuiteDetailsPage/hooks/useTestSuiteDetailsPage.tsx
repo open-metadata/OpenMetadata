@@ -72,6 +72,7 @@ import {
   ListTestCaseParamsBySearch,
   updateTestSuiteById,
 } from '../../../rest/testAPI';
+import { getTestCaseExportFilters } from '../../../utils/DataQuality/DataQualityPureUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import observabilityRouterClassBase from '../../../utils/ObservabilityRouterClassBase';
 import { checkPermission } from '../../../utils/PermissionsUtils';
@@ -107,10 +108,7 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
   // deriving the query key and API request.
   const [testCaseSearchQuery, setTestCaseSearchQuery] = useState('');
   const [testCaseRequestParams, setTestCaseRequestParams] =
-    useState<ListTestCaseParamsBySearch>({
-      ...DEFAULT_SORT_ORDER,
-      offset: 0,
-    });
+    useState<ListTestCaseParamsBySearch>(DEFAULT_SORT_ORDER);
   // Suite relationships update before the search index; retain the REST total
   // until the keyed list query observes the indexed rows.
   const [authoritativeTestCaseCount, setAuthoritativeTestCaseCount] =
@@ -202,11 +200,15 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
       ...testCaseRequestParams,
       q: normalizedTestCaseSearchQuery,
       limit: pageSize,
+      // usePaging restores the page from the URL on reload and Back, so the
+      // offset is derived from it rather than tracked separately.
+      offset: (currentPage - 1) * pageSize,
     }),
     [
       testSuiteId,
       testCaseRequestParams,
       normalizedTestCaseSearchQuery,
+      currentPage,
       pageSize,
     ]
   );
@@ -218,6 +220,7 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
     data: testCaseResponse,
     error: testCaseError,
     isFetching: isTestCaseQueryFetching,
+    isPlaceholderData: isPreviousTestCasePage,
     refetch: refetchTestCases,
   } = useQuery({
     queryKey: testCaseQueryKey,
@@ -258,6 +261,18 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
 
   const testCaseResult = testCaseResponse?.data ?? [];
   const ingestionPipelineCount = ingestionPipelineResponse?.paging.total ?? 0;
+
+  // The Pipelines tab reports its total after each load or delete, and its
+  // drawer adds pipelines in place; keep the tab badge on that total.
+  const handlePipelinesChange = useCallback(
+    (total: number) =>
+      queryClient.setQueryData<typeof ingestionPipelineResponse>(
+        testSuiteIngestionPipelinesQueryKey(testSuiteFQN),
+        (cached) =>
+          cached ? { ...cached, paging: { ...cached.paging, total } } : cached
+      ),
+    [queryClient, testSuiteFQN]
+  );
   const isTestCaseLoading = isTestCaseQueryFetching || isSynchronizingTestCases;
   const isLoading = isPermissionLoading || isTestSuiteLoading;
 
@@ -283,9 +298,20 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
       testSuite?.deleted ?? false,
       navigate,
       showModal,
-      EntityType.TEST_SUITE
+      EntityType.TEST_SUITE,
+      getTestCaseExportFilters({
+        ...testCaseRequestParams,
+        q: normalizedTestCaseSearchQuery,
+      })
     );
-  }, [globalPermissions, testSuite, navigate, showModal]);
+  }, [
+    globalPermissions,
+    testSuite,
+    navigate,
+    showModal,
+    testCaseRequestParams,
+    normalizedTestCaseSearchQuery,
+  ]);
 
   const slashedBreadCrumb = useMemo(
     () => [
@@ -407,10 +433,6 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
     (query: string) => {
       setTestCaseSearchQuery(query);
       handlePageChange(INITIAL_PAGING_VALUE);
-      setTestCaseRequestParams((current) => ({
-        ...current,
-        offset: 0,
-      }));
     },
     [handlePageChange]
   );
@@ -494,8 +516,8 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
 
   const handleSortTestCase = useCallback(
     async (apiParams?: ListTestCaseParamsBySearch) => {
-      await fetchTestCases({ ...(apiParams ?? DEFAULT_SORT_ORDER), offset: 0 });
       handlePageChange(INITIAL_PAGING_VALUE);
+      await fetchTestCases(apiParams ?? DEFAULT_SORT_ORDER);
     },
     [fetchTestCases, handlePageChange]
   );
@@ -684,31 +706,33 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
     ({ currentPage }: PagingHandlerParams) => {
       if (currentPage) {
         handlePageChange(currentPage);
-        fetchTestCases({
-          offset: (currentPage - 1) * pageSize,
-        });
       }
     },
-    [fetchTestCases, handlePageChange, pageSize]
+    [handlePageChange]
   );
 
-  // Removing every row of a page past the first would otherwise leave the user
-  // on an empty page with results still available before it.
+  // Removing every row of a page past the first, or opening a link to a page the
+  // suite no longer has, would otherwise leave the user on an empty page with
+  // results still available before it. The Pipelines tab pages through the same
+  // URL param, so only the Test Cases tab may correct it.
   useEffect(() => {
-    if (
-      currentPage > 1 &&
+    const isPageEmpty =
       testCaseResponse?.data.length === 0 &&
-      !isTestCaseQueryFetching &&
-      !isSynchronizingTestCases
-    ) {
-      handleTestCasePaging({ currentPage: currentPage - 1 });
+      !isPreviousTestCasePage &&
+      !isTestCaseLoading;
+
+    if (activeTab === EntityTabs.TEST_CASES && currentPage > 1 && isPageEmpty) {
+      const lastPage = Math.ceil(testCaseResponse.paging.total / pageSize) || 1;
+      handlePageChange(Math.min(currentPage - 1, lastPage));
     }
   }, [
+    activeTab,
     currentPage,
+    pageSize,
     testCaseResponse,
-    isTestCaseQueryFetching,
-    isSynchronizingTestCases,
-    handleTestCasePaging,
+    isPreviousTestCasePage,
+    isTestCaseLoading,
+    handlePageChange,
   ]);
 
   const handleTestSuiteUpdate = useCallback(
@@ -735,24 +759,10 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
     activeTestSuiteFQN.current = testSuiteFQN;
     setAuthoritativeTestCaseCount(undefined);
     setTestCaseSearchQuery('');
-    setTestCaseRequestParams({
-      ...DEFAULT_SORT_ORDER,
-      offset: 0,
-    });
+    setTestCaseRequestParams(DEFAULT_SORT_ORDER);
     setIsSynchronizingTestCases(false);
     setIsTestCaseModalOpen(false);
   }, [testSuiteFQN]);
-
-  const handleTestCasePageSizeChange = useCallback(
-    (size: number) => {
-      setTestCaseRequestParams((current) => ({
-        ...current,
-        offset: 0,
-      }));
-      handlePageSizeChange(size);
-    },
-    [handlePageSizeChange]
-  );
 
   const pagingData: NextPreviousProps = useMemo(
     () => ({
@@ -760,16 +770,10 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
       currentPage,
       pageSize,
       paging,
-      onShowSizeChange: handleTestCasePageSizeChange,
+      onShowSizeChange: handlePageSizeChange,
       pagingHandler: handleTestCasePaging,
     }),
-    [
-      currentPage,
-      paging,
-      pageSize,
-      handleTestCasePageSizeChange,
-      handleTestCasePaging,
-    ]
+    [currentPage, paging, pageSize, handlePageSizeChange, handleTestCasePaging]
   );
 
   return {
@@ -793,6 +797,7 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
     pagingData,
     showPagination,
     ingestionPipelineCount,
+    handlePipelinesChange,
     canAddMultipleDomains: entityRules.canAddMultipleDomains,
     canAddMultipleUserOwners: entityRules.canAddMultipleUserOwners,
     canAddMultipleTeamOwner: entityRules.canAddMultipleTeamOwner,

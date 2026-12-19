@@ -24,17 +24,24 @@
  *  limitations under the License.
  */
 
-import { PlusOutlined } from '@ant-design/icons';
 import {
+  Alert,
   Box,
   Button,
   Card,
+  FormField,
+  HookForm,
+  Input,
+  Select,
   Tabs,
+  TextArea,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Alert, Form, Input, Select } from 'antd';
+import { Plus } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
+import classNames from 'classnames';
 import { FC, lazy, useEffect, useMemo, useState } from 'react';
+import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import withSuspenseFallback from '../../components/AppRouter/withSuspenseFallback';
 import Loader from '../../components/common/Loader/Loader';
@@ -77,7 +84,6 @@ import {
 import { getDefaultTaskFormSchema } from '../../utils/TaskFormSchemaUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import TaskFormBuilderSection from './components/TaskFormBuilderSection';
-import './task-form-settings.less';
 
 const CodeEditor = withSuspenseFallback(
   lazy(() => import('../../components/Database/SchemaEditor/CodeEditor'))
@@ -184,24 +190,33 @@ const SchemaSidebarCard: FC<{
           <Loader size="small" />
         </div>
       ) : (
-        <div className="task-form-settings-schema-list">
+        <div className="task-form-settings-schema-list tw:mb-4 tw:grid tw:max-h-[calc(100vh-280px)] tw:gap-3 tw:overflow-auto tw:pr-1">
           {schemas.length ? (
             schemas.map((schema) => {
               const isActive = schema.id === selectedSchema.id;
 
               return (
                 <button
-                  className={`task-form-settings-schema-item ${
-                    isActive ? 'task-form-settings-schema-item--active' : ''
-                  }`}
+                  className={classNames(
+                    'task-form-settings-schema-item tw:grid tw:cursor-pointer tw:gap-1 tw:rounded-2xl tw:border tw:bg-surface tw:p-4 tw:text-left',
+                    'tw:transition-[border-color,box-shadow,translate] tw:duration-200 tw:motion-safe:hover:-translate-y-px',
+                    isActive
+                      ? 'task-form-settings-schema-item--active tw:border-utility-blue-dark-600 tw:shadow-[inset_3px_0_0_var(--tw-color-utility-blue-dark-600)]'
+                      : 'tw:border-utility-indigo-100 tw:hover:border-utility-blue-dark-400 tw:hover:shadow-lg'
+                  )}
                   data-testid={`task-form-list-item-${schema.name}`}
                   key={schema.id ?? schema.name}
                   type="button"
                   onClick={() => onSelectSchema(schema)}>
-                  <Typography className="task-form-settings-schema-item__title">
+                  <Typography
+                    className="task-form-settings-schema-item__title tw:leading-[1.3] tw:text-brand-primary"
+                    size="text-lg"
+                    weight="semibold">
                     {schema.displayName ?? schema.name}
                   </Typography>
-                  <Typography className="task-form-settings-schema-item__meta">
+                  <Typography
+                    className="task-form-settings-schema-item__meta not-prose tw:text-[13px]"
+                    color="secondary">
                     {`${schema.taskType} / ${schema.taskCategory ?? '-'}`}
                   </Typography>
                 </button>
@@ -231,8 +246,8 @@ const TransitionFormsPane: FC<{
   syncTransitionDesigner: (transitions: TaskFormDesignerTransition[]) => void;
   t: (key: string) => string;
 }> = ({ transitionBuilders, syncTransitionDesigner, t }) => (
-  <div className="task-form-settings-transition-pane">
-    <div className="task-form-settings-section-header">
+  <div className="task-form-settings-transition-pane tw:grid tw:gap-5">
+    <div className="task-form-settings-section-header tw:flex tw:items-start tw:justify-between tw:gap-4">
       <div>
         <Typography as="h5" className="m-b-xs" size="text-md" weight="semibold">
           {t('label.transition-form-plural')}
@@ -244,7 +259,7 @@ const TransitionFormsPane: FC<{
       <Button
         color="secondary"
         data-testid="task-form-transition-add-button"
-        iconLeading={<PlusOutlined />}
+        iconLeading={Plus}
         onClick={() =>
           syncTransitionDesigner([
             ...transitionBuilders,
@@ -255,7 +270,7 @@ const TransitionFormsPane: FC<{
       </Button>
     </div>
     {transitionBuilders.length ? (
-      <div className="task-form-settings-transition-list">
+      <div className="task-form-settings-transition-list tw:grid tw:gap-4">
         {transitionBuilders.map((transition, index) => (
           <Card
             className="task-form-settings-transition-card"
@@ -280,26 +295,22 @@ const TransitionFormsPane: FC<{
               title={transition.transitionId || `Transition ${index + 1}`}
             />
             <Card.Content>
-              <Form.Item required label="Transition Id">
-                <Input
-                  data-testid={`task-form-transition-id-${index}`}
-                  placeholder="approve"
-                  value={transition.transitionId}
-                  onChange={(event) =>
-                    syncTransitionDesigner(
-                      transitionBuilders.map(
-                        (currentTransition, currentIndex) =>
-                          currentIndex === index
-                            ? {
-                                ...currentTransition,
-                                transitionId: event.target.value,
-                              }
-                            : currentTransition
-                      )
+              <Input
+                isRequired
+                inputDataTestId={`task-form-transition-id-${index}`}
+                label="Transition Id"
+                placeholder="approve"
+                value={transition.transitionId}
+                onChange={(transitionId) =>
+                  syncTransitionDesigner(
+                    transitionBuilders.map((currentTransition, currentIndex) =>
+                      currentIndex === index
+                        ? { ...currentTransition, transitionId }
+                        : currentTransition
                     )
-                  }
-                />
-              </Form.Item>
+                  )
+                }
+              />
               <TaskFormBuilderSection
                 baseFormSchema={
                   transition.config?.formSchema as
@@ -337,13 +348,51 @@ const TransitionFormsPane: FC<{
   </div>
 );
 
+const TASK_STATUS_ITEMS = Object.values(TaskEntityStatus).map((status) => ({
+  id: status,
+  label: status,
+}));
+
+// Task Category is optional; this item maps back to an unset category.
+const NO_TASK_CATEGORY_KEY = 'none';
+
+const TASK_CATEGORY_ITEMS = Object.values(TaskCategory).map((category) => ({
+  id: category,
+  label: category,
+}));
+
+type TaskFormGeneralValues = Pick<
+  TaskFormSchema,
+  | 'name'
+  | 'displayName'
+  | 'description'
+  | 'taskType'
+  | 'taskCategory'
+  | 'workflowDefinitionRef'
+>;
+
+type TaskFormTextField = Exclude<
+  keyof TaskFormGeneralValues,
+  'description' | 'taskCategory'
+>;
+
+/** Only the general fields are form-managed; the designer state holds the rest. */
+const toGeneralValues = (schema: TaskFormSchema): TaskFormGeneralValues => ({
+  name: schema.name ?? '',
+  displayName: schema.displayName ?? '',
+  description: schema.description ?? '',
+  taskType: schema.taskType ?? '',
+  taskCategory: schema.taskCategory,
+  workflowDefinitionRef: schema.workflowDefinitionRef,
+});
+
 const WorkflowStagesPane: FC<{
   stageMappings: TaskFormDesignerStageMapping[];
   syncStageMappings: (mappings: TaskFormDesignerStageMapping[]) => void;
   t: (key: string) => string;
 }> = ({ stageMappings, syncStageMappings, t }) => (
-  <div className="task-form-settings-stage-pane">
-    <div className="task-form-settings-section-header">
+  <div className="task-form-settings-stage-pane tw:grid tw:gap-5">
+    <div className="task-form-settings-section-header tw:flex tw:items-start tw:justify-between tw:gap-4">
       <div>
         <Typography as="h5" className="m-b-xs" size="text-md" weight="semibold">
           {t('label.stage-to-status-mapping')}
@@ -355,7 +404,7 @@ const WorkflowStagesPane: FC<{
       <Button
         color="secondary"
         data-testid="task-form-stage-mapping-add-button"
-        iconLeading={<PlusOutlined />}
+        iconLeading={Plus}
         onClick={() =>
           syncStageMappings([...stageMappings, createEmptyStageMapping()])
         }>
@@ -363,7 +412,7 @@ const WorkflowStagesPane: FC<{
       </Button>
     </div>
     {stageMappings.length ? (
-      <div className="task-form-settings-stage-grid">
+      <div className="task-form-settings-stage-grid tw:grid tw:grid-cols-[repeat(auto-fit,minmax(280px,1fr))] tw:gap-4">
         {stageMappings.map((mapping, index) => (
           <Card
             className="task-form-settings-stage-card"
@@ -389,42 +438,39 @@ const WorkflowStagesPane: FC<{
               title={mapping.stageId || `Stage ${index + 1}`}
             />
             <Card.Content>
-              <div className="task-form-settings-form-grid">
-                <Form.Item className="m-b-0" label="Stage Id">
-                  <Input
-                    data-testid={`task-form-stage-id-${index}`}
-                    placeholder="open"
-                    value={mapping.stageId}
-                    onChange={(event) =>
-                      syncStageMappings(
-                        stageMappings.map((currentMapping, currentIndex) =>
-                          currentIndex === index
-                            ? { ...currentMapping, stageId: event.target.value }
-                            : currentMapping
-                        )
+              <div className="task-form-settings-form-grid tw:grid tw:grid-cols-1 tw:gap-4 tw:min-[1121px]:grid-cols-2">
+                <Input
+                  inputDataTestId={`task-form-stage-id-${index}`}
+                  label="Stage Id"
+                  placeholder="open"
+                  value={mapping.stageId}
+                  onChange={(stageId) =>
+                    syncStageMappings(
+                      stageMappings.map((currentMapping, currentIndex) =>
+                        currentIndex === index
+                          ? { ...currentMapping, stageId }
+                          : currentMapping
                       )
-                    }
-                  />
-                </Form.Item>
-                <Form.Item className="m-b-0" label="Task Status">
-                  <Select
-                    data-testid={`task-form-stage-status-${index}`}
-                    options={Object.values(TaskEntityStatus).map((status) => ({
-                      label: status,
-                      value: status,
-                    }))}
-                    value={mapping.taskStatus || undefined}
-                    onChange={(value) =>
-                      syncStageMappings(
-                        stageMappings.map((currentMapping, currentIndex) =>
-                          currentIndex === index
-                            ? { ...currentMapping, taskStatus: value }
-                            : currentMapping
-                        )
+                    )
+                  }
+                />
+                <Select
+                  data-testid={`task-form-stage-status-${index}`}
+                  items={TASK_STATUS_ITEMS}
+                  label="Task Status"
+                  selectedKey={mapping.taskStatus || null}
+                  onSelectionChange={(key) =>
+                    key !== null &&
+                    syncStageMappings(
+                      stageMappings.map((currentMapping, currentIndex) =>
+                        currentIndex === index
+                          ? { ...currentMapping, taskStatus: String(key) }
+                          : currentMapping
                       )
-                    }
-                  />
-                </Form.Item>
+                    )
+                  }>
+                  {(item) => <Select.Item id={item.id} label={item.label} />}
+                </Select>
               </div>
             </Card.Content>
           </Card>
@@ -440,7 +486,9 @@ const WorkflowStagesPane: FC<{
 
 const TaskFormSettingsPage = () => {
   const { t } = useTranslation();
-  const [form] = Form.useForm<TaskFormSchema>();
+  const form = useForm<TaskFormGeneralValues>({
+    defaultValues: toGeneralValues(EMPTY_SCHEMA),
+  });
   const [schemas, setSchemas] = useState<TaskFormSchema[]>([]);
   const [selectedSchema, setSelectedSchema] =
     useState<TaskFormSchema>(EMPTY_SCHEMA);
@@ -481,11 +529,21 @@ const TaskFormSettingsPage = () => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [designerTab, setDesignerTab] = useState('create-form');
-  const watchedName = Form.useWatch('name', form);
-  const watchedDisplayName = Form.useWatch('displayName', form);
-  const watchedDescription = Form.useWatch('description', form);
-  const watchedTaskType = Form.useWatch('taskType', form);
-  const watchedTaskCategory = Form.useWatch('taskCategory', form);
+  const {
+    name: watchedName,
+    displayName: watchedDisplayName,
+    description: watchedDescription,
+    taskType: watchedTaskType,
+    taskCategory: watchedTaskCategory,
+  } = form.watch();
+
+  const taskCategoryItems = useMemo(
+    () => [
+      { id: NO_TASK_CATEGORY_KEY, label: t('label.none') },
+      ...TASK_CATEGORY_ITEMS,
+    ],
+    [t]
+  );
 
   const breadcrumbs = useMemo(
     () =>
@@ -509,10 +567,7 @@ const TaskFormSettingsPage = () => {
     const nextStageMappings = schema.defaultStageMappings ?? {};
 
     setSelectedSchema(schema);
-    form.setFieldsValue({
-      ...schema,
-      workflowDefinitionRef,
-    });
+    form.reset(toGeneralValues({ ...schema, workflowDefinitionRef }));
     setFormSchemaValue(stringifyJson(nextResolveSchema));
     setUiSchemaValue(stringifyJson(nextResolveUiSchema));
     setCreateFormSchemaValue(stringifyJson(nextCreateSchema));
@@ -562,7 +617,6 @@ const TaskFormSettingsPage = () => {
   };
 
   const handleCreateNew = () => {
-    form.resetFields();
     setSchemaEditors(EMPTY_SCHEMA);
   };
 
@@ -575,7 +629,7 @@ const TaskFormSettingsPage = () => {
   };
 
   const handleLoadTemplate = () => {
-    const currentValues = form.getFieldsValue();
+    const currentValues = form.getValues();
     const taskType = currentValues.taskType as TaskEntityType | undefined;
     const taskCategory = currentValues.taskCategory as TaskCategory | undefined;
 
@@ -665,7 +719,7 @@ const TaskFormSettingsPage = () => {
     setDefaultStageMappingsValue(stringifyJson(buildStageMappings(mappings)));
   };
 
-  const handleSave = async (values: TaskFormSchema) => {
+  const handleSave = async (values: TaskFormGeneralValues) => {
     let parsedFormSchema;
     let parsedUiSchema;
     let parsedCreateFormSchema;
@@ -815,14 +869,14 @@ const TaskFormSettingsPage = () => {
       key: 'designer',
       label: 'Designer',
       children: (
-        <div className="task-form-settings-designer-pane">
+        <div className="task-form-settings-designer-pane tw:grid tw:gap-6">
           <Alert
             showIcon
             className="task-form-settings-designer-pane__alert"
-            description="Use the builder for create forms, resolve forms, transition forms, and stage mappings. The raw JSON editors are still available under Advanced."
-            message="Design task forms visually"
-            type="info"
-          />
+            title={t('message.task-form-builder-title')}
+            variant="brand">
+            {t('message.task-form-builder-description')}
+          </Alert>
           <Tabs
             className="tw:gap-6"
             selectedKey={designerTab}
@@ -847,7 +901,7 @@ const TaskFormSettingsPage = () => {
       key: 'advanced',
       label: 'Advanced JSON',
       children: (
-        <div className="task-form-settings-json-pane">
+        <div className="task-form-settings-json-pane tw:grid tw:gap-6">
           <Typography
             as="h5"
             className="m-b-sm"
@@ -1005,18 +1059,40 @@ const TaskFormSettingsPage = () => {
     },
   ];
 
+  const renderTextField = (
+    name: TaskFormTextField,
+    label: string,
+    testId: string,
+    requiredMessage?: string
+  ) => (
+    <FormField
+      control={form.control}
+      name={name}
+      rules={requiredMessage ? { required: requiredMessage } : undefined}>
+      {({ field, fieldState }) => (
+        <Input
+          hint={fieldState.error?.message}
+          inputDataTestId={testId}
+          isInvalid={fieldState.invalid}
+          isRequired={Boolean(requiredMessage)}
+          label={label}
+          value={field.value ?? ''}
+          onBlur={field.onBlur}
+          onChange={field.onChange}
+        />
+      )}
+    </FormField>
+  );
+
   return (
     <PageLayoutV1 pageTitle={t('label.task-form-plural')}>
       <div
-        className="task-form-settings-page"
+        className="task-form-settings-page tw:pb-8"
         data-testid="task-form-settings-page">
         <TitleBreadcrumb titleLinks={breadcrumbs} />
-        <Form<TaskFormSchema>
-          form={form}
-          layout="vertical"
-          onFinish={handleSave}>
-          <div className="task-form-settings-shell">
-            <aside className="task-form-settings-sidebar">
+        <HookForm form={form} onSubmit={form.handleSubmit(handleSave)}>
+          <div className="task-form-settings-shell tw:mt-5 tw:grid tw:grid-cols-1 tw:items-start tw:gap-6 tw:min-[1121px]:grid-cols-[minmax(260px,300px)_minmax(0,1fr)]">
+            <aside className="task-form-settings-sidebar tw:min-[1441px]:sticky tw:min-[1441px]:top-6">
               <SchemaSidebarCard
                 loading={loading}
                 schemas={schemas}
@@ -1027,24 +1103,35 @@ const TaskFormSettingsPage = () => {
               />
             </aside>
 
-            <section className="task-form-settings-main">
-              <div className="task-form-settings-hero">
-                <div className="task-form-settings-hero__copy">
-                  <Typography className="task-form-settings-hero__eyebrow">
+            <section className="task-form-settings-main tw:grid tw:gap-6">
+              <div
+                className={classNames(
+                  'task-form-settings-hero tw:flex tw:flex-col tw:items-start tw:justify-between tw:gap-6 tw:min-[1121px]:flex-row',
+                  'tw:rounded-3xl tw:border tw:border-utility-indigo-100 tw:bg-utility-blue-dark-50 tw:px-8 tw:py-7'
+                )}>
+                <div className="task-form-settings-hero__copy tw:grid tw:gap-2">
+                  <Typography
+                    className="task-form-settings-hero__eyebrow tw:tracking-[0.14em] tw:text-utility-blue-dark-600 tw:uppercase"
+                    size="text-xs"
+                    weight="bold">
                     {t('label.form-builder')}
                   </Typography>
                   <Typography
                     as="h2"
-                    className="task-form-settings-hero__title">
+                    className="task-form-settings-hero__title tw:mb-0 tw:text-brand-primary">
                     {schemaHeading}
                   </Typography>
                   <Typography
                     as="p"
-                    className="task-form-settings-hero__description">
+                    className="task-form-settings-hero__description tw:mb-0 tw:max-w-190"
+                    color="secondary"
+                    size="text-md">
                     {pageDescription}
                   </Typography>
                   {schemaSubtitle ? (
-                    <Typography className="task-form-settings-hero__meta">
+                    <Typography
+                      className="task-form-settings-hero__meta not-prose tw:text-[13px] tw:text-brand-primary"
+                      weight="semibold">
                       {schemaSubtitle}
                     </Typography>
                   ) : null}
@@ -1052,7 +1139,7 @@ const TaskFormSettingsPage = () => {
                 <Box
                   inline
                   align="center"
-                  className="layout-space layout-space-horizontal task-form-settings-hero__actions"
+                  className="layout-space layout-space-horizontal task-form-settings-hero__actions tw:shrink-0"
                   gap={4}
                   itemClassName="layout-space-item">
                   <Button
@@ -1071,35 +1158,36 @@ const TaskFormSettingsPage = () => {
                 </Box>
               </div>
 
-              <div className="task-form-settings-config-grid">
+              <div className="task-form-settings-config-grid tw:grid tw:grid-cols-1 tw:gap-6 tw:min-[1441px]:grid-cols-[minmax(0,2fr)_minmax(300px,360px)]">
                 <Card className="task-form-settings-card">
                   <Card.Header title="General Configuration" />
                   <Card.Content>
-                    <div className="task-form-settings-form-grid">
-                      <Form.Item
-                        className="m-b-0"
-                        label="Name"
-                        name="name"
-                        rules={[
-                          { required: true, message: 'Name is required' },
-                        ]}>
-                        <Input data-testid="task-form-name-input" />
-                      </Form.Item>
-                      <Form.Item
-                        className="m-b-0"
-                        label="Display Name"
-                        name="displayName">
-                        <Input data-testid="task-form-display-name-input" />
-                      </Form.Item>
-                      <Form.Item
-                        className="m-b-0 task-form-settings-form-grid__span-2"
-                        label="Description"
-                        name="description">
-                        <Input.TextArea
-                          autoSize={{ minRows: 4, maxRows: 6 }}
-                          data-testid="task-form-description-input"
-                        />
-                      </Form.Item>
+                    <div className="task-form-settings-form-grid tw:grid tw:grid-cols-1 tw:gap-4 tw:min-[1121px]:grid-cols-2">
+                      {renderTextField(
+                        'name',
+                        'Name',
+                        'task-form-name-input',
+                        'Name is required'
+                      )}
+                      {renderTextField(
+                        'displayName',
+                        'Display Name',
+                        'task-form-display-name-input'
+                      )}
+                      <div className="task-form-settings-form-grid__span-2 tw:col-span-full">
+                        <FormField control={form.control} name="description">
+                          {({ field }) => (
+                            <TextArea
+                              data-testid="task-form-description-input"
+                              label="Description"
+                              rows={4}
+                              value={field.value ?? ''}
+                              onBlur={field.onBlur}
+                              onChange={field.onChange}
+                            />
+                          )}
+                        </FormField>
+                      </div>
                     </div>
                   </Card.Content>
                 </Card>
@@ -1107,37 +1195,38 @@ const TaskFormSettingsPage = () => {
                 <Card className="task-form-settings-card task-form-settings-card--sidebar">
                   <Card.Header title="Classification" />
                   <Card.Content>
-                    <div className="task-form-settings-card__stack">
-                      <Form.Item
-                        className="m-b-0"
-                        label="Task Type"
-                        name="taskType"
-                        rules={[
-                          { required: true, message: 'Task type is required' },
-                        ]}>
-                        <Input data-testid="task-form-type-input" />
-                      </Form.Item>
-                      <Form.Item
-                        className="m-b-0"
-                        label="Task Category"
-                        name="taskCategory">
-                        <Select
-                          allowClear
-                          data-testid="task-form-category-input"
-                          options={Object.values(TaskCategory).map(
-                            (category) => ({
-                              label: category,
-                              value: category,
-                            })
-                          )}
-                        />
-                      </Form.Item>
-                      <Form.Item
-                        className="m-b-0"
-                        label="Workflow Definition"
-                        name="workflowDefinitionRef">
-                        <Input data-testid="task-form-workflow-definition-input" />
-                      </Form.Item>
+                    <div className="task-form-settings-card__stack tw:grid tw:gap-4">
+                      {renderTextField(
+                        'taskType',
+                        'Task Type',
+                        'task-form-type-input',
+                        'Task type is required'
+                      )}
+                      <FormField control={form.control} name="taskCategory">
+                        {({ field }) => (
+                          <Select
+                            data-testid="task-form-category-input"
+                            items={taskCategoryItems}
+                            label="Task Category"
+                            selectedKey={field.value || NO_TASK_CATEGORY_KEY}
+                            onSelectionChange={(key) =>
+                              field.onChange(
+                                key === null || key === NO_TASK_CATEGORY_KEY
+                                  ? undefined
+                                  : (key as TaskCategory)
+                              )
+                            }>
+                            {(item) => (
+                              <Select.Item id={item.id} label={item.label} />
+                            )}
+                          </Select>
+                        )}
+                      </FormField>
+                      {renderTextField(
+                        'workflowDefinitionRef',
+                        'Workflow Definition',
+                        'task-form-workflow-definition-input'
+                      )}
                       <Button
                         color="secondary"
                         data-testid="task-form-load-template-button"
@@ -1149,7 +1238,7 @@ const TaskFormSettingsPage = () => {
                 </Card>
               </div>
 
-              <Card className="task-form-settings-card task-form-settings-workspace">
+              <Card className="task-form-settings-card task-form-settings-workspace tw:overflow-hidden">
                 <Card.Content>
                   <Tabs className="tw:gap-6" defaultSelectedKey="designer">
                     <Tabs.List type="underline">
@@ -1169,7 +1258,7 @@ const TaskFormSettingsPage = () => {
               </Card>
             </section>
           </div>
-        </Form>
+        </HookForm>
       </div>
     </PageLayoutV1>
   );

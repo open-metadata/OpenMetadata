@@ -16,6 +16,7 @@ import {
   DOMAIN_TAGS,
   PLAYWRIGHT_INGESTION_TAG_OBJ,
 } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { BundleTestSuiteClass } from '../../support/entity/BundleTestSuiteClass';
 import { TableClass } from '../../support/entity/TableClass';
 import { performAdminLogin } from '../../utils/admin';
@@ -58,128 +59,136 @@ test.describe(
       }
     );
 
-    test('Logs page shows breadcrumb, summary, and log viewer or empty state after opening from bundle suite pipeline tab', async ({
-      page,
-    }) => {
-      // 6 minutes
-      test.setTimeout(6 * 60 * 1000);
+    test(
+      'Logs page shows breadcrumb, summary, and log viewer or empty state after opening from bundle suite pipeline tab',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-suites/TestSuitePipelineLogs.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        // 6 minutes
+        test.setTimeout(6 * 60 * 1000);
 
-      // The copy toolbar action writes to the clipboard; grant permission so
-      // the "Copied" state can be asserted.
-      await page.context().grantPermissions(['clipboard-write']);
+        // The copy toolbar action writes to the clipboard; grant permission so
+        // the "Copied" state can be asserted.
+        await page.context().grantPermissions(['clipboard-write']);
 
-      await test.step('Open Data Quality → Bundle Suites and click on the newly created bundle', async () => {
-        await redirectToHomePage(page);
+        await test.step('Open Data Quality → Bundle Suites and click on the newly created bundle', async () => {
+          await redirectToHomePage(page);
 
-        const listResponse = waitForResponseWithStatus(
-          page,
-          (r) =>
-            r.request().method() === 'GET' &&
-            r.url().includes('/api/v1/dataQuality/testSuites/search/list'),
-          200
-        );
-        await page.goto('/data-quality/test-suites/bundle-suites', {
-          waitUntil: 'domcontentloaded',
+          const listResponse = waitForResponseWithStatus(
+            page,
+            (r) =>
+              r.request().method() === 'GET' &&
+              r.url().includes('/api/v1/dataQuality/testSuites/search/list'),
+            200
+          );
+          await page.goto('/data-quality/test-suites/bundle-suites', {
+            waitUntil: 'domcontentloaded',
+          });
+          await listResponse;
+          await waitForAllLoadersToDisappear(page);
+
+          const bundleSuiteFqn =
+            bundleTestSuite.bundleTestSuiteResponseData?.fullyQualifiedName ??
+            bundleTestSuite.bundleTestSuiteResponseData?.name;
+          expect(
+            bundleSuiteFqn,
+            'bundle suite created in beforeAll'
+          ).toBeTruthy();
+          await navigateToBundleSuiteWithPagination(page, bundleSuiteFqn);
         });
-        await listResponse;
-        await waitForAllLoadersToDisappear(page);
 
-        const bundleSuiteFqn =
-          bundleTestSuite.bundleTestSuiteResponseData?.fullyQualifiedName ??
-          bundleTestSuite.bundleTestSuiteResponseData?.name;
-        expect(
-          bundleSuiteFqn,
-          'bundle suite created in beforeAll'
-        ).toBeTruthy();
-        await navigateToBundleSuiteWithPagination(page, bundleSuiteFqn);
-      });
+        await test.step('Open Pipeline tab and click Logs for first pipeline', async () => {
+          await waitForFirstPipelineStatusNotQueued(page);
 
-      await test.step('Open Pipeline tab and click Logs for first pipeline', async () => {
-        await waitForFirstPipelineStatusNotQueued(page);
+          const pipelinesResponse = waitForResponseWithStatus(
+            page,
+            (r) =>
+              r.request().method() === 'GET' &&
+              r.url().includes('/api/v1/services/ingestionPipelines'),
+            200
+          );
+          await expect(
+            page.getByTestId('logs-button').filter({ visible: true })
+          ).not.toHaveCount(0);
+          await page.getByTestId('logs-button').first().click();
+          await pipelinesResponse;
+        });
 
-        const pipelinesResponse = waitForResponseWithStatus(
-          page,
-          (r) =>
-            r.request().method() === 'GET' &&
-            r.url().includes('/api/v1/services/ingestionPipelines'),
-          200
-        );
-        await expect(
-          page.getByTestId('logs-button').filter({ visible: true })
-        ).not.toHaveCount(0);
-        await page.getByTestId('logs-button').first().click();
-        await pipelinesResponse;
-      });
+        await test.step('The logs viewer modal opens in place with its toolbar', async () => {
+          await expect(page.getByTestId('log-viewer-title')).toBeVisible();
+          await expect(page.getByTestId('log-viewer-fullscreen')).toBeVisible();
+          await expect(
+            page.getByTestId('log-viewer-jump-to-end')
+          ).toBeVisible();
+          await expect(page.getByTestId('log-viewer-close')).toBeVisible();
 
-      await test.step('The logs viewer modal opens in place with its toolbar', async () => {
-        await expect(page.getByTestId('log-viewer-title')).toBeVisible();
-        await expect(page.getByTestId('log-viewer-fullscreen')).toBeVisible();
-        await expect(page.getByTestId('log-viewer-jump-to-end')).toBeVisible();
-        await expect(page.getByTestId('log-viewer-close')).toBeVisible();
+          // Following the tail only means anything while a run streams, so a
+          // finished run must not offer the toggle at all.
+          await expect(page.getByTestId('log-viewer-follow')).toBeHidden();
 
-        // Following the tail only means anything while a run streams, so a
-        // finished run must not offer the toggle at all.
-        await expect(page.getByTestId('log-viewer-follow')).toBeHidden();
+          // The URL must NOT change — the logs viewer is now an in-place modal.
+          expect(page.url()).not.toContain('/logs');
+        });
 
-        // The URL must NOT change — the logs viewer is now an in-place modal.
-        expect(page.url()).not.toContain('/logs');
-      });
+        await test.step('Toggling fullscreen expands and restores the modal', async () => {
+          const fullScreen = page.getByTestId('log-viewer-fullscreen');
 
-      await test.step('Toggling fullscreen expands and restores the modal', async () => {
-        const fullScreen = page.getByTestId('log-viewer-fullscreen');
+          await expect(fullScreen).toHaveAttribute('aria-pressed', 'false');
+          await fullScreen.click();
+          await expect(fullScreen).toHaveAttribute('aria-pressed', 'true');
+          await fullScreen.click();
+          await expect(fullScreen).toHaveAttribute('aria-pressed', 'false');
+        });
 
-        await expect(fullScreen).toHaveAttribute('aria-pressed', 'false');
-        await fullScreen.click();
-        await expect(fullScreen).toHaveAttribute('aria-pressed', 'true');
-        await fullScreen.click();
-        await expect(fullScreen).toHaveAttribute('aria-pressed', 'false');
-      });
+        await test.step('Hovering a toolbar button shows its tooltip', async () => {
+          await page.getByTestId('log-viewer-wrap').hover();
 
-      await test.step('Hovering a toolbar button shows its tooltip', async () => {
-        await page.getByTestId('log-viewer-wrap').hover();
+          await expect(page.getByRole('tooltip')).toBeVisible();
+        });
 
-        await expect(page.getByRole('tooltip')).toBeVisible();
-      });
+        await test.step('Toggling wrap flips its pressed state', async () => {
+          const wrap = page.getByTestId('log-viewer-wrap');
 
-      await test.step('Toggling wrap flips its pressed state', async () => {
-        const wrap = page.getByTestId('log-viewer-wrap');
+          await expect(wrap).toHaveAttribute('aria-pressed', 'false');
+          await wrap.click();
+          await expect(wrap).toHaveAttribute('aria-pressed', 'true');
+          await wrap.click();
+          await expect(wrap).toHaveAttribute('aria-pressed', 'false');
+        });
 
-        await expect(wrap).toHaveAttribute('aria-pressed', 'false');
-        await wrap.click();
-        await expect(wrap).toHaveAttribute('aria-pressed', 'true');
-        await wrap.click();
-        await expect(wrap).toHaveAttribute('aria-pressed', 'false');
-      });
+        await test.step('Copying the logs switches the button to the copied state', async () => {
+          const copy = page.getByTestId('log-viewer-copy');
 
-      await test.step('Copying the logs switches the button to the copied state', async () => {
-        const copy = page.getByTestId('log-viewer-copy');
+          await expect(copy).toContainText('Copy');
+          await copy.click();
+          await expect(copy).toContainText('Copied');
+        });
 
-        await expect(copy).toContainText('Copy');
-        await copy.click();
-        await expect(copy).toContainText('Copied');
-      });
+        await test.step('Searching a non-matching term shows the empty state', async () => {
+          const search = page.getByTestId('log-viewer-search');
 
-      await test.step('Searching a non-matching term shows the empty state', async () => {
-        const search = page.getByTestId('log-viewer-search');
+          await search.fill('zzq-no-log-line-match-zzq');
+          await expect(
+            page.getByTestId('log-viewer-match-count')
+          ).toBeVisible();
+          await expect(page.getByTestId('log-viewer-empty')).toBeVisible();
 
-        await search.fill('zzq-no-log-line-match-zzq');
-        await expect(page.getByTestId('log-viewer-match-count')).toBeVisible();
-        await expect(page.getByTestId('log-viewer-empty')).toBeVisible();
+          await search.clear();
+          await expect(page.getByTestId('log-viewer-empty')).not.toBeVisible();
+        });
 
-        await search.clear();
-        await expect(page.getByTestId('log-viewer-empty')).not.toBeVisible();
-      });
+        await test.step('Jump-to-end keeps the log body visible', async () => {
+          await page.getByTestId('log-viewer-jump-to-end').click();
 
-      await test.step('Jump-to-end keeps the log body visible', async () => {
-        await page.getByTestId('log-viewer-jump-to-end').click();
+          await expect(page.getByTestId('log-viewer-body')).toBeVisible();
+        });
 
-        await expect(page.getByTestId('log-viewer-body')).toBeVisible();
-      });
-
-      await test.step('Closing the modal returns to the pipeline tab', async () => {
-        await page.getByTestId('log-viewer-close').click();
-        await expect(page.getByTestId('log-viewer-title')).not.toBeVisible();
-      });
-    });
+        await test.step('Closing the modal returns to the pipeline tab', async () => {
+          await page.getByTestId('log-viewer-close').click();
+          await expect(page.getByTestId('log-viewer-title')).not.toBeVisible();
+        });
+      }
+    );
   }
 );

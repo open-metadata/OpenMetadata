@@ -12,6 +12,7 @@
 MSSQL usage module
 """
 
+import traceback
 from abc import ABC
 from collections.abc import Iterator
 from copy import deepcopy
@@ -31,6 +32,7 @@ from metadata.ingestion.source.database.mssql.queries import (
     MSSQL_GET_QUERY_STORE_DATABASES,
     MSSQL_SQL_STATEMENT_CURRENT_DB,
     MSSQL_SQL_STATEMENT_FROM_QUERY_STORE,
+    MSSQL_SQL_STATEMENT_FROM_TABLE,
 )
 from metadata.ingestion.source.database.mssql.utils import is_query_store_enabled
 from metadata.ingestion.source.database.query_parser_source import QueryParserSource
@@ -86,7 +88,9 @@ class MssqlQueryParserSource(QueryParserSource, ABC):
         On the single-engine path the global decision picks the Query Store variant or
         the instance-wide DMV statement.
         """
-        if self._active_query_store is None:
+        if self.service_connection.queryHistoryTable:
+            statement = MSSQL_SQL_STATEMENT_FROM_TABLE
+        elif self._active_query_store is None:
             statement = MSSQL_SQL_STATEMENT_FROM_QUERY_STORE if self.uses_query_store() else self.sql_stmt
         elif self._active_query_store:
             statement = MSSQL_SQL_STATEMENT_FROM_QUERY_STORE
@@ -102,8 +106,16 @@ class MssqlQueryParserSource(QueryParserSource, ABC):
         by the initially connected database, so a Query Store database is still used even
         when the connection database has Query Store off. Every database is covered, and
         no database with Query Store is downgraded because another one lacks it. The single
-        instance-wide connection is used only for single-database runs.
+        instance-wide connection is used only for single-database runs. A query history
+        table is read once through the service connection.
         """
+        if self.service_connection.queryHistoryTable:
+            self._active_query_store = None
+            yield self.engine
+        else:
+            yield from self.get_query_history_engines()
+
+    def get_query_history_engines(self) -> Iterator[Engine]:
         if getattr(self.service_connection, "ingestAllDatabases", False):
             yield from self._per_database_engines()
         else:
@@ -111,14 +123,39 @@ class MssqlQueryParserSource(QueryParserSource, ABC):
             yield self.engine
 
     def _per_database_engines(self) -> Iterator[Engine]:
-        databases = list(self._databases_to_scan())
+        try:
+            databases = list(self._databases_to_scan())
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            logger.warning(
+                "Could not enumerate MSSQL databases for query history, falling back to the "
+                "single instance-wide connection: %s",
+                exc,
+            )
+            databases = []
         if not databases:
             self._active_query_store = None
             yield self.engine
             return
         for database in databases:
-            engine = self._engine_for_database(database)
+            try:
+                engine = self._engine_for_database(database)
+            except Exception as exc:
+                logger.debug(traceback.format_exc())
+                logger.warning("Skipping MSSQL database %s for query history: %s", database, exc)
+                continue
             self._active_query_store = is_query_store_enabled(engine)
+            if self._active_query_store:
+                logger.info(
+                    "MSSQL query history for database %s: Query Store is enabled.",
+                    database,
+                )
+            else:
+                logger.info(
+                    "MSSQL query history for database %s: Query Store is not enabled or not accessible, "
+                    "using plan-cache DMVs.",
+                    database,
+                )
             try:
                 yield engine
             finally:

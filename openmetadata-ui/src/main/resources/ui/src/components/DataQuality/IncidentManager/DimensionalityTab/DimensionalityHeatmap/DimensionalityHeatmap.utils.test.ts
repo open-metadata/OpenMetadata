@@ -68,13 +68,15 @@ describe('DimensionalityHeatmap.utils', () => {
     });
 
     it('should throw error when end timestamp is not finite', () => {
-      expect(() => generateDateRange(new Date().getTime(), NaN)).toThrow(
+      expect(() => generateDateRange(new Date().getTime(), Number.NaN)).toThrow(
         'Invalid timestamp: timestamps must be finite numbers'
       );
     });
 
     it('should throw error when timestamp creates invalid date', () => {
-      expect(() => generateDateRange(NaN, NaN)).toThrow('Invalid timestamp');
+      expect(() => generateDateRange(Number.NaN, Number.NaN)).toThrow(
+        'Invalid timestamp'
+      );
     });
   });
 

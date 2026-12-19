@@ -15,34 +15,66 @@ package org.openmetadata.service.aicontext;
 import static org.openmetadata.schema.type.MetadataOperation.VIEW_ALL;
 import static org.openmetadata.schema.type.MetadataOperation.VIEW_BASIC;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.type.aicontext.KnowledgeItem;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.aicontext.AIContextFinder.CandidateAsset;
 import org.openmetadata.service.aicontext.AIContextFinder.FoundContext;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.EntityTypeAccess;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 
 /** Knowledge-layer authorization shared by the find-context REST endpoint and MCP tool. */
 @Slf4j
 public final class AIContextFinderAccess {
+  private static final int MAX_KNOWLEDGE_DECISIONS = 1000;
   public static final List<String> KNOWLEDGE_TYPES =
       List.of(Entity.GLOSSARY_TERM, Entity.METRIC, Entity.PAGE);
 
   private AIContextFinderAccess() {}
 
-  /** The caller must hold VIEW_ALL on every knowledge type the finder surfaces. */
+  /**
+   * Turns away a caller with an unconditional deny, or with no allow at all, for VIEW_ALL on a
+   * knowledge type the finder surfaces; an allow under a condition, such as an ownership rule, passes.
+   * No item is required to allow VIEW_ALL: {@link #knowledgeViewer} and {@link #filterCandidates}
+   * decide what is returned, each item and candidate on its own entity with VIEW_BASIC
+   * (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
+   */
   public static void authorizeKnowledgeAccess(
       Authorizer authorizer, SecurityContext securityContext) {
     for (String knowledgeType : KNOWLEDGE_TYPES) {
-      authorizer.authorize(
-          securityContext,
-          new OperationContext(knowledgeType, VIEW_ALL),
-          new ResourceContext<>(knowledgeType));
+      EntityTypeAccess.authorizeSomeEntities(authorizer, securityContext, knowledgeType, VIEW_ALL);
     }
+  }
+
+  /**
+   * The per-item check for knowledge returned to the caller: VIEW_BASIC on the item's type and
+   * FQN, the same check the asset-anchored path applies. The type-level gate in {@link
+   * #authorizeKnowledgeAccess} carries no entity, so it cannot decide entity-conditioned rules such
+   * as {@code hasDomain()}. Decisions are memoised per item, since one item can reach a request
+   * through several assets or vector chunks.
+   */
+  public static Predicate<KnowledgeItem> knowledgeViewer(
+      Authorizer authorizer, SecurityContext securityContext) {
+    Cache<String, Boolean> decisions =
+        Caffeine.newBuilder().maximumSize(MAX_KNOWLEDGE_DECISIONS).build();
+    return item ->
+        decisions.get(
+            item.getType().value() + ":" + item.getFullyQualifiedName(),
+            key ->
+                AIContextBuilder.canViewKnowledge(
+                    authorizer,
+                    securityContext,
+                    item.getType().value(),
+                    item.getFullyQualifiedName(),
+                    VIEW_BASIC));
   }
 
   /**

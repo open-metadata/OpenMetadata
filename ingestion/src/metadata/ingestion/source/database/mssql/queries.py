@@ -117,6 +117,31 @@ MSSQL_SQL_STATEMENT_FROM_QUERY_STORE = textwrap.dedent(
 """
 )
 
+# Reads a user-supplied query history table or view
+# (ADR:2026-12-10-mssql-query-history-table-reads-normalized-columns). The CROSS APPLY
+# exposes the query as t.text so the lineage and usage {filters} apply unchanged.
+MSSQL_SQL_STATEMENT_FROM_TABLE = textwrap.dedent(
+    """
+      SELECT TOP {result_limit}
+        h.database_name,
+        h.query_text,
+        h.start_time,
+        h.end_time,
+        h.duration,
+        h.schema_name,
+        h.query_type,
+        h.user_name,
+        h.aborted
+      FROM {query_history_table} AS h
+      CROSS APPLY (SELECT h.query_text AS text) AS t
+      WHERE h.start_time BETWEEN '{start_time}' AND '{end_time}'
+        AND t.text NOT LIKE '%%/* {{"app": "OpenMetadata", %%}} */%%'
+        AND t.text NOT LIKE '%%/* {{"app": "dbt", %%}} */%%'
+        {filters}
+      ORDER BY h.start_time DESC
+"""
+)
+
 MSSQL_GET_TABLE_COMMENTS = textwrap.dedent(
     """
 SELECT obj.name AS table_name,
@@ -218,6 +243,22 @@ MSSQL_TEST_GET_QUERIES = textwrap.dedent(
       CROSS APPLY sys.dm_exec_sql_text(p.plan_handle) AS t
       INNER JOIN sys.databases db
         ON db.database_id = t.dbid
+"""
+)
+
+MSSQL_TEST_GET_QUERIES_FROM_TABLE = textwrap.dedent(
+    """
+      SELECT TOP 1
+        database_name,
+        query_text,
+        start_time,
+        end_time,
+        duration,
+        schema_name,
+        query_type,
+        user_name,
+        aborted
+      FROM {query_history_table}
 """
 )
 
@@ -349,7 +390,7 @@ SELECT
 FROM INFORMATION_SCHEMA.ROUTINES r
 JOIN sys.procedures p ON p.name = r.ROUTINE_NAME
 JOIN sys.schemas sch ON p.schema_id = sch.schema_id AND sch.name = r.ROUTINE_SCHEMA
-JOIN sys.sql_modules l on l.object_id = p.object_id
+LEFT JOIN sys.sql_modules l on l.object_id = p.object_id
  WHERE ROUTINE_TYPE = 'PROCEDURE'
    AND ROUTINE_CATALOG = :database_name
    AND ROUTINE_SCHEMA = :schema_name
@@ -486,6 +527,31 @@ SELECT
     last_execution_time                                          AS PROCEDURE_END_TIME
 FROM proc_statements
 WHERE OBJECT_NAME(object_id) IS NOT NULL
+ORDER BY PROCEDURE_START_TIME DESC
+"""
+)
+
+# SQL Server records no statement for DDL, so a procedure's ALTER TABLE ... SWITCH is in
+# neither Query Store nor the plan cache: read it from the definition of a procedure that ran.
+MSSQL_GET_STORED_PROCEDURE_SWITCH_DEFINITIONS = textwrap.dedent(
+    """
+SELECT
+    'ALTER_TABLE_SWITCH'                                            AS QUERY_TYPE,
+    DB_NAME()                                                       AS QUERY_DATABASE_NAME,
+    OBJECT_SCHEMA_NAME(s.object_id)                                 AS QUERY_SCHEMA_NAME,
+    d.definition                                                    AS QUERY_TEXT,
+    NULL                                                            AS QUERY_USER_NAME,
+    s.last_execution_time                                           AS QUERY_START_TIME,
+    s.last_elapsed_time / 1000000.0                                 AS QUERY_DURATION,
+    OBJECT_NAME(s.object_id)                                        AS PROCEDURE_NAME,
+    d.definition                                                    AS PROCEDURE_TEXT,
+    s.last_execution_time                                           AS PROCEDURE_START_TIME,
+    DATEADD(s, s.last_elapsed_time/1000000, s.last_execution_time)  AS PROCEDURE_END_TIME
+FROM sys.dm_exec_procedure_stats AS s
+CROSS APPLY (SELECT OBJECT_DEFINITION(s.object_id) AS definition) AS d
+WHERE s.database_id = DB_ID()
+  AND s.last_execution_time > '{start_date}'
+  AND UPPER(d.definition) LIKE '%%SWITCH%%'
 ORDER BY PROCEDURE_START_TIME DESC
 """
 )

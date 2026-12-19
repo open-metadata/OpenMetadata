@@ -40,7 +40,9 @@ export interface TeamHierarchy {
     href?: string;
     id:    string;
     /**
-     * Can any user join this team during sign up? Value of true indicates yes, and false no.
+     * Can users join or leave this team on their own? When false, only an admin (by editing the
+     * user) or someone allowed to edit the team's users (by editing the team) can add or remove
+     * members.
      */
     isJoinable?: boolean;
     /**
@@ -89,7 +91,9 @@ export interface ChildElement {
     href?: string;
     id:    string;
     /**
-     * Can any user join this team during sign up? Value of true indicates yes, and false no.
+     * Can users join or leave this team on their own? When false, only an admin (by editing the
+     * user) or someone allowed to edit the team's users (by editing the team) can add or remove
+     * members.
      */
     isJoinable?: boolean;
     /**

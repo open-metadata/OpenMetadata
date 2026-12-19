@@ -17,15 +17,16 @@ import {
   Tabs,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { Database } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, sortBy } from 'lodash';
 import { Heading } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { CommonWidgetType } from '../../../../constants/CustomizeWidgets.constants';
-import { ERROR_PLACEHOLDER_TYPE } from '../../../../enums/common.enum';
 import { DetailPageWidgetKeys } from '../../../../enums/CustomizeDetailPage.enum';
 import type { WidgetConfig } from '../../../../interface/customization.interface';
-import ErrorPlaceHolder from '../../../common/ErrorWithPlaceholder/ErrorPlaceHolder';
+import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import { AddCustomPropertiesWidgetTabContent } from './AddCustomPropertiesWidgetTabContent';
+import { AddDescriptionWidgetTabContent } from './AddDescriptionWidgetTabContent';
 import { AddDetailsPageWidgetTabContent } from './AddDetailsPageWidgetTabContent';
 
 const MODAL_WIDTH = 1000;
@@ -62,35 +63,46 @@ function AddDetailsPageWidgetModal({
     extraConfig?: WidgetConfig['config']
   ) => handleAddWidget(widget, placeholderWidgetKey, widgetSize, extraConfig);
 
-  const renderPanel = (widget: CommonWidgetType) =>
-    widget.fullyQualifiedName === DetailPageWidgetKeys.CUSTOM_PROPERTIES ? (
-      <AddCustomPropertiesWidgetTabContent
-        entityType={entityType}
-        maxGridSizeSupport={maxGridSizeSupport}
-        widget={widget}
-        onAdd={(widget, size, settings) =>
-          addWidget(widget, size, { ...settings })
-        }
-        onCancel={handleCloseAddWidgetModal}
-      />
-    ) : (
-      <AddDetailsPageWidgetTabContent
+  const renderPanel = (widget: CommonWidgetType) => {
+    if (widget.fullyQualifiedName === DetailPageWidgetKeys.CUSTOM_PROPERTIES) {
+      return (
+        <AddCustomPropertiesWidgetTabContent
+          entityType={entityType}
+          maxGridSizeSupport={maxGridSizeSupport}
+          widget={widget}
+          onAdd={(widget, size, settings) =>
+            addWidget(widget, size, { ...settings })
+          }
+          onCancel={handleCloseAddWidgetModal}
+        />
+      );
+    }
+
+    const TabContent =
+      widget.fullyQualifiedName === DetailPageWidgetKeys.DESCRIPTION
+        ? AddDescriptionWidgetTabContent
+        : AddDetailsPageWidgetTabContent;
+
+    return (
+      <TabContent
         maxGridSizeSupport={maxGridSizeSupport}
         widget={widget}
         onAdd={addWidget}
         onCancel={handleCloseAddWidgetModal}
       />
     );
+  };
 
   const renderBody = () => {
     if (isEmpty(widgetsList)) {
       return (
-        <ErrorPlaceHolder
-          className="h-min-480"
-          data-testid="no-widgets-placeholder"
-          type={ERROR_PLACEHOLDER_TYPE.CUSTOM}>
-          {t('message.no-widgets-to-add')}
-        </ErrorPlaceHolder>
+        <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+          <NoDataPlaceholder
+            data-testid="no-data-placeholder"
+            icon={<Database />}
+            title={t('message.no-widgets-to-add')}
+          />
+        </div>
       );
     }
 

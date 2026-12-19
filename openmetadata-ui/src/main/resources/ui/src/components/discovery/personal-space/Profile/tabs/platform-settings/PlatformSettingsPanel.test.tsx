@@ -78,9 +78,39 @@ jest.mock('./ProfilerSettingsForm', () => () => (
 jest.mock('./DataAssetRulesSettings', () => () => (
   <div data-testid="data-asset-rules-view" />
 ));
-jest.mock('./LearningResourcesSettings', () => () => (
-  <div data-testid="learning-resources-view" />
-));
+// Saves its state on click and shows what the panel handed back, so the test
+// can check the panel keeps it while a preview replaces the list.
+jest.mock(
+  './LearningResourcesSettings',
+  () =>
+    ({
+      savedState,
+      onSaveState,
+    }: {
+      savedState?: unknown;
+      onSaveState?: (state: unknown) => void;
+    }) =>
+      (
+        <div
+          data-saved={JSON.stringify(savedState ?? null)}
+          data-testid="learning-resources-view">
+          <button type="button" onClick={() => onSaveState?.({ page: 2 })}>
+            save-list-state
+          </button>
+        </div>
+      )
+);
+jest.mock(
+  '../../../../../Learning/ResourcePlayer/ResourcePlayerModal.component',
+  () => ({
+    ResourcePlayer: ({ resourceId }: { resourceId: string }) => (
+      <div
+        data-resource-id={resourceId}
+        data-testid="learning-resource-player"
+      />
+    ),
+  })
+);
 const mockFormMounts = jest.fn();
 
 jest.mock('./LearningResourceSettingsForm', () => {
@@ -193,7 +223,12 @@ describe('PlatformSettingsPanel', () => {
 
     fireEvent.click(screen.getByTestId('platform-settings-card-email'));
 
-    expect(mockSetHash).toHaveBeenCalledWith('platform-settings', 'email');
+    expect(mockSetHash).toHaveBeenCalledWith(
+      'platform-settings',
+      'email',
+      undefined,
+      { push: true }
+    );
   });
 
   it.each(['Enter', ' '])(
@@ -205,7 +240,12 @@ describe('PlatformSettingsPanel', () => {
         key,
       });
 
-      expect(mockSetHash).toHaveBeenCalledWith('platform-settings', 'lineage');
+      expect(mockSetHash).toHaveBeenCalledWith(
+        'platform-settings',
+        'lineage',
+        undefined,
+        { push: true }
+      );
     }
   );
 
@@ -245,7 +285,60 @@ describe('PlatformSettingsPanel', () => {
 
     lastHeader().onBreadcrumbAction('search');
 
-    expect(mockSetHash).toHaveBeenCalledWith('platform-settings', 'search');
+    expect(mockSetHash).toHaveBeenCalledWith(
+      'platform-settings',
+      'search',
+      undefined,
+      { push: true }
+    );
+  });
+
+  it('keeps the learning list state while a resource preview replaces the list', () => {
+    mockSubPath = 'learning-resources';
+    const { rerender } = renderPanel();
+    fireEvent.click(screen.getByText('save-list-state'));
+
+    mockSubPath = 'learning-resources/res-1';
+    rerender(
+      <MemoryRouter>
+        <PlatformSettingsPanel onHeaderChange={onHeaderChange} />
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByTestId('learning-resources-view')).toBeNull();
+
+    mockSubPath = 'learning-resources';
+    rerender(
+      <MemoryRouter>
+        <PlatformSettingsPanel onHeaderChange={onHeaderChange} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('learning-resources-view')).toHaveAttribute(
+      'data-saved',
+      JSON.stringify({ page: 2 })
+    );
+  });
+
+  it('opens a learning resource as a sub-page instead of a modal', () => {
+    mockSubPath = 'learning-resources/res-1';
+    renderPanel();
+
+    expect(screen.getByTestId('learning-resource-player')).toHaveAttribute(
+      'data-resource-id',
+      'res-1'
+    );
+    expect(screen.queryByTestId('learning-resources-view')).toBeNull();
+    expect(lastHeader().title).toBe('label.preview');
+
+    lastHeader().onBreadcrumbAction('learning-resources');
+
+    expect(mockSetHash).toHaveBeenCalledWith(
+      'platform-settings',
+      'learning-resources',
+      undefined,
+      { push: true }
+    );
   });
 
   it('renders the edit form with the show-hint toggle in the header', () => {
@@ -332,16 +425,22 @@ describe('PlatformSettingsPanel', () => {
 
     lastHeader().onBreadcrumbAction('brand-url');
 
+    // Leaving the editor replaces, so Back does not reopen the form.
     expect(mockSetHash).toHaveBeenLastCalledWith(
       'platform-settings',
-      'brand-url'
+      'brand-url',
+      undefined,
+      { push: false }
     );
 
+    // The mocked hash still holds the editor, so the root crumb leaves it too.
     lastHeader().onBreadcrumbAction('platform-settings');
 
     expect(mockSetHash).toHaveBeenLastCalledWith(
       'platform-settings',
-      undefined
+      undefined,
+      undefined,
+      { push: false }
     );
   });
 

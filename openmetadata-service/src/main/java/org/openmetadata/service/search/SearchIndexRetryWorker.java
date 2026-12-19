@@ -38,6 +38,10 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
+import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
+import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
 
 /**
@@ -173,12 +177,22 @@ public class SearchIndexRetryWorker implements Managed {
           if (!running.get()) {
             return;
           }
-          processRecord(record);
+          PerRequestContextCleaner.runInCleanContext(() -> processRecord(record));
         }
-      } catch (Exception e) {
-        LOG.error("Unexpected error in search index retry worker {}", workerId, e);
+      } catch (Throwable failure) {
+        // Nothing restarts this thread, so an Error (an OutOfMemoryError, say) must not end it.
+        logLoopFailure(workerId, failure);
         sleep(POLL_INTERVAL_SECONDS);
       }
+    }
+  }
+
+  private static void logLoopFailure(final int workerId, final Throwable failure) {
+    try {
+      LOG.error("Unexpected error in search index retry worker {}", workerId, failure);
+    } catch (Throwable loggingFailure) {
+      // Logging allocates and can fail again while the heap is exhausted. Dropping this line is
+      // better than letting the error end the worker.
     }
   }
 
@@ -186,50 +200,74 @@ public class SearchIndexRetryWorker implements Managed {
   // Record processing
   // ---------------------------------------------------------------------------
 
-  private void processRecord(SearchIndexRetryRecord record) {
+  void processRecord(SearchIndexRetryRecord record) {
     try {
-      if (SearchRepairScope.ENTITY_TYPE.equals(normalize(record.getEntityType()))) {
+      final String type = normalize(record.getEntityType());
+      final String id = normalize(record.getEntityId());
+      if (SearchRepairScope.ENTITY_TYPE.equals(type)) {
         repairScope(record);
-        return;
-      }
-      EntityReference root = resolveEntityReference(record);
-      if (root != null) {
-        EntityInterface<?> rootEntity = reindexEntityCascade(root);
-        propagateAfterRetry(rootEntity, record.getFailureReason());
+      } else if (OntologyTermSearch.isTerm(type) && !id.isEmpty()) {
+        searchRepository.reindexOntologyTerm(
+            new EntityReference().withType(type).withId(UUID.fromString(id)));
         completeClaim(record);
-        return;
+      } else if (Entity.isTimeSeriesEntity(type) && SearchIndexRetryQueue.isUuid(id)) {
+        retryTimeSeriesRecord(record, type, UUID.fromString(id));
+      } else {
+        retryEntity(record, id);
       }
-
-      String entityId = normalize(record.getEntityId());
-      if (!entityId.isEmpty()) {
-        rebuilder.removeDocument(entityId, record.getEntityType());
-        completeClaim(record);
-        return;
-      }
-
-      recordRetryFailure(
-          record,
-          "Unable to resolve entity for retry from entityId/entityFqn",
-          nextRetryStatus(record.getRetryCount()));
     } catch (Exception e) {
       handleProcessingError(record, e);
     }
   }
 
   /**
-   * Rebuilds the documents a recorded repair still matches. A scope too large for one pass is
-   * queued again; the next pass skips what this one rewrote.
+   * A time-series record is not an entity: looked up as one it seems gone, and its live document
+   * would be deleted.
+   */
+  private void retryTimeSeriesRecord(
+      final SearchIndexRetryRecord record, final String type, final UUID id) throws Exception {
+    if (rebuilder.rebuildRecord(type, id)) {
+      completeClaim(record);
+    } else {
+      recordRetryFailure(record, "No records of type " + type + " to rebuild from", STATUS_FAILED);
+    }
+  }
+
+  private void retryEntity(final SearchIndexRetryRecord record, final String entityId)
+      throws Exception {
+    final EntityReference root = resolveEntityReference(record);
+    if (root != null) {
+      final EntityInterface<?> rootEntity = reindexEntityCascade(root);
+      propagateAfterRetry(rootEntity, record.getFailureReason());
+      removeChunksUnlessEmbedded(entityId, root.getType(), rootEntity);
+      refreshChunkAccess(rootEntity);
+      completeClaim(record);
+    } else if (!entityId.isEmpty()) {
+      rebuilder.removeDocument(entityId, record.getEntityType());
+      completeClaim(record);
+    } else {
+      recordRetryFailure(
+          record,
+          "Unable to resolve entity for retry from entityId/entityFqn",
+          nextRetryStatus(record.getRetryCount()));
+    }
+  }
+
+  /**
+   * Rebuilds the documents a recorded repair still matches. A scope too large for one pass goes
+   * back to the queue in one step, so a crash between passes cannot lose the rest of it; the next
+   * pass skips what this one rewrote.
    */
   private void repairScope(SearchIndexRetryRecord record) throws Exception {
-    SearchRepairScope scope = SearchIndexRetryQueue.getRepairScope(record.getFailureReason());
+    final SearchRepairScope scope = SearchIndexRetryQueue.getRepairScope(record.getFailureReason());
     if (scope == null) {
       recordRetryFailure(record, "Search repair row carries no scope", STATUS_FAILED);
-      return;
-    }
-    boolean settled = scopeRepair.repair(scope);
-    if (completeClaim(record) && !settled) {
-      SearchIndexRetryQueue.enqueueRepair(
-          scope, "Continuing a search repair that matched more documents than one pass rebuilds");
+    } else if (scopeRepair.repair(scope)) {
+      completeClaim(record);
+    } else {
+      collectionDAO
+          .searchIndexRetryQueueDAO()
+          .releaseClaimed(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
     }
   }
 
@@ -321,19 +359,14 @@ public class SearchIndexRetryWorker implements Managed {
     String entityFqn = normalize(record.getEntityFqn());
     String entityType = normalize(record.getEntityType());
 
-    if (!entityId.isEmpty()) {
-      try {
-        UUID uuid = UUID.fromString(entityId);
-        EntityReference byHint = resolveByIdWithHint(uuid, entityType);
-        if (byHint != null) {
-          return byHint;
-        }
-        EntityReference byId = resolveById(uuid);
-        if (byId != null) {
-          return byId;
-        }
-      } catch (IllegalArgumentException ignored) {
-        LOG.debug("Invalid entityId {} in retry queue", entityId);
+    // Only an unparsable id may fall through. A lookup that fails any other way is retried: taken
+    // for a missing row, it would delete a live document.
+    if (SearchIndexRetryQueue.isUuid(entityId)) {
+      UUID uuid = UUID.fromString(entityId);
+      EntityReference byHint = resolveByIdWithHint(uuid, entityType);
+      EntityReference byId = byHint != null ? byHint : resolveById(uuid);
+      if (byId != null) {
+        return byId;
       }
     }
 
@@ -569,6 +602,46 @@ public class SearchIndexRetryWorker implements Managed {
       }
       queue.add(new EntityReference().withId(child.getId()).withType(child.getType()));
     }
+  }
+
+  /**
+   * Chunk documents belong only to a live entity that is still embedded. A retry removes those of
+   * an entity that is soft-deleted, no longer embeddable, or replaced under its name by another
+   * one, so a live chunk delete the cluster refused is replayed here.
+   */
+  void removeChunksUnlessEmbedded(String entityId, String entityType, EntityInterface<?> resolved) {
+    boolean embedded =
+        resolved != null
+            && entityId.equals(resolved.getId().toString())
+            && !Boolean.TRUE.equals(resolved.getDeleted())
+            && Entity.isVectorEmbeddable(resolved);
+    if (!entityId.isEmpty() && !embedded) {
+      rebuilder.removeChunksOf(entityId, entityType);
+    }
+  }
+
+  /**
+   * A retried entity can hold chunks whose access fields are older than the entity, such as when
+   * the refresh that follows a parent's owner, domain or tag change failed or was shed for it. They
+   * are rewritten from the entity read again, not from {@code entity}: the reindex read it without
+   * some of the fields its chunks are filtered on, and an entity whose chunk 0 another writer
+   * changed meanwhile has to be read again to be compared. Chunks already current are left alone.
+   */
+  void refreshChunkAccess(EntityInterface<?> entity) {
+    VectorIndexService vectorService = searchRepository.getVectorIndexService();
+    if (vectorService != null
+        && searchRepository.isVectorEmbeddingEnabled()
+        && holdsChunks(entity)) {
+      ChildChunkAccessRefresh.rewriteFromDatabase(
+          vectorService, entity.getEntityReference().getType(), List.of(entity.getId()));
+    }
+  }
+
+  private static boolean holdsChunks(EntityInterface<?> entity) {
+    return entity != null
+        && EmbeddedEntityTypes.isDataAsset(entity.getEntityReference().getType())
+        && !Boolean.TRUE.equals(entity.getDeleted())
+        && Entity.isVectorEmbeddable(entity);
   }
 
   // ---------------------------------------------------------------------------

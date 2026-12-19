@@ -17,7 +17,11 @@ from metadata.generated.schema.type.tagLabel import (
 )
 from metadata.generated.schema.type.tagLabelMetadata import TagLabelMetadata
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
-from metadata.pii.algorithms.presidio_utils import load_nlp_engine
+from metadata.pii.algorithms.presidio_utils import (
+    load_nlp_engine_for_language,
+    normalize_spacy_model_name,
+    validate_spacy_model_for_language,
+)
 from metadata.pii.algorithms.tag_scoring import ScoreTagsForColumnService
 from metadata.pii.base_processor import AutoClassificationProcessor
 from metadata.pii.classification_manager import (
@@ -26,11 +30,18 @@ from metadata.pii.classification_manager import (
 )
 from metadata.pii.conflict_resolver import ConflictResolver
 from metadata.pii.models import ScoredTag
+from metadata.utils.fqn import split_raw_name
 from metadata.utils.logger import profiler_logger
 
 logger = profiler_logger()
 
 ScoreTagsForColumn = Callable[[Column, Sequence[Any], list[Tag]], list[ScoredTag]]
+
+
+def _classification_fqn(tag_fqn: str | None) -> str | None:
+    # Keep quotes to match stored classification FQNs.
+    parts = split_raw_name(tag_fqn) if tag_fqn else []
+    return parts[0] if len(parts) > 1 else None
 
 
 class TagProcessor(AutoClassificationProcessor):
@@ -59,6 +70,11 @@ class TagProcessor(AutoClassificationProcessor):
             if self.source_config.classificationLanguage
             else ClassificationLanguage.en
         )
+        raw_spacy_model = getattr(self.source_config, "spacyModel", None)
+        self.spacy_model: str | None = (
+            normalize_spacy_model_name(raw_spacy_model) if isinstance(raw_spacy_model, str) else None
+        )
+        validate_spacy_model_for_language(self.classification_language, self.spacy_model)
 
         # Initialize new components
         if classification_manager is None:
@@ -76,15 +92,22 @@ class TagProcessor(AutoClassificationProcessor):
         # Service that runs analyzers
         if score_tags_for_column is None:
             score_tags_for_column = ScoreTagsForColumnService(
-                nlp_engine=load_nlp_engine(classification_language=self.classification_language),
+                nlp_engine=load_nlp_engine_for_language(
+                    self.classification_language,
+                    model_name=self.spacy_model,
+                ),
                 language=self.classification_language,
+                spacy_model=self.spacy_model,
             )
         self.score_tags_for_column = score_tags_for_column
 
+        model_suffix = f" and spaCy model '{self.spacy_model}'" if self.spacy_model else ""
         logger.info(
-            f"TagProcessor initialized with {len(self.enabled_classifications)} "
-            f"classifications and {len(self.candidate_tags)} candidate tags "
-            f"using language '{self.classification_language.value}'"
+            "TagProcessor initialized with %d classifications and %d candidate tags using language '%s'%s",
+            len(self.enabled_classifications),
+            len(self.candidate_tags),
+            self.classification_language.value,
+            model_suffix,
         )
 
     @staticmethod
@@ -114,37 +137,30 @@ class TagProcessor(AutoClassificationProcessor):
         """
         existing_tag_fqns = {tag.tagFQN.root for tag in (column.tags or []) if tag.tagFQN}
 
-        # Build classification lookup map
-        classification_map = {
-            classification.fullyQualifiedName.root: classification for classification in self.enabled_classifications
+        exclusive_fqns = {
+            classification.fullyQualifiedName.root
+            for classification in self.enabled_classifications
+            if classification.mutuallyExclusive
         }
+        occupied = {
+            _classification_fqn(tag.tagFQN.root)
+            for tag in (column.tags or [])
+            if tag.tagFQN and tag.source == TagSource.Classification
+        } & exclusive_fqns
 
-        # Identify mutually exclusive classifications that already have tags applied
-        mutually_exclusive_classifications_with_tags = set()
-        for existing_tag_fqn in existing_tag_fqns:
-            if "." in existing_tag_fqn:
-                classification_fqn = existing_tag_fqn.rsplit(".", 1)[0]
-                classification = classification_map.get(classification_fqn)
-                if classification and classification.mutuallyExclusive:
-                    mutually_exclusive_classifications_with_tags.add(classification_fqn)
-
-        # Filter candidate tags
         tags_to_analyze = []
         for tag in candidate_tags:
             tag_fqn = tag.fullyQualifiedName
-            # Skip already-applied tags
             if tag_fqn in existing_tag_fqns:
                 continue
 
-            # Extract classification FQN from tag
-            tag_classification_fqn = tag_fqn.rsplit(".", 1)[0] if "." in tag_fqn else ""
-
-            # Skip if tag belongs to a mutually exclusive classification
-            # that already has a tag applied
-            if tag_classification_fqn in mutually_exclusive_classifications_with_tags:
+            reference_fqn = tag.classification.fullyQualifiedName if tag.classification else None
+            tag_classification_fqn = reference_fqn or _classification_fqn(tag_fqn)
+            if tag_classification_fqn in occupied:
                 logger.debug(
-                    f"Skipping tag {tag_fqn} - mutually exclusive "
-                    f"classification {tag_classification_fqn} already has a tag applied"
+                    "Skipping tag %s because mutually exclusive classification %s already has a tag",
+                    tag_fqn,
+                    tag_classification_fqn,
                 )
                 continue
 

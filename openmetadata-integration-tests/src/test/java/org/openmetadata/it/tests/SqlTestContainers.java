@@ -17,6 +17,7 @@ import java.util.EnumMap;
 import java.util.Map;
 import org.awaitility.Awaitility;
 import org.jdbi.v3.core.Jdbi;
+import org.openmetadata.service.util.TestDatabaseImages;
 import org.testcontainers.containers.GenericContainer;
 
 /** One container per SQL backend per test JVM; fixtures still own separate databases. */
@@ -46,7 +47,7 @@ final class SqlTestContainers {
   private static GenericContainer<?> start(final RdfTestDatabase.Backend backend) {
     final boolean mysql = backend == RdfTestDatabase.Backend.MYSQL;
     final var container =
-        new GenericContainer<>(mysql ? "mysql:8.0" : "postgres:15")
+        new GenericContainer<>(mysql ? TestDatabaseImages.mysql() : TestDatabaseImages.postgres())
             .withExposedPorts(mysql ? 3306 : 5432)
             .withEnv("POSTGRES_PASSWORD", "rdf-test")
             .withEnv("POSTGRES_DB", "rdf")

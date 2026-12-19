@@ -10,10 +10,19 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { useContext } from 'react';
+import { useParams } from 'react-router-dom';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
+import { useFqn } from '../../../../hooks/useFqn';
 import { MOCK_TABLE } from '../../../../mocks/TableData.mock';
+import { getLatestTableProfileByFqn } from '../../../../rest/tableAPI';
 import { getListTestCaseBySearch } from '../../../../rest/testAPI';
 import {
   TableProfilerContext,
@@ -32,9 +41,6 @@ jest.mock('react-router-dom', () => ({
   useParams: jest.fn().mockReturnValue({ subTab: 'data-quality' }),
 }));
 
-jest.mock('../../../../context/TourProvider/TourProvider', () => ({
-  useTourProvider: jest.fn().mockReturnValue({ isTourOpen: false }),
-}));
 // Create a mock for usePaging that tracks state changes
 const mockPagingState = { total: 0 };
 const mockHandlePagingChange = jest.fn((newPaging) => {
@@ -68,9 +74,6 @@ jest.mock('../../../../utils/ToastUtils', () => ({
 jest.mock('../../../../utils/TablePureUtils', () => ({
   generateEntityLink: jest.fn().mockReturnValue('entityLink'),
 }));
-jest.mock('../../../../constants/mockTourData.constants', () => ({
-  mockDatasetData: { tableDetails: {} },
-}));
 jest.mock('../../../../hooks/useFqn', () => ({
   useFqn: jest.fn().mockReturnValue('table1'),
 }));
@@ -99,7 +102,69 @@ jest.mock(
   '../../../DataQuality/AddDataQualityTest/components/TestCaseFormDrawer',
   () => jest.fn().mockReturnValue(null)
 );
+jest.mock('../../../DataQuality/CustomMetricForm/CustomMetricFormDrawer', () =>
+  jest.fn(
+    ({
+      open,
+      isColumnMetric,
+      metric,
+      onClose,
+    }: {
+      open: boolean;
+      isColumnMetric: boolean;
+      metric?: { name: string };
+      onClose: () => void;
+    }) => {
+      const { TableProfilerContext: ProfilerContext } = jest.requireActual(
+        './TableProfilerProvider'
+      );
+      const profilerContext = jest
+        .requireActual('react')
+        .useContext(ProfilerContext);
+
+      return open ? (
+        <div data-testid="custom-metric-drawer">
+          <span data-testid="drawer-column-metric">
+            {String(isColumnMetric)}
+          </span>
+          <span data-testid="drawer-metric">{metric?.name ?? 'new'}</span>
+          <span data-testid="drawer-permissions">
+            {String(profilerContext.permissions)}
+          </span>
+          <span data-testid="drawer-profiling-enabled">
+            {String(profilerContext.isProfilingEnabled)}
+          </span>
+          <span data-testid="drawer-column-tests">
+            {String(
+              profilerContext.testCaseSummary?.[
+                'sample.db.schema.table.address_id'
+              ]?.total
+            )}
+          </span>
+          <button onClick={onClose}>close drawer</button>
+        </div>
+      ) : null;
+    }
+  )
+);
+jest.mock('../../../../rest/dataQualityDashboardAPI', () => ({
+  fetchTestCaseResultByTestSuiteId: jest.fn().mockResolvedValue({
+    data: [
+      {
+        document_count: '2',
+        entityFQN: 'sample.db.schema.table.address_id',
+        'testCaseResult.testCaseStatus': 'success',
+      },
+      {
+        document_count: '1',
+        entityFQN: 'sample.db.schema.table.address_id',
+        'testCaseResult.testCaseStatus': 'failed',
+      },
+    ],
+  }),
+}));
 jest.mock('../../../../constants/constants', () => ({
+  NO_DATA_PLACEHOLDER: '--',
   PAGE_SIZE: 10,
   ROUTES: {
     OBSERVABILITY_ALERTS: '/observability-alerts',
@@ -253,6 +318,164 @@ describe('TableProfilerProvider', () => {
         expect(screen.getByTestId('paging-total')).toBeInTheDocument();
         expect(screen.getByTestId('table-test-suite')).toBeInTheDocument();
       });
+    });
+  });
+
+  describe('Custom metric drawer', () => {
+    const DrawerOpener = () => {
+      const { onCustomMetricDrawerOpen } = useContext(TableProfilerContext);
+
+      return (
+        <>
+          <button onClick={() => onCustomMetricDrawerOpen(false)}>
+            add table metric
+          </button>
+          <button
+            onClick={() =>
+              onCustomMetricDrawerOpen(true, {
+                name: 'column_metric',
+                expression: 'SELECT 1',
+                columnName: 'address_id',
+              })
+            }>
+            edit column metric
+          </button>
+        </>
+      );
+    };
+
+    const renderProvider = async () => {
+      await act(async () => {
+        render(
+          <TableProfilerProvider
+            permissions={mockPermissions}
+            table={{
+              ...MOCK_TABLE,
+              testSuite: { id: 'suite-id', type: 'testSuite' },
+            }}>
+            <DrawerOpener />
+          </TableProfilerProvider>
+        );
+      });
+    };
+
+    it('opens one shared drawer for adding and editing, with a read-only profiler context', async () => {
+      await renderProvider();
+
+      expect(
+        screen.queryByTestId('custom-metric-drawer')
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByText('add table metric'));
+
+      expect(
+        await screen.findByTestId('drawer-column-metric')
+      ).toHaveTextContent('false');
+      expect(screen.getByTestId('drawer-metric')).toHaveTextContent('new');
+
+      // The preview reads the profiler's data (test summary, profiling state)…
+      await waitFor(() =>
+        expect(screen.getByTestId('drawer-column-tests')).toHaveTextContent('3')
+      );
+
+      expect(screen.getByTestId('drawer-profiling-enabled')).toHaveTextContent(
+        'false'
+      );
+      // …but not its permissions, so its metric graphs offer no edit/delete.
+      expect(screen.getByTestId('drawer-permissions')).toHaveTextContent(
+        'undefined'
+      );
+
+      fireEvent.click(screen.getByText('edit column metric'));
+
+      expect(screen.getByTestId('drawer-column-metric')).toHaveTextContent(
+        'true'
+      );
+      expect(screen.getByTestId('drawer-metric')).toHaveTextContent(
+        'column_metric'
+      );
+
+      fireEvent.click(screen.getByText('close drawer'));
+
+      expect(
+        screen.queryByTestId('custom-metric-drawer')
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Overall summary', () => {
+    const SummaryValues = () => {
+      const { overallSummary } = useContext(TableProfilerContext);
+
+      return (
+        <>
+          {overallSummary?.map((item) => (
+            <span data-testid={item.key} key={item.key}>
+              {item.value}
+            </span>
+          ))}
+        </>
+      );
+    };
+
+    const renderSummary = async (profile?: Record<string, unknown>) => {
+      (useParams as jest.Mock).mockReturnValue({ subTab: 'table-profile' });
+      (useFqn as jest.Mock).mockReturnValue({ fqn: 'sample.db.schema.table' });
+      (getLatestTableProfileByFqn as jest.Mock).mockResolvedValueOnce({
+        ...MOCK_TABLE,
+        profile,
+      });
+
+      await act(async () => {
+        render(
+          <TableProfilerProvider
+            permissions={mockPermissions}
+            table={MOCK_TABLE}>
+            <SummaryValues />
+          </TableProfilerProvider>
+        );
+      });
+    };
+
+    afterEach(() => {
+      (useParams as jest.Mock).mockReturnValue({ subTab: 'data-quality' });
+      (useFqn as jest.Mock).mockReturnValue('table1');
+    });
+
+    it('shows the no-data placeholder for row count, size and created date of a never-profiled table', async () => {
+      await renderSummary();
+
+      await waitFor(() =>
+        expect(getLatestTableProfileByFqn).toHaveBeenCalled()
+      );
+
+      expect(screen.getByTestId('row-count')).toHaveTextContent('--');
+      expect(screen.getByTestId('size')).toHaveTextContent('--');
+      expect(screen.getByTestId('created-date')).toHaveTextContent('--');
+    });
+
+    it('shows the profiled values, keeping a real zero row count', async () => {
+      await renderSummary({
+        timestamp: 1711084418157,
+        rowCount: 0,
+        sizeInByte: 2048,
+      });
+
+      await waitFor(() =>
+        expect(screen.getByTestId('size')).toHaveTextContent('2.00 KB')
+      );
+
+      expect(screen.getByTestId('row-count')).toHaveTextContent(/^0$/);
+    });
+
+    it('shows the placeholder for size when the profile has no sizeInByte', async () => {
+      await renderSummary({ timestamp: 1711084418157, rowCount: 1500 });
+
+      await waitFor(() =>
+        expect(screen.getByTestId('row-count')).toHaveTextContent('1,500')
+      );
+
+      expect(screen.getByTestId('size')).toHaveTextContent('--');
     });
   });
 });

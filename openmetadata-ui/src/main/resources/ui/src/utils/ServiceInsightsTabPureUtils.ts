@@ -105,6 +105,8 @@ export const getChartTypeForWidget = (chartType: SystemChartType) => {
       return SystemChartType.PIICoverage;
     case SystemChartType.AssetsWithTierLive:
       return SystemChartType.TierCoverage;
+    case SystemChartType.HealthyDataAssetsLive:
+      return SystemChartType.HealthyDataAssets;
     default:
       return chartType;
   }
@@ -134,52 +136,24 @@ export const getPlatformInsightsChartDataFormattingMethod =
     }
 
     const summaryChartData = chartsData[chartType];
-    const lastDay = last(summaryChartData?.results)?.day ?? 1;
+    const sortedResults = sortBy(summaryChartData.results, 'day');
+    const earliestDayData = first(sortedResults)?.count ?? 0;
+    const lastDayData = last(sortedResults)?.count ?? 0;
 
-    const sortedResults = sortBy(summaryChartData?.results, 'day');
-
-    let data = sortedResults.length >= 2 ? sortedResults : [];
-
-    if (summaryChartData?.results.length === 1) {
-      const previousDay = sortedResults[0].day - 86400000; // 1 day in milliseconds
-
-      data = [
-        {
-          day: previousDay,
-          count: 0,
-          group: sortedResults[0].group,
-          term: sortedResults[0].term,
-        },
-        {
-          day: lastDay,
-          count: sortedResults[0].count,
-          group: sortedResults[0].group,
-          term: sortedResults[0].term,
-        },
-      ];
-    }
-
-    // Data for the earliest day
-    const earliestDayData = first(data)?.count ?? 0;
-    // Data for the last day
-    const lastDayData = last(data)?.count ?? 0;
-
-    // Percentage change for the last 7 days
-    const percentageChangeOverall = round(
-      Math.abs(lastDayData - earliestDayData),
-      1
-    );
-
-    // This is true if the current data is greater than or equal to the earliest day data
-    const isIncreased = lastDayData >= earliestDayData;
+    // A single data point (one Data Insights run, or a live chart) has no earlier
+    // day to compare with, so it gets no change rather than a rise from zero.
+    const percentageChange =
+      sortedResults.length > 1
+        ? round(Math.abs(lastDayData - earliestDayData), 1)
+        : undefined;
 
     return {
       chartType: getChartTypeForWidget(chartType),
-      isIncreased,
-      percentageChange: percentageChangeOverall,
+      isIncreased: lastDayData >= earliestDayData,
+      percentageChange,
       currentPercentage: round(lastDayData, 1),
-      noRecords: summaryChartData?.results.every((item) => isEmpty(item)),
-      numberOfDays: data.length > 0 ? data.length - 1 : 0,
+      noRecords: summaryChartData.results.every((item) => isEmpty(item)),
+      numberOfDays: sortedResults.length - 1,
     };
   };
 
