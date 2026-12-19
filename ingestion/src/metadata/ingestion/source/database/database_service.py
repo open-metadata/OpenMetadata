@@ -22,6 +22,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 from sqlalchemy.engine import Inspector
 
+from metadata.core.connections.test_connection.scope import ProbeScope
 from metadata.domain.tags import TagCanonicalizer, TagDefinition, TagRegistry
 from metadata.generated.schema.api.data.createDatabase import CreateDatabaseRequest
 from metadata.generated.schema.api.data.createDatabaseSchema import (
@@ -957,6 +958,10 @@ class DatabaseServiceSource(TopologyRunnerMixin, Source, ABC):  # pylint: disabl
 
     def test_connection(self) -> None:
         if self._connection is not None:
+            # The startup test probes what this pipeline ingests, not the connection's own filters.
+            pipeline = getattr(self, "source_config", None)
+            if pipeline is not None:
+                self._connection.scope_to(ProbeScope.of_pipeline(pipeline, self.config.serviceName))
             run_test_connection(self.metadata, self._connection)
         else:
             test_connection_common(self.metadata, self.connection_obj, self.service_connection)
