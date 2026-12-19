@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,20 +33,27 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.AddTagToAssetsRequest;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
+import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.type.AssetCertification;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Paging;
@@ -57,6 +65,8 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.fluent.Databases;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpClient;
@@ -66,6 +76,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.util.BulkAssetsOperationResponse;
 
 /**
  * Integration tests for Tag entity operations.
@@ -3120,5 +3131,200 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
       assertThrows(
           Exception.class, () -> getEntityByName(previousFqn), "Old FQN no longer resolves");
     }
+  }
+
+  // ===================================================================
+  // BULK ADD/REMOVE TAG TO ASSETS — synchronous tag validation
+  // PUT /v1/tags/{id}/assets/add and /assets/remove are documented to return
+  // 404 when the tag id does not exist. The tag must be validated on the
+  // request thread (before the background job is queued) so an unknown,
+  // mistyped, or soft-deleted tag id fails fast instead of replying 200 + jobId.
+  // ===================================================================
+
+  @Test
+  void bulkAddTagToAssets_unknownTag_returns404(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    AddTagToAssetsRequest request = tagAssetsRequest();
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                client
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PUT,
+                        "/v1/tags/" + UUID.randomUUID() + "/assets/add",
+                        request,
+                        Void.class));
+    assertEquals(404, error.getStatusCode(), error.getMessage());
+    // G7: the 404 body is the standard CatalogGenericExceptionMapper envelope
+    // ({"message": "... is not found"}), the same shape GET /v1/tags/{id} returns.
+    assertResponseBodySaysNotFound(error);
+  }
+
+  @Test
+  void bulkRemoveTagFromAssets_unknownTag_returns404(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    AddTagToAssetsRequest request = tagAssetsRequest();
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                client
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PUT,
+                        "/v1/tags/" + UUID.randomUUID() + "/assets/remove",
+                        request,
+                        Void.class));
+    assertEquals(404, error.getStatusCode(), error.getMessage());
+    assertResponseBodySaysNotFound(error);
+  }
+
+  @Test
+  void bulkAddTagToAssets_softDeletedTag_returns404(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Tag tag = createTagUnder(createClassification(ns), ns, "tag_soft_deleted_add");
+    client.tags().delete(tag.getId().toString()); // default hardDelete=false -> soft delete
+
+    AddTagToAssetsRequest request = tagAssetsRequest();
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                client
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PUT,
+                        "/v1/tags/" + tag.getId() + "/assets/add",
+                        request,
+                        Void.class));
+    assertEquals(404, error.getStatusCode(), error.getMessage());
+  }
+
+  @Test
+  void bulkRemoveTagFromAssets_softDeletedTag_returns404(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Tag tag = createTagUnder(createClassification(ns), ns, "tag_soft_deleted_remove");
+    client.tags().delete(tag.getId().toString()); // default hardDelete=false -> soft delete
+
+    AddTagToAssetsRequest request = tagAssetsRequest();
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                client
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PUT,
+                        "/v1/tags/" + tag.getId() + "/assets/remove",
+                        request,
+                        Void.class));
+    assertEquals(404, error.getStatusCode(), error.getMessage());
+  }
+
+  @Test
+  void bulkAddTagToAssets_validTag_returns200AndAppliesThenRemovesTag(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Tag tag = createTagUnder(createClassification(ns), ns, "tag_assets_happy_path");
+    Table table = createTable(ns);
+    String tagFqn = tag.getFullyQualifiedName();
+
+    AddTagToAssetsRequest addRequest =
+        new AddTagToAssetsRequest()
+            .withDryRun(false)
+            .withAssets(List.of(table.getEntityReference()));
+
+    BulkAssetsOperationResponse started =
+        client
+            .getHttpClient()
+            .execute(
+                HttpMethod.PUT,
+                "/v1/tags/" + tag.getId() + "/assets/add",
+                addRequest,
+                BulkAssetsOperationResponse.class);
+    assertNotNull(started.getJobId(), "200 response must carry a jobId");
+    assertTrue(
+        started.getMessage() != null && started.getMessage().contains("initiated"),
+        "Unexpected started message: " + started.getMessage());
+
+    Awaitility.await("bulk add applies the tag to the table")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () ->
+                assertTrue(
+                    tagFqnsOf(client.tables().get(table.getId().toString(), "tags"))
+                        .contains(tagFqn),
+                    "table tags should include " + tagFqn));
+
+    BulkAssetsOperationResponse removed =
+        client
+            .getHttpClient()
+            .execute(
+                HttpMethod.PUT,
+                "/v1/tags/" + tag.getId() + "/assets/remove",
+                new AddTagToAssetsRequest()
+                    .withDryRun(false)
+                    .withAssets(List.of(table.getEntityReference())),
+                BulkAssetsOperationResponse.class);
+    assertNotNull(removed.getJobId(), "200 response must carry a jobId");
+
+    Awaitility.await("bulk remove drops the tag from the table")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () ->
+                assertFalse(
+                    tagFqnsOf(client.tables().get(table.getId().toString(), "tags"))
+                        .contains(tagFqn),
+                    "table tags should no longer include " + tagFqn));
+  }
+
+  private static AddTagToAssetsRequest tagAssetsRequest() {
+    return new AddTagToAssetsRequest()
+        .withDryRun(false)
+        .withAssets(
+            List.of(new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE)));
+  }
+
+  /**
+   * Asserts the thrown {@link OpenMetadataException} carries the standard "not found" error body
+   * produced by {@code CatalogGenericExceptionMapper} for an {@code EntityNotFoundException}.
+   */
+  private static void assertResponseBodySaysNotFound(OpenMetadataException error) {
+    String body =
+        error instanceof org.openmetadata.sdk.exceptions.ApiException apiError
+            ? apiError.getResponseBody()
+            : error.getMessage();
+    assertNotNull(body, "404 response must carry a body");
+    assertTrue(
+        body.toLowerCase(Locale.ROOT).contains("not found"),
+        "404 body should mention 'not found'; was: " + body);
+  }
+
+  private static Set<String> tagFqnsOf(Table table) {
+    return listOrEmpty(table.getTags()).stream()
+        .map(TagLabel::getTagFQN)
+        .collect(Collectors.toSet());
+  }
+
+  private Table createTable(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    Database database =
+        Databases.create().name(ns.prefix("db")).in(service.getFullyQualifiedName()).execute();
+    DatabaseSchema schema = DatabaseSchemaTestFactory.create(ns, database.getFullyQualifiedName());
+    CreateTable createTable =
+        new CreateTable()
+            .withName(ns.prefix("table"))
+            .withDatabaseSchema(schema.getFullyQualifiedName())
+            .withColumns(
+                List.of(
+                    new Column()
+                        .withName("id")
+                        .withDataType(ColumnDataType.BIGINT)
+                        .withDescription("ID column")));
+    return SdkClients.adminClient().tables().create(createTable);
   }
 }
