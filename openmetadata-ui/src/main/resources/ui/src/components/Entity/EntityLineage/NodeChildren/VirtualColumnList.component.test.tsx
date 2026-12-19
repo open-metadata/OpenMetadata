@@ -13,7 +13,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { LINEAGE_CHILD_ITEMS_PER_PAGE } from '../../../../constants/Lineage.constants';
-import { Column } from '../../../../generated/entity/data/table';
+import { Column, DataType } from '../../../../generated/entity/data/table';
 import { TestSummary } from '../../../../generated/tests/testCase';
 import VirtualColumnList, {
   VirtualColumnListProps,
@@ -23,8 +23,8 @@ jest.mock('@openmetadata/ui-core-components', () => ({
   ButtonUtility: jest
     .fn()
     .mockImplementation(
-      ({ children, onClick, disabled, 'data-testid': testId }) => (
-        <button data-testid={testId} disabled={disabled} onClick={onClick}>
+      ({ children, onClick, isDisabled, 'data-testid': testId }) => (
+        <button data-testid={testId} disabled={isDisabled} onClick={onClick}>
           {children}
         </button>
       )
@@ -46,14 +46,16 @@ jest.mock('../CustomNode.utils', () => ({
   ColumnContent: ({
     column,
     className,
+    parentPath,
   }: {
     column: Column;
     className: string;
+    parentPath?: string;
   }) => (
     <div
       className={className}
       data-testid={`column-${column.fullyQualifiedName}`}>
-      {column.name}
+      {parentPath ? `${parentPath}.${column.name}` : column.name}
     </div>
   ),
 }));
@@ -61,7 +63,7 @@ jest.mock('../CustomNode.utils', () => ({
 const createColumn = (name: string, fqn: string): Column => ({
   name,
   fullyQualifiedName: fqn,
-  dataType: 'VARCHAR',
+  dataType: DataType.Varchar,
   dataTypeDisplay: 'varchar',
 });
 
@@ -73,7 +75,6 @@ const createFlatItem = (column: Column, depth = 0) => ({
 describe('VirtualColumnList', () => {
   const defaultProps: VirtualColumnListProps = {
     flatItems: [],
-    isConnectable: true,
     isLoading: false,
     nodeId: 'test-node',
     showDataObservabilitySummary: false,
@@ -329,6 +330,56 @@ describe('VirtualColumnList', () => {
         screen.getByTestId(`column-${item.fullyQualifiedName}`)
       ).toBeInTheDocument();
     });
+  });
+
+  it('shows nested columns by leaf name while the hierarchy is visible', () => {
+    const flatItems = [
+      createFlatItem(
+        createColumn('customer_id', 'svc.model.Orders.customer_id'),
+        1
+      ),
+    ];
+
+    render(
+      <VirtualColumnList
+        {...defaultProps}
+        entityFqn="svc.model"
+        flatItems={flatItems}
+      />
+    );
+
+    expect(
+      screen.getByTestId('column-svc.model.Orders.customer_id')
+    ).toHaveTextContent(/^customer_id$/);
+  });
+
+  it('qualifies same-named nested columns with their parent path when flattened', () => {
+    const flatItems = [
+      createFlatItem(
+        createColumn('customer_id', 'svc.model.Orders.customer_id'),
+        1
+      ),
+      createFlatItem(
+        createColumn('customer_id', 'svc.model.Customers.customer_id'),
+        1
+      ),
+    ];
+
+    render(
+      <VirtualColumnList
+        {...defaultProps}
+        showChildPath
+        entityFqn="svc.model"
+        flatItems={flatItems}
+      />
+    );
+
+    expect(
+      screen.getByTestId('column-svc.model.Orders.customer_id')
+    ).toHaveTextContent('Orders.customer_id');
+    expect(
+      screen.getByTestId('column-svc.model.Customers.customer_id')
+    ).toHaveTextContent('Customers.customer_id');
   });
 
   it('handles empty traced columns set', () => {

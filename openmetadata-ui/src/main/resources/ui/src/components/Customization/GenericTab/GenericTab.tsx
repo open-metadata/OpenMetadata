@@ -14,8 +14,10 @@ import classNames from 'classnames';
 import React, { useCallback, useMemo } from 'react';
 import RGL, { ReactGridLayoutProps, WidthProvider } from 'react-grid-layout';
 import {
+  CUSTOM_TAB_GRID_PADDING,
   GRID_ROW_HEIGHT,
   GRID_VERTICAL_MARGIN,
+  TAB_GRID_PADDING,
 } from '../../../constants/CustomizeWidgets.constants';
 import { DetailPageWidgetKeys } from '../../../enums/CustomizeDetailPage.enum';
 import { PageType } from '../../../generated/system/ui/page';
@@ -30,16 +32,11 @@ const ReactGridLayout = WidthProvider(RGL) as React.ComponentType<
   ReactGridLayoutProps & { children?: React.ReactNode }
 >;
 
-export type GenericTabVariant = 'default' | 'flat';
-
 interface GenericTabProps {
   type: PageType;
-  // 'flat' drops the left-panel frame card so the sole widget (e.g. the
-  // Description on Domain/Data Product) stands on its own. Defaults to 'default'.
-  variant?: GenericTabVariant;
 }
 
-export const GenericTab = ({ type, variant = 'default' }: GenericTabProps) => {
+export const GenericTab = ({ type }: GenericTabProps) => {
   const { layout, updateWidgetHeight } = useGenericContext();
 
   const handleHeightChange = useCallback(
@@ -67,7 +64,7 @@ export const GenericTab = ({ type, variant = 'default' }: GenericTabProps) => {
         </div>
       );
     });
-  }, [layout, type]);
+  }, [layout, type, handleHeightChange]);
 
   // For default tabs we have rigid layout where we are not applying any bg to container
   // So we need to check if left panel is present to apply bg to container
@@ -88,20 +85,14 @@ export const GenericTab = ({ type, variant = 'default' }: GenericTabProps) => {
       autoSize
       useCSSTransforms
       verticalCompact
-      className={classNames('grid-container tw:dark:bg-transparent', {
-        'tw:bg-primary': variant !== 'flat',
+      className={classNames('grid-container', {
         'custom-tab': !leftSideWidgetPresent,
         'height-auto': type === PageType.Glossary,
-        'flat-left-panel': variant === 'flat',
       })}
       cols={8}
-      // react-grid-layout rounds each item's `left` and `width` independently, so
-      // although the two exact values sum to the container width, each rounding
-      // can add just under half a pixel and the last column can land 1px past the
-      // container -- taking the widget card's right border with it. A 1px
-      // horizontal containerPadding pulls the exact right edge in to
-      // `width - 1`, which the rounding can never exceed.
-      containerPadding={[1, 0]}
+      containerPadding={
+        leftSideWidgetPresent ? TAB_GRID_PADDING : CUSTOM_TAB_GRID_PADDING
+      }
       isDraggable={false}
       isResizable={false}
       margin={[GRID_VERTICAL_MARGIN, GRID_VERTICAL_MARGIN]}

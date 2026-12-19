@@ -13,8 +13,6 @@
 
 package org.openmetadata.service.resources.bots;
 
-import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
-
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -53,7 +51,6 @@ import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.entity.Bot;
-import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
@@ -69,11 +66,11 @@ import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.IdentityEndpoint;
 import org.openmetadata.service.security.SecurityUtil;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.seeding.EssentialSeeds;
 import org.openmetadata.service.seeding.SeedDataGate;
-import org.openmetadata.service.util.UserUtil;
 
 @Slf4j
 @Path("/v1/bots")
@@ -113,30 +110,10 @@ public class BotResource extends EntityResource<Bot, BotRepository> {
     essentialSeeds.register(Entity.USER, botUsers.stream().map(User::getName).toList());
     essentialSeeds.register(Entity.BOT, bots.stream().map(Bot::getName).toList());
     essentialSeeds.seedEach(
-        Entity.USER, botUsers, User::getName, user -> seedBotUser(user, domain));
+        Entity.USER, botUsers, User::getName, user -> BotUserSeeder.seed(user, domain));
     if (SeedDataGate.getInstance().shouldSeed()) {
       essentialSeeds.seedEach(Entity.BOT, bots, Bot::getName, bot -> seedBot(bot, userRepository));
     }
-  }
-
-  private static void seedBotUser(User botUser, String domain) {
-    // Seeded grant applies on first creation only: UserUpdater preserves the stored value on
-    // every subsequent PUT, so restarts never upgrade an already-created bot's token holders.
-    User user =
-        UserUtil.user(botUser.getName(), domain, botUser.getName())
-            .withIsBot(true)
-            .withIsAdmin(false)
-            .withAllowImpersonation(botUser.getAllowImpersonation());
-    user.setRoles(
-        listOrEmpty(botUser.getRoles()).stream().map(BotResource::toRoleReference).toList());
-    UserUtil.addOrUpdateBotUser(user);
-  }
-
-  private static EntityReference toRoleReference(EntityReference roleReference) {
-    Role role =
-        Entity.getEntityByName(
-            Entity.ROLE, roleReference.getName(), "id", Include.NON_DELETED, true);
-    return role.getEntityReference();
   }
 
   private void seedBot(Bot bot, UserRepository userRepository) {
@@ -312,6 +289,7 @@ public class BotResource extends EntityResource<Bot, BotRepository> {
     return super.getVersionInternal(securityContext, id, version);
   }
 
+  @IdentityEndpoint
   @POST
   @Operation(
       operationId = "createBot",
@@ -336,6 +314,7 @@ public class BotResource extends EntityResource<Bot, BotRepository> {
         impersonationChange, updatedBy, () -> create(uriInfo, securityContext, bot));
   }
 
+  @IdentityEndpoint
   @PUT
   @Operation(
       operationId = "createOrUpdateBot",
@@ -360,6 +339,7 @@ public class BotResource extends EntityResource<Bot, BotRepository> {
         impersonationChange, updatedBy, () -> createOrUpdate(uriInfo, securityContext, bot));
   }
 
+  @IdentityEndpoint
   @PATCH
   @Path("/{id}")
   @Operation(
@@ -388,6 +368,7 @@ public class BotResource extends EntityResource<Bot, BotRepository> {
     return patchInternal(uriInfo, securityContext, id, patch);
   }
 
+  @IdentityEndpoint
   @PATCH
   @Path("/name/{fqn}")
   @Operation(
@@ -417,6 +398,7 @@ public class BotResource extends EntityResource<Bot, BotRepository> {
     return patchInternal(uriInfo, securityContext, fqn, patch);
   }
 
+  @IdentityEndpoint
   @DELETE
   @Path("/{id}")
   @Operation(
@@ -439,6 +421,7 @@ public class BotResource extends EntityResource<Bot, BotRepository> {
     return delete(uriInfo, securityContext, id, true, hardDelete);
   }
 
+  @IdentityEndpoint
   @DELETE
   @Path("/async/{id}")
   @Operation(
@@ -461,6 +444,7 @@ public class BotResource extends EntityResource<Bot, BotRepository> {
     return deleteByIdAsync(uriInfo, securityContext, id, true, hardDelete);
   }
 
+  @IdentityEndpoint
   @DELETE
   @Path("/name/{name}")
   @Operation(
@@ -485,6 +469,7 @@ public class BotResource extends EntityResource<Bot, BotRepository> {
         uriInfo, securityContext, EntityInterfaceUtil.quoteName(name), true, hardDelete);
   }
 
+  @IdentityEndpoint
   @PUT
   @Path("/restore")
   @Operation(

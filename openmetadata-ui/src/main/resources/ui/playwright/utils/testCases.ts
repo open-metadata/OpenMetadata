@@ -14,11 +14,11 @@ import { APIRequestContext, expect, Page, Response } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  RUN_TEST_CASE_BUTTON_TEST_ID,
   TEST_CASE_LAST_RUN_BANNER_TEST_IDS,
   type TestCaseLastRunBannerStatus,
 } from '../constant/dataQuality';
 import { TableClass } from '../support/entity/TableClass';
+import { okJson } from './apiResponse';
 import {
   fetchCompletedCsvAsyncJobResult,
   getApiContext,
@@ -35,26 +35,6 @@ import {
   suppressCsvJobsTray,
 } from './importUtils';
 import { waitForResponseWithStatus } from './waitHelpers';
-
-export const getFailedRowsData = (table: TableClass) => {
-  const columns = table.entity.columns.map((col) => col.name);
-  const columnCount = columns.length;
-  const sampleRows = [
-    ['2345', 'facf92d7-05ea-43d2-ba2a-067d63dee60c', 'Amber Albert'],
-    ['3456', 'd4e5f6a7-8b9c-4d0e-9c2b-fa3e4c5d6e7f', 'John Doe'],
-    ['4567', 'b2d112f5-5d7e-4b11-9c0e-490f8a5a8b5a', 'Jane Smith'],
-  ];
-
-  return {
-    columns,
-    rows: sampleRows.map((row) => {
-      if (row.length < columnCount) {
-        return [...row, ...Array(columnCount - row.length).fill('-')];
-      }
-      return row.slice(0, columnCount);
-    }),
-  };
-};
 
 export const verifyTestCaseLastRunBanner = async (
   page: Page,
@@ -88,25 +68,6 @@ const createCsvExportDownload = (
   },
   text: async () => csvContent,
 });
-
-export const setupTestCaseWithFailedRows = async (
-  apiContext: APIRequestContext,
-  table: TableClass
-) => {
-  const testCaseId = table.testCasesResponseData[0].id;
-  const testCaseFqn = table.testCasesResponseData[0].fullyQualifiedName;
-
-  await table.addTestCaseResult(apiContext, testCaseFqn, {
-    result: 'Test failed with sample data',
-    testCaseStatus: 'Failed',
-    timestamp: Date.now(),
-  });
-
-  await apiContext.put(
-    `/api/v1/dataQuality/testCases/${testCaseId}/failedRowsSample`,
-    { data: getFailedRowsData(table) }
-  );
-};
 
 export const deleteTestCase = async (page: Page, testCaseName: string) => {
   await page.getByTestId(`action-dropdown-${testCaseName}`).click();
@@ -142,29 +103,6 @@ export const submitTestCaseForm = async (page: Page) => {
 
   return response;
 };
-
-export const waitForPermissionsResponse = (page: Page) =>
-  waitForResponseWithStatus(
-    page,
-    (res) => {
-      const url = res.url();
-      return (
-        url.includes('/api/v1/permissions') &&
-        !url.includes('/api/v1/permissions/table/name/') &&
-        res.request().method() === 'GET'
-      );
-    },
-    200
-  );
-
-export const waitForTableEntityPermissionsResponse = (page: Page) =>
-  waitForResponseWithStatus(
-    page,
-    (res) =>
-      res.url().includes('/api/v1/permissions/table/name/') &&
-      res.request().method() === 'GET',
-    200
-  );
 
 export const waitForTestCaseListResponse = (page: Page) =>
   waitForResponseWithStatus(
@@ -219,14 +157,6 @@ export const confirmIngestionPipelineHardDelete = async (page: Page) => {
   await deleteResponse;
 };
 
-export const visitTestSuitesPage = async (page: Page) => {
-  const listPromise = waitForTestSuiteListResponse(page);
-  await page.goto('/data-quality/test-suites', {
-    waitUntil: 'domcontentloaded',
-  });
-  await listPromise;
-};
-
 export const waitForTestSuiteDetailsResponse = (page: Page) =>
   waitForResponseWithStatus(
     page,
@@ -235,17 +165,6 @@ export const waitForTestSuiteDetailsResponse = (page: Page) =>
       res.url().includes('/api/v1/dataQuality/testSuites/'),
     200
   );
-
-export const visitTestSuiteDetailsPage = async (
-  page: Page,
-  suiteFqn: string
-) => {
-  const detailsPromise = waitForTestSuiteDetailsResponse(page);
-  await page.goto(`/test-suites/${encodeURIComponent(suiteFqn)}`, {
-    waitUntil: 'domcontentloaded',
-  });
-  await detailsPromise;
-};
 
 export const waitForFailedRowsSampleResponse = (page: Page) =>
   waitForResponseWithStatus(
@@ -286,7 +205,7 @@ export const verifyIncidentBreadcrumbsFromTablePageRedirect = async (
     name: tableName,
   } = table.entityResponseData;
 
-  if (!service || !database || !databaseSchema) {
+  if (!service?.name || !database?.name || !databaseSchema?.name) {
     throw new Error(
       `Table metadata (service, database, or databaseSchema) is missing for ${table.entity.name}`
     );
@@ -323,46 +242,6 @@ export const verifyIncidentBreadcrumbsFromTablePageRedirect = async (
   );
   await breadcrumb.getByRole('link', { name: tableName }).click();
   await Promise.all([tableResponsePromise, testCaseResponsePromise]);
-};
-
-export const findSystemTestDefinition = async (page: Page) => {
-  const responsePromise = page.waitForResponse(
-    (response) =>
-      response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-      response.request().method() === 'GET'
-  );
-
-  await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-  let response = await responsePromise;
-  let data = await response.json();
-
-  while (true) {
-    const systemTest = data.data.find(
-      (def: { provider: string }) => def.provider === 'system'
-    );
-
-    if (systemTest) {
-      return systemTest;
-    }
-
-    const nextButton = page.getByTestId('next');
-
-    if ((await nextButton.isVisible()) && (await nextButton.isEnabled())) {
-      const nextResponsePromise = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'GET'
-      );
-      await nextButton.click();
-      response = await nextResponsePromise;
-      data = await response.json();
-      await page.getByTestId('test-definition-table').waitFor({
-        state: 'visible',
-      });
-    } else {
-      throw new Error('System test definition not found');
-    }
-  }
 };
 
 /**
@@ -404,17 +283,6 @@ export const visitTestSuitePage = async (page: Page, testSuiteFqn: string) => {
   await page.getByTestId('manage-button').waitFor({
     state: 'visible',
   });
-};
-
-/**
- * Navigate to global data quality test cases page
- * @param page - Playwright page object
- */
-export const navigateToGlobalDataQuality = async (page: Page) => {
-  await page.goto('/data-quality/test-cases', {
-    waitUntil: 'domcontentloaded',
-  });
-  await page.getByTestId('manage-button').waitFor();
 };
 
 /**
@@ -465,45 +333,6 @@ export const navigateToImportPage = async (
 };
 
 /**
- * Upload CSV file and wait for processing
- * @param page - Playwright page object
- * @param filePath - Path to CSV file
- */
-export const uploadCSVFile = async (page: Page, filePath: string) => {
-  await page.locator('[type="file"]').waitFor({ state: 'attached' });
-  await page.setInputFiles('[type="file"]', filePath);
-  await startCsvPreviewAndWaitForGrid(page);
-};
-
-/**
- * Validate import grid is visible with all expected elements
- * @param page - Playwright page object
- */
-export const validateImportGrid = async (page: Page) => {
-  await expect(page.getByRole('grid')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Next' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Previous' })).toBeVisible();
-  await expect(page.getByTestId('add-row-btn')).toBeVisible();
-};
-
-/**
- * Wait for async import response and proceed to validation
- * @param page - Playwright page object
- */
-export const waitForImportAsyncResponse = async (page: Page) => {
-  const asyncImportResponse = page.waitForResponse(
-    (response) =>
-      response.url().includes('/api/v1/dataQuality/testCases/name') &&
-      response.url().includes('importAsync') &&
-      response.url().includes('dryRun=true') &&
-      response.url().includes('recursive=true') &&
-      response.request().method() === 'PUT'
-  );
-  await page.getByRole('button', { name: 'Next' }).click();
-  await asyncImportResponse;
-};
-
-/**
  * Verify page access based on user permissions
  * @param page - Playwright page object
  * @param url - URL to navigate to
@@ -540,73 +369,6 @@ export const verifyPageAccess = async (
     const isRedirected = currentUrl.includes('404');
     expect(isRedirected).toBeTruthy();
   }
-};
-
-/**
- * Verify button visibility in manage menu
- * @param page - Playwright page object
- * @param buttons - Object specifying which buttons should be visible
- */
-export const verifyButtonVisibility = async (
-  page: Page,
-  buttons: {
-    export?: boolean;
-    import?: boolean;
-    bulkEdit?: boolean;
-  }
-) => {
-  if (buttons.export !== undefined) {
-    if (buttons.export) {
-      await expect(page.getByTestId('export-button')).toBeVisible();
-    } else {
-      await expect(page.getByTestId('export-button')).not.toBeVisible();
-    }
-  }
-
-  if (buttons.import !== undefined) {
-    if (buttons.import) {
-      await expect(page.getByTestId('import-button')).toBeVisible();
-    } else {
-      await expect(page.getByTestId('import-button')).not.toBeVisible();
-    }
-  }
-
-  if (buttons.bulkEdit !== undefined) {
-    if (buttons.bulkEdit) {
-      await expect(page.getByTestId('bulk-edit-button')).toBeVisible();
-    } else {
-      await expect(page.getByTestId('bulk-edit-button')).not.toBeVisible();
-    }
-  }
-};
-
-/**
- * Navigate to bulk edit page and wait for grid to load
- * @param page - Playwright page object
- */
-export const navigateToBulkEditPage = async (page: Page) => {
-  await page.getByTestId('bulk-edit-button').click();
-  await waitForAllLoadersToDisappear(page);
-  await expect(page.locator('.rdg-header-row')).toBeVisible();
-};
-
-/**
- * Cancel bulk edit and wait for redirect
- * @param page - Playwright page object
- * @param expectedUrl - Expected URL after cancel
- */
-export const cancelBulkEditAndVerifyRedirect = async (
-  page: Page,
-  expectedUrl: string
-) => {
-  const cancelButton = page.getByRole('button', { name: /cancel/i });
-  const testCaseListResponse = page.waitForResponse(
-    '/api/v1/dataQuality/testCases/search/list*'
-  );
-  await cancelButton.click();
-  await testCaseListResponse;
-
-  expect(page.url()).toContain(expectedUrl);
 };
 
 /**
@@ -815,7 +577,7 @@ export const performE2EExportImportFlow = async (
     });
 
     const cellDetails = page.locator('.rdg-cell-details');
-    await expect(cellDetails.nth(0)).toContainText('Entity created');
+    await expect(cellDetails.nth(0)).toContainText('Entity updated');
     await expect(cellDetails.nth(1)).toContainText('Entity created');
     await expect(cellDetails.nth(2)).toContainText(
       '#FIELD_REQUIRED: Field 1 is required'
@@ -902,8 +664,8 @@ export const performE2EExportImportFlow = async (
     });
 
     const cellDetails = page.locator('.rdg-cell-details');
-    await expect(cellDetails.nth(0)).toContainText('Entity created');
-    await expect(cellDetails.nth(1)).toContainText('Entity created');
+    await expect(cellDetails.nth(0)).toContainText('Entity updated');
+    await expect(cellDetails.nth(1)).toContainText('Entity updated');
 
     // Click Update button
     const bulkEditUpdateResponse = page.waitForResponse(
@@ -997,44 +759,116 @@ export const createUnscheduledTestSuitePipeline = async (
   return { id: id as string, name: name as string };
 };
 
-export const patchIngestionPipeline = async (
-  apiContext: APIRequestContext,
-  pipelineId: string,
-  path: string,
-  value: unknown
-) => {
-  const patchResponse = await apiContext.patch(
-    `/api/v1/services/ingestionPipelines/${pipelineId}`,
-    {
-      data: [{ op: 'add', path, value }],
-      headers: { 'Content-Type': 'application/json-patch+json' },
-    }
-  );
-  expect(patchResponse.status()).toBe(200);
-};
-
-export const isPipelinePermissionResponse =
-  (pipelineName: string) => (response: Response) =>
-    response.url().includes('/api/v1/permissions/ingestionPipeline/name/') &&
-    response.url().includes(pipelineName);
-
 export const isRunTestCaseResponse = (response: Response) =>
   response.url().endsWith('/api/v1/services/ingestionPipelines/run') &&
   response.request().method() === 'POST';
 
-export const expectRunTestCaseDisabledWithReason = async (
+/**
+ * Creates a table-level test definition plus one test case that uses it, runs
+ * `check` once the test case search index lists it under that definition (the
+ * details panel reads its linked test cases from that index), and always cleans
+ * up whatever was created, even when a step fails part-way.
+ */
+export const withTestDefinitionAndTestCase = async (
   page: Page,
-  reason: string
+  check: (data: {
+    definitionFqn: string;
+    testCaseName: string;
+  }) => Promise<void>
 ) => {
-  const reasonTrigger = page.getByRole('group', { name: reason });
+  const { apiContext, afterAction } = await getApiContext(page);
+  const table = new TableClass();
+  let definitionId: string | undefined;
 
-  await expect(page.getByTestId(RUN_TEST_CASE_BUTTON_TEST_ID)).toBeDisabled();
-  await expect(reasonTrigger).toBeVisible();
+  try {
+    const definition = await okJson<{ id: string; fullyQualifiedName: string }>(
+      await apiContext.post('/api/v1/dataQuality/testDefinitions', {
+        data: {
+          name: `pwTestDefinitionDetails${uuid()}`,
+          description: 'Playwright test definition details',
+          entityType: 'TABLE',
+          testPlatforms: ['OpenMetadata'],
+        },
+      }),
+      'withTestDefinitionAndTestCase'
+    );
+    definitionId = definition.id;
+    const testCase = await table.createTestCase(apiContext, {
+      testDefinition: definition.fullyQualifiedName,
+      parameterValues: [],
+    });
 
-  // React Aria opens a tooltip on hover only once a pointer press has happened on
-  // the page, which a freshly loaded page has not seen; keyboard focus opens it
-  // regardless, and reaching the reason by keyboard is what the wrapper is for.
-  await reasonTrigger.focus();
+    await expect
+      .poll(
+        async () => {
+          const response = await apiContext.get(
+            '/api/v1/dataQuality/testCases/search/list',
+            { params: { testDefinition: definition.fullyQualifiedName } }
+          );
 
-  await expect(page.getByRole('tooltip')).toHaveText(reason);
+          return (await response.json()).paging?.total;
+        },
+        { timeout: 60_000 }
+      )
+      .toBe(1);
+
+    await check({
+      definitionFqn: definition.fullyQualifiedName,
+      testCaseName: testCase.name,
+    });
+  } finally {
+    if (table.entityResponseData?.id) {
+      await table.delete(apiContext);
+    }
+    if (definitionId) {
+      await apiContext.delete(
+        `/api/v1/dataQuality/testDefinitions/${definitionId}?hardDelete=true&recursive=true`
+      );
+    }
+    await afterAction();
+  }
+};
+
+/**
+ * Opens the Test Library at `libraryPath`, searches for the definition and
+ * clicks its name, then checks the details panel lists `testCaseName` and
+ * closes it.
+ */
+export const openTestDefinitionDetailsFromLibrary = async (
+  page: Page,
+  libraryPath: string,
+  definitionFqn: string,
+  testCaseName: string
+) => {
+  await page.goto(libraryPath, { waitUntil: 'domcontentloaded' });
+  await waitForAllLoadersToDisappear(page);
+
+  const searchResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+      response.url().includes(`q=${definitionFqn}`)
+  );
+  await page.getByTestId('test-definition-search').fill(definitionFqn);
+  await searchResponse;
+
+  const testCasesResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/v1/dataQuality/testCases/search/list') &&
+      response.url().includes(`testDefinition=${definitionFqn}`)
+  );
+  await page.getByRole('button', { name: definitionFqn, exact: true }).click();
+  await testCasesResponse;
+
+  const panel = page.getByRole('dialog', { name: 'Test Definition' });
+  await expect(panel.getByTestId('test-definition-overview')).toContainText(
+    'Playwright test definition details'
+  );
+  await expect(
+    panel.getByRole('link', { name: testCaseName, exact: true })
+  ).toBeVisible();
+  // The panel opens over the list, so the URL stays on the Test Library.
+  await expect(page).toHaveURL(new RegExp(`${libraryPath}(\\?|$)`));
+
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await expect(panel).not.toBeVisible();
 };

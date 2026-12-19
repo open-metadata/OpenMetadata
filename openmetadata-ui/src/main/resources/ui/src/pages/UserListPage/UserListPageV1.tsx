@@ -18,19 +18,17 @@ import {
   Grid,
   SimpleModal,
   Toggle,
-  Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { Restore, Trash01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { capitalize, isEmpty } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { ReactComponent as IconDelete } from '../../assets/svg/ic-delete.svg';
-import { ReactComponent as IconRestore } from '../../assets/svg/ic-restore.svg';
 import DeleteEntityModal from '../../components/common/DeleteWidget/DeleteEntityModal';
-import ErrorPlaceHolder from '../../components/common/ErrorWithPlaceholder/ErrorPlaceHolder';
-import FilterTablePlaceHolder from '../../components/common/ErrorWithPlaceholder/FilterTablePlaceHolder';
+import CreatePlaceholder from '../../components/common/EmptyPlaceholder/CreatePlaceholder';
+import NoSearchResultsPlaceholder from '../../components/common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { PagingHandlerParams } from '../../components/common/NextPrevious/NextPrevious.interface';
 import { ColumnsType } from '../../components/common/Table/Table.interface';
 import Table from '../../components/common/Table/TableV2';
@@ -48,7 +46,6 @@ import { ADMIN_ONLY_ACTION } from '../../constants/HelperTextUtil';
 import { LEARNING_PAGE_IDS } from '../../constants/Learning.constants';
 import { PAGE_HEADERS } from '../../constants/PageHeaders.constant';
 import { useLimitStore } from '../../context/LimitsProvider/useLimitsStore';
-import { ERROR_PLACEHOLDER_TYPE } from '../../enums/common.enum';
 import { EntityType, TabSpecificField } from '../../enums/entity.enum';
 import { SearchIndex } from '../../enums/search.enum';
 import { User } from '../../generated/entity/teams/user';
@@ -69,7 +66,6 @@ import { getTermQuery } from '../../utils/SearchPureUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import { commonUserDetailColumns } from '../../utils/Users.util';
-import './user-list-page-v1.less';
 
 const extractSource = <T,>({ _source }: { _source: T }): T => _source;
 
@@ -90,6 +86,7 @@ const UserListPageV1 = () => {
 
   const [isLoading, setIsLoading] = useState(false);
   const latestSearchIdRef = useRef(0);
+  const latestListRequestRef = useRef(0);
   const {
     filters: { isDeleted, user: searchValue },
     setFilters,
@@ -121,7 +118,17 @@ const UserListPageV1 = () => {
     [tab]
   );
 
-  const fetchUsersList = async (params: UsersQueryParams) => {
+  /**
+   * Fetches a page of the list. Resolves to its users, or to `undefined` when
+   * the request failed or a newer one superseded it (its response is dropped,
+   * so a late answer never overwrites the list on screen).
+   */
+  const fetchUsersList = async (
+    params: UsersQueryParams
+  ): Promise<User[] | undefined> => {
+    const requestId = ++latestListRequestRef.current;
+    const isLatest = () => requestId === latestListRequestRef.current;
+    let users: User[] | undefined;
     setIsDataLoading(true);
     try {
       const { data, paging: userPaging } = await getUsers({
@@ -134,17 +141,26 @@ const UserListPageV1 = () => {
         limit: pageSize,
         ...params,
       });
-      setUserList(data);
-      handlePagingChange(userPaging);
+      if (isLatest()) {
+        users = data;
+        setUserList(data);
+        handlePagingChange(userPaging);
+      }
     } catch (error) {
-      showErrorToast(
-        error as AxiosError,
-        t('server.entity-fetch-error', {
-          entity: t('label.user'),
-        })
-      );
+      if (isLatest()) {
+        showErrorToast(
+          error as AxiosError,
+          t('server.entity-fetch-error', {
+            entity: t('label.user'),
+          })
+        );
+      }
     }
-    setIsDataLoading(false);
+    if (isLatest()) {
+      setIsDataLoading(false);
+    }
+
+    return users;
   };
 
   const userQuerySearch = (
@@ -262,23 +278,40 @@ const UserListPageV1 = () => {
     }
   }, [searchValue, currentPage, isDeleted]);
 
-  useEffect(() => {
-    if (searchValue) {
-      return;
-    }
+  const fetchCurrentUsersPage = () => {
     const { cursorType, cursorValue } = pagingCursor ?? {};
 
-    if (cursorType && cursorValue) {
-      fetchUsersList({
-        isAdmin: isAdminPage,
-        include: isDeleted ? Include.Deleted : Include.NonDeleted,
-        [cursorType]: cursorValue,
-      });
+    return fetchUsersList({
+      isAdmin: isAdminPage,
+      include: isDeleted ? Include.Deleted : Include.NonDeleted,
+      ...(cursorType && cursorValue ? { [cursorType]: cursorValue } : {}),
+    });
+  };
+
+  /**
+   * A delete or restore changes no filter, so no effect refetches the list.
+   * With a search, clearing it brings back the list from page 1. Without one,
+   * refetch the page on screen; if that page is now empty (its only user left
+   * the list), go back to the first page. The e2e helpers rely on the list
+   * refetch: ADR:2026-12-03-users-list-refresh-after-delete-clears-search-or-refetches-page.
+   */
+  const refreshUserList = async () => {
+    if (searchValue) {
+      handleSearch('');
     } else {
-      fetchUsersList({
-        isAdmin: isAdminPage,
-        include: isDeleted ? Include.Deleted : Include.NonDeleted,
-      });
+      const users = await fetchCurrentUsersPage();
+      if (users?.length === 0 && currentPage > INITIAL_PAGING_VALUE) {
+        handlePageChange(INITIAL_PAGING_VALUE, {
+          cursorType: null,
+          cursorValue: undefined,
+        });
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!searchValue) {
+      fetchCurrentUsersPage();
     }
   }, [pageSize, isAdminPage, searchValue, isDeleted, pagingCursor]);
 
@@ -298,7 +331,7 @@ const UserListPageV1 = () => {
     try {
       const data = await restoreUser(selectedUser.id);
       if (data) {
-        handleSearch('');
+        refreshUserList();
         showSuccessToast(
           t('message.entity-restored-success', { entity: t('label.user') })
         );
@@ -337,51 +370,43 @@ const UserListPageV1 = () => {
             gap={2}
             itemClassName="layout-space-item">
             {showRestore && (
-              <Tooltip
-                arrow
-                placement={isAdminUser ? 'bottom' : 'left'}
-                title={
+              <ButtonUtility
+                data-testid={`restore-user-btn-${record.name}`}
+                icon={Restore}
+                isDisabled={!isAdminUser}
+                size="lg"
+                tooltip={
                   isAdminUser
                     ? t('label.restore-entity', {
                         entity: t('label.user'),
                       })
                     : t(ADMIN_ONLY_ACTION)
-                }>
-                <ButtonUtility
-                  color="tertiary"
-                  data-testid={`restore-user-btn-${record.name}`}
-                  icon={IconRestore}
-                  isDisabled={!isAdminUser}
-                  size="sm"
-                  onClick={() => {
-                    setSelectedUser(record);
-                    setShowReactiveModal(true);
-                  }}
-                />
-              </Tooltip>
+                }
+                tooltipPlacement={isAdminUser ? 'bottom' : 'left'}
+                onClick={() => {
+                  setSelectedUser(record);
+                  setShowReactiveModal(true);
+                }}
+              />
             )}
-            <Tooltip
-              arrow
-              placement={isAdminUser ? 'bottom' : 'left'}
-              title={
+            <ButtonUtility
+              data-testid={`delete-user-btn-${record.name}`}
+              icon={Trash01}
+              isDisabled={!isAdminUser}
+              size="lg"
+              tooltip={
                 isAdminUser
                   ? t('label.delete-entity', {
                       entity: t('label.user'),
                     })
                   : t(ADMIN_ONLY_ACTION)
-              }>
-              <ButtonUtility
-                color="tertiary"
-                data-testid={`delete-user-btn-${record.name}`}
-                icon={IconDelete}
-                isDisabled={!isAdminUser}
-                size="xs"
-                onClick={() => {
-                  setSelectedUser(record);
-                  setShowDeleteModal(true);
-                }}
-              />
-            </Tooltip>
+              }
+              tooltipPlacement={isAdminUser ? 'bottom' : 'left'}
+              onClick={() => {
+                setSelectedUser(record);
+                setShowDeleteModal(true);
+              }}
+            />
           </Box>
         ),
       },
@@ -390,16 +415,17 @@ const UserListPageV1 = () => {
 
   const errorPlaceHolder = useMemo(
     () => (
-      <ErrorPlaceHolder
-        className="border-none m-y-md"
-        heading={t('label.user')}
-        permission={isAdminUser}
-        permissionValue={t('label.create-entity', {
-          entity: t('label.user'),
-        })}
-        type={ERROR_PLACEHOLDER_TYPE.CREATE}
-        onClick={handleAddNewUser}
-      />
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <CreatePlaceholder
+          data-testid={`create-error-placeholder-${t('label.user')}`}
+          heading={t('label.user')}
+          permission={isAdminUser}
+          permissionValue={t('label.create-entity', {
+            entity: t('label.user'),
+          })}
+          onCreate={handleAddNewUser}
+        />
+      </div>
     ),
     [isAdminUser]
   );
@@ -458,7 +484,12 @@ const UserListPageV1 = () => {
     return shouldShowErrorPlaceHolder ? (
       errorPlaceHolder
     ) : (
-      <FilterTablePlaceHolder placeholderText={emptyPlaceHolderText} />
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <NoSearchResultsPlaceholder
+          data-testid="search-error-placeholder"
+          description={emptyPlaceHolderText}
+        />
+      </div>
     );
   }, [
     userList,
@@ -596,7 +627,7 @@ const UserListPageV1 = () => {
 
         <DeleteEntityModal
           afterDeleteAction={async () => {
-            handleSearch('');
+            refreshUserList();
             // Update current count when Create / Delete operation performed
             await getResourceLimit('user', true, true);
           }}

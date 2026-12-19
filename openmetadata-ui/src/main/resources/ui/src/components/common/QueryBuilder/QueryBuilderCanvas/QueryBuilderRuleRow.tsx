@@ -10,23 +10,27 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Button, Select } from '@openmetadata/ui-core-components';
-import { X } from '@openmetadata/ui-core-components/icons';
+import { Box, ButtonUtility } from '@openmetadata/ui-core-components';
+import { XClose } from '@openmetadata/ui-core-components/icons';
 import type { FieldProps } from '@react-awesome-query-builder/ui';
 import classNames from 'classnames';
-import { FC, useMemo } from 'react';
+import { FC, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { QUERY_BUILDER_SURFACE } from '../../../../utils/queryBuilder/types';
 import {
-  getQueryBuilderColumnRatios,
+  getQueryBuilderRowStyle,
   QUERY_BUILDER_FIELD_TEST_ID,
 } from './QueryBuilderCanvas.constants';
 import type { QueryBuilderRuleRowProps } from './QueryBuilderCanvas.types';
 import {
   configUtils,
+  getFieldCellLabelKey,
+  operatorTakesNoValue,
   resolveSelectedField,
   toFieldNodes,
 } from './QueryBuilderCanvas.utils';
 import QueryBuilderControl, { QueryBuilderCell } from './QueryBuilderControl';
+import QueryBuilderValueCell from './QueryBuilderValueCell';
 
 const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
   rule,
@@ -35,24 +39,48 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
   cells,
 }) => {
   const { t } = useTranslation();
-  const { actions, config, preset, readonly, canRemoveRule, ruleIndexById } =
-    context;
+  const {
+    actions,
+    config,
+    preset,
+    readonly,
+    canRemoveRule,
+    ruleIndexById,
+    rootField,
+    surface,
+  } = context;
+  const isSingleLine = surface === QUERY_BUILDER_SURFACE.BARE;
   const field = rule.properties?.field ?? null;
   const operator = rule.properties?.operator ?? null;
+  const isUndrilledRoot = Boolean(rootField) && field === rootField;
+
+  // RAQB adds and seeds a rule on the root field without drilling into it; only `setField` turns it into the group
+  // whose subfields the row offers.
+  useEffect(() => {
+    if (isUndrilledRoot && rootField && !readonly) {
+      actions.setField(path, rootField);
+    }
+  }, [isUndrilledRoot, rootField, readonly, actions, path]);
 
   // One control per level the user has drilled through, each choosing within the level above it.
   const fieldControls = useMemo(
     () =>
-      cells.map((cell, index) => ({
-        dataTestId:
-          index === 0 ? undefined : `${QUERY_BUILDER_FIELD_TEST_ID}-${index}`,
-        items: toFieldNodes(cell.fields ?? config.fields, cell.prefix),
-        key: cell.path.join('.'),
-        path: cell.path,
-        selectedKey: cell.field,
-      })),
-    [cells, config]
+      cells
+        .filter((cell) => !rootField || cell.field !== rootField)
+        .map((cell, index) => ({
+          dataTestId:
+            index === 0 ? undefined : `${QUERY_BUILDER_FIELD_TEST_ID}-${index}`,
+          items: toFieldNodes(cell.fields ?? config.fields, cell.prefix),
+          key: cell.path.join('.'),
+          labelKey: getFieldCellLabelKey(cell.prefix, cell.fields),
+          path: cell.path,
+          selectedKey: cell.field,
+        })),
+    [cells, config, rootField]
   );
+
+  // A lone Field control sizes its row through a container query, which a single-line row does without.
+  const isLoneField = fieldControls.length === 1 && !isSingleLine;
 
   const operatorItems = useMemo(() => {
     if (!field) {
@@ -67,6 +95,8 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
       })
     );
   }, [config, field]);
+
+  const takesNoValue = operatorTakesNoValue(config, field, operator);
 
   // Delegate the value cell to the widget the config already names for this field/operator pair.
   const valueCells = useMemo(() => {
@@ -127,83 +157,63 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
       align="start"
       data-testid={`query-builder-rule-${ruleIndexById[String(rule.id)] ?? 0}`}
       gap={4}>
-      <div
-        className="tw:grid tw:min-w-0 tw:flex-1 tw:gap-3.5"
-        style={{
-          gridTemplateColumns: getQueryBuilderColumnRatios(
-            fieldControls.length
-          ),
-        }}>
-        {/* Each level is a grid child of its own, so a row too narrow for all
+      {/* A container, so a rule in a narrow panel stacks its controls instead of squeezing them. */}
+      <div className="tw:@container tw:min-w-0 tw:flex-1">
+        <div
+          className={classNames('tw:grid tw:gap-3.5', {
+            'tw:grid-cols-1 tw:@md:grid-cols-[60fr_41fr_100fr]': isLoneField,
+            // One line of equal columns that shrink (labels truncate) instead of wrapping.
+            'tw:grid-flow-col tw:auto-cols-fr': isSingleLine,
+          })}
+          data-testid="query-builder-rule-grid"
+          style={getQueryBuilderRowStyle(fieldControls.length, isSingleLine)}>
+          {/* Each level is a grid child of its own, so a row too narrow for all
             of them wraps rather than overflowing. */}
-        {fieldControls.map((control) => (
-          <QueryBuilderCell
+          {fieldControls.map((control) => (
+            <QueryBuilderCell
+              className={classNames({
+                // Narrowest a lone Field control may get before its name reads as ellipses.
+                'tw:min-w-[140px]': isLoneField,
+              })}
+              key={control.key}
+              label={t(control.labelKey)}>
+              {config.settings.renderField?.({
+                ...(control.dataTestId
+                  ? { dataTestId: control.dataTestId }
+                  : {}),
+                ariaLabel: t(control.labelKey),
+                items: control.items,
+                placeholder: t(control.labelKey),
+                readonly,
+                selectedKey: control.selectedKey ?? undefined,
+                setField: (key: string) =>
+                  actions.setField(
+                    control.path as never,
+                    resolveSelectedField(config, key) as never
+                  ),
+              } as unknown as FieldProps)}
+            </QueryBuilderCell>
+          ))}
+
+          <QueryBuilderControl
             className={classNames({
-              // Narrowest a lone Field control may get before its name reads as ellipses.
-              'tw:min-w-[140px]': fieldControls.length === 1,
+              // Narrowest the Operator control may get before a label such as "Is Not Set" reads as ellipses.
+              'tw:min-w-[140px]': isLoneField,
             })}
-            key={control.key}
-            label={t('label.field')}>
-            {config.settings.renderField?.({
-              ...(control.dataTestId ? { dataTestId: control.dataTestId } : {}),
-              items: control.items,
-              placeholder: t('label.field'),
-              readonly,
-              selectedKey: control.selectedKey ?? undefined,
-              setField: (key: string) =>
-                actions.setField(
-                  control.path as never,
-                  resolveSelectedField(config, key) as never
-                ),
-            } as unknown as FieldProps)}
-          </QueryBuilderCell>
-        ))}
+            items={operatorItems}
+            label={t('label.operator')}
+            placeholder={t('label.operator')}
+            readonly={readonly || !field}
+            render={config.settings.renderOperator}
+            selectedKey={operator}
+            onChange={(key) => actions.setOperator(path, key)}
+          />
 
-        <QueryBuilderControl
-          items={operatorItems}
-          label={t('label.operator')}
-          placeholder={t('label.operator')}
-          readonly={readonly || !field}
-          render={config.settings.renderOperator}
-          selectedKey={operator}
-          onChange={(key) => actions.setOperator(path, key)}
-        />
-
-        <QueryBuilderCell label={t('label.value')}>
-          <Box
-            className="tw:min-w-0"
-            data-testid="advanced-search-value"
-            gap={2}
-            wrap="wrap">
-            {/* Until the field and operator name a widget there is nothing to
-                edit, but the column still reads as part of the row — an empty
-                gap where a control belongs looks like a rendering fault. */}
-            {valueCells.length === 0 ? (
-              <Select
-                isDisabled
-                aria-label={t('label.value')}
-                className="tw:min-w-0 tw:flex-1"
-                items={[]}
-                placeholder={t('label.value')}
-                size="sm">
-                {(item) => (
-                  <Select.Item id={String(item.id)} key={String(item.id)}>
-                    {String(item.id)}
-                  </Select.Item>
-                )}
-              </Select>
-            ) : (
-              valueCells.map((cell) => (
-                // A two-valued operator keeps both slots readable: they share the column when it is wide enough and
-                // wrap when it is not.
-                // `min-w` is the narrowest a value slot may get before a two-valued operator's slots wrap.
-                <div className="tw:min-w-[130px] tw:flex-1" key={cell.id}>
-                  {cell.node}
-                </div>
-              ))
-            )}
-          </Box>
-        </QueryBuilderCell>
+          <QueryBuilderValueCell
+            cells={valueCells}
+            takesNoValue={takesNoValue}
+          />
+        </div>
       </div>
 
       {canRemoveRule && !readonly && (
@@ -215,12 +225,16 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
           </span>
           {/* `h-10` matches the control height, so the button sits level with the row's first line. */}
           <Box align="center" className="tw:h-10">
-            <Button
-              aria-label={t('label.remove')}
-              color="link-destructive"
+            <ButtonUtility
+              color={
+                preset.delRuleColor === 'secondary'
+                  ? 'secondary'
+                  : 'tertiary-destructive'
+              }
               data-testid={preset.testIds.delRule}
-              iconLeading={X}
-              size="sm"
+              icon={XClose}
+              size="lg"
+              tooltip={t('label.remove')}
               onClick={() => actions.removeRule(path)}
             />
           </Box>

@@ -51,9 +51,15 @@ jest.mock(
   })
 );
 
+let mockIsAdmin = true;
 jest.mock('../../../hooks/authHooks', () => ({
-  useAuth: () => ({ isAdminUser: true }),
+  useAuth: () => ({ isAdminUser: mockIsAdmin }),
 }));
+
+jest.mock(
+  '../../../components/discovery/personal-space/Profile/tabs/access-control/PolicyEnforcementSection',
+  () => () => <div data-testid="policy-enforcement" />
+);
 
 jest.mock('../../../utils/ConnectionsRouterClassBase', () => ({
   __esModule: true,
@@ -85,6 +91,12 @@ jest.mock('../../../utils/GlobalSettingsClassBase', () => ({
         key: 'services',
         description: 'message.service-description',
         items: [],
+      },
+      {
+        category: 'label.access-control',
+        key: 'access',
+        description: 'message.access-control-description',
+        items: [{ key: 'access.roles', description: '', isProtected: true }],
       },
       {
         category: 'label.member-plural',
@@ -242,5 +254,38 @@ describe('GlobalSettingCategoryPage item navigation', () => {
     expect(mockNavigate).toHaveBeenCalledWith(
       `/settings/${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}/${GlobalSettingOptions.TEAMS}`
     );
+  });
+
+  describe('policy enforcement', () => {
+    afterEach(() => {
+      mockIsAdmin = true;
+      mockSettingCategory = GlobalSettingsMenuCategory.SERVICES;
+    });
+
+    it('shows the policy enforcement toggles on Access Control for an admin', () => {
+      mockSettingCategory = GlobalSettingsMenuCategory.ACCESS;
+      render(<GlobalSettingCategoryPage />);
+
+      expect(screen.getByTestId('policy-enforcement')).toBeInTheDocument();
+    });
+
+    it('hides them from a non-admin', () => {
+      mockSettingCategory = GlobalSettingsMenuCategory.ACCESS;
+      mockIsAdmin = false;
+      render(<GlobalSettingCategoryPage />);
+
+      expect(
+        screen.queryByTestId('policy-enforcement')
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps them off other setting categories', () => {
+      mockSettingCategory = GlobalSettingsMenuCategory.MEMBERS;
+      render(<GlobalSettingCategoryPage />);
+
+      expect(
+        screen.queryByTestId('policy-enforcement')
+      ).not.toBeInTheDocument();
+    });
   });
 });

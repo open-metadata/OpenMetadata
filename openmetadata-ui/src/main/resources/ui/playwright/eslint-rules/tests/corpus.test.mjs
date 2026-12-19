@@ -25,7 +25,7 @@ test('the suppressions baseline matches its recorded state exactly', () => {
   const suppressions = JSON.parse(fs.readFileSync(SUPPRESSIONS, 'utf8'));
 
   const actual = {};
-  // src/ entries belong to the antd ratchet in eslint-rules/openmetadata-antd.test.mjs.
+  // Only playwright/ entries carry suppressions; src/ is not suppressed.
   const playwrightFiles = Object.entries(suppressions)
     .filter(([path]) => path.startsWith('playwright/'))
     .map(([, file]) => file);
@@ -44,8 +44,7 @@ test('the suppressions baseline matches its recorded state exactly', () => {
   // Known gap: counts are per file+rule, so swapping one violation for another
   // of the same rule in the same file stays invisible here.
   const EXPECTED = {
-    'om-playwright/justified-rule-disable': 10,
-    'om-playwright/no-blanket-test-slow': 1,
+    'om-playwright/justified-rule-disable': 3,
     // The merged fixes target named elements in replyAnnouncement,
     // DomainFilterQueryFilter, ActivityFeed, and SearchExport; the core
     // Popover/Dropdown migration also removed a positional locator.
@@ -59,11 +58,41 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // `.om-block-editor` instead of `.ProseMirror...first()` removes four. The
     // landing page's FeedWidget, Data Assets and My Tasks suites went with the
     // widgets they drove, taking six more with them, and the Data Contract
-    // core-components migration removes three more.
-    'om-playwright/no-positional-locator': 578,
+    // core-components migration removes three more. The Classic Observability
+    // migration's core-component selectors in the Data Quality, Profiler and
+    // Profiler Configuration specs remove five more. The antd Form / Select /
+    // Input migration (standalone controls, settings forms) removes five more.
+    // Targeting the core TreeSelect popovers and team picker by test id in the
+    // UserDetails and team-editor specs removes more, pinning
+    // customize-navigation switches to their tree rows removes four more, the
+    // Data Marketplace announcements carousel spec dropped its `.first()` item
+    // lookup, picking the bulk-import entity type by its option role removes
+    // one more, editor-scoped bulk tag selection removes another
+    // positional fallback, scoping the Topic nested copy-link button to its
+    // row removes two more, deleting the unused task-count helper removes
+    // two more, moving the IngestionBot spec's checks to
+    // DomainIsolationIT removes one more, and deleting the unused antd
+    // reply-announcement helper removes two more. Moving Ontology Studio to
+    // Collate drops the navigation spec's Studio sidebar check, one more.
+    // The incident spec targets the resolution editor by its accessible name.
+    // Deleting the Pagination and DataProductDomainMigration tests migrated to
+    // browser tests and Java ITs removes ten more. Picking the test type
+    // through selectTestType in the DataContracts, AddTestCaseNewFlow,
+    // Dimensionality, TableLevelTests and TestSuiteMultiPipeline specs removes
+    // five more. The task workflow helper targets the transition comment by
+    // its accessible name, one more. Deleting the tests migrated to Java ITs only
+    // migrated to browser tests and Java ITs removes 1 more.
+    // Deleting the migrated Search, Explore, Permissions and SSO tests removes
+    // 6 more.
+    // Deleting the Glossary, Domain and Data Product tests migrated to browser tests and Java ITs (Waves 1, 1b, 2a, 2b) removes 39 more.
+    // Deleting the Persona and Workflow tests migrated to browser tests and Java ITs (Wave 2e) removes 18 more.
+    // Deleting the Task, Activity Feed and Announcement tests migrated to browser tests and Java ITs (Wave 2d) removes 24 more.
+    // Deleting the Tag, Classification, Data Contract, Policy and Custom Property tests migrated to browser tests and Java ITs (Wave 2c) removes 11 more.
+    // Deleting the Platform UI activity, lineage and settings tests migrated to browser tests and Java ITs removes 25 more.
+    'om-playwright/no-positional-locator': 300,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
-    'playwright/no-wait-for-selector': 14,
+    'playwright/no-wait-for-selector': 9,
   };
 
   assert.deepStrictEqual(

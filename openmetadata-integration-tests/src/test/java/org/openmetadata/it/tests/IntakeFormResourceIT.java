@@ -15,9 +15,12 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.util.UriTestUtils.assertHttpStatusFor;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -33,11 +36,16 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.GovernanceWorkflowActions;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
+import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDataProduct.DataProductType;
 import org.openmetadata.schema.api.domains.CreateDomain;
@@ -47,6 +55,7 @@ import org.openmetadata.schema.api.governance.CreateIntakeForm.TargetEntityType;
 import org.openmetadata.schema.entity.Type;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.governance.IntakeForm;
@@ -56,6 +65,8 @@ import org.openmetadata.schema.entity.governance.IntakeFormRequiredField.FieldKi
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.entity.type.CustomProperty;
 import org.openmetadata.schema.type.CustomPropertyConfig;
+import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.customProperties.EnumConfig;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
@@ -172,7 +183,218 @@ public class IntakeFormResourceIT {
   }
 
   private static final List<String> GOVERNANCE_ENTITY_TYPES =
-      List.of("dataProduct", "domain", "glossaryTerm");
+      List.of("dataProduct", "domain", "glossary", "glossaryTerm", "metric");
+
+  @ParameterizedTest
+  @EnumSource(
+      value = HttpMethod.class,
+      names = {"POST", "PUT"})
+  void metric_botCreationSkipsIntakeRequirements(HttpMethod method, TestNamespace ns)
+      throws Exception {
+    final IntakeForm form = metricFormRequiringBusinessName(ns);
+    final var request = new CreateMetric().withName(ns.prefix("ingested-" + method));
+    try {
+      final Metric created =
+          SdkClients.ingestionBotClient()
+              .getHttpClient()
+              .execute(method, "/v1/metrics", request, Metric.class);
+      try {
+        assertNull(created.getDisplayName());
+        assertEquals("ingestion-bot", created.getUpdatedBy());
+        assertNotNull(SdkClients.adminClient().metrics().get(created.getId().toString()));
+        final var manual = new CreateMetric().withName(ns.prefix("manual-" + method));
+        final InvalidRequestException error =
+            assertThrows(
+                InvalidRequestException.class,
+                () ->
+                    SdkClients.adminClient()
+                        .getHttpClient()
+                        .execute(method, "/v1/metrics", manual, Metric.class));
+        assertTrue(error.getMessage().contains("Business name"));
+      } finally {
+        SdkClients.adminClient()
+            .metrics()
+            .delete(created.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+      }
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  @Test
+  void metric_botBulkCreationSkipsIntakeRequirements(TestNamespace ns) throws Exception {
+    final IntakeForm form = metricFormRequiringBusinessName(ns);
+    final List<CreateMetric> requests =
+        List.of(
+            new CreateMetric().withName(ns.prefix("bulk-missing-business-name")),
+            new CreateMetric()
+                .withName(ns.prefix("bulk-with-business-name"))
+                .withDisplayName("Revenue"));
+    try {
+      final var result = SdkClients.ingestionBotClient().metrics().bulkCreateOrUpdate(requests);
+      assertEquals(2, result.getNumberOfRowsPassed());
+      assertEquals(0, result.getNumberOfRowsFailed());
+      for (CreateMetric request : requests) {
+        final Metric stored = SdkClients.adminClient().metrics().getByName(request.getName());
+        assertEquals("ingestion-bot", stored.getUpdatedBy());
+        SdkClients.adminClient()
+            .metrics()
+            .delete(stored.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+      }
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  private static IntakeForm metricFormRequiringBusinessName(TestNamespace ns) throws Exception {
+    return createIntakeForm(
+        new CreateIntakeForm()
+            .withName(ns.prefix("metric-bot-intake"))
+            .withEntityType(TargetEntityType.METRIC)
+            .withEnabled(true)
+            .withFormFields(
+                List.of(
+                    new IntakeFormField()
+                        .withFieldPath("displayName")
+                        .withFieldLabel("Business name")
+                        .withFieldKind(IntakeFormField.FieldKind.NATIVE)
+                        .withRequired(true))));
+  }
+
+  @Test
+  void metric_nativeIntakeFieldsEnforcedOnCreationWithoutBlockingUpdates(TestNamespace ns)
+      throws Exception {
+    Metric legacy =
+        SdkClients.adminClient()
+            .metrics()
+            .create(new CreateMetric().withName(ns.prefix("legacy-metric")));
+    IntakeForm form =
+        createIntakeForm(
+            new CreateIntakeForm()
+                .withName(ns.prefix("metric-intake"))
+                .withEntityType(TargetEntityType.METRIC)
+                .withEnabled(true)
+                .withFormFields(
+                    List.of(
+                        new IntakeFormField()
+                            .withFieldPath("displayName")
+                            .withFieldLabel("Business name")
+                            .withFieldKind(IntakeFormField.FieldKind.NATIVE)
+                            .withRequired(true))));
+    try {
+      assertEquals(form.getId(), getIntakeFormByEntityType("metric").getId());
+      for (String missing : new String[] {null, "", "   "}) {
+        InvalidRequestException error =
+            assertThrows(
+                InvalidRequestException.class,
+                () ->
+                    SdkClients.adminClient()
+                        .metrics()
+                        .create(
+                            new CreateMetric()
+                                .withName(ns.prefix("missing-name"))
+                                .withDisplayName(missing)));
+        assertTrue(error.getMessage().contains("Business name"));
+      }
+      Metric metric =
+          SdkClients.adminClient()
+              .metrics()
+              .create(
+                  new CreateMetric()
+                      .withName(ns.prefix("valid-metric"))
+                      .withDisplayName("Revenue"));
+      assertNotNull(metric.getId());
+      assertThrows(
+          InvalidRequestException.class,
+          () ->
+              SdkClients.adminClient()
+                  .getHttpClient()
+                  .execute(
+                      HttpMethod.PUT,
+                      "/v1/metrics",
+                      new CreateMetric().withName(ns.prefix("missing-upsert-name")),
+                      Metric.class));
+      Metric updated =
+          SdkClients.adminClient()
+              .getHttpClient()
+              .execute(
+                  HttpMethod.PUT,
+                  "/v1/metrics",
+                  new CreateMetric()
+                      .withName(legacy.getName())
+                      .withDescription("Existing metric can be edited"),
+                  Metric.class);
+      assertEquals(legacy.getId(), updated.getId());
+      assertEquals("Existing metric can be edited", updated.getDescription());
+      GovernanceWorkflowActions.moveToStage("metric", legacy.getId(), EntityStatus.DRAFT);
+      Metric transitioned = SdkClients.adminClient().metrics().get(legacy.getId().toString());
+      assertEquals("Draft", transitioned.getEntityStatus().value());
+      ArrayNode patch = OBJECT_MAPPER.createArrayNode();
+      patch.addObject().put("op", "remove").put("path", "/displayName");
+      SdkClients.adminClient().metrics().patch(metric.getId(), patch);
+      Metric editable = SdkClients.adminClient().metrics().get(metric.getId().toString());
+      assertNull(editable.getDisplayName());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  @Test
+  void metric_customIntakeFieldsHandleZeroOptionalAndDisableReenable(TestNamespace ns)
+      throws Exception {
+    String cost = ns.prefix("metricCost").replace("-", "");
+    String notes = ns.prefix("metricNotes").replace("-", "");
+    ensureIntegerCustomProperty("metric", cost);
+    ensureStringCustomProperty("metric", notes);
+    IntakeForm form =
+        createIntakeForm(
+            new CreateIntakeForm()
+                .withName(ns.prefix("metric-custom-intake"))
+                .withEntityType(TargetEntityType.METRIC)
+                .withEnabled(true)
+                .withFormFields(
+                    List.of(
+                        customPropertyFormField(cost, true),
+                        customPropertyFormField(notes, false))));
+    try {
+      assertThrows(
+          InvalidRequestException.class,
+          () ->
+              SdkClients.adminClient()
+                  .metrics()
+                  .create(new CreateMetric().withName(ns.prefix("missing-cost"))));
+      Metric metric =
+          SdkClients.adminClient()
+              .metrics()
+              .create(
+                  new CreateMetric()
+                      .withName(ns.prefix("zero-cost"))
+                      .withExtension(Map.of(cost, 0)));
+      assertNotNull(metric.getId());
+      form.setEnabled(false);
+      putIntakeForm(toCreate(form));
+      assertNotNull(
+          SdkClients.adminClient()
+              .metrics()
+              .create(new CreateMetric().withName(ns.prefix("disabled-intake")))
+              .getId());
+      form.setEnabled(true);
+      putIntakeForm(toCreate(form));
+      assertThrows(
+          InvalidRequestException.class,
+          () ->
+              SdkClients.adminClient()
+                  .metrics()
+                  .create(new CreateMetric().withName(ns.prefix("reenabled-intake"))));
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+    assertNotNull(
+        SdkClients.adminClient()
+            .metrics()
+            .create(new CreateMetric().withName(ns.prefix("deleted-intake")))
+            .getId());
+  }
 
   // ---------------------------------------------------------------------------
   // CRUD on IntakeForm itself
@@ -397,6 +619,28 @@ public class IntakeFormResourceIT {
   }
 
   @Test
+  void intakeForm_getByEntityType_viewDeniedUserGets403(TestNamespace ns) throws Exception {
+    IntakeForm form = createIntakeForm(minimalDataProductForm(ns.prefix("view-denied-by-type")));
+    try {
+      OpenMetadataClient denied =
+          DenyPolicyPrincipals.clientDenied(
+              ns.shortPrefix("intake_view_denied"),
+              INTAKE_FORM_ENTITY_TYPE,
+              MetadataOperation.VIEW_BASIC);
+      String byType = INTAKE_FORMS_PATH + "/entityType/" + TargetEntityType.DATA_PRODUCT.value();
+
+      assertHttpStatusFor(denied, 403, HttpMethod.GET, byType, null);
+      IntakeForm visible =
+          SdkClients.testUserClient()
+              .getHttpClient()
+              .execute(HttpMethod.GET, byType, null, IntakeForm.class);
+      assertEquals(form.getId(), visible.getId());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  @Test
   void intakeForm_getByEntityType_returns404WhenNoFormConfigured() {
     // No IntakeForm configured for glossaryTerm by default in a clean test
     Exception ex = assertThrows(Exception.class, () -> getIntakeFormByEntityType("glossaryTerm"));
@@ -512,6 +756,38 @@ public class IntakeFormResourceIT {
               InvalidRequestException.class,
               () -> SdkClients.adminClient().dataProducts().create(dpReq));
       assertEquals(400, ex.getStatusCode());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  /**
+   * The settings pages switch a form off with a PATCH of `/enabled` alone, so its fields must
+   * survive and enforcement must stop.
+   */
+  @Test
+  void intakeForm_patchEnabledOff_keepsFieldsAndStopsEnforcement(TestNamespace ns)
+      throws Exception {
+    Domain domain = createDomain(ns);
+    IntakeForm form =
+        createIntakeForm(
+            dataProductFormRequiring(
+                ns.prefix("intake-patch-off"), "dataProductType", "Type", FieldKind.NATIVE));
+    try {
+      patchEntity(
+          INTAKE_FORMS_PATH + "/" + form.getId(),
+          "[{\"op\":\"replace\",\"path\":\"/enabled\",\"value\":false}]");
+
+      IntakeForm patched = getIntakeFormById(form.getId());
+      assertFalse(patched.getEnabled());
+      assertEquals(
+          List.of("dataProductType"),
+          patched.getRequiredFields().stream().map(IntakeFormRequiredField::getFieldPath).toList());
+      assertNotNull(
+          SdkClients.adminClient()
+              .dataProducts()
+              .create(minimalDataProductRequest(ns, domain, "patched-off"))
+              .getId());
     } finally {
       deleteIntakeForm(form.getId());
     }
@@ -641,10 +917,9 @@ public class IntakeFormResourceIT {
   }
 
   @Test
-  void dataProduct_update_enforcesSameIntakeFormContract(TestNamespace ns) throws Exception {
+  void dataProduct_update_notBlockedByFieldMissingBeforeFormWasEnabled(TestNamespace ns)
+      throws Exception {
     Domain domain = createDomain(ns);
-
-    // First: no IntakeForm → create a minimal DP (no dataProductType)
     DataProduct dp =
         SdkClients.adminClient()
             .dataProducts()
@@ -658,22 +933,137 @@ public class IntakeFormResourceIT {
                 "Data Product Type",
                 FieldKind.NATIVE));
     try {
-      // Update the DP without setting dataProductType → should fail (update still goes through
-      // prepare() which invokes IntakeFormValidator).
       dp.setDescription("Updated description without type");
+      DataProduct updated =
+          SdkClients.adminClient().dataProducts().update(dp.getId().toString(), dp);
+      assertEquals("Updated description without type", updated.getDescription());
+
+      updated.setDataProductType(DataProductType.DATASET);
+      updated = SdkClients.adminClient().dataProducts().update(dp.getId().toString(), updated);
+      assertEquals(DataProductType.DATASET, updated.getDataProductType());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  /** Issue #35382: the UI saves one custom property per PATCH. */
+  @Test
+  void dataProduct_PATCH_fillsRequiredCustomPropertiesOneAtATime(TestNamespace ns)
+      throws Exception {
+    Domain domain = createDomain(ns);
+    DataProduct dp =
+        SdkClients.adminClient()
+            .dataProducts()
+            .create(minimalDataProductRequest(ns, domain, "dp-patch-one-by-one"));
+
+    IntakeForm form =
+        createIntakeForm(
+            customPropertyForm(
+                ns.prefix("intake-patch-one-by-one"),
+                TargetEntityType.DATA_PRODUCT,
+                customPropertyFormField(RISK_PROPERTY, true),
+                customPropertyFormField(DP_COST_INTEGER_PROPERTY, true)));
+    try {
+      String path = "/v1/dataProducts/" + dp.getId();
+      patchEntity(
+          path,
+          "[{\"op\":\"add\",\"path\":\"/extension\",\"value\":{\""
+              + RISK_PROPERTY
+              + "\":\"low\"}}]");
+      patchEntity(
+          path,
+          "[{\"op\":\"add\",\"path\":\"/extension/"
+              + DP_COST_INTEGER_PROPERTY
+              + "\",\"value\":42}]");
+
+      DataProduct reloaded =
+          SdkClients.adminClient().dataProducts().get(dp.getId().toString(), "extension");
+      Map<?, ?> extension = (Map<?, ?>) reloaded.getExtension();
+      assertEquals("low", extension.get(RISK_PROPERTY));
+      assertEquals(42, ((Number) extension.get(DP_COST_INTEGER_PROPERTY)).intValue());
+
       Exception ex =
           assertThrows(
               Exception.class,
-              () -> SdkClients.adminClient().dataProducts().update(dp.getId().toString(), dp));
+              () ->
+                  patchEntity(
+                      path, "[{\"op\":\"remove\",\"path\":\"/extension/" + RISK_PROPERTY + "\"}]"));
+      assertTrue(
+          ex.getMessage().contains(RISK_PROPERTY),
+          "Expected IntakeForm error naming " + RISK_PROPERTY + ", got: " + ex.getMessage());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  /** A PUT update carries a fresh id, so the stored entity is found by its name. */
+  @Test
+  void dataProduct_PUT_updateNotBlockedByFieldMissingBeforeFormWasEnabled(TestNamespace ns)
+      throws Exception {
+    Domain domain = createDomain(ns);
+    CreateDataProduct request = minimalDataProductRequest(ns, domain, "put-update");
+    DataProduct dp = SdkClients.adminClient().dataProducts().create(request);
+
+    IntakeForm form =
+        createIntakeForm(
+            dataProductFormRequiring(
+                ns.prefix("intake-put-update"),
+                "dataProductType",
+                "Data Product Type",
+                FieldKind.NATIVE));
+    try {
+      DataProduct updated =
+          SdkClients.adminClient()
+              .getHttpClient()
+              .execute(
+                  HttpMethod.PUT,
+                  "/v1/dataProducts",
+                  request.withDescription("Updated through PUT without type"),
+                  DataProduct.class);
+      assertEquals(dp.getId(), updated.getId());
+      assertEquals("Updated through PUT without type", updated.getDescription());
+
+      CreateDataProduct newProduct = minimalDataProductRequest(ns, domain, "put-create");
+      Exception ex =
+          assertThrows(
+              Exception.class,
+              () ->
+                  SdkClients.adminClient()
+                      .getHttpClient()
+                      .execute(HttpMethod.PUT, "/v1/dataProducts", newProduct, DataProduct.class));
       assertTrue(
           ex.getMessage().contains("Data Product Type"),
-          "Expected IntakeForm error but got: " + ex.getMessage());
+          "A PUT that creates must stay strict, got: " + ex.getMessage());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
 
-      // Now set the required field and retry
-      dp.setDataProductType(DataProductType.DATASET);
-      DataProduct updated =
-          SdkClients.adminClient().dataProducts().update(dp.getId().toString(), dp);
-      assertEquals(DataProductType.DATASET, updated.getDataProductType());
+  /** A glossary term's fully qualified name is only built in prepare, before validation. */
+  @Test
+  void glossaryTerm_PUT_updateNotBlockedByFieldMissingBeforeFormWasEnabled(TestNamespace ns)
+      throws Exception {
+    CreateGlossaryTerm request = minimalGlossaryTermRequest(ns, "gt-put-update");
+    GlossaryTerm term = SdkClients.adminClient().glossaryTerms().create(request);
+
+    IntakeForm form =
+        createIntakeForm(
+            glossaryTermFormRequiring(
+                ns.prefix("gt-intake-put-update"),
+                "extension." + GLOSSARY_TERM_STEWARD_PROPERTY,
+                "Steward",
+                FieldKind.CUSTOM_PROPERTY));
+    try {
+      GlossaryTerm updated =
+          SdkClients.adminClient()
+              .getHttpClient()
+              .execute(
+                  HttpMethod.PUT,
+                  "/v1/glossaryTerms",
+                  request.withDescription("Updated through PUT without steward"),
+                  GlossaryTerm.class);
+      assertEquals(term.getId(), updated.getId());
+      assertEquals("Updated through PUT without steward", updated.getDescription());
     } finally {
       deleteIntakeForm(form.getId());
     }
@@ -1280,6 +1670,83 @@ public class IntakeFormResourceIT {
   }
 
   // ---------------------------------------------------------------------------
+  // Glossary — native required field
+  // ---------------------------------------------------------------------------
+
+  @Test
+  void glossary_create_enforcesIntakeFormRequiredNativeField(TestNamespace ns) throws Exception {
+    IntakeForm form =
+        createIntakeForm(
+            new CreateIntakeForm()
+                .withName(ns.prefix("glossary-intake"))
+                .withEntityType(TargetEntityType.GLOSSARY)
+                .withEnabled(Boolean.TRUE)
+                .withRequiredFields(
+                    List.of(
+                        new IntakeFormRequiredField()
+                            .withFieldPath("displayName")
+                            .withFieldLabel("Business name")
+                            .withFieldKind(FieldKind.NATIVE))));
+    try {
+      CreateGlossary missing =
+          new CreateGlossary()
+              .withName(ns.prefix("glossary-missing-name"))
+              .withDescription("IntakeForm integration test glossary");
+      InvalidRequestException ex =
+          assertThrows(
+              InvalidRequestException.class,
+              () -> SdkClients.adminClient().glossaries().create(missing));
+      assertEquals(400, ex.getStatusCode());
+      assertTrue(
+          ex.getMessage().contains("Business name"),
+          "Expected IntakeForm error mentioning Business name, got: %s".formatted(ex.getMessage()));
+
+      Glossary created =
+          SdkClients.adminClient()
+              .glossaries()
+              .create(
+                  new CreateGlossary()
+                      .withName(ns.prefix("glossary-with-name"))
+                      .withDisplayName("Reviewed glossary")
+                      .withDescription("IntakeForm integration test glossary"));
+      assertNotNull(created.getId());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  @Test
+  void glossary_update_ignoresIntakeFormAddedAfterCreation(TestNamespace ns) throws Exception {
+    Glossary existing =
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("glossary-before-intake"))
+                    .withDescription("Created before the intake form"));
+    IntakeForm form =
+        createIntakeForm(
+            new CreateIntakeForm()
+                .withName(ns.prefix("glossary-intake-later"))
+                .withEntityType(TargetEntityType.GLOSSARY)
+                .withEnabled(Boolean.TRUE)
+                .withRequiredFields(
+                    List.of(
+                        new IntakeFormRequiredField()
+                            .withFieldPath("displayName")
+                            .withFieldLabel("Business name")
+                            .withFieldKind(FieldKind.NATIVE))));
+    try {
+      existing.setDescription("Edited after the intake form");
+      Glossary updated =
+          SdkClients.adminClient().glossaries().update(existing.getId().toString(), existing);
+      assertEquals("Edited after the intake form", updated.getDescription());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // IntakeForm lifecycle affects enforcement
   // ---------------------------------------------------------------------------
 
@@ -1418,6 +1885,86 @@ public class IntakeFormResourceIT {
     } finally {
       deleteIntakeForm(form.getId());
     }
+  }
+
+  /**
+   * The Add Data Product form sends each custom-property type in one shape (dates and times as
+   * formatted strings, numbers as JSON numbers, references as objects); the server must take all of
+   * them when every one is required.
+   */
+  @Test
+  void dataProduct_create_acceptsEveryCustomPropertyTypeTheFormSends(TestNamespace ns)
+      throws Exception {
+    Domain domain = createDomain(ns);
+    GlossaryTerm term =
+        SdkClients.adminClient().glossaryTerms().create(minimalGlossaryTermRequest(ns, "cp-ref"));
+    Map<String, Object> termRef = new LinkedHashMap<>();
+    termRef.put("id", term.getId().toString());
+    termRef.put("type", "glossaryTerm");
+    Map<String, Object> link = new LinkedHashMap<>();
+    link.put("url", "https://example.com/product");
+    link.put("displayText", "Product documentation");
+
+    Map<String, Object> ext = new LinkedHashMap<>();
+    ext.put(ensureTypedCustomProperty("entityReference", List.of("glossaryTerm")), termRef);
+    ext.put(ensureTypedCustomProperty("hyperlink-cp", null), link);
+    ext.put(ensureTypedCustomProperty("integer", null), 42);
+    ext.put(ensureTypedCustomProperty("number", null), 42.5);
+    ext.put(ensureTypedCustomProperty("date-cp", "yyyy-MM-dd"), "2026-01-23");
+    ext.put(ensureTypedCustomProperty("dateTime-cp", "yyyy-MM-dd HH:mm:ss"), "2026-01-23 09:30:00");
+    ext.put(ensureTypedCustomProperty("time-cp", "HH:mm:ss"), "08:45:00");
+    ext.put(ensureTypedCustomProperty("timestamp", null), 1706000000000L);
+    ext.put(
+        ensureTypedCustomProperty("entityReferenceList", List.of("glossaryTerm")),
+        List.of(termRef));
+
+    IntakeForm form =
+        createIntakeForm(
+            new CreateIntakeForm()
+                .withName(ns.prefix("intake-every-type"))
+                .withEntityType(TargetEntityType.DATA_PRODUCT)
+                .withEnabled(Boolean.TRUE)
+                .withFormFields(
+                    ext.keySet().stream()
+                        .map(name -> customPropertyFormField(name, true))
+                        .toList()));
+    try {
+      DataProduct created =
+          SdkClients.adminClient()
+              .dataProducts()
+              .create(minimalDataProductRequest(ns, domain, "every-type").withExtension(ext));
+
+      Map<String, Object> stored =
+          OBJECT_MAPPER.convertValue(created.getExtension(), new TypeReference<>() {});
+      assertEquals(ext.keySet(), stored.keySet());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  /** A dataProduct custom property of `typeName`, named after its type, created once. */
+  private static String ensureTypedCustomProperty(String typeName, Object config) throws Exception {
+    String propertyName = "intakeEvery" + typeName.replace("-cp", "").replace("-", "");
+    OpenMetadataClient client = SdkClients.adminClient();
+    Type type = getTypeByName(client, "dataProduct");
+    if (type.getCustomProperties() != null
+        && type.getCustomProperties().stream().anyMatch(cp -> propertyName.equals(cp.getName()))) {
+      return propertyName;
+    }
+    CustomProperty prop = new CustomProperty();
+    prop.setName(propertyName);
+    prop.setDescription("Custom property registered by IntakeFormResourceIT tests");
+    prop.setPropertyType(getTypeByName(client, typeName).getEntityReference());
+    if (config != null) {
+      CustomPropertyConfig propertyConfig = new CustomPropertyConfig();
+      propertyConfig.setConfig(config);
+      prop.setCustomPropertyConfig(propertyConfig);
+    }
+    client
+        .getHttpClient()
+        .execute(HttpMethod.PUT, "/v1/metadata/types/" + type.getId(), prop, Type.class);
+
+    return propertyName;
   }
 
   @Test

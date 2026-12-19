@@ -23,30 +23,22 @@ import {
   ENTITY_REFERENCE_PROPERTIES,
   NAME_SUFFIX,
 } from '../constant/customProperty';
-import { SidebarItem } from '../constant/sidebar';
 import {
   EntityTypeEndpoint,
   ENTITY_PATH,
 } from '../support/entity/Entity.interface';
 import { UserClass } from '../support/user/UserClass';
-import { selectOption, showAdvancedSearchDialog } from './advancedSearch';
 import { CODE_EDITOR_CONTENT, typeInCodeEditor } from './codeEditor';
 import {
   clickIgnoringToasts,
   descriptionBoxReadOnly,
-  fillDescriptionBox,
   getDescriptionBox,
   selectOptionWithRetry,
   uuid,
 } from './common';
 import { pickDateInCorePicker } from './dateTime';
 import { waitForAllLoadersToDisappear } from './entity';
-import {
-  navigateToEntityPanelTab,
-  navigateToExploreAndSelectTable,
-} from './entityPanel';
-import { sidebarClick } from './sidebar';
-import { waitForAntOverlayToOpen } from './waitHelpers';
+import { waitForOverlayToOpen } from './waitHelpers';
 
 export enum CustomPropertyType {
   STRING = 'String',
@@ -331,10 +323,6 @@ export const getCustomPropertyWidgetRow = (
   scope
     .getByTestId('custom-properties-widget')
     .getByTestId(`custom-property-${propertyName}-row`);
-
-/** Every row edit icon in the Custom Properties side widget. */
-export const getCustomPropertyWidgetEditIcons = (scope: Page | Locator) =>
-  scope.getByTestId('custom-properties-widget').getByTestId('edit-icon');
 
 export const setValueForProperty = async (data: {
   page: Page;
@@ -735,52 +723,64 @@ export const addCustomPropertiesForEntity = async ({
   // Click the switch to show service doc panel
   await page.locator('[data-testid="show-side-panel-switch"]').click();
 
-  // Validation check — name must start with a letter/number and must not contain: " * : ^ $ \ < > & ~ /
-  await page.fill(
-    '[data-testid="name"]',
-    CUSTOM_PROPERTY_INVALID_NAMES.DISALLOWED_COLON
-  );
+  const form = page.getByTestId('custom-property-form');
+  const nameInput = form
+    .getByTestId('custom-property-name')
+    .getByRole('textbox');
 
-  await expect(page.locator('#name_help')).toContainText(
-    CUSTOM_PROPERTY_NAME_VALIDATION_ERROR
-  );
+  // Validation check — name must start with a letter/number and must not contain: " * : ^ $ \ < > & ~ /
+  await nameInput.fill(CUSTOM_PROPERTY_INVALID_NAMES.DISALLOWED_COLON);
+
+  await expect(
+    form.getByText(CUSTOM_PROPERTY_NAME_VALIDATION_ERROR)
+  ).toBeVisible();
 
   // Correct name
-  await page.fill('[data-testid="name"]', propertyName);
+  await nameInput.fill(propertyName);
 
   // displayName
-  await page.fill('[data-testid="display-name"]', propertyName);
+  await form
+    .getByTestId('custom-property-display-name')
+    .getByRole('textbox')
+    .fill(propertyName);
 
   // Select custom type
   await selectOptionWithRetry(
-    page.locator('[data-testid="propertyType"]'),
+    form.getByTestId('custom-property-type').getByRole('button'),
     page.getByRole('option', { name: customType, exact: true })
   );
 
   // Enum configuration
   if (customType === 'Enum' && enumConfig) {
+    const enumInput = form
+      .getByTestId('custom-property-enum-config')
+      .locator('input');
     for (const val of enumConfig.values) {
-      const enumInput = page.locator(String.raw`#root\/enumConfig`);
-      await enumInput.clear();
-      await enumInput.pressSequentially(val, { delay: 50 });
+      await enumInput.fill(val);
       await enumInput.press('Enter');
       await expect(enumInput).toHaveValue('');
     }
+    // The form is a dismissable drawer: Escape with no open list closes it.
+    if ((await enumInput.getAttribute('aria-expanded')) === 'true') {
+      await page.keyboard.press('Escape');
+    }
 
     if (enumConfig.multiSelect) {
-      await page.getByTestId('multiSelect').click();
+      await form.getByTestId('custom-property-multi-select').click();
     }
   }
   // Table configuration
   if (customType === 'Table' && tableConfig) {
+    const columnInput = form
+      .getByTestId('custom-property-columns')
+      .locator('input');
     for (const val of tableConfig.columns) {
-      const columnInput = page.locator(String.raw`#root\/columns`);
-      await expect(columnInput).toBeVisible();
-      await columnInput.click();
-      await columnInput.clear();
-      await columnInput.pressSequentially(val, { delay: 100 });
+      await columnInput.fill(val);
       await columnInput.press('Enter');
-      await expect(columnInput).toHaveValue(''); // Verify input is consumed
+      await expect(columnInput).toHaveValue('');
+    }
+    if ((await columnInput.getAttribute('aria-expanded')) === 'true') {
+      await page.keyboard.press('Escape');
     }
   }
 
@@ -789,53 +789,32 @@ export const addCustomPropertiesForEntity = async ({
     ENTITY_REFERENCE_PROPERTIES.includes(customType) &&
     entityReferenceConfig
   ) {
+    const refInput = form
+      .getByTestId('custom-property-entity-ref-config')
+      .locator('input');
     for (const val of entityReferenceConfig) {
-      await page.click(String.raw`#root\/entityReferenceConfig`);
-      await page.keyboard.type(val);
-
-      // CRITICAL: Use :visible selector chain pattern (Rule 4 from deflake guide)
-      const option = page
-        .locator('.ant-select-dropdown:visible')
-        .locator(`[title="${val}"]`);
-      await expect(option).toBeVisible();
-      await option.click();
-
-      // Close the dropdown by pressing Escape
+      await refInput.click();
+      await refInput.fill(val);
+      await page.getByRole('option', { name: val, exact: true }).click();
+    }
+    if ((await refInput.getAttribute('aria-expanded')) === 'true') {
       await page.keyboard.press('Escape');
-
-      // Wait for dropdown to close
-      await expect(page.locator('.ant-select-dropdown')).toBeHidden();
-
-      // Verify the selection was applied
-      await expect(
-        page.locator(String.raw`#root\/entityReferenceConfig_list`)
-      ).not.toBeVisible();
     }
   }
 
   // Format configuration
   if (['Date', 'Date Time', 'Time'].includes(customType) && formatConfig) {
     await selectOptionWithRetry(
-      page.getByTestId('formatConfig'),
+      form.getByTestId('custom-property-format-config').getByRole('button'),
       page.getByRole('option', { name: formatConfig, exact: true })
     );
   }
 
   // Description
-  await expect(
-    page.locator(String.raw`#root\/entityReferenceConfig_list`)
-  ).not.toBeVisible();
-
   await getDescriptionBox(page).waitFor({ state: 'visible' });
   await expect(getDescriptionBox(page)).toHaveCount(1);
   await getDescriptionBox(page).click();
   await page.keyboard.type(customPropertyData.description, { delay: 50 });
-
-  // Click on name field to blur description and trigger validation without closing modal
-  await page.click('[data-testid="name"]');
-
-  await expect(page.locator('#propertyType_help')).not.toBeVisible();
-  await expect(page.locator('#description_help')).not.toBeVisible();
 
   const createButton = page.locator('[data-testid="create-button"]');
   await expect(createButton).toBeVisible();
@@ -892,18 +871,23 @@ export const recordCustomPropertySaves = (page: Page) => {
   };
 };
 
+const REMOVE_PROPERTY_ATTEMPTS = 10;
+
 /**
  * Removes one custom property by name without touching the others. Replacing
  * the whole list from an earlier read would drop properties that concurrently
  * running specs added in between, so this removes by index guarded by a `test`
- * on the name, rebuilt from a fresh read if the list shifted.
+ * on the name, rebuilt from a fresh read if the list shifted. Parallel workers
+ * add and remove properties on the same type, so the index can move several
+ * times in a row; each attempt re-reads it.
  */
 export const removeCustomPropertyViaApi = async (
   apiContext: APIRequestContext,
   typeFqn: string,
   propertyName: string
 ) => {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let lastStatus = 0;
+  for (let attempt = 0; attempt < REMOVE_PROPERTY_ATTEMPTS; attempt++) {
     const typeRes = await apiContext.get(
       `/api/v1/metadata/types/name/${typeFqn}?fields=customProperties`
     );
@@ -934,111 +918,12 @@ export const removeCustomPropertyViaApi = async (
     if (res.ok()) {
       return;
     }
+    lastStatus = res.status();
   }
 
-  throw new Error(`Could not remove custom property ${propertyName}`);
-};
-
-export const editCreatedProperty = async (
-  page: Page,
-  propertyName: string,
-  type?: string
-) => {
-  const propertyRow = page.locator(`[data-row-key="${propertyName}"]`);
-
-  if (type === 'Enum') {
-    await expect(
-      propertyRow.getByTestId('enum-config').getByTestId('config-value')
-    ).toHaveText(['enum1', 'enum2', 'enum3']);
-  }
-
-  if (type === 'Table') {
-    const tableConfig = propertyRow.getByTestId('table-config');
-    await expect(tableConfig).toBeVisible();
-    await expect(tableConfig).toContainText('Columns');
-    await expect(
-      tableConfig.getByTestId('config-value').filter({ hasText: 'pw-column1' })
-    ).toBeVisible();
-    await expect(
-      tableConfig.getByTestId('config-value').filter({ hasText: 'pw-column2' })
-    ).toBeVisible();
-  }
-
-  await selectOptionWithRetry(
-    propertyRow.getByTestId('property-actions'),
-    page.getByRole('menuitem', { name: 'Edit' })
+  throw new Error(
+    `Could not remove custom property ${propertyName} (last status ${lastStatus})`
   );
-
-  const modal = page.getByTestId('edit-custom-property-modal');
-  const displayNameInput = modal
-    .getByTestId('edit-custom-property-display-name')
-    .getByRole('textbox');
-
-  await displayNameInput.fill(propertyName.toUpperCase());
-
-  await fillDescriptionBox(page, '');
-  await fillDescriptionBox(page, 'This is new description');
-
-  if (type === 'Enum') {
-    const enumInput = modal
-      .getByTestId('edit-custom-property-enum-config')
-      .locator('input');
-
-    await enumInput.fill('updatedValue');
-    await enumInput.press('Enter');
-  }
-
-  if (ENTITY_REFERENCE_PROPERTIES.includes(type ?? '')) {
-    await selectOptionWithRetry(
-      modal
-        .getByTestId('edit-custom-property-entity-ref-config')
-        .locator('input'),
-      page.getByRole('option', { exact: true, name: 'Table' })
-    );
-
-    // Multi-select keeps the listbox open over the footer.
-    await closeEditModalListbox(modal);
-    await expect(page.getByRole('listbox')).toBeHidden();
-  }
-
-  const saves = recordCustomPropertySaves(page);
-
-  await modal.getByTestId('edit-custom-property-save').click();
-
-  await expect(modal).not.toBeVisible();
-  await saves.expectSaved();
-
-  // Fetching for updated descriptions for the created custom property
-  await expect(propertyRow.getByTestId('property-description')).toContainText(
-    'This is new description'
-  );
-
-  // The row shows the first three config values and counts the rest.
-  if (type === 'Enum') {
-    const enumConfig = propertyRow.getByTestId('enum-config');
-
-    await expect(enumConfig.getByTestId('config-value')).toHaveText([
-      'enum1',
-      'enum2',
-      'enum3',
-    ]);
-    await expect(enumConfig.getByTestId('config-hidden-count')).toHaveText(
-      '+1'
-    );
-  }
-
-  if (ENTITY_REFERENCE_PROPERTIES.includes(type ?? '')) {
-    const entityConfig = propertyRow.getByTestId(`${propertyName}-config`);
-
-    await expect(entityConfig.getByTestId('config-value')).toHaveText([
-      'User',
-      'Team',
-      'Metric',
-    ]);
-    await expect(entityConfig.getByTestId('config-hidden-count')).toHaveText(
-      '+1'
-    );
-  }
 };
 
 export const deleteCreatedProperty = async (
@@ -1054,8 +939,12 @@ export const deleteCreatedProperty = async (
 
   const dialog = page.getByRole('dialog', { name: 'Delete Property' });
 
-  await waitForAntOverlayToOpen(dialog);
-  await expect(dialog.getByTestId('body-text')).toContainText(propertyName);
+  await waitForOverlayToOpen(dialog);
+  // The dialog names the property by its display name, which
+  // editCreatedProperty sets to the upper-cased name.
+  await expect(dialog.getByTestId('body-text')).toContainText(propertyName, {
+    ignoreCase: true,
+  });
 
   const saves = recordCustomPropertySaves(page);
 
@@ -1068,295 +957,4 @@ export const deleteCreatedProperty = async (
   await expect(
     page.locator(`[data-row-key="${propertyName}"]`)
   ).not.toBeVisible();
-};
-
-export const verifyCustomPropertyInAdvancedSearch = async (
-  page: Page,
-  propertyName: string,
-  entityType: string,
-  propertyType?: string,
-  propertyConfig?: string[]
-) => {
-  await sidebarClick(page, SidebarItem.EXPLORE);
-
-  // Wait for loader to disappear instead of networkidle
-  await waitForAllLoadersToDisappear(page);
-
-  // Open advanced search dialog
-  await showAdvancedSearchDialog(page);
-
-  const ruleLocator = page.getByTestId('query-builder-rule-0');
-
-  // Select "Custom Properties" from the field dropdown. Each level below it
-  // gets its own control in the row, suffixed by depth.
-  await selectOption(
-    page,
-    ruleLocator.getByTestId('advanced-search-field-select'),
-    'Custom Properties',
-    true
-  );
-
-  if (entityType !== 'TableColumn') {
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-field-select-1'),
-      entityType,
-      true
-    );
-
-    if (propertyType === 'Time Interval') {
-      await selectOption(
-        page,
-        ruleLocator.getByTestId('advanced-search-field-select-2'),
-        `${propertyName} (Start)`,
-        true
-      );
-      await selectOption(
-        page,
-        ruleLocator.getByTestId('advanced-search-field-select-2'),
-        `${propertyName} (End)`,
-        true
-      );
-    } else if (propertyType === 'Hyperlink') {
-      await selectOption(
-        page,
-        ruleLocator.getByTestId('advanced-search-field-select-2'),
-        `${propertyName} URL`,
-        true
-      );
-      await selectOption(
-        page,
-        ruleLocator.getByTestId('advanced-search-field-select-2'),
-        `${propertyName} Display Text`,
-        true
-      );
-    } else if (propertyType === 'Table') {
-      for (const column of propertyConfig ?? []) {
-        await selectOption(
-          page,
-          ruleLocator.getByTestId('advanced-search-field-select-2'),
-          `${propertyName} - ${column}`,
-          true
-        );
-      }
-    } else {
-      await selectOption(
-        page,
-        ruleLocator.getByTestId('advanced-search-field-select-2'),
-        propertyName,
-        true
-      );
-    }
-  }
-  await page.getByTestId('cancel-btn').click();
-};
-
-/**
- * Row of `propertyName` in a side panel's Custom Properties tab: the Explore
- * summary panel or the column detail panel.
- */
-export const getCustomPropertyPanelRow = (
-  scope: Page | Locator,
-  propertyName: string
-) =>
-  scope
-    .getByTestId('custom-properties-list')
-    .getByTestId(`custom-property-${propertyName}-row`);
-
-/**
- * Text the panel row summary must contain once `value` is saved, or undefined
- * where the row shows a derived summary (counts, durations, formatted dates,
- * entity display names).
- */
-const getExpectedRowSummary = (propertyType: string, value: string) => {
-  switch (propertyType) {
-    case 'string':
-    case 'integer':
-    case 'number':
-    case 'email':
-    case 'duration':
-    case 'enum':
-      return value;
-    case 'markdown':
-      return value.replaceAll(/[*_]/g, '');
-    case 'hyperlink-cp': {
-      const [url, displayText] = value.split(',');
-
-      return displayText || url;
-    }
-    default:
-      return undefined;
-  }
-};
-
-const validateCustomPropertyPanelRow = async (
-  row: Locator,
-  propertyType: string,
-  value: string
-) => {
-  const summary = row.getByTestId('property-value');
-  const expected = getExpectedRowSummary(propertyType, value);
-
-  await expect(summary).not.toHaveText('Not set');
-  if (expected) {
-    await expect(summary).toContainText(expected);
-  }
-};
-
-export const verifyTableColumnCustomPropertyPersistence = async ({
-  page,
-  columnFqn,
-  tableFqn,
-  propertyName,
-  propertyType,
-  users,
-}: {
-  page: Page;
-  columnFqn: string;
-  tableFqn: string;
-  propertyName: string;
-  propertyType: string;
-  users: Record<string, string>;
-}) => {
-  const testValue = getPropertyValues(propertyType, users).value;
-  const columnsProfileResponse = () =>
-    page.waitForResponse(
-      (response) =>
-        response
-          .url()
-          .includes(
-            `/api/v1/tables/name/${encodeURIComponent(tableFqn)}/columns`
-          ) &&
-        response.url().includes('fields') &&
-        response.request().method() === 'GET',
-      // TODO: Reduce timeout once the latency issue is fixed
-      { timeout: 150_000 }
-    );
-
-  // 1. Navigate and Open Column Detail Panel
-  const initialColumnsResponse = columnsProfileResponse();
-  await page.goto(`/table/${columnFqn}`, { waitUntil: 'domcontentloaded' });
-  await initialColumnsResponse;
-  await waitForAllLoadersToDisappear(page);
-  const sidePanel = page.locator('.column-detail-panel-container');
-  await expect(sidePanel).toBeVisible();
-
-  // 3. Go to Custom Properties Tab
-  const customPropertiesTab = page.getByTestId('custom-properties-tab');
-  await customPropertiesTab.click();
-
-  const searchbar = sidePanel.getByTestId('searchbar');
-  await expect(searchbar).toBeVisible();
-  await searchbar.fill(propertyName);
-
-  // 4. Edit Value
-  const row = getCustomPropertyPanelRow(sidePanel, propertyName);
-  const editModal = await openCustomPropertyEditModal(page, row);
-
-  const updateColumnResponse = page.waitForResponse(
-    (response) =>
-      response.url().includes('/api/v1/columns/name') &&
-      response.request().method() === 'PUT' &&
-      response.ok()
-  );
-
-  await fillCustomPropertyEditModal({
-    page,
-    editModal,
-    propertyType,
-    value: testValue,
-  });
-  await updateColumnResponse;
-  await waitForAllLoadersToDisappear(page);
-
-  await validateCustomPropertyPanelRow(row, propertyType, testValue);
-
-  const reloadColumnsResponse = columnsProfileResponse();
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await reloadColumnsResponse;
-  await waitForAllLoadersToDisappear(page);
-  await expect(
-    page.locator(
-      '.column-detail-panel-container [data-testid="custom-properties-tab"]'
-    )
-  ).toBeVisible();
-  await customPropertiesTab.click();
-  await expect(searchbar).toBeVisible();
-  await searchbar.clear();
-  await searchbar.fill(propertyName);
-
-  await validateCustomPropertyPanelRow(row, propertyType, testValue);
-
-  // Close
-  await page.getByTestId('close-button').click();
-  await expect(sidePanel).not.toBeVisible();
-};
-
-export const updateCustomPropertyInRightPanel = async (data: {
-  page: Page;
-  entityName: string;
-  propertyDetails: CustomProperty;
-  value: string;
-  endpoint: EntityTypeEndpoint;
-  skipNavigation?: boolean;
-  entityFQN?: string;
-  exploreTab?: string;
-}) => {
-  const {
-    page,
-    entityName,
-    propertyDetails,
-    value,
-    endpoint,
-    skipNavigation,
-    entityFQN,
-    exploreTab,
-  } = data;
-  const propertyName = propertyDetails.name;
-  const propertyType = propertyDetails.propertyType.name;
-
-  if (!skipNavigation) {
-    await navigateToExploreAndSelectTable(
-      page,
-      entityName,
-      endpoint,
-      exploreTab,
-      entityFQN
-    );
-    await waitForAllLoadersToDisappear(page);
-    await navigateToEntityPanelTab(page, 'custom property');
-    await waitForAllLoadersToDisappear(page);
-  }
-
-  // Scope everything to the panel container to avoid matching stray elements
-  // elsewhere on the Explore page when tests run in parallel.
-  const panelContainer = page.locator('.entity-summary-panel-container');
-  const searchbar = panelContainer.getByTestId('searchbar');
-  await expect(searchbar).toBeVisible();
-  await searchbar.fill(propertyName);
-
-  // The search is client side, so wait for the filtered list to settle on
-  // the single matching row before interacting with it.
-  await expect(
-    panelContainer.getByTestId('custom-properties-list').getByRole('listitem')
-  ).toHaveCount(1);
-
-  const row = getCustomPropertyPanelRow(panelContainer, propertyName);
-
-  await expect(row.getByTestId('property-name')).toContainText(propertyName);
-
-  const editModal = await openCustomPropertyEditModal(page, row);
-
-  const patchRequestPromise = page.waitForResponse(
-    (response) =>
-      response.url().includes(`/api/v1/${endpoint}/`) &&
-      response.request().method() === 'PATCH'
-  );
-
-  await fillCustomPropertyEditModal({ page, editModal, propertyType, value });
-
-  const patchRequest = await patchRequestPromise;
-  expect(patchRequest.status()).toBe(200);
-
-  await validateCustomPropertyPanelRow(row, propertyType, value);
 };

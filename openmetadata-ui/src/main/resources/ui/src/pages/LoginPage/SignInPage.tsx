@@ -12,6 +12,8 @@
  */
 
 import {
+  Alert,
+  Box,
   Button,
   Card,
   FieldProp,
@@ -20,6 +22,7 @@ import {
   HookForm,
   Typography,
 } from '@openmetadata/ui-core-components';
+import IconAuth0 from '@openmetadata/ui-core-components/svg/icons-custom/auth0.svg';
 import {
   useCallback,
   useEffect,
@@ -30,8 +33,7 @@ import {
 } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
-import IconAuth0 from '../../assets/img/icon-auth0.svg';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import IconCognito from '../../assets/img/icon-aws-cognito.png';
 import IconAzure from '../../assets/img/icon-azure.png';
 import IconGoogle from '../../assets/img/icon-google.png';
@@ -46,11 +48,31 @@ import { ROUTES } from '../../constants/constants';
 import { EMAIL_REG_EX } from '../../constants/regex.constants';
 import { AuthProvider } from '../../generated/settings/settings';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
+import {
+  getSignInErrorMessageKey,
+  shouldAutoRedirectToProvider,
+  SIGN_IN_ERROR_PARAM,
+} from './SignInPage.utils';
 
 interface LoginFormValues {
   email: string;
   password: string;
 }
+
+/** Why the last SSO sign-in failed, when the server sent the browser back here. */
+const SignInErrorAlert = ({ messageKey }: { messageKey?: string }) => {
+  const { t } = useTranslation();
+
+  if (!messageKey) {
+    return null;
+  }
+
+  return (
+    <Alert data-testid="sign-in-error" variant="error">
+      {t(messageKey)}
+    </Alert>
+  );
+};
 
 const SignInPage = () => {
   const [loading, setLoading] = useState(false);
@@ -60,6 +82,10 @@ const SignInPage = () => {
   const hasTriggeredAutoRedirect = useRef(false);
 
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const signInErrorKey = getSignInErrorMessageKey(
+    searchParams.get(SIGN_IN_ERROR_PARAM)
+  );
   const { authConfig, isAuthenticated } = useApplicationStore();
   const { onLoginHandler } = useAuthProvider();
   const { t } = useTranslation();
@@ -81,11 +107,13 @@ const SignInPage = () => {
     onLoginHandler && onLoginHandler();
   }, [onLoginHandler]);
 
-  const shouldAutoRedirect =
-    authConfig?.enableAutoRedirect &&
-    !isAuthProviderBasic &&
-    !isAuthenticated &&
-    Boolean(onLoginHandler);
+  const shouldAutoRedirect = shouldAutoRedirectToProvider({
+    isEnabled: authConfig?.enableAutoRedirect,
+    isAuthProviderBasic,
+    isAuthenticated,
+    hasSignInError: Boolean(signInErrorKey),
+    hasLoginHandler: Boolean(onLoginHandler),
+  });
 
   useLayoutEffect(() => {
     if (shouldAutoRedirect && !hasTriggeredAutoRedirect.current) {
@@ -244,74 +272,78 @@ const SignInPage = () => {
         <Card
           className="tw:w-full tw:border-none tw:rounded-[20px]"
           variant="elevated">
-          <Card.Content className="tw:flex tw:flex-col tw:items-center tw:gap-6 tw:p-10">
-            <BrandImage isMonoGram height={50} width={50} />
-            <Typography
-              as="h1"
-              className="tw:whitespace-nowrap tw:text-center"
-              size="display-sm"
-              weight="semibold">
-              {t('label.welcome-to')} {brandName}
-            </Typography>
+          <Card.Content className="tw:p-10">
+            <Box align="center" direction="col" gap={6}>
+              <BrandImage isMonoGram height={50} width={50} />
+              <Typography
+                as="h1"
+                className="tw:whitespace-nowrap tw:text-center"
+                size="display-sm"
+                weight="semibold">
+                {t('label.welcome-to')} {brandName}
+              </Typography>
 
-            {isAuthProviderBasic ? (
-              <div className="tw:flex tw:w-full tw:flex-col tw:gap-6">
-                <HookForm
-                  className="tw:flex tw:flex-col tw:gap-5"
-                  form={form}
-                  onSubmit={form.handleSubmit(handleSubmit)}>
-                  <FormFields fields={[emailField, passwordField]} />
+              <SignInErrorAlert messageKey={signInErrorKey} />
 
-                  <Button
-                    color="link-color"
-                    data-testid="forgot-password"
-                    size="sm"
-                    onPress={onClickForgotPassword}>
-                    {t('label.forgot-password')}
-                  </Button>
+              {isAuthProviderBasic ? (
+                <div className="tw:flex tw:w-full tw:flex-col tw:gap-6">
+                  <HookForm
+                    className="tw:flex tw:flex-col tw:gap-5"
+                    form={form}
+                    onSubmit={form.handleSubmit(handleSubmit)}>
+                    <FormFields fields={[emailField, passwordField]} />
 
-                  <Button
-                    showTextWhileLoading
-                    className="tw:w-full tw:justify-center"
-                    color="primary"
-                    data-testid="login"
-                    isDisabled={loading}
-                    isLoading={loading}
-                    size="lg"
-                    type="submit">
-                    {t('label.sign-in')}
-                  </Button>
-                </HookForm>
-
-                {!isAuthProviderLDAP && authConfig?.enableSelfSignup && (
-                  <div className="tw:flex tw:items-center tw:justify-center tw:gap-1">
-                    <Typography color="secondary" size="text-sm">
-                      {t('message.new-to-the-platform')}
-                    </Typography>
                     <Button
                       color="link-color"
-                      data-testid="signup"
+                      data-testid="forgot-password"
                       size="sm"
-                      onPress={onClickSignUp}>
-                      {t('label.create-entity', {
-                        entity: t('label.account'),
-                      })}
+                      onPress={onClickForgotPassword}>
+                      {t('label.forgot-password')}
                     </Button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-6">
-                <Typography
-                  as="p"
-                  className="tw:text-center"
-                  color="secondary"
-                  size="text-md">
-                  {t('message.om-description')}
-                </Typography>
-                <div className="tw:w-full">{signInButton}</div>
-              </div>
-            )}
+
+                    <Button
+                      showTextWhileLoading
+                      className="tw:w-full tw:justify-center"
+                      color="primary"
+                      data-testid="login"
+                      isDisabled={loading}
+                      isLoading={loading}
+                      size="lg"
+                      type="submit">
+                      {t('label.sign-in')}
+                    </Button>
+                  </HookForm>
+
+                  {!isAuthProviderLDAP && authConfig?.enableSelfSignup && (
+                    <div className="tw:flex tw:items-center tw:justify-center tw:gap-1">
+                      <Typography color="secondary" size="text-sm">
+                        {t('message.new-to-the-platform')}
+                      </Typography>
+                      <Button
+                        color="link-color"
+                        data-testid="signup"
+                        size="sm"
+                        onPress={onClickSignUp}>
+                        {t('label.create-entity', {
+                          entity: t('label.account'),
+                        })}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-6">
+                  <Typography
+                    as="p"
+                    className="tw:text-center"
+                    color="secondary"
+                    size="text-md">
+                    {t('message.om-description')}
+                  </Typography>
+                  <div className="tw:w-full">{signInButton}</div>
+                </div>
+              )}
+            </Box>
           </Card.Content>
         </Card>
       </div>

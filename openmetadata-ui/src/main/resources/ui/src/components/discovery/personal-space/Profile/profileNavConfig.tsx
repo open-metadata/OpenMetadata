@@ -14,13 +14,14 @@
 import type { BreadcrumbItemType } from '@openmetadata/ui-core-components';
 import {
   Bell01,
+  Bot,
+  Customize,
   GridView,
   Key01,
-  PermissionDebugger as AccessControlIcon,
+  PermissionDebugger,
   Persona as PersonaIcon,
-  Policy as GovernanceTabIcon,
+  Policy,
   Settings01,
-  Settings02,
   ShieldTick,
   SingleSignOn,
   Sliders02,
@@ -28,27 +29,83 @@ import {
   Users01,
 } from '@openmetadata/ui-core-components/icons';
 import type { Key } from 'react';
-import React, { FC } from 'react';
-import { ReactComponent as BotIcon } from '../../../../assets/svg/entity/bot.svg';
+import React, { FC, lazy } from 'react';
 import type { ProfileNavId } from '../../../../constants/Profile.constants';
 import { UIPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { User } from '../../../../generated/entity/teams/user';
 import { userPermissions } from '../../../../utils/PermissionsUtils';
-import AccessTokenPanel from './components/AccessTokenPanel';
-import CustomPropertiesPanel from './panels/CustomPropertiesPanel/CustomPropertiesPanel';
-import ProfileDetailsPanel from './ProfileDetailsPanel';
-import AccessControlPanel from './tabs/access-control/AccessControlPanel';
-import ApplicationsPanel from './tabs/applications/ApplicationsPanel';
-import BotsPanel from './tabs/bots/BotsPanel';
-import GovernancePanel from './tabs/governance/GovernancePanel';
-import MembersPanel from './tabs/members/MembersPanel';
-import NotificationPanel from './tabs/notification/NotificationPanel';
-import PermissionsTab from './tabs/PermissionsTab';
-import PersonasPanel from './tabs/personas/PersonasPanel';
-import PlatformSettingsPanel from './tabs/platform-settings/PlatformSettingsPanel';
-import PreferencesPanel from './tabs/preferences/PreferencesPanel';
-import SsoPanel from './tabs/sso/SsoPanel';
+import withSuspenseFallback, {
+  TAB_CONTENT_FALLBACK,
+} from '../../../AppRouter/withSuspenseFallback';
+import ProfileTabPanel from './ProfileTabPanel';
+import { canOpenMembers, getMembersAccess } from './tabs/members/Members.utils';
+
+// Only the default Profile panel loads with the page; the rest load when opened.
+const AccessTokenPanel = withSuspenseFallback(
+  lazy(() => import('./components/AccessTokenPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const AccessControlPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/access-control/AccessControlPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const ApplicationsPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/applications/ApplicationsPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const BotsPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/bots/BotsPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const CustomPropertiesPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/custom-properties/CustomPropertiesPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const GovernancePanel = withSuspenseFallback(
+  lazy(() => import('./tabs/governance/GovernancePanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const MembersPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/members/MembersPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const NotificationPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/notification/NotificationPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const PermissionsTab = withSuspenseFallback(
+  lazy(() => import('./tabs/PermissionsTab')),
+  TAB_CONTENT_FALLBACK
+);
+
+const PersonasPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/personas/PersonasPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const PlatformSettingsPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/platform-settings/PlatformSettingsPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const PreferencesPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/preferences/PreferencesPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const SsoPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/sso/SsoPanel')),
+  TAB_CONTENT_FALLBACK
+);
 
 // Single source of truth lives in Profile.constants (hook-safe layer); re-exported
 // here so existing imports of `ProfileNavId` from this module keep working.
@@ -86,6 +143,11 @@ export const PROFILE_NAV_GROUP_ORDER: ProfileNavGroup[] = [
  * All fields are optional — panels provide only what they need to override.
  */
 export interface ProfileHeaderOverride {
+  /**
+   * Full trail, root first. ProfilePage replaces the first crumb with the
+   * sidebar group label, rendered non-navigable
+   * (ADR:2026-11-16-settings-breadcrumb-root-is-the-sidebar-group).
+   */
   breadcrumbs?: BreadcrumbItemType[];
   title?: string;
   description?: string;
@@ -93,6 +155,11 @@ export interface ProfileHeaderOverride {
   /** Pre-rendered icon node; takes precedence over `icon` in ProfileContentHeader. */
   iconNode?: React.ReactNode;
   onBreadcrumbAction?: (id: Key) => void;
+  /**
+   * Crumbs that stay inside the open editor (a sub page's link back to its
+   * form), so they skip the unsaved-changes guard the other crumbs go through.
+   */
+  inEditorBreadcrumbIds?: Key[];
   /** Action buttons rendered on the right of the header title row. */
   actions?: React.ReactNode;
   /** When set, renders in place of the title text (e.g. an inline rename input). */
@@ -101,6 +168,10 @@ export interface ProfileHeaderOverride {
   titleSuffix?: React.ReactNode;
   /** Extra row rendered under the description (e.g. installed / developer details). */
   meta?: React.ReactNode;
+  /** Tab strip rendered at the bottom of the header (e.g. an app's detail tabs). */
+  tabs?: React.ReactNode;
+  /** Render only the breadcrumb row (a full-page detail that draws its own title). */
+  compact?: boolean;
 }
 
 /**
@@ -111,7 +182,10 @@ export interface ProfileHeaderOverride {
 export interface ProfileNavRenderContext {
   userData: User;
   isProfileLoading: boolean;
-  updateUserDetails: (data: Partial<User>, key: keyof User) => Promise<void>;
+  /** The full profile failed to load; userData is only the partial store copy. */
+  loadError?: boolean;
+  onReload?: () => void;
+  updateUserDetails: (data: Partial<User>, key: keyof User) => Promise<boolean>;
   /** Allows a panel to override the header breadcrumbs/title shown by ProfilePage. */
   onHeaderChange?: (override: ProfileHeaderOverride | null) => void;
 }
@@ -148,13 +222,9 @@ export const PROFILE_NAV_ITEMS: ProfileNavItem[] = [
     label: 'label.profile',
     description: 'message.profile-page-description',
     icon: User01,
-    render: ({ userData, isProfileLoading, updateUserDetails }) => (
-      <ProfileDetailsPanel
-        isProfileLoading={isProfileLoading}
-        updateUserDetails={updateUserDetails}
-        userData={userData}
-      />
-    ),
+    // Draws its own scroll body: another user's detail needs the Members layout.
+    selfContainedLayout: true,
+    render: (ctx) => <ProfileTabPanel {...ctx} />,
   },
   {
     id: 'permissions',
@@ -190,7 +260,9 @@ export const PROFILE_NAV_ITEMS: ProfileNavItem[] = [
     group: 'administration',
     label: 'label.access-control',
     description: 'message.access-control-description',
-    icon: AccessControlIcon,
+    icon: PermissionDebugger,
+    // Admin-only whatever view permissions a non-admin holds
+    // (ADR:2026-10-21-settings-pages-are-classic-only).
     isVisible: (_permissions, isAdmin) => isAdmin,
     selfContainedLayout: true,
     render: ({ onHeaderChange }) => (
@@ -202,7 +274,7 @@ export const PROFILE_NAV_ITEMS: ProfileNavItem[] = [
     group: 'administration',
     label: 'label.bot-plural',
     description: 'message.page-sub-header-for-bots',
-    icon: BotIcon as FC<{ className?: string }>,
+    icon: Bot as FC<{ className?: string }>,
     isVisible: (_permissions, isAdmin) => isAdmin,
     selfContainedLayout: true,
     render: ({ onHeaderChange }) => (
@@ -257,7 +329,10 @@ export const WORKSPACE_NAV_ITEMS: ProfileNavItem[] = [
     label: 'label.member-plural',
     description: 'message.team-member-management-description',
     icon: Users01,
-    isVisible: (_permissions, isAdmin) => isAdmin,
+    // As in classic: anyone who may view teams or users; the panel gates each
+    // section (ADR:2026-10-21-settings-pages-are-classic-only).
+    isVisible: (permissions, isAdmin) =>
+      canOpenMembers(getMembersAccess(permissions, isAdmin)),
     selfContainedLayout: true,
     render: ({ onHeaderChange }) => (
       <MembersPanel onHeaderChange={onHeaderChange} />
@@ -268,7 +343,7 @@ export const WORKSPACE_NAV_ITEMS: ProfileNavItem[] = [
     group: 'workspace',
     label: 'label.custom-property-plural',
     description: 'message.custom-properties-settings-description',
-    icon: Settings02 as FC<{ className?: string }>,
+    icon: Customize as FC<{ className?: string }>,
     isVisible: (permissions) =>
       userPermissions.hasViewPermissions(ResourceEntity.TYPE, permissions),
     selfContainedLayout: true,
@@ -284,7 +359,7 @@ export const FEATURES_NAV_ITEMS: ProfileNavItem[] = [
     group: 'features',
     label: 'label.governance',
     description: 'message.governance-settings-description',
-    icon: GovernanceTabIcon as FC<{ className?: string }>,
+    icon: Policy as FC<{ className?: string }>,
     isVisible: (_permissions, isAdmin) => isAdmin,
     selfContainedLayout: true,
     render: ({ onHeaderChange }) => (
@@ -297,11 +372,8 @@ export const FEATURES_NAV_ITEMS: ProfileNavItem[] = [
     label: 'label.application-plural',
     description: 'message.application-settings-description',
     icon: GridView,
-    isVisible: (permissions) =>
-      userPermissions.hasViewPermissions(
-        ResourceEntity.APPLICATION,
-        permissions
-      ),
+    // Classic shows the Applications settings card to admins only.
+    isVisible: (_permissions, isAdmin) => isAdmin,
     selfContainedLayout: true,
     render: ({ onHeaderChange }) => (
       <ApplicationsPanel onHeaderChange={onHeaderChange} />
@@ -310,7 +382,7 @@ export const FEATURES_NAV_ITEMS: ProfileNavItem[] = [
   {
     id: 'notification',
     group: 'features',
-    label: 'label.notification',
+    label: 'label.alerts-and-notifications',
     description: 'message.alerts-description',
     icon: Bell01 as FC<{ className?: string }>,
     isVisible: (permissions) =>

@@ -250,7 +250,9 @@ jest.mock('@openmetadata/ui-core-components', () => {
     title,
     description,
     actions,
+    'data-testid': testId = 'empty-placeholder',
   }: {
+    'data-testid'?: string;
     title?: React.ReactNode;
     description?: React.ReactNode;
     actions?: {
@@ -259,7 +261,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
       onPress?: () => void;
     }[];
   }) => (
-    <div data-testid="empty-placeholder">
+    <div data-testid={testId}>
       <span>{title}</span>
       <span>{description}</span>
       {(actions ?? []).map((action) => (
@@ -390,6 +392,7 @@ jest.mock(
 );
 
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
+  ...jest.requireActual('@openmetadata/ui-core-components/icons'),
   Search: () => <span data-testid="search-icon" />,
 }));
 
@@ -399,27 +402,6 @@ jest.mock('../../SummaryPannel/PieChartSummaryPanel.component', () => ({
     .fn()
     .mockImplementation(() => <div>SummaryPanel.component</div>),
 }));
-
-jest.mock('../../../common/ErrorWithPlaceholder/ErrorPlaceHolder', () => ({
-  __esModule: true,
-  default: jest
-    .fn()
-    .mockImplementation(({ type }) => (
-      <div data-testid={`error-placeholder-type-${type}`}>
-        ErrorPlaceHolder.component
-      </div>
-    )),
-}));
-
-jest.mock(
-  '../../../common/ErrorWithPlaceholder/FilterTablePlaceHolder',
-  () => ({
-    __esModule: true,
-    default: jest
-      .fn()
-      .mockImplementation(() => <div data-testid="filter-table-placeholder" />),
-  })
-);
 
 jest.mock(
   '../../../Database/Profiler/TableProfiler/ProfilerProgressWidget/ProfilerProgressWidget',
@@ -621,14 +603,19 @@ describe('TestSuites component', () => {
     });
   });
 
-  it('should render no data placeholder, if there is no permission', async () => {
+  it('should render the empty state, not a permission screen, when the list API refuses a caller without a view grant', async () => {
     testSuitePermission[Operation.ViewAll] = false;
+    (getListTestSuitesBySearch as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
+    });
 
     render(<TestSuites />, { wrapper: MemoryRouter });
 
+    expect(await screen.findByTestId('empty-placeholder')).toBeInTheDocument();
+    expect(getListTestSuitesBySearch).toHaveBeenCalledTimes(1);
     expect(
-      await screen.findByTestId('error-placeholder-type-PERMISSION')
-    ).toBeInTheDocument();
+      screen.queryByTestId('permission-error-placeholder')
+    ).not.toBeInTheDocument();
   });
 
   it('should render table rows with name, tests, success and owner cells', async () => {
@@ -699,9 +686,9 @@ describe('TestSuites component', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('should not render pagination when showPagination is false', async () => {
+  it('should not render pagination when there are no test suites', async () => {
     (getListTestSuitesBySearch as jest.Mock).mockImplementationOnce(() =>
-      Promise.resolve({ data: [], paging: { total: 5 } })
+      Promise.resolve({ data: [], paging: { total: 0 } })
     );
 
     render(<TestSuites />);

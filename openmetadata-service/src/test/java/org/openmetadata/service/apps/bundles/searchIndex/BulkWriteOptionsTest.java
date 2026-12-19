@@ -23,12 +23,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Dashboard;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchDocumentUpdate;
 import org.openmetadata.service.search.SearchVersionGuard;
 
@@ -47,6 +50,13 @@ class BulkWriteOptionsTest {
           .withName("sales")
           .withVersion(0.3)
           .withUpdatedAt(1_600_000_000_000L);
+
+  @BeforeAll
+  static void registerEntityTypes() {
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("dashboard", Entity.DASHBOARD);
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("testcase", Entity.TEST_CASE);
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("testsuite", Entity.TEST_SUITE);
+  }
 
   @Test
   void aBatchBoundForANewIndexIsIndexedAsBuilt() {

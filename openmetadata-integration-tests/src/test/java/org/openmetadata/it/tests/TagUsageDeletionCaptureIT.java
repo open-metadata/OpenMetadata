@@ -41,11 +41,18 @@ class TagUsageDeletionCaptureIT {
   private static final String ROOT = "service.db.schema.table";
   private static final String OTHER = "service.db.schema.other";
   private static final String TERM = "Glossary.Customer";
+  private static final String PENDING_TERM = "Glossary.Pending";
+  private static final int CONFIRMED = 1;
+  private static final int PENDING = 2;
   private static final List<Usage> ROWS =
       List.of(
-          new Usage(1, TERM, ROOT), new Usage(1, TERM, ROOT + ".column"),
-          new Usage(0, TERM, ROOT), new Usage(0, "Certification.Gold", ROOT),
-          new Usage(0, "PII.Sensitive", OTHER), new Usage(1, "Glossary.Other", OTHER));
+          new Usage(1, TERM, ROOT),
+          new Usage(1, TERM, ROOT + ".column"),
+          new Usage(0, TERM, ROOT),
+          new Usage(0, "Certification.Gold", ROOT),
+          new Usage(0, "PII.Sensitive", OTHER),
+          new Usage(1, "Glossary.Other", OTHER),
+          new Usage(1, PENDING_TERM, ROOT, PENDING));
 
   @BeforeAll
   static void startDatabases() {
@@ -68,7 +75,7 @@ class TagUsageDeletionCaptureIT {
   static Stream<Arguments> deletions() {
     final List<Selection> selections =
         List.of(
-            new Selection("target", dao -> dao.deleteTagsByTarget(ROOT), Set.of(0, 2, 3)),
+            new Selection("target", dao -> dao.deleteTagsByTarget(ROOT), Set.of(0, 2, 3, 6)),
             new Selection(
                 "prefix and target",
                 dao -> dao.deleteTagsByPrefixAndTarget(0, "Certification.%", ROOT),
@@ -80,22 +87,37 @@ class TagUsageDeletionCaptureIT {
             new Selection(
                 "targets",
                 dao -> dao.deleteTagsByTargets(List.of(ROOT, OTHER)),
+                Set.of(0, 2, 3, 4, 5, 6)),
+            new Selection(
+                "shown labels of targets",
+                dao -> dao.deleteShownTagsByTargets(List.of(ROOT, OTHER)),
                 Set.of(0, 2, 3, 4, 5)),
             new Selection(
                 "prefix and targets",
                 dao -> dao.deleteTagsByPrefixAndTargets(1, "Glossary.%", List.of(ROOT, OTHER)),
-                Set.of(0, 5)),
-            new Selection(
-                "tag and owning entity",
-                dao -> dao.deleteTagsByTagAndTargetEntity(TERM, ROOT),
-                Set.of(0, 1, 2)),
+                Set.of(0, 5, 6)),
             new Selection("source and tag", dao -> dao.deleteTagLabels(1, TERM), Set.of(0, 1)),
             new Selection(
-                "tag without source", dao -> dao.deleteTagLabelsByFqn(TERM), Set.of(0, 1, 2)),
+                "pending labels of a term",
+                dao -> assertEquals(1, dao.deletePending(1, hash(PENDING_TERM))),
+                Set.of(6)),
+            new Selection(
+                "pending labels under a target",
+                dao -> assertEquals(1, dao.deletePendingUnder(1, PENDING_TERM, ROOT)),
+                Set.of(6)),
+            new Selection(
+                "pending labels on targets",
+                dao -> dao.deletePendingOnTargets(1, PENDING_TERM, List.of(ROOT, OTHER)),
+                Set.of(6)),
             new Selection(
                 "target prefix",
                 dao -> dao.deleteTagLabelsByTargetPrefix(ROOT),
-                Set.of(0, 1, 2, 3)),
+                Set.of(0, 1, 2, 3, 6)),
+            new Selection(
+                "target prefix outside a kept subtree",
+                dao ->
+                    dao.deleteTagLabelsByTargetPrefixOutside(ROOT, List.of(hash(ROOT + ".column"))),
+                Set.of(0, 2, 3, 6)),
             new Selection(
                 "exact raw hashes",
                 dao -> assertEquals(1, dao.deleteTagUsage(1, hash(TERM), hash(ROOT))),
@@ -113,7 +135,7 @@ class TagUsageDeletionCaptureIT {
   void selectorsRetainExactlyTheirAffectedMembership(
       final RdfTestDatabase.Backend backend, final Selection selection) {
     final TagUsageCaptureFixture fixture = DATABASES.get(backend);
-    ROWS.forEach(row -> fixture.seed(row.source(), row.tag(), row.target()));
+    ROWS.forEach(row -> fixture.seed(row.source(), row.tag(), row.target(), row.state()));
     selection.delete().accept(fixture.dao());
     final Set<Identity> expected =
         selection.deleted().stream()
@@ -193,7 +215,11 @@ class TagUsageDeletionCaptureIT {
 
   private record Identity(int source, String tagHash, String targetHash) {}
 
-  private record Usage(int source, String tag, String target) {
+  private record Usage(int source, String tag, String target, int state) {
+    Usage(final int source, final String tag, final String target) {
+      this(source, tag, target, CONFIRMED);
+    }
+
     Identity identity() {
       return new Identity(source, hash(tag), hash(target));
     }

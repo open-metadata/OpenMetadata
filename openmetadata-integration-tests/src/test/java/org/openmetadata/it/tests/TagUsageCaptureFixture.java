@@ -99,15 +99,20 @@ final class TagUsageCaptureFixture implements AutoCloseable {
   }
 
   void seed(final int source, final String tag, final String target) {
+    seed(source, tag, target, 1);
+  }
+
+  void seed(final int source, final String tag, final String target, final int state) {
     jdbi()
         .useHandle(
             handle ->
                 handle.execute(
-                    "INSERT INTO tag_usage(source, tagFQN, tagFQNHash, targetFQNHash, labelType, state) VALUES (?, ?, ?, ?, 0, 1)",
+                    "INSERT INTO tag_usage(source, tagFQN, tagFQNHash, targetFQNHash, labelType, state) VALUES (?, ?, ?, ?, 0, ?)",
                     source,
                     tag,
                     FullyQualifiedName.buildHash(tag),
-                    FullyQualifiedName.buildHash(target)));
+                    FullyQualifiedName.buildHash(target),
+                    state));
   }
 
   int count(final String table) {

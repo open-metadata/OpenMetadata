@@ -15,19 +15,19 @@ import { SlideoutMenu } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { FC, lazy, ReactNode, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { FEED_DRAWER_WIDTH } from '../../../constants/Feeds.constants';
 import { EntityType } from '../../../enums/entity.enum';
+import { useCloseOnNavigation } from '../../../hooks/useCloseOnNavigation';
+import { getTaskEntityType } from '../../../utils/TaskUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
-import ActivityPanelBody from '../ActivityFeedPanel/ActivityPanelBody';
-import ActivityPanelHeader from '../ActivityFeedPanel/ActivityPanelHeader';
-import FeedPanelBodyV1 from '../ActivityFeedPanel/FeedPanelBodyV1';
+import FeedItemDetail from '../ActivityFeedPanel/FeedItemDetail';
 import FeedPanelHeader from '../ActivityFeedPanel/FeedPanelHeader';
 import TaskPanelHeader from '../ActivityFeedPanel/TaskPanelHeader';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
 import './activity-feed-drawer.less';
 
 const PANEL_HEADER_CLASS_NAME =
-  'tw:px-4 tw:shrink-0 tw:text-md tw:font-medium tw:leading-snug tw:text-(color:--om-heading-color)';
-const DRAWER_WIDTH = 576;
+  'tw:px-4 tw:shrink-0 tw:text-lg tw:font-medium tw:leading-snug tw:text-(color:--om-heading-color)';
 
 const TaskTabNew = withSuspenseFallback(
   lazy(() =>
@@ -49,14 +49,7 @@ const ActivityFeedDrawer: FC<ActivityFeedDrawerProps> = ({
   const { t } = useTranslation();
   const { hideDrawer, selectedThread, selectedTask, selectedActivity } =
     useActivityFeedProvider();
-
-  const entityType = useMemo(() => {
-    if (selectedTask?.about?.type) {
-      return selectedTask.about.type as EntityType;
-    }
-
-    return EntityType.TABLE;
-  }, [selectedTask]);
+  useCloseOnNavigation(hideDrawer);
 
   const panel = useMemo((): { header: ReactNode; body: ReactNode } | null => {
     if (selectedTask) {
@@ -72,49 +65,38 @@ const ActivityFeedDrawer: FC<ActivityFeedDrawerProps> = ({
           <TaskTabNew
             isForFeedTab
             isOpenInDrawer
-            entityType={entityType}
+            entityType={getTaskEntityType(selectedTask) ?? EntityType.TABLE}
             task={selectedTask}
           />
         ),
       };
     }
 
+    const header = (
+      <FeedPanelHeader
+        className={PANEL_HEADER_CLASS_NAME}
+        onCancel={hideDrawer}
+      />
+    );
+
     if (selectedActivity) {
       return {
-        header: (
-          <ActivityPanelHeader
-            activity={selectedActivity}
-            className={PANEL_HEADER_CLASS_NAME}
-            onCancel={hideDrawer}
-          />
-        ),
-        body: <ActivityPanelBody activity={selectedActivity} />,
+        header,
+        body: <FeedItemDetail activity={selectedActivity} />,
       };
     }
 
     if (selectedThread) {
       return {
-        header: (
-          <FeedPanelHeader
-            className={PANEL_HEADER_CLASS_NAME}
-            entityLink={selectedThread.about ?? ''}
-            feed={selectedThread}
-            onCancel={hideDrawer}
-          />
-        ),
+        header,
         body: (
-          <FeedPanelBodyV1
-            isForFeedTab
-            isOpenInDrawer
-            showThread
-            feed={selectedThread}
-          />
+          <FeedItemDetail className="tw:mx-4 tw:mb-4" feed={selectedThread} />
         ),
       };
     }
 
     return null;
-  }, [selectedTask, selectedActivity, selectedThread, entityType, hideDrawer]);
+  }, [selectedTask, selectedActivity, selectedThread, hideDrawer]);
 
   if (!panel) {
     return null;
@@ -127,7 +109,7 @@ const ActivityFeedDrawer: FC<ActivityFeedDrawerProps> = ({
       data-testid="activity-feed-drawer"
       dialogClassName={classNames('tw:items-stretch tw:gap-0', className)}
       isOpen={open}
-      width={DRAWER_WIDTH}
+      width={FEED_DRAWER_WIDTH}
       onOpenChange={(isOpen) => !isOpen && hideDrawer()}>
       {panel.header}
       <SlideoutMenu.Content className="tw:min-h-0 tw:flex-1 tw:h-auto tw:gap-0 tw:px-0 tw:md:px-0">

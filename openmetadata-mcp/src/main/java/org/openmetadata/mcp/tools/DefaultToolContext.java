@@ -3,6 +3,7 @@ package org.openmetadata.mcp.tools;
 import static org.openmetadata.mcp.McpUtils.getToolProperties;
 
 import io.modelcontextprotocol.spec.McpSchema;
+import jakarta.ws.rs.WebApplicationException;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -13,10 +14,13 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.mcp.util.HiddenCharacters;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.entity.app.mcp.McpToolCallUsage;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exception.WebServiceException;
 import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
@@ -29,6 +33,8 @@ public class DefaultToolContext {
   private static final int STATUS_TOO_MANY_REQUESTS = 429;
   private static final int STATUS_INTERNAL_ERROR = 500;
   private static final int STATUS_GATEWAY_TIMEOUT = 504;
+  private static final String RDF_POLICY_FILTER_UNAVAILABLE =
+      RdfPolicyFilterUnavailableException.class.getSimpleName();
   private static final String OVERSIZED_ADVICE =
       "Response exceeded the size limit and was withheld. Narrow your request — use a more specific "
           + "query, request fewer results, or fetch a single entity by its fullyQualifiedName.";
@@ -201,17 +207,33 @@ public class DefaultToolContext {
    */
   static McpSchema.CallToolResult buildSuccessResult(Object result, String toolName) {
     boolean isError = logicalError(result);
-    BudgetedResult budgeted = applyBudget(result, toolName);
+    BudgetedResult budgeted = withoutHiddenCharacters(applyBudget(result, toolName));
     return McpSchema.CallToolResult.builder()
-        .content(List.of(new McpSchema.TextContent(budgeted.json())))
+        .content(List.of(McpSchema.TextContent.builder(budgeted.json()).build()))
         .structuredContent(budgeted.payload())
         .isError(isError)
         .build();
   }
 
+  /** A call refused before it reaches any tool, answered in the shape of a tool's own 403. */
+  public static CallToolOutcome forbidden(String message) {
+    return new CallToolOutcome(
+        errorResult(errorPayload(message, STATUS_FORBIDDEN)),
+        0L,
+        McpToolCallUsage.ErrorCategory.AUTH);
+  }
+
+  /** A call over the caller's tool-call limit, answered as a tool error the model can act on. */
+  public static CallToolOutcome rateLimited(String message) {
+    return new CallToolOutcome(
+        errorResult(errorPayload(message, STATUS_TOO_MANY_REQUESTS)),
+        0L,
+        McpToolCallUsage.ErrorCategory.RATE_LIMIT);
+  }
+
   private static McpSchema.CallToolResult errorResult(Map<String, Object> error) {
     return McpSchema.CallToolResult.builder()
-        .content(List.of(new McpSchema.TextContent(JsonUtils.pojoToJson(error))))
+        .content(List.of(McpSchema.TextContent.builder(JsonUtils.pojoToJson(error)).build()))
         .structuredContent(error)
         .isError(true)
         .build();
@@ -312,6 +334,26 @@ public class DefaultToolContext {
     return matched;
   }
 
+  /**
+   * The status an exception already carries, when it blames the caller. A {@code SearchException}
+   * reports the engine's 400 for a malformed {@code queryFilter} or a page past the result window,
+   * but its message names no status and no keyword below, so it fell through to 500 and the caller
+   * was told its arguments were fine. Only a 4xx is taken: a carried 500 is often a constructor
+   * default, and the keyword table still tells a timeout from an outage.
+   */
+  private static CategoryMatcher carriedClientStatus(Throwable cursor) {
+    int status =
+        switch (cursor) {
+          case WebServiceException e -> e.getResponse().getStatus();
+          case WebApplicationException e -> e.getResponse().getStatus();
+          default -> 0;
+        };
+    boolean isClientError = status >= STATUS_BAD_REQUEST && status < STATUS_INTERNAL_ERROR;
+    return isClientError
+        ? new CategoryMatcher(meta -> true, categoryForStatus(status), status)
+        : null;
+  }
+
   /** Matches the {@code status line [HTTP/1.1 400 Bad Request]} a search client embeds in its message. */
   private static final Pattern REPORTED_HTTP_STATUS =
       Pattern.compile("status line \\[http/\\d(?:\\.\\d)? (\\d{3})");
@@ -365,7 +407,8 @@ public class DefaultToolContext {
           new CategoryMatcher(
               meta ->
                   meta.name().contains("RdfNotEnabled")
-                      || meta.name().contains("RdfProjectionDegraded"),
+                      || meta.name().contains("RdfProjectionDegraded")
+                      || meta.name().contains(RDF_POLICY_FILTER_UNAVAILABLE),
               McpToolCallUsage.ErrorCategory.VALIDATION,
               STATUS_BAD_REQUEST),
           // Validation by class name runs before the NotFound message heuristic below, so a
@@ -406,7 +449,8 @@ public class DefaultToolContext {
         new ExceptionMeta(
             cursor.getClass().getSimpleName(),
             cursor.getMessage() == null ? "" : cursor.getMessage().toLowerCase(Locale.ROOT));
-    CategoryMatcher reported = reportedStatus(meta.message());
+    CategoryMatcher carried = carriedClientStatus(cursor);
+    CategoryMatcher reported = carried != null ? carried : reportedStatus(meta.message());
     return reported != null
         ? reported
         : CATEGORY_MATCHERS.stream()
@@ -430,7 +474,20 @@ public class DefaultToolContext {
    * result for Collate-only tools, applies the same floor instead of re-implementing it.
    */
   public static String serializeWithinBudget(Object result, String toolName) {
-    return applyBudget(result, toolName).json();
+    return withoutHiddenCharacters(applyBudget(result, toolName)).json();
+  }
+
+  /**
+   * Tool results carry text people wrote, so characters a reader cannot see are removed before a
+   * model reads them. Our JSON writer leaves non-ASCII unescaped, so stripping the serialized text
+   * strips every string in it; the payload is re-read only when something was removed, so the text
+   * and {@code structuredContent} stay the same. ADR:2026-12-15-mcp-tool-results-drop-hidden-characters
+   */
+  static BudgetedResult withoutHiddenCharacters(BudgetedResult budgeted) {
+    String visible = HiddenCharacters.strip(budgeted.json());
+    return visible.equals(budgeted.json())
+        ? budgeted
+        : new BudgetedResult(JsonUtils.readValue(visible, Object.class), visible);
   }
 
   /**

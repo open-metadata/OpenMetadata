@@ -31,10 +31,13 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           java-version: 21
           distribution: 'temurin'
+
+      - name: Use the CI Maven settings
+        uses: ./.github/actions/maven-ci-settings
 
       - name: Install antlr cli
         run: |
@@ -66,7 +69,7 @@ jobs:
     steps:
 
       - name: Download application from Artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: openmetadata-binary
 

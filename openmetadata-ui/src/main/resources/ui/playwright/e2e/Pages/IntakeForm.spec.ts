@@ -12,6 +12,7 @@
  */
 import { APIRequestContext, expect, Page, Request } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { Domain } from '../../support/domain/Domain';
 import { Glossary } from '../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../support/glossary/GlossaryTerm';
@@ -332,652 +333,716 @@ test.describe(
       await afterAction();
     });
 
-    test('admin can open the Intake Forms settings page', async ({ page }) => {
-      await redirectToHomePage(page);
-      await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
+    test(
+      'admin can open the Intake Forms settings page',
+      migratedTo.browser(
+        'src/test/browser/intake-forms/IntakeFormsSettings.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(
-        page.getByRole('heading', { name: 'Intake Forms' })
-      ).toBeVisible();
-      await expect(page.getByTestId('add-intake-form')).toBeVisible();
-    });
+        await expect(
+          page.getByRole('heading', { name: 'Intake Forms' })
+        ).toBeVisible();
+        await expect(page.getByTestId('add-intake-form')).toBeVisible();
+      }
+    );
 
     for (const scenario of designerScenarios) {
-      test(`admin can include three custom properties and require one for ${scenario.label}`, async ({
-        page,
-      }) => {
-        test.slow();
+      test(
+        `admin can include three custom properties and require one for ${scenario.label}`,
+        migratedTo.split(
+          'src/test/browser/intake-forms/IntakeFormsSettings.browser.test.tsx',
+          'IntakeFormResourceIT#intakeForm_updatesKeepIncludedAndRequiredStateIndependentForEveryEntityType'
+        ),
+        async ({ page }) => {
+          test.slow();
+
+          await redirectToHomePage(page);
+          await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
+          await waitForAllLoadersToDisappear(page);
+
+          await test.step('Open designer via the dropdown', async () => {
+            await page.getByTestId('add-intake-form').click();
+
+            const menuItem = page.getByRole('menu').getByRole('menuitem', {
+              name: new RegExp(`^${scenario.label}$`),
+            });
+            await expect(menuItem).toBeVisible();
+            await menuItem.click();
+
+            await expect(
+              page.getByTestId('intake-form-designer-modal')
+            ).toBeVisible();
+            await expect(
+              page
+                .getByRole('alert')
+                .filter({ hasText: /only one intake form/i })
+            ).toBeVisible();
+          });
+
+          await test.step('Include three custom properties and require one; save', async () => {
+            for (const propertyName of scenario.customPropertyNames) {
+              await page
+                .getByTestId(`include-extension.${propertyName}`)
+                .click();
+            }
+            await page
+              .getByTestId(
+                `require-extension.${scenario.customPropertyNames[0]}`
+              )
+              .click();
+
+            const createResponse = waitForResponseWithStatus(
+              page,
+              (response) =>
+                response.url().endsWith('/api/v1/governance/intakeForms') &&
+                response.request().method() === 'POST',
+              201
+            );
+            await page.getByTestId('intake-form-submit').click();
+            const response = await createResponse;
+            const body = await response.json();
+            expect(body.entityType).toBe(scenario.entityType);
+            expect(body.formFields).toEqual(
+              expect.arrayContaining(
+                scenario.customPropertyNames.map((propertyName, index) =>
+                  expect.objectContaining({
+                    fieldPath: `extension.${propertyName}`,
+                    required: index === 0,
+                  })
+                )
+              )
+            );
+            expect(body.formFields).toHaveLength(3);
+            expect(body.requiredFields).toHaveLength(1);
+
+            await waitForAllLoadersToDisappear(page);
+          });
+
+          await test.step('New row renders in the list', async () => {
+            // The label text also appears in the page sub-heading, so address the
+            // listing row by the entity type it is keyed on.
+            await expect(
+              page.getByTestId(`row-${scenario.entityType}`)
+            ).toBeVisible();
+            for (const propertyName of scenario.customPropertyNames) {
+              await expect(
+                page.getByText(`extension.${propertyName}`)
+              ).toBeVisible();
+            }
+          });
+        }
+      );
+    }
+
+    for (const scenario of designerScenarios) {
+      test(
+        `admin can remove included and required fields from the ${scenario.label} intake form`,
+        migratedTo.split(
+          'src/test/browser/intake-forms/IntakeFormsSettings.browser.test.tsx',
+          'IntakeFormResourceIT#intakeForm_updatesKeepIncludedAndRequiredStateIndependentForEveryEntityType'
+        ),
+        async ({ browser, page }) => {
+          test.slow();
+
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          const createResponse = await apiContext.post(
+            '/api/v1/governance/intakeForms',
+            {
+              data: {
+                name: scenario.entityType,
+                entityType: scenario.entityType,
+                enabled: true,
+                formFields: scenario.customPropertyNames.map(
+                  (propertyName, index) => ({
+                    fieldKind: 'customProperty',
+                    fieldLabel: propertyName,
+                    fieldPath: `extension.${propertyName}`,
+                    required: index === 0,
+                  })
+                ),
+              },
+            }
+          );
+          expect(createResponse.status()).toBe(201);
+          await afterAction();
+
+          await redirectToHomePage(page);
+          await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
+          await expect(
+            page.getByTestId(`edit-${scenario.entityType}`)
+          ).toBeVisible({ timeout: ACTION_TIMEOUT });
+
+          const openDesigner = async () => {
+            await page.getByTestId(`edit-${scenario.entityType}`).click();
+            await expect(
+              page.getByTestId(
+                `include-extension.${scenario.customPropertyNames[0]}`
+              )
+            ).toBeVisible();
+          };
+          const submitUpdate = async () => {
+            const responsePromise = waitForResponseWithStatus(
+              page,
+              (response) =>
+                response.url().endsWith('/api/v1/governance/intakeForms') &&
+                response.request().method() === 'PUT',
+              200
+            );
+            await page.getByTestId('intake-form-submit').click();
+            const response = await responsePromise;
+            const body = (await response.json()) as {
+              formFields: Array<{ fieldPath: string; required: boolean }>;
+              requiredFields: Array<{ fieldPath: string }>;
+            };
+            await expect(
+              page.getByTestId(`edit-${scenario.entityType}`)
+            ).toBeVisible();
+
+            return body;
+          };
+
+          await test.step('Removing an included optional field preserves the required field', async () => {
+            await openDesigner();
+            await page
+              .getByTestId(
+                `include-extension.${scenario.customPropertyNames[1]}`
+              )
+              .click();
+            const body = await submitUpdate();
+            expect(body.formFields).toHaveLength(2);
+            expect(body.requiredFields).toHaveLength(1);
+            expect(body.formFields).not.toEqual(
+              expect.arrayContaining([
+                expect.objectContaining({
+                  fieldPath: `extension.${scenario.customPropertyNames[1]}`,
+                }),
+              ])
+            );
+          });
+
+          await test.step('Clearing Required keeps the field included and makes it optional', async () => {
+            await openDesigner();
+            await page
+              .getByTestId(
+                `require-extension.${scenario.customPropertyNames[0]}`
+              )
+              .click();
+            const body = await submitUpdate();
+            expect(body.formFields).toEqual(
+              expect.arrayContaining([
+                expect.objectContaining({
+                  fieldPath: `extension.${scenario.customPropertyNames[0]}`,
+                  required: false,
+                }),
+              ])
+            );
+            expect(body.formFields).toHaveLength(2);
+            expect(body.requiredFields).toHaveLength(0);
+          });
+
+          await test.step('Removing an included required field clears both states', async () => {
+            await openDesigner();
+            await page
+              .getByTestId(
+                `require-extension.${scenario.customPropertyNames[0]}`
+              )
+              .click();
+            await page
+              .getByTestId(
+                `include-extension.${scenario.customPropertyNames[0]}`
+              )
+              .click();
+            const body = await submitUpdate();
+            expect(body.formFields).toEqual([
+              expect.objectContaining({
+                fieldPath: `extension.${scenario.customPropertyNames[2]}`,
+                required: false,
+              }),
+            ]);
+            expect(body.requiredFields).toHaveLength(0);
+          });
+        }
+      );
+    }
+
+    test(
+      '"Data Product" option is disabled when a form already exists',
+      migratedTo.split(
+        'src/test/browser/intake-forms/IntakeFormsSettings.browser.test.tsx',
+        'IntakeFormResourceIT#intakeForm_onePerEntityType_enforcedViaPOSTAndPUT'
+      ),
+      async ({ browser, page }) => {
+        await test.step('Seed an existing form via API', async () => {
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          const res = await apiContext.post('/api/v1/governance/intakeForms', {
+            data: {
+              name: DP_INTAKE_NAME,
+              displayName: 'Data Product Intake Form',
+              entityType: 'dataProduct',
+              enabled: true,
+              requiredFields: [],
+            },
+          });
+          expect(res.status()).toBe(201);
+          await afterAction();
+        });
 
         await redirectToHomePage(page);
         await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
         await waitForAllLoadersToDisappear(page);
 
-        await test.step('Open designer via the dropdown', async () => {
-          await page.getByTestId('add-intake-form').click();
+        await page.getByTestId('add-intake-form').click();
+        const menu = page.getByRole('menu');
+        const disabledItem = menu.getByText(
+          /Data Product.*already configured/i
+        );
+        await expect(disabledItem).toBeVisible();
 
-          const menuItem = page.getByRole('menu').getByRole('menuitem', {
-            name: new RegExp(`^${scenario.label}$`),
-          });
-          await expect(menuItem).toBeVisible();
-          await menuItem.click();
+        // react-aria disables menuitems via aria-disabled
+        const parent = menu
+          .getByRole('menuitem')
+          .filter({ hasText: /Data Product/ });
+        await expect(parent).toHaveAttribute('aria-disabled', 'true');
+      }
+    );
 
-          await expect(
-            page.getByTestId('intake-form-designer-modal')
-          ).toBeVisible();
-          await expect(
-            page.getByRole('alert').filter({ hasText: /only one intake form/i })
-          ).toBeVisible();
-        });
-
-        await test.step('Include three custom properties and require one; save', async () => {
-          for (const propertyName of scenario.customPropertyNames) {
-            await page.getByTestId(`include-extension.${propertyName}`).click();
-          }
-          await page
-            .getByTestId(`require-extension.${scenario.customPropertyNames[0]}`)
-            .click();
-
-          const createResponse = waitForResponseWithStatus(
-            page,
-            (response) =>
-              response.url().endsWith('/api/v1/governance/intakeForms') &&
-              response.request().method() === 'POST',
-            201
-          );
-          await page.getByTestId('intake-form-submit').click();
-          const response = await createResponse;
-          const body = await response.json();
-          expect(body.entityType).toBe(scenario.entityType);
-          expect(body.formFields).toEqual(
-            expect.arrayContaining(
-              scenario.customPropertyNames.map((propertyName, index) =>
-                expect.objectContaining({
-                  fieldPath: `extension.${propertyName}`,
-                  required: index === 0,
-                })
-              )
-            )
-          );
-          expect(body.formFields).toHaveLength(3);
-          expect(body.requiredFields).toHaveLength(1);
-
-          await waitForAllLoadersToDisappear(page);
-        });
-
-        await test.step('New row renders in the list', async () => {
-          // The label text also appears in the page sub-heading, so address the
-          // listing row by the entity type it is keyed on.
-          await expect(
-            page.getByTestId(`row-${scenario.entityType}`)
-          ).toBeVisible();
-          for (const propertyName of scenario.customPropertyNames) {
-            await expect(
-              page.getByText(`extension.${propertyName}`)
-            ).toBeVisible();
-          }
-        });
-      });
-    }
-
-    for (const scenario of designerScenarios) {
-      test(`admin can remove included and required fields from the ${scenario.label} intake form`, async ({
-        browser,
-        page,
-      }) => {
+    test(
+      'intake form with required field blocks Data Product create when missing',
+      migratedTo.split(
+        'src/test/browser/intake-forms/IntakeFormEnforcement.browser.test.tsx',
+        'IntakeFormResourceIT#dataProduct_create_rejectedWhenIntakeFormRequiresNativeFieldAndMissing'
+      ),
+      async ({ browser, page }) => {
         test.slow();
 
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        const createResponse = await apiContext.post(
-          '/api/v1/governance/intakeForms',
-          {
+        await test.step('Seed intake form requiring dataProductType', async () => {
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          const res = await apiContext.post('/api/v1/governance/intakeForms', {
             data: {
-              name: scenario.entityType,
-              entityType: scenario.entityType,
+              name: DP_INTAKE_NAME,
+              displayName: 'Data Product Intake Form',
+              entityType: 'dataProduct',
               enabled: true,
-              formFields: scenario.customPropertyNames.map(
-                (propertyName, index) => ({
-                  fieldKind: 'customProperty',
-                  fieldLabel: propertyName,
-                  fieldPath: `extension.${propertyName}`,
-                  required: index === 0,
-                })
-              ),
+              requiredFields: [
+                {
+                  fieldPath: 'dataProductType',
+                  fieldLabel: 'Data Product Type',
+                  fieldKind: 'native',
+                },
+              ],
             },
-          }
-        );
-        expect(createResponse.status()).toBe(201);
-        await afterAction();
+          });
+          expect(res.status()).toBe(201);
+          await afterAction();
+        });
 
         await redirectToHomePage(page);
-        await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
-        await expect(
-          page.getByTestId(`edit-${scenario.entityType}`)
-        ).toBeVisible({ timeout: ACTION_TIMEOUT });
+        await domain.visitEntityPage(page);
+        await waitForAllLoadersToDisappear(page);
 
-        const openDesigner = async () => {
-          await page.getByTestId(`edit-${scenario.entityType}`).click();
+        await test.step('Open Data Product tab and the Add form', async () => {
+          const dpTab = page.getByRole('tab', { name: /Data Product/i });
+          if (await dpTab.isVisible()) {
+            await dpTab.click();
+          }
+          await page.getByRole('button', { name: /Add Data Product/i }).click();
+          await expect(page.getByTestId('add-domain-form')).toBeVisible();
+        });
+
+        await test.step('Type field is rendered and marked required by intake form', async () => {
+          const typeSelect = page.getByTestId('dataProductType');
+          await expect(typeSelect).toBeVisible();
+
+          // core-components renders each field as a Box: a FormItemLabel
+          // followed by the field element. When the intake form marks the
+          // field required, FormItemLabel appends a "*" span next to the
+          // label (the Select itself doesn't carry aria-required). Scope to
+          // the field group wrapping the Type select so the asterisk we assert
+          // on belongs to this field and not another required one.
+          const typeFieldGroup = page
+            .locator('div')
+            .filter({ has: typeSelect })
+            .filter({ has: page.getByTestId('form-item-label') })
+            .last();
           await expect(
-            page.getByTestId(
-              `include-extension.${scenario.customPropertyNames[0]}`
-            )
+            typeFieldGroup.getByText('*', { exact: true })
           ).toBeVisible();
-        };
-        const submitUpdate = async () => {
-          const responsePromise = waitForResponseWithStatus(
-            page,
-            (response) =>
-              response.url().endsWith('/api/v1/governance/intakeForms') &&
-              response.request().method() === 'PUT',
-            200
-          );
-          await page.getByTestId('intake-form-submit').click();
-          const response = await responsePromise;
-          const body = (await response.json()) as {
-            formFields: Array<{ fieldPath: string; required: boolean }>;
-            requiredFields: Array<{ fieldPath: string }>;
+        });
+
+        await test.step('Client blocks submit without Type; backend ALSO blocks via API', async () => {
+          await page
+            .getByTestId('name')
+            .locator('input')
+            .fill(`intake-dp-${uuid()}`);
+          await page
+            .locator('.om-block-editor[contenteditable="true"]')
+            .first()
+            .fill(
+              'Playwright product without a Type — client-side should block'
+            );
+
+          let postFired = false;
+          const postListener = (r: import('@playwright/test').Request) => {
+            if (
+              r.url().endsWith('/api/v1/dataProducts') &&
+              r.method() === 'POST'
+            ) {
+              postFired = true;
+            }
           };
-          await expect(
-            page.getByTestId(`edit-${scenario.entityType}`)
-          ).toBeVisible();
-
-          return body;
-        };
-
-        await test.step('Removing an included optional field preserves the required field', async () => {
-          await openDesigner();
-          await page
-            .getByTestId(`include-extension.${scenario.customPropertyNames[1]}`)
-            .click();
-          const body = await submitUpdate();
-          expect(body.formFields).toHaveLength(2);
-          expect(body.requiredFields).toHaveLength(1);
-          expect(body.formFields).not.toEqual(
-            expect.arrayContaining([
-              expect.objectContaining({
-                fieldPath: `extension.${scenario.customPropertyNames[1]}`,
-              }),
-            ])
-          );
+          page.on('request', postListener);
+          try {
+            await clickDrawerSave(page);
+            // A negative assertion alone passes before asynchronous validation
+            // runs. The field error proves that this submission was evaluated.
+            await expect(
+              page.getByText('Data Product Type is required', { exact: true })
+            ).toBeVisible();
+            expect(postFired).toBe(false);
+          } finally {
+            page.off('request', postListener);
+          }
         });
 
-        await test.step('Clearing Required keeps the field included and makes it optional', async () => {
-          await openDesigner();
-          await page
-            .getByTestId(`require-extension.${scenario.customPropertyNames[0]}`)
-            .click();
-          const body = await submitUpdate();
-          expect(body.formFields).toEqual(
-            expect.arrayContaining([
-              expect.objectContaining({
-                fieldPath: `extension.${scenario.customPropertyNames[0]}`,
-                required: false,
-              }),
-            ])
-          );
-          expect(body.formFields).toHaveLength(2);
-          expect(body.requiredFields).toHaveLength(0);
+        await test.step('Backend also rejects with 400 when called directly', async () => {
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          const domainFqn =
+            domain.responseData?.fullyQualifiedName ??
+            domain.data.fullyQualifiedName ??
+            domain.data.name;
+          const res = await apiContext.post('/api/v1/dataProducts', {
+            data: {
+              name: `intake-dp-api-${uuid()}`,
+              description: 'Missing Type should be rejected by backend',
+              domains: [domainFqn],
+            },
+          });
+          expect(res.status()).toBe(400);
+          const body = await res.text();
+          expect(body.toLowerCase()).toContain('data product type');
+          await afterAction();
+        });
+      }
+    );
+
+    test(
+      'intake form — toggling enabled flips enforcement in listing',
+      migratedTo.split(
+        'src/test/browser/intake-forms/IntakeFormsSettings.browser.test.tsx',
+        'IntakeFormResourceIT#intakeForm_patchEnabledOff_keepsFieldsAndStopsEnforcement'
+      ),
+      async ({ browser, page }) => {
+        await test.step('Seed an enabled intake form', async () => {
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          const res = await apiContext.post('/api/v1/governance/intakeForms', {
+            data: {
+              name: DP_INTAKE_NAME,
+              entityType: 'dataProduct',
+              enabled: true,
+              requiredFields: [
+                {
+                  fieldPath: 'dataProductType',
+                  fieldLabel: 'Data Product Type',
+                  fieldKind: 'native',
+                },
+              ],
+            },
+          });
+          expect(res.status()).toBe(201);
+          await afterAction();
         });
 
-        await test.step('Removing an included required field clears both states', async () => {
-          await openDesigner();
-          await page
-            .getByTestId(`require-extension.${scenario.customPropertyNames[0]}`)
-            .click();
-          await page
-            .getByTestId(`include-extension.${scenario.customPropertyNames[0]}`)
-            .click();
-          const body = await submitUpdate();
-          expect(body.formFields).toEqual([
-            expect.objectContaining({
-              fieldPath: `extension.${scenario.customPropertyNames[2]}`,
-              required: false,
-            }),
-          ]);
-          expect(body.requiredFields).toHaveLength(0);
+        await redirectToHomePage(page);
+        // Wait for the listIntakeForms response so the table is guaranteed to
+        // have rendered the seeded row before we look for the toggle. The
+        // table has no generic "loader" testid for waitForAllLoadersToDisappear
+        // to latch onto, so we anchor on the API response directly.
+        const listResponse = page.waitForResponse(
+          (r) =>
+            r.url().includes('/api/v1/governance/intakeForms') &&
+            r.request().method() === 'GET'
+        );
+        await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
+        await listResponse;
+
+        const toggle = page.getByTestId('toggle-dataProduct');
+        await expect(toggle).toBeVisible({ timeout: ACTION_TIMEOUT });
+
+        // UI now PATCHes just `/enabled` (see IntakeFormsPage#handleToggleEnabled)
+        // to avoid clobbering server-managed fields like owners via a PUT round-trip.
+        const updateResponse = waitForResponseWithStatus(
+          page,
+          (r) =>
+            r.url().includes('/api/v1/governance/intakeForms/') &&
+            r.request().method() === 'PATCH',
+          200
+        );
+        await toggle.click();
+        const response = await updateResponse;
+        const body = await response.json();
+        expect(body.enabled).toBe(false);
+      }
+    );
+
+    test(
+      'custom property required via intake form renders in Data Product create form',
+      migratedTo.browser(
+        'src/test/browser/intake-forms/IntakeFormEnforcement.browser.test.tsx'
+      ),
+      async ({ browser, page }) => {
+        test.slow();
+
+        await test.step('Seed intake form requiring the custom property', async () => {
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          const res = await apiContext.post('/api/v1/governance/intakeForms', {
+            data: {
+              name: DP_INTAKE_NAME,
+              entityType: 'dataProduct',
+              enabled: true,
+              requiredFields: [
+                {
+                  fieldPath: `extension.${stewardPropName}`,
+                  fieldLabel: 'Steward',
+                  fieldKind: 'customProperty',
+                },
+              ],
+            },
+          });
+          expect(res.status()).toBe(201);
+          await afterAction();
         });
-      });
-    }
 
-    test('"Data Product" option is disabled when a form already exists', async ({
-      browser,
-      page,
-    }) => {
-      await test.step('Seed an existing form via API', async () => {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        const res = await apiContext.post('/api/v1/governance/intakeForms', {
-          data: {
-            name: DP_INTAKE_NAME,
-            displayName: 'Data Product Intake Form',
-            entityType: 'dataProduct',
-            enabled: true,
-            requiredFields: [],
-          },
-        });
-        expect(res.status()).toBe(201);
-        await afterAction();
-      });
+        await redirectToHomePage(page);
+        await domain.visitEntityPage(page);
+        await waitForAllLoadersToDisappear(page);
 
-      await redirectToHomePage(page);
-      await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
-
-      await page.getByTestId('add-intake-form').click();
-      const menu = page.getByRole('menu');
-      const disabledItem = menu.getByText(/Data Product.*already configured/i);
-      await expect(disabledItem).toBeVisible();
-
-      // react-aria disables menuitems via aria-disabled
-      const parent = menu
-        .getByRole('menuitem')
-        .filter({ hasText: /Data Product/ });
-      await expect(parent).toHaveAttribute('aria-disabled', 'true');
-    });
-
-    test('intake form with required field blocks Data Product create when missing', async ({
-      browser,
-      page,
-    }) => {
-      test.slow();
-
-      await test.step('Seed intake form requiring dataProductType', async () => {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        const res = await apiContext.post('/api/v1/governance/intakeForms', {
-          data: {
-            name: DP_INTAKE_NAME,
-            displayName: 'Data Product Intake Form',
-            entityType: 'dataProduct',
-            enabled: true,
-            requiredFields: [
-              {
-                fieldPath: 'dataProductType',
-                fieldLabel: 'Data Product Type',
-                fieldKind: 'native',
-              },
-            ],
-          },
-        });
-        expect(res.status()).toBe(201);
-        await afterAction();
-      });
-
-      await redirectToHomePage(page);
-      await domain.visitEntityPage(page);
-      await waitForAllLoadersToDisappear(page);
-
-      await test.step('Open Data Product tab and the Add form', async () => {
         const dpTab = page.getByRole('tab', { name: /Data Product/i });
         if (await dpTab.isVisible()) {
           await dpTab.click();
         }
         await page.getByRole('button', { name: /Add Data Product/i }).click();
         await expect(page.getByTestId('add-domain-form')).toBeVisible();
-      });
 
-      await test.step('Type field is rendered and marked required by intake form', async () => {
-        const typeSelect = page.getByTestId('dataProductType');
-        await expect(typeSelect).toBeVisible();
-
-        // core-components renders each field as a Box: a FormItemLabel
-        // followed by the field element. When the intake form marks the
-        // field required, FormItemLabel appends a "*" span next to the
-        // label (the Select itself doesn't carry aria-required). Scope to
-        // the field group wrapping the Type select so the asterisk we assert
-        // on belongs to this field and not another required one.
-        const typeFieldGroup = page
-          .locator('div')
-          .filter({ has: typeSelect })
-          .filter({ has: page.getByTestId('form-item-label') })
-          .last();
+        // The field is rendered; its required marker is widget-specific. The
+        // enforcement is covered end-to-end by the entity-reference test below
+        // (backend returns 400 when the field is missing).
         await expect(
-          typeFieldGroup.getByText('*', { exact: true })
+          page.getByTestId(`extension-${stewardPropName}`)
         ).toBeVisible();
-      });
-
-      await test.step('Client blocks submit without Type; backend ALSO blocks via API', async () => {
-        await page
-          .getByTestId('name')
-          .locator('input')
-          .fill(`intake-dp-${uuid()}`);
-        await page
-          .locator('.om-block-editor[contenteditable="true"]')
-          .first()
-          .fill('Playwright product without a Type — client-side should block');
-
-        let postFired = false;
-        const postListener = (r: import('@playwright/test').Request) => {
-          if (
-            r.url().endsWith('/api/v1/dataProducts') &&
-            r.method() === 'POST'
-          ) {
-            postFired = true;
-          }
-        };
-        page.on('request', postListener);
-        try {
-          await clickDrawerSave(page);
-          // A negative assertion alone passes before asynchronous validation
-          // runs. The field error proves that this submission was evaluated.
-          await expect(
-            page.getByText('Data Product Type is required', { exact: true })
-          ).toBeVisible();
-          expect(postFired).toBe(false);
-        } finally {
-          page.off('request', postListener);
-        }
-      });
-
-      await test.step('Backend also rejects with 400 when called directly', async () => {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        const domainFqn =
-          domain.responseData?.fullyQualifiedName ??
-          domain.data.fullyQualifiedName ??
-          domain.data.name;
-        const res = await apiContext.post('/api/v1/dataProducts', {
-          data: {
-            name: `intake-dp-api-${uuid()}`,
-            description: 'Missing Type should be rejected by backend',
-            domains: [domainFqn],
-          },
-        });
-        expect(res.status()).toBe(400);
-        const body = await res.text();
-        expect(body.toLowerCase()).toContain('data product type');
-        await afterAction();
-      });
-    });
-
-    test('intake form — toggling enabled flips enforcement in listing', async ({
-      browser,
-      page,
-    }) => {
-      await test.step('Seed an enabled intake form', async () => {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        const res = await apiContext.post('/api/v1/governance/intakeForms', {
-          data: {
-            name: DP_INTAKE_NAME,
-            entityType: 'dataProduct',
-            enabled: true,
-            requiredFields: [
-              {
-                fieldPath: 'dataProductType',
-                fieldLabel: 'Data Product Type',
-                fieldKind: 'native',
-              },
-            ],
-          },
-        });
-        expect(res.status()).toBe(201);
-        await afterAction();
-      });
-
-      await redirectToHomePage(page);
-      // Wait for the listIntakeForms response so the table is guaranteed to
-      // have rendered the seeded row before we look for the toggle. The
-      // table has no generic "loader" testid for waitForAllLoadersToDisappear
-      // to latch onto, so we anchor on the API response directly.
-      const listResponse = page.waitForResponse(
-        (r) =>
-          r.url().includes('/api/v1/governance/intakeForms') &&
-          r.request().method() === 'GET'
-      );
-      await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
-      await listResponse;
-
-      const toggle = page.getByTestId('toggle-dataProduct');
-      await expect(toggle).toBeVisible({ timeout: ACTION_TIMEOUT });
-
-      // UI now PATCHes just `/enabled` (see IntakeFormsPage#handleToggleEnabled)
-      // to avoid clobbering server-managed fields like owners via a PUT round-trip.
-      const updateResponse = waitForResponseWithStatus(
-        page,
-        (r) =>
-          r.url().includes('/api/v1/governance/intakeForms/') &&
-          r.request().method() === 'PATCH',
-        200
-      );
-      await toggle.click();
-      const response = await updateResponse;
-      const body = await response.json();
-      expect(body.enabled).toBe(false);
-    });
-
-    test('custom property required via intake form renders in Data Product create form', async ({
-      browser,
-      page,
-    }) => {
-      test.slow();
-
-      await test.step('Seed intake form requiring the custom property', async () => {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        const res = await apiContext.post('/api/v1/governance/intakeForms', {
-          data: {
-            name: DP_INTAKE_NAME,
-            entityType: 'dataProduct',
-            enabled: true,
-            requiredFields: [
-              {
-                fieldPath: `extension.${stewardPropName}`,
-                fieldLabel: 'Steward',
-                fieldKind: 'customProperty',
-              },
-            ],
-          },
-        });
-        expect(res.status()).toBe(201);
-        await afterAction();
-      });
-
-      await redirectToHomePage(page);
-      await domain.visitEntityPage(page);
-      await waitForAllLoadersToDisappear(page);
-
-      const dpTab = page.getByRole('tab', { name: /Data Product/i });
-      if (await dpTab.isVisible()) {
-        await dpTab.click();
       }
-      await page.getByRole('button', { name: /Add Data Product/i }).click();
-      await expect(page.getByTestId('add-domain-form')).toBeVisible();
+    );
 
-      // The field is rendered; its required marker is widget-specific. The
-      // enforcement is covered end-to-end by the entity-reference test below
-      // (backend returns 400 when the field is missing).
-      await expect(
-        page.getByTestId(`extension-${stewardPropName}`)
-      ).toBeVisible();
-    });
-
-    test('deleting an intake form removes it from the list', async ({
-      browser,
-      page,
-    }) => {
-      await test.step('Seed a form', async () => {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        const res = await apiContext.post('/api/v1/governance/intakeForms', {
-          data: {
-            name: DP_INTAKE_NAME,
-            entityType: 'dataProduct',
-            enabled: true,
-            requiredFields: [],
-          },
-        });
-        expect(res.status()).toBe(201);
-        await afterAction();
-      });
-
-      await redirectToHomePage(page);
-      await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
-
-      await page.getByTestId('delete-dataProduct').click();
-      const confirm = page
-        .getByRole('dialog')
-        .getByRole('button', { name: 'Delete' });
-      const deleteResponse = page.waitForResponse(
-        (r) =>
-          r.url().includes('/api/v1/governance/intakeForms/') &&
-          r.request().method() === 'DELETE'
-      );
-      await confirm.click();
-      const response = await deleteResponse;
-      expect([200, 204]).toContain(response.status());
-
-      await waitForAllLoadersToDisappear(page);
-      // After delete, the entity-type row is gone, so the add dropdown should
-      // offer Data Product again
-      await page.getByTestId('add-intake-form').click();
-      const menuItem = page
-        .getByRole('menu')
-        .getByRole('menuitem', { name: /^Data Product$/ });
-      await expect(menuItem).toBeVisible();
-    });
-
-    test('delete popconfirm cancel keeps the intake form intact', async ({
-      browser,
-      page,
-    }) => {
-      await test.step('Seed a form', async () => {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        const res = await apiContext.post('/api/v1/governance/intakeForms', {
-          data: {
-            name: DP_INTAKE_NAME,
-            entityType: 'dataProduct',
-            enabled: true,
-            requiredFields: [],
-          },
-        });
-        expect(res.status()).toBe(201);
-        await afterAction();
-      });
-
-      await redirectToHomePage(page);
-      await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
-
-      // Wait for the seeded row instead of a generic loader — the listing
-      // loader sometimes lingers when the page is navigated to repeatedly.
-      const deleteButton = page.getByTestId('delete-dataProduct');
-      await expect(deleteButton).toBeVisible({ timeout: ACTION_TIMEOUT });
-      await deleteButton.click();
-      const confirmDialog = page.getByRole('dialog');
-      const cancel = confirmDialog.getByRole('button', { name: 'Cancel' });
-      await expect(cancel).toBeVisible();
-      await cancel.click();
-
-      // Dialog should close and the row is still there
-      await expect(confirmDialog).not.toBeVisible();
-      await expect(page.getByTestId('delete-dataProduct')).toBeVisible();
-      // The switch component puts the data-testid on the outer span; the
-      // checkbox is an inner <input>. Target it directly for toBeChecked().
-      await expect(
-        page.getByTestId('toggle-dataProduct').locator('input')
-      ).toBeChecked();
-
-      // Re-confirm the form still exists via API-level probe: dropdown shows
-      // Data Product as unavailable
-      await page.getByTestId('add-intake-form').click();
-      const disabledItem = page
-        .getByRole('menu')
-        .getByRole('menuitem')
-        .filter({ hasText: /Data Product/ });
-      await expect(disabledItem).toHaveAttribute('aria-disabled', 'true');
-    });
-
-    test('designer does not list schema-required fields', async ({ page }) => {
-      await redirectToHomePage(page);
-      await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
-
-      await page.getByTestId('add-intake-form').click();
-      const menuItem = page
-        .getByRole('menu')
-        .getByRole('menuitem', { name: /^Data Product$/ });
-      await menuItem.click();
-
-      await expect(
-        page.getByTestId('intake-form-designer-modal')
-      ).toBeVisible();
-
-      // Schema-required fields must NOT be toggleable from the intake form
-      // designer — they are intrinsic and always enforced.
-      await expect(page.getByTestId('require-name')).toHaveCount(0);
-      await expect(page.getByTestId('require-description')).toHaveCount(0);
-      await expect(page.getByTestId('require-domains')).toHaveCount(0);
-
-      // Some optional native fields SHOULD be offered
-      await expect(page.getByTestId('require-dataProductType')).toBeVisible();
-      await expect(page.getByTestId('require-displayName')).toBeVisible();
-      await expect(page.getByTestId('require-visibility')).toBeVisible();
-    });
-
-    for (const scenario of designerScenarios) {
-      test(`deleting a required custom property prunes it from the ${scenario.label} intake form`, async ({
-        browser,
-        page,
-      }) => {
-        const [deletedProperty, , survivingProperty] =
-          scenario.customPropertyNames;
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        const createResponse = await apiContext.post(
-          '/api/v1/governance/intakeForms',
-          {
+    test(
+      'deleting an intake form removes it from the list',
+      migratedTo.split(
+        'src/test/browser/intake-forms/IntakeFormsSettings.browser.test.tsx',
+        'IntakeFormResourceIT#intakeForm_deletion_stopsEnforcement'
+      ),
+      async ({ browser, page }) => {
+        await test.step('Seed a form', async () => {
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          const res = await apiContext.post('/api/v1/governance/intakeForms', {
             data: {
-              name: scenario.entityType,
-              entityType: scenario.entityType,
+              name: DP_INTAKE_NAME,
+              entityType: 'dataProduct',
               enabled: true,
-              formFields: [
-                {
-                  fieldKind: 'customProperty',
-                  fieldLabel: deletedProperty,
-                  fieldPath: `extension.${deletedProperty}`,
-                  required: true,
-                },
-                {
-                  fieldKind: 'customProperty',
-                  fieldLabel: survivingProperty,
-                  fieldPath: `extension.${survivingProperty}`,
-                  required: false,
-                },
-              ],
+              requiredFields: [],
             },
-          }
-        );
-        expect(createResponse.status()).toBe(201);
-
-        await removeCustomProperty(
-          apiContext,
-          scenario.entityType,
-          deletedProperty
-        );
-
-        const intakeFormResponse = await apiContext.get(
-          `/api/v1/governance/intakeForms/entityType/${scenario.entityType}`
-        );
-        expect(intakeFormResponse.status()).toBe(200);
-        const intakeForm = (await intakeFormResponse.json()) as {
-          formFields: Array<{ fieldPath: string; required: boolean }>;
-          requiredFields: Array<{ fieldPath: string }>;
-        };
-        expect(intakeForm.formFields).toEqual([
-          expect.objectContaining({
-            fieldPath: `extension.${survivingProperty}`,
-            required: false,
-          }),
-        ]);
-        expect(intakeForm.requiredFields).toHaveLength(0);
-        await afterAction();
+          });
+          expect(res.status()).toBe(201);
+          await afterAction();
+        });
 
         await redirectToHomePage(page);
         await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+
+        await page.getByTestId('delete-dataProduct').click();
+        const confirm = page
+          .getByRole('dialog')
+          .getByRole('button', { name: 'Delete' });
+        const deleteResponse = page.waitForResponse(
+          (r) =>
+            r.url().includes('/api/v1/governance/intakeForms/') &&
+            r.request().method() === 'DELETE'
+        );
+        await confirm.click();
+        const response = await deleteResponse;
+        expect([200, 204]).toContain(response.status());
+
+        await waitForAllLoadersToDisappear(page);
+        // After delete, the entity-type row is gone, so the add dropdown should
+        // offer Data Product again
+        await page.getByTestId('add-intake-form').click();
+        const menuItem = page
+          .getByRole('menu')
+          .getByRole('menuitem', { name: /^Data Product$/ });
+        await expect(menuItem).toBeVisible();
+      }
+    );
+
+    test(
+      'delete popconfirm cancel keeps the intake form intact',
+      migratedTo.browser(
+        'src/test/browser/intake-forms/IntakeFormsSettings.browser.test.tsx'
+      ),
+      async ({ browser, page }) => {
+        await test.step('Seed a form', async () => {
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          const res = await apiContext.post('/api/v1/governance/intakeForms', {
+            data: {
+              name: DP_INTAKE_NAME,
+              entityType: 'dataProduct',
+              enabled: true,
+              requiredFields: [],
+            },
+          });
+          expect(res.status()).toBe(201);
+          await afterAction();
+        });
+
+        await redirectToHomePage(page);
+        await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
+
+        // Wait for the seeded row instead of a generic loader — the listing
+        // loader sometimes lingers when the page is navigated to repeatedly.
+        const deleteButton = page.getByTestId('delete-dataProduct');
+        await expect(deleteButton).toBeVisible({ timeout: ACTION_TIMEOUT });
+        await deleteButton.click();
+        const confirmDialog = page.getByRole('dialog');
+        const cancel = confirmDialog.getByRole('button', { name: 'Cancel' });
+        await expect(cancel).toBeVisible();
+        await cancel.click();
+
+        // Dialog should close and the row is still there
+        await expect(confirmDialog).not.toBeVisible();
+        await expect(page.getByTestId('delete-dataProduct')).toBeVisible();
+        // The switch component puts the data-testid on the outer span; the
+        // checkbox is an inner <input>. Target it directly for toBeChecked().
         await expect(
-          page.getByTestId(`row-${scenario.entityType}`)
-        ).toBeVisible({ timeout: ACTION_TIMEOUT });
+          page.getByTestId('toggle-dataProduct').locator('input')
+        ).toBeChecked();
+
+        // Re-confirm the form still exists via API-level probe: dropdown shows
+        // Data Product as unavailable
+        await page.getByTestId('add-intake-form').click();
+        const disabledItem = page
+          .getByRole('menu')
+          .getByRole('menuitem')
+          .filter({ hasText: /Data Product/ });
+        await expect(disabledItem).toHaveAttribute('aria-disabled', 'true');
+      }
+    );
+
+    test(
+      'designer does not list schema-required fields',
+      migratedTo.browser(
+        'src/test/browser/intake-forms/IntakeFormsSettings.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+
+        await page.getByTestId('add-intake-form').click();
+        const menuItem = page
+          .getByRole('menu')
+          .getByRole('menuitem', { name: /^Data Product$/ });
+        await menuItem.click();
+
         await expect(
-          page.getByText(`extension.${deletedProperty}`)
-        ).toHaveCount(0);
-        await expect(
-          page.getByText(`extension.${survivingProperty}`)
+          page.getByTestId('intake-form-designer-modal')
         ).toBeVisible();
-      });
+
+        // Schema-required fields must NOT be toggleable from the intake form
+        // designer — they are intrinsic and always enforced.
+        await expect(page.getByTestId('require-name')).toHaveCount(0);
+        await expect(page.getByTestId('require-description')).toHaveCount(0);
+        await expect(page.getByTestId('require-domains')).toHaveCount(0);
+
+        // Some optional native fields SHOULD be offered
+        await expect(page.getByTestId('require-dataProductType')).toBeVisible();
+        await expect(page.getByTestId('require-displayName')).toBeVisible();
+        await expect(page.getByTestId('require-visibility')).toBeVisible();
+      }
+    );
+
+    for (const scenario of designerScenarios) {
+      test(
+        `deleting a required custom property prunes it from the ${scenario.label} intake form`,
+        migratedTo.javaIT(
+          'IntakeFormResourceIT#deletingRequiredCustomPropertiesPrunesAllIntakeFormsAndEntitiesContinueWorking'
+        ),
+        async ({ browser, page }) => {
+          const [deletedProperty, , survivingProperty] =
+            scenario.customPropertyNames;
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          const createResponse = await apiContext.post(
+            '/api/v1/governance/intakeForms',
+            {
+              data: {
+                name: scenario.entityType,
+                entityType: scenario.entityType,
+                enabled: true,
+                formFields: [
+                  {
+                    fieldKind: 'customProperty',
+                    fieldLabel: deletedProperty,
+                    fieldPath: `extension.${deletedProperty}`,
+                    required: true,
+                  },
+                  {
+                    fieldKind: 'customProperty',
+                    fieldLabel: survivingProperty,
+                    fieldPath: `extension.${survivingProperty}`,
+                    required: false,
+                  },
+                ],
+              },
+            }
+          );
+          expect(createResponse.status()).toBe(201);
+
+          await removeCustomProperty(
+            apiContext,
+            scenario.entityType,
+            deletedProperty
+          );
+
+          const intakeFormResponse = await apiContext.get(
+            `/api/v1/governance/intakeForms/entityType/${scenario.entityType}`
+          );
+          expect(intakeFormResponse.status()).toBe(200);
+          const intakeForm = (await intakeFormResponse.json()) as {
+            formFields: Array<{ fieldPath: string; required: boolean }>;
+            requiredFields: Array<{ fieldPath: string }>;
+          };
+          expect(intakeForm.formFields).toEqual([
+            expect.objectContaining({
+              fieldPath: `extension.${survivingProperty}`,
+              required: false,
+            }),
+          ]);
+          expect(intakeForm.requiredFields).toHaveLength(0);
+          await afterAction();
+
+          await redirectToHomePage(page);
+          await page.goto(INTAKE_FORMS_URL, { waitUntil: 'domcontentloaded' });
+          await expect(
+            page.getByTestId(`row-${scenario.entityType}`)
+          ).toBeVisible({ timeout: ACTION_TIMEOUT });
+          await expect(
+            page.getByText(`extension.${deletedProperty}`)
+          ).toHaveCount(0);
+          await expect(
+            page.getByText(`extension.${survivingProperty}`)
+          ).toBeVisible();
+        }
+      );
     }
   }
 );
@@ -1015,117 +1080,124 @@ test.describe(
       await afterAction();
     });
 
-    test('pick admin user → DP create succeeds with correct extension payload', async ({
-      browser,
-      page,
-    }) => {
-      test.slow();
+    test(
+      'pick admin user → DP create succeeds with correct extension payload',
+      migratedTo.split(
+        'src/test/browser/intake-forms/IntakeFormEnforcement.browser.test.tsx',
+        'IntakeFormResourceIT#dataProduct_create_acceptsEntityReferenceToExistingUser'
+      ),
+      async ({ browser, page }) => {
+        test.slow();
 
-      await test.step('Seed intake form requiring the entity-ref property', async () => {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        const res = await apiContext.post('/api/v1/governance/intakeForms', {
-          data: {
-            name: DP_INTAKE_NAME,
-            entityType: 'dataProduct',
-            enabled: true,
-            requiredFields: [
-              {
-                fieldPath: `extension.${stewardRefPropName}`,
-                fieldLabel: 'Steward',
-                fieldKind: 'customProperty',
-              },
-            ],
-          },
+        await test.step('Seed intake form requiring the entity-ref property', async () => {
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          const res = await apiContext.post('/api/v1/governance/intakeForms', {
+            data: {
+              name: DP_INTAKE_NAME,
+              entityType: 'dataProduct',
+              enabled: true,
+              requiredFields: [
+                {
+                  fieldPath: `extension.${stewardRefPropName}`,
+                  fieldLabel: 'Steward',
+                  fieldKind: 'customProperty',
+                },
+              ],
+            },
+          });
+          expect(res.status()).toBe(201);
+          await afterAction();
         });
-        expect(res.status()).toBe(201);
-        await afterAction();
-      });
 
-      await redirectToHomePage(page);
-      await domain.visitEntityPage(page);
-      await waitForAllLoadersToDisappear(page);
+        await redirectToHomePage(page);
+        await domain.visitEntityPage(page);
+        await waitForAllLoadersToDisappear(page);
 
-      const dpTab = page.getByRole('tab', { name: /Data Product/i });
-      if (await dpTab.isVisible()) {
-        await dpTab.click();
-      }
-      // Wait for the intake form fetch that AddDomainForm fires on mount so
-      // the dynamic extension fields (including Steward) are rendered before
-      // we start filling the form.
-      const intakeFetch = page.waitForResponse(
-        (r) =>
-          r.url().includes('/api/v1/governance/intakeForms/entityType/') &&
-          r.request().method() === 'GET'
-      );
-      await page.getByRole('button', { name: /Add Data Product/i }).click();
-      await expect(page.getByTestId('add-domain-form')).toBeVisible();
-      await intakeFetch;
-
-      const dpName = `intake-ref-e2e-${uuid()}`;
-
-      await test.step('Fill name + description + entity-ref picker', async () => {
-        await page.getByTestId('name').locator('input').fill(dpName);
-        await page
-          .locator('.om-block-editor[contenteditable="true"]')
-          .first()
-          .fill('Playwright test product with entity reference steward');
-
-        // The user/team select doesn't forward `data-testid` to its TextField,
-        // so find the Autocomplete by the visible field label "Steward".
-        const stewardInput = page
-          .getByRole('combobox', { name: 'Steward' })
-          .or(page.getByRole('textbox', { name: 'Steward' }))
-          .first();
-        await expect(stewardInput).toBeVisible({ timeout: 15000 });
-        await stewardInput.click();
-        await stewardInput.fill('admin');
-
-        const listbox = page.getByRole('listbox');
-        await expect(listbox).toBeVisible({ timeout: ACTION_TIMEOUT });
-        const adminOption = listbox
-          .getByRole('option')
-          .filter({ hasText: /admin/i });
-        await expect(adminOption.filter({ visible: true })).not.toHaveCount(0, {
-          timeout: 15000,
-        });
-        await adminOption.first().click();
-
-        // Selecting the option collapses the Steward picker's input into a
-        // read-only chip, so `stewardInput` no longer resolves. Press Escape on
-        // the page (not the vanished input) to close the Autocomplete popper.
-        await page.keyboard.press('Escape');
-        await expect(listbox).toBeHidden();
-      });
-
-      await test.step('Submit and verify 201 + correct extension payload', async () => {
-        const createResponse = page.waitForResponse(
+        const dpTab = page.getByRole('tab', { name: /Data Product/i });
+        if (await dpTab.isVisible()) {
+          await dpTab.click();
+        }
+        // Wait for the intake form fetch that AddDomainForm fires on mount so
+        // the dynamic extension fields (including Steward) are rendered before
+        // we start filling the form.
+        const intakeFetch = page.waitForResponse(
           (r) =>
-            r.url().endsWith('/api/v1/dataProducts') &&
-            r.request().method() === 'POST'
+            r.url().includes('/api/v1/governance/intakeForms/entityType/') &&
+            r.request().method() === 'GET'
         );
-        await clickDrawerSave(page);
-        const response = await createResponse;
-        expect(response.status()).toBe(201);
+        await page.getByRole('button', { name: /Add Data Product/i }).click();
+        await expect(page.getByTestId('add-domain-form')).toBeVisible();
+        await intakeFetch;
 
-        const body = await response.json();
-        expect(body.name).toBe(dpName);
-        expect(body.extension).toBeDefined();
-        const ref = body.extension[stewardRefPropName];
-        expect(ref).toBeDefined();
-        // Must be a single object (not an array) with id + type=user
-        expect(Array.isArray(ref)).toBe(false);
-        expect(ref.type).toBe('user');
-        expect(typeof ref.id).toBe('string');
-        expect(ref.id.length).toBeGreaterThan(0);
+        const dpName = `intake-ref-e2e-${uuid()}`;
 
-        // Clean up the newly-created data product
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        await apiContext.delete(
-          `/api/v1/dataProducts/${body.id}?hardDelete=true`
-        );
-        await afterAction();
-      });
-    });
+        await test.step('Fill name + description + entity-ref picker', async () => {
+          await page.getByTestId('name').locator('input').fill(dpName);
+          await page
+            .locator('.om-block-editor[contenteditable="true"]')
+            .first()
+            .fill('Playwright test product with entity reference steward');
+
+          // The user/team select doesn't forward `data-testid` to its TextField,
+          // so find the Autocomplete by the visible field label "Steward".
+          const stewardInput = page
+            .getByRole('combobox', { name: 'Steward' })
+            .or(page.getByRole('textbox', { name: 'Steward' }))
+            .first();
+          await expect(stewardInput).toBeVisible({ timeout: 15000 });
+          await stewardInput.click();
+          await stewardInput.fill('admin');
+
+          const listbox = page.getByRole('listbox');
+          await expect(listbox).toBeVisible({ timeout: ACTION_TIMEOUT });
+          const adminOption = listbox
+            .getByRole('option')
+            .filter({ hasText: /admin/i });
+          await expect(adminOption.filter({ visible: true })).not.toHaveCount(
+            0,
+            {
+              timeout: 15000,
+            }
+          );
+          await adminOption.first().click();
+
+          // Selecting the option collapses the Steward picker's input into a
+          // read-only chip, so `stewardInput` no longer resolves. Press Escape on
+          // the page (not the vanished input) to close the Autocomplete popper.
+          await page.keyboard.press('Escape');
+          await expect(listbox).toBeHidden();
+        });
+
+        await test.step('Submit and verify 201 + correct extension payload', async () => {
+          const createResponse = page.waitForResponse(
+            (r) =>
+              r.url().endsWith('/api/v1/dataProducts') &&
+              r.request().method() === 'POST'
+          );
+          await clickDrawerSave(page);
+          const response = await createResponse;
+          expect(response.status()).toBe(201);
+
+          const body = await response.json();
+          expect(body.name).toBe(dpName);
+          expect(body.extension).toBeDefined();
+          const ref = body.extension[stewardRefPropName];
+          expect(ref).toBeDefined();
+          // Must be a single object (not an array) with id + type=user
+          expect(Array.isArray(ref)).toBe(false);
+          expect(ref.type).toBe('user');
+          expect(typeof ref.id).toBe('string');
+          expect(ref.id.length).toBeGreaterThan(0);
+
+          // Clean up the newly-created data product
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          await apiContext.delete(
+            `/api/v1/dataProducts/${body.id}?hardDelete=true`
+          );
+          await afterAction();
+        });
+      }
+    );
   }
 );
 
@@ -1255,269 +1327,273 @@ test.describe(
       }
     );
 
-    test('Data Product serializes each custom-property type for the create API', async ({
-      browser,
-      page,
-    }) => {
-      test.slow();
+    test(
+      'Data Product serializes each custom-property type for the create API',
+      migratedTo.split(
+        'src/test/browser/intake-forms/IntakeFormEnforcement.browser.test.tsx',
+        'IntakeFormResourceIT#dataProduct_create_acceptsEveryCustomPropertyTypeTheFormSends'
+      ),
+      async ({ browser, page }) => {
+        test.setTimeout(test.info().timeout * 3);
 
-      const fields: IntakeRequiredField[] = [
-        {
-          fieldPath: `extension.${dataProductProperties.reference}`,
-          fieldLabel: 'Glossary Term Reference',
-          fieldKind: 'customProperty',
-        },
-        {
-          fieldPath: `extension.${dataProductProperties.hyperlink}`,
-          fieldLabel: 'Product Link',
-          fieldKind: 'customProperty',
-        },
-        {
-          fieldPath: `extension.${dataProductProperties.integer}`,
-          fieldLabel: 'Priority',
-          fieldKind: 'customProperty',
-        },
-        {
-          fieldPath: `extension.${dataProductProperties.number}`,
-          fieldLabel: 'Priority Number',
-          fieldKind: 'customProperty',
-        },
-        {
-          fieldPath: `extension.${dataProductProperties.date}`,
-          fieldLabel: 'Launch Date',
-          fieldKind: 'customProperty',
-        },
-        {
-          fieldPath: `extension.${dataProductProperties.dateTime}`,
-          fieldLabel: 'Reviewed At',
-          fieldKind: 'customProperty',
-        },
-        {
-          fieldPath: `extension.${dataProductProperties.time}`,
-          fieldLabel: 'Daily Cutoff',
-          fieldKind: 'customProperty',
-        },
-        {
-          fieldPath: `extension.${dataProductProperties.timestamp}`,
-          fieldLabel: 'Captured At',
-          fieldKind: 'customProperty',
-        },
-        {
-          fieldPath: `extension.${dataProductProperties.referenceList}`,
-          fieldLabel: 'Related Terms',
-          fieldKind: 'customProperty',
-        },
-      ];
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      await ensureNoIntakeForm(apiContext, DP_INTAKE_NAME);
-      await createIntakeForm(apiContext, DP_INTAKE_NAME, fields);
-      await afterAction();
+        const fields: IntakeRequiredField[] = [
+          {
+            fieldPath: `extension.${dataProductProperties.reference}`,
+            fieldLabel: 'Glossary Term Reference',
+            fieldKind: 'customProperty',
+          },
+          {
+            fieldPath: `extension.${dataProductProperties.hyperlink}`,
+            fieldLabel: 'Product Link',
+            fieldKind: 'customProperty',
+          },
+          {
+            fieldPath: `extension.${dataProductProperties.integer}`,
+            fieldLabel: 'Priority',
+            fieldKind: 'customProperty',
+          },
+          {
+            fieldPath: `extension.${dataProductProperties.number}`,
+            fieldLabel: 'Priority Number',
+            fieldKind: 'customProperty',
+          },
+          {
+            fieldPath: `extension.${dataProductProperties.date}`,
+            fieldLabel: 'Launch Date',
+            fieldKind: 'customProperty',
+          },
+          {
+            fieldPath: `extension.${dataProductProperties.dateTime}`,
+            fieldLabel: 'Reviewed At',
+            fieldKind: 'customProperty',
+          },
+          {
+            fieldPath: `extension.${dataProductProperties.time}`,
+            fieldLabel: 'Daily Cutoff',
+            fieldKind: 'customProperty',
+          },
+          {
+            fieldPath: `extension.${dataProductProperties.timestamp}`,
+            fieldLabel: 'Captured At',
+            fieldKind: 'customProperty',
+          },
+          {
+            fieldPath: `extension.${dataProductProperties.referenceList}`,
+            fieldLabel: 'Related Terms',
+            fieldKind: 'customProperty',
+          },
+        ];
+        const { apiContext, afterAction } = await performAdminLogin(browser);
+        await ensureNoIntakeForm(apiContext, DP_INTAKE_NAME);
+        await createIntakeForm(apiContext, DP_INTAKE_NAME, fields);
+        await afterAction();
 
-      await redirectToHomePage(page);
-      await parentDomain.visitEntityPage(page);
-      await waitForAllLoadersToDisappear(page);
+        await redirectToHomePage(page);
+        await parentDomain.visitEntityPage(page);
+        await waitForAllLoadersToDisappear(page);
 
-      const intakeFetch = page.waitForResponse(
-        (response) =>
-          response
-            .url()
-            .includes('/api/v1/governance/intakeForms/entityType/') &&
-          response.request().method() === 'GET'
-      );
-      await page.getByTestId('domain-details-add-button').click();
-      await page.getByRole('menuitem', { name: 'Data Products' }).click();
-      await intakeFetch;
-      await expect(page.getByTestId('add-domain-form')).toBeVisible();
+        const intakeFetch = page.waitForResponse(
+          (response) =>
+            response
+              .url()
+              .includes('/api/v1/governance/intakeForms/entityType/') &&
+            response.request().method() === 'GET'
+        );
+        await page.getByTestId('domain-details-add-button').click();
+        await page.getByRole('menuitem', { name: 'Data Products' }).click();
+        await intakeFetch;
+        await expect(page.getByTestId('add-domain-form')).toBeVisible();
 
-      const customPropertiesSection = page.getByTestId(
-        'custom-properties-section'
-      );
-      await expect(customPropertiesSection).toBeVisible();
-      await expect(
-        customPropertiesSection
-          .getByTestId('custom-property-type-badge')
-          .filter({ hasText: /^ENTITYREFERENCE$/ })
-      ).toBeVisible();
-      await expect(
-        customPropertiesSection
-          .getByTestId('custom-property-type-badge')
-          .filter({ hasText: /^HYPERLINK$/ })
-      ).toBeVisible();
+        const customPropertiesSection = page.getByTestId(
+          'custom-properties-section'
+        );
+        await expect(customPropertiesSection).toBeVisible();
+        await expect(
+          customPropertiesSection
+            .getByTestId('custom-property-type-badge')
+            .filter({ hasText: /^ENTITYREFERENCE$/ })
+        ).toBeVisible();
+        await expect(
+          customPropertiesSection
+            .getByTestId('custom-property-type-badge')
+            .filter({ hasText: /^HYPERLINK$/ })
+        ).toBeVisible();
 
-      const dataProductName = `intake-types-${uuid()}`;
-      await page.getByTestId('name').locator('input').fill(dataProductName);
-      await page
-        .locator(descriptionBox)
-        .first()
-        .fill('Data Product custom-property serialization regression');
+        const dataProductName = `intake-types-${uuid()}`;
+        await page.getByTestId('name').locator('input').fill(dataProductName);
+        await page
+          .locator(descriptionBox)
+          .first()
+          .fill('Data Product custom-property serialization regression');
 
-      await selectExtensionReference({
-        page,
-        testId: `extension-${dataProductProperties.reference}`,
-        query: referenceTerm.randomName,
-        optionText: referenceTerm.data.displayName,
-      });
+        await selectExtensionReference({
+          page,
+          testId: `extension-${dataProductProperties.reference}`,
+          query: referenceTerm.randomName,
+          optionText: referenceTerm.data.displayName,
+        });
 
-      const hyperlinkUrl = extensionInput(
-        page,
-        `extension-${dataProductProperties.hyperlink}-url`
-      );
-      const hyperlinkDisplayText = extensionInput(
-        page,
-        `extension-${dataProductProperties.hyperlink}-displayText`
-      );
-      await expect(hyperlinkUrl).toBeVisible();
-      await expect(hyperlinkDisplayText).toBeVisible();
-      await hyperlinkUrl.fill('ftp://example.com/product');
-      await hyperlinkDisplayText.fill('Product documentation');
+        const hyperlinkUrl = extensionInput(
+          page,
+          `extension-${dataProductProperties.hyperlink}-url`
+        );
+        const hyperlinkDisplayText = extensionInput(
+          page,
+          `extension-${dataProductProperties.hyperlink}-displayText`
+        );
+        await expect(hyperlinkUrl).toBeVisible();
+        await expect(hyperlinkDisplayText).toBeVisible();
+        await hyperlinkUrl.fill('ftp://example.com/product');
+        await hyperlinkDisplayText.fill('Product documentation');
 
-      const integerInput = extensionInput(
-        page,
-        `extension-${dataProductProperties.integer}`
-      );
-      await expect(integerInput).toBeVisible();
-      await integerInput.fill('42');
+        const integerInput = extensionInput(
+          page,
+          `extension-${dataProductProperties.integer}`
+        );
+        await expect(integerInput).toBeVisible();
+        await integerInput.fill('42');
 
-      const numberInput = extensionInput(
-        page,
-        `extension-${dataProductProperties.number}`
-      );
-      await expect(numberInput).toBeVisible();
-      await numberInput.fill('42.5');
+        const numberInput = extensionInput(
+          page,
+          `extension-${dataProductProperties.number}`
+        );
+        await expect(numberInput).toBeVisible();
+        await numberInput.fill('42.5');
 
-      const dateField = page.getByTestId(
-        `extension-${dataProductProperties.date}`
-      );
-      await expect(dateField).toBeVisible();
-      await dateField.getByRole('button').click();
-      await page.getByRole('button', { name: 'Today', exact: true }).click();
-      await page.getByRole('button', { name: 'Apply', exact: true }).click();
-      // Wait for the date picker popup to close before opening the dateTime
-      // picker — if Apply doesn't immediately close it, two "Today" buttons
-      // appear and the strict-mode locator fails with "resolved to 2 elements".
-      await expect(
-        page.getByRole('button', { name: 'Today', exact: true })
-      ).toBeHidden();
+        const dateField = page.getByTestId(
+          `extension-${dataProductProperties.date}`
+        );
+        await expect(dateField).toBeVisible();
+        await dateField.getByRole('button').click();
+        await page.getByRole('button', { name: 'Today', exact: true }).click();
+        await page.getByRole('button', { name: 'Apply', exact: true }).click();
+        // Wait for the date picker popup to close before opening the dateTime
+        // picker — if Apply doesn't immediately close it, two "Today" buttons
+        // appear and the strict-mode locator fails with "resolved to 2 elements".
+        await expect(
+          page.getByRole('button', { name: 'Today', exact: true })
+        ).toBeHidden();
 
-      const dateTimeField = page.getByTestId(
-        `extension-${dataProductProperties.dateTime}`
-      );
-      await expect(dateTimeField).toBeVisible();
-      await dateTimeField.getByRole('button').first().click();
-      await page.getByRole('button', { name: 'Today', exact: true }).click();
-      await page.getByRole('button', { name: 'Apply', exact: true }).click();
-      await expect(
-        page.getByRole('button', { name: 'Apply', exact: true })
-      ).toBeHidden();
-      await dateTimeField.getByRole('spinbutton').first().click();
-      await page.keyboard.type('0930AM');
+        const dateTimeField = page.getByTestId(
+          `extension-${dataProductProperties.dateTime}`
+        );
+        await expect(dateTimeField).toBeVisible();
+        await dateTimeField.getByRole('button').first().click();
+        await page.getByRole('button', { name: 'Today', exact: true }).click();
+        await page.getByRole('button', { name: 'Apply', exact: true }).click();
+        await expect(
+          page.getByRole('button', { name: 'Apply', exact: true })
+        ).toBeHidden();
+        await dateTimeField.getByRole('spinbutton').first().click();
+        await page.keyboard.type('0930AM');
 
-      const timeField = page.getByTestId(
-        `extension-${dataProductProperties.time}`
-      );
-      await expect(timeField).toBeVisible();
-      await timeField.getByRole('spinbutton').first().click();
-      await page.keyboard.type('0845AM');
+        const timeField = page.getByTestId(
+          `extension-${dataProductProperties.time}`
+        );
+        await expect(timeField).toBeVisible();
+        await timeField.getByRole('spinbutton').first().click();
+        await page.keyboard.type('0845AM');
 
-      const timestampInput = extensionInput(
-        page,
-        `extension-${dataProductProperties.timestamp}`
-      );
-      await expect(timestampInput).toBeVisible();
-      await timestampInput.fill('1706000000000');
+        const timestampInput = extensionInput(
+          page,
+          `extension-${dataProductProperties.timestamp}`
+        );
+        await expect(timestampInput).toBeVisible();
+        await timestampInput.fill('1706000000000');
 
-      await selectExtensionReference({
-        page,
-        testId: `extension-${dataProductProperties.referenceList}`,
-        query: referenceTerm.randomName,
-        optionText: referenceTerm.data.displayName,
-      });
-      await page.keyboard.press('Escape');
+        await selectExtensionReference({
+          page,
+          testId: `extension-${dataProductProperties.referenceList}`,
+          query: referenceTerm.randomName,
+          optionText: referenceTerm.data.displayName,
+        });
+        await page.keyboard.press('Escape');
 
-      let createRequestCount = 0;
-      const trackCreateRequest = (request: Request) => {
-        if (
-          request.url().endsWith('/api/v1/dataProducts') &&
-          request.method() === 'POST'
-        ) {
-          createRequestCount++;
-        }
-      };
-      page.on('request', trackCreateRequest);
-      await clickDrawerSave(page);
-      await expect(
-        page.getByText('URL must use http or https protocol')
-      ).toBeVisible();
-      expect(createRequestCount).toBe(0);
-      page.off('request', trackCreateRequest);
+        let createRequestCount = 0;
+        const trackCreateRequest = (request: Request) => {
+          if (
+            request.url().endsWith('/api/v1/dataProducts') &&
+            request.method() === 'POST'
+          ) {
+            createRequestCount++;
+          }
+        };
+        page.on('request', trackCreateRequest);
+        await clickDrawerSave(page);
+        await expect(
+          page.getByText('URL must use http or https protocol')
+        ).toBeVisible();
+        expect(createRequestCount).toBe(0);
+        page.off('request', trackCreateRequest);
 
-      await hyperlinkUrl.fill('https://example.com/product');
+        await hyperlinkUrl.fill('https://example.com/product');
 
-      const createRequest = page.waitForRequest(
-        (request) =>
-          request.url().endsWith('/api/v1/dataProducts') &&
-          request.method() === 'POST'
-      );
-      const createResponse = page.waitForResponse(
-        (response) =>
-          response.url().endsWith('/api/v1/dataProducts') &&
-          response.request().method() === 'POST'
-      );
-      await clickDrawerSave(page);
+        const createRequest = page.waitForRequest(
+          (request) =>
+            request.url().endsWith('/api/v1/dataProducts') &&
+            request.method() === 'POST'
+        );
+        const createResponse = page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/v1/dataProducts') &&
+            response.request().method() === 'POST'
+        );
+        await clickDrawerSave(page);
 
-      const request = await createRequest;
-      const response = await createResponse;
-      expect(response.status()).toBe(201);
+        const request = await createRequest;
+        const response = await createResponse;
+        expect(response.status()).toBe(201);
 
-      const payload = request.postDataJSON() as {
-        extension: Record<string, unknown>;
-        extensionDefinitions?: unknown;
-        name: string;
-      };
-      expect(payload.name).toBe(dataProductName);
-      expect(payload).not.toHaveProperty('extensionDefinitions');
-      expect(payload.extension[dataProductProperties.reference]).toEqual(
-        expect.objectContaining({
-          id: referenceTerm.responseData.id,
-          type: 'glossaryTerm',
-        })
-      );
-      expect(payload.extension[dataProductProperties.hyperlink]).toEqual({
-        displayText: 'Product documentation',
-        url: 'https://example.com/product',
-      });
-      expect(payload.extension[dataProductProperties.integer]).toBe(42);
-      expect(typeof payload.extension[dataProductProperties.integer]).toBe(
-        'number'
-      );
-      expect(payload.extension[dataProductProperties.number]).toBe(42.5);
-      expect(typeof payload.extension[dataProductProperties.number]).toBe(
-        'number'
-      );
-      expect(payload.extension[dataProductProperties.date]).toMatch(
-        /^\d{4}-\d{2}-\d{2}$/
-      );
-      expect(payload.extension[dataProductProperties.dateTime]).toMatch(
-        /^\d{4}-\d{2}-\d{2} 09:30:00$/
-      );
-      expect(payload.extension[dataProductProperties.time]).toBe('08:45:00');
-      expect(payload.extension[dataProductProperties.timestamp]).toBe(
-        1706000000000
-      );
-      expect(payload.extension[dataProductProperties.referenceList]).toEqual([
-        expect.objectContaining({
-          id: referenceTerm.responseData.id,
-          type: 'glossaryTerm',
-        }),
-      ]);
+        const payload = request.postDataJSON() as {
+          extension: Record<string, unknown>;
+          extensionDefinitions?: unknown;
+          name: string;
+        };
+        expect(payload.name).toBe(dataProductName);
+        expect(payload).not.toHaveProperty('extensionDefinitions');
+        expect(payload.extension[dataProductProperties.reference]).toEqual(
+          expect.objectContaining({
+            id: referenceTerm.responseData.id,
+            type: 'glossaryTerm',
+          })
+        );
+        expect(payload.extension[dataProductProperties.hyperlink]).toEqual({
+          displayText: 'Product documentation',
+          url: 'https://example.com/product',
+        });
+        expect(payload.extension[dataProductProperties.integer]).toBe(42);
+        expect(typeof payload.extension[dataProductProperties.integer]).toBe(
+          'number'
+        );
+        expect(payload.extension[dataProductProperties.number]).toBe(42.5);
+        expect(typeof payload.extension[dataProductProperties.number]).toBe(
+          'number'
+        );
+        expect(payload.extension[dataProductProperties.date]).toMatch(
+          /^\d{4}-\d{2}-\d{2}$/
+        );
+        expect(payload.extension[dataProductProperties.dateTime]).toMatch(
+          /^\d{4}-\d{2}-\d{2} 09:30:00$/
+        );
+        expect(payload.extension[dataProductProperties.time]).toBe('08:45:00');
+        expect(payload.extension[dataProductProperties.timestamp]).toBe(
+          1706000000000
+        );
+        expect(payload.extension[dataProductProperties.referenceList]).toEqual([
+          expect.objectContaining({
+            id: referenceTerm.responseData.id,
+            type: 'glossaryTerm',
+          }),
+        ]);
 
-      const createdDataProduct = await response.json();
-      const cleanup = await performAdminLogin(browser);
-      await cleanup.apiContext.delete(
-        `/api/v1/dataProducts/${createdDataProduct.id}?hardDelete=true`
-      );
-      await cleanup.afterAction();
-    });
+        const createdDataProduct = await response.json();
+        const cleanup = await performAdminLogin(browser);
+        await cleanup.apiContext.delete(
+          `/api/v1/dataProducts/${createdDataProduct.id}?hardDelete=true`
+        );
+        await cleanup.afterAction();
+      }
+    );
   }
 );
 
@@ -1564,131 +1640,135 @@ test.describe(
       await afterAction();
     });
 
-    test('required intake fields are submitted on create and omitted on edit', async ({
-      browser,
-      page,
-    }) => {
-      test.slow();
+    test(
+      'required intake fields are submitted on create and omitted on edit',
+      migratedTo.split(
+        'src/test/browser/intake-forms/IntakeFormGlossaryTerm.browser.test.tsx',
+        'IntakeFormResourceIT#glossaryTerm_POST_succeedsWhenIntakeFormRequiredCustomPropertySet'
+      ),
+      async ({ browser, page }) => {
+        test.slow();
 
-      const stringLabel = 'Term Intake String';
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      await ensureNoIntakeForm(apiContext, GLOSSARY_TERM_INTAKE_NAME);
-      await createIntakeForm(apiContext, GLOSSARY_TERM_INTAKE_NAME, [
-        {
-          fieldPath: `extension.${properties.string}`,
-          fieldLabel: stringLabel,
-          fieldKind: 'customProperty',
-        },
-        {
-          fieldPath: `extension.${properties.hyperlink}`,
-          fieldLabel: 'Term Intake Link',
-          fieldKind: 'customProperty',
-        },
-      ]);
-      await afterAction();
+        const stringLabel = 'Term Intake String';
+        const { apiContext, afterAction } = await performAdminLogin(browser);
+        await ensureNoIntakeForm(apiContext, GLOSSARY_TERM_INTAKE_NAME);
+        await createIntakeForm(apiContext, GLOSSARY_TERM_INTAKE_NAME, [
+          {
+            fieldPath: `extension.${properties.string}`,
+            fieldLabel: stringLabel,
+            fieldKind: 'customProperty',
+          },
+          {
+            fieldPath: `extension.${properties.hyperlink}`,
+            fieldLabel: 'Term Intake Link',
+            fieldKind: 'customProperty',
+          },
+        ]);
+        await afterAction();
 
-      await glossary.visitPage(page);
-      const intakeFetch = page.waitForResponse(
-        (response) =>
-          response
-            .url()
-            .includes('/api/v1/governance/intakeForms/entityType/') &&
-          response.request().method() === 'GET'
-      );
-      const termForm = await openAddGlossaryTermForm(page);
-      await intakeFetch;
+        await glossary.visitPage(page);
+        const intakeFetch = page.waitForResponse(
+          (response) =>
+            response
+              .url()
+              .includes('/api/v1/governance/intakeForms/entityType/') &&
+            response.request().method() === 'GET'
+        );
+        const termForm = await openAddGlossaryTermForm(page);
+        await intakeFetch;
 
-      const modal = getGlossaryTermDrawer(page);
-      const stringFieldId = `extension-${properties.string}`;
-      const hyperlinkUrlId = `extension-${properties.hyperlink}-url`;
-      const hyperlinkDisplayTextId = `extension-${properties.hyperlink}-displayText`;
-      await expect(page.getByTestId(stringFieldId)).toBeVisible();
-      await expect(page.getByTestId(hyperlinkUrlId)).toBeVisible();
-      await expect(page.getByTestId(hyperlinkDisplayTextId)).toBeVisible();
+        const modal = getGlossaryTermDrawer(page);
+        const stringFieldId = `extension-${properties.string}`;
+        const hyperlinkUrlId = `extension-${properties.hyperlink}-url`;
+        const hyperlinkDisplayTextId = `extension-${properties.hyperlink}-displayText`;
+        await expect(page.getByTestId(stringFieldId)).toBeVisible();
+        await expect(page.getByTestId(hyperlinkUrlId)).toBeVisible();
+        await expect(page.getByTestId(hyperlinkDisplayTextId)).toBeVisible();
 
-      const customPropertiesSection = modal.getByTestId(
-        'custom-properties-section'
-      );
-      await expect(customPropertiesSection).toBeVisible();
-      await expect(
-        customPropertiesSection
-          .getByTestId('custom-property-type-badge')
-          .filter({ hasText: /^STRING$/ })
-      ).toBeVisible();
-      await expect(
-        customPropertiesSection
-          .getByTestId('custom-property-type-badge')
-          .filter({ hasText: /^HYPERLINK$/ })
-      ).toBeVisible();
+        const customPropertiesSection = modal.getByTestId(
+          'custom-properties-section'
+        );
+        await expect(customPropertiesSection).toBeVisible();
+        await expect(
+          customPropertiesSection
+            .getByTestId('custom-property-type-badge')
+            .filter({ hasText: /^STRING$/ })
+        ).toBeVisible();
+        await expect(
+          customPropertiesSection
+            .getByTestId('custom-property-type-badge')
+            .filter({ hasText: /^HYPERLINK$/ })
+        ).toBeVisible();
 
-      const termName = `intake-term-${uuid()}`;
-      await fillGlossaryTermForm(page, termForm, {
-        name: termName,
-        description: 'Glossary Term intake-form regression',
-      });
+        const termName = `intake-term-${uuid()}`;
+        await fillGlossaryTermForm(page, termForm, {
+          name: termName,
+          description: 'Glossary Term intake-form regression',
+        });
 
-      let createRequestCount = 0;
-      const trackCreateRequest = (request: Request) => {
-        if (
-          request.url().endsWith('/api/v1/glossaryTerms') &&
-          request.method() === 'POST'
-        ) {
-          createRequestCount++;
-        }
-      };
-      page.on('request', trackCreateRequest);
-      await pressGlossaryFormSave(page, 'glossaryTerm');
-      await expectGlossaryFormError(
-        page,
-        'glossaryTerm',
-        `${stringLabel} is required`
-      );
-      expect(createRequestCount).toBe(0);
+        let createRequestCount = 0;
+        const trackCreateRequest = (request: Request) => {
+          if (
+            request.url().endsWith('/api/v1/glossaryTerms') &&
+            request.method() === 'POST'
+          ) {
+            createRequestCount++;
+          }
+        };
+        page.on('request', trackCreateRequest);
+        await pressGlossaryFormSave(page, 'glossaryTerm');
+        await expectGlossaryFormError(
+          page,
+          'glossaryTerm',
+          `${stringLabel} is required`
+        );
+        expect(createRequestCount).toBe(0);
 
-      await extensionInput(page, stringFieldId).fill('governed term');
-      await extensionInput(page, hyperlinkDisplayTextId).fill(
-        'Glossary term documentation'
-      );
+        await extensionInput(page, stringFieldId).fill('governed term');
+        await extensionInput(page, hyperlinkDisplayTextId).fill(
+          'Glossary term documentation'
+        );
 
-      await extensionInput(page, hyperlinkUrlId).fill(
-        'ftp://example.com/glossary-term'
-      );
-      await pressGlossaryFormSave(page, 'glossaryTerm');
-      await expectGlossaryFormError(
-        page,
-        'glossaryTerm',
-        'URL must use http or https protocol'
-      );
-      expect(createRequestCount).toBe(0);
-      page.off('request', trackCreateRequest);
+        await extensionInput(page, hyperlinkUrlId).fill(
+          'ftp://example.com/glossary-term'
+        );
+        await pressGlossaryFormSave(page, 'glossaryTerm');
+        await expectGlossaryFormError(
+          page,
+          'glossaryTerm',
+          'URL must use http or https protocol'
+        );
+        expect(createRequestCount).toBe(0);
+        page.off('request', trackCreateRequest);
 
-      await extensionInput(page, hyperlinkUrlId).fill(
-        'https://example.com/glossary-term'
-      );
+        await extensionInput(page, hyperlinkUrlId).fill(
+          'https://example.com/glossary-term'
+        );
 
-      const response = await saveGlossaryTermForm(page, 'create');
-      expect(response.status()).toBe(201);
+        const response = await saveGlossaryTermForm(page, 'create');
+        expect(response.status()).toBe(201);
 
-      const payload = response.request().postDataJSON() as {
-        extension: Record<string, unknown>;
-        name: string;
-      };
-      expect(payload.name).toBe(termName);
-      expect(payload.extension[properties.string]).toBe('governed term');
-      expect(payload.extension[properties.hyperlink]).toEqual({
-        displayText: 'Glossary term documentation',
-        url: 'https://example.com/glossary-term',
-      });
+        const payload = response.request().postDataJSON() as {
+          extension: Record<string, unknown>;
+          name: string;
+        };
+        expect(payload.name).toBe(termName);
+        expect(payload.extension[properties.string]).toBe('governed term');
+        expect(payload.extension[properties.hyperlink]).toEqual({
+          displayText: 'Glossary term documentation',
+          url: 'https://example.com/glossary-term',
+        });
 
-      const { fullyQualifiedName: termFqn } = (await response.json()) as {
-        fullyQualifiedName: string;
-      };
-      const termRow = page.locator(`[data-row-key*="${termName}"]`);
-      await expect(termRow).toBeVisible({ timeout: ACTION_TIMEOUT });
-      const editForm = await openEditGlossaryTermForm(page, termFqn);
-      await expect(getFormNameInput(editForm)).toHaveValue(termName);
-      await expect(page.getByTestId(stringFieldId)).toHaveCount(0);
-      await expect(page.getByTestId(hyperlinkUrlId)).toHaveCount(0);
-    });
+        const { fullyQualifiedName: termFqn } = (await response.json()) as {
+          fullyQualifiedName: string;
+        };
+        const termRow = page.locator(`[data-row-key*="${termName}"]`);
+        await expect(termRow).toBeVisible({ timeout: ACTION_TIMEOUT });
+        const editForm = await openEditGlossaryTermForm(page, termFqn);
+        await expect(getFormNameInput(editForm)).toHaveValue(termName);
+        await expect(page.getByTestId(stringFieldId)).toHaveCount(0);
+        await expect(page.getByTestId(hyperlinkUrlId)).toHaveCount(0);
+      }
+    );
   }
 );

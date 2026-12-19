@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { TaskType } from '../generated/entity/tasks/task';
 import { TaskEntityType } from '../rest/tasksAPI';
 
 export const TASK_ENTITY_TYPES: Record<TaskEntityType, string> = {
@@ -21,6 +22,7 @@ export const TASK_ENTITY_TYPES: Record<TaskEntityType, string> = {
   [TaskEntityType.TagUpdate]: 'message.update-tag-message',
   [TaskEntityType.OwnershipUpdate]: 'message.ownership-update-message',
   [TaskEntityType.TierUpdate]: 'message.tier-update-message',
+  [TaskEntityType.StatusUpdate]: 'message.status-update-message',
   [TaskEntityType.DomainUpdate]: 'message.domain-update-message',
   [TaskEntityType.Suggestion]: 'message.suggestion-message',
   [TaskEntityType.TestCaseResolution]:
@@ -31,4 +33,17 @@ export const TASK_ENTITY_TYPES: Record<TaskEntityType, string> = {
   [TaskEntityType.RecognizerFeedbackApproval]:
     'message.recognizer-feedback-approval-message',
   [TaskEntityType.CustomTask]: 'message.custom-task-message',
+  [TaskEntityType.MemoryConflictReview]:
+    'message.memory-conflict-review-message',
+  [TaskEntityType.MetadataCompletion]: 'message.metadata-completion-message',
+  [TaskEntityType.ContextHealthFix]: 'message.context-health-fix-message',
 };
+
+// The server lets users with EditStatus / EditTests on the test case resolve
+// these even when ResolveTask on the task itself is denied.
+export const INCIDENT_TASK_TYPES: ReadonlySet<TaskType> = new Set([
+  TaskType.IncidentResolution,
+  TaskType.TestCaseResolution,
+]);
+
+export const INCIDENT_TASK_ID_PARAM = 'taskId';

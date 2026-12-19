@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+
 import {
   Badge,
   Box,
@@ -71,6 +72,9 @@ const MembersImportResultTable: FC<MembersImportResultTableProps> = ({
     [parsed.headers]
   );
 
+  // react-aria needs one row header column; a result without a CSV has only `status`.
+  const rowHeaderColumn = dataColumns[0] ?? STATUS_KEY;
+
   if (isLoading) {
     return (
       <Typography className="tw:text-tertiary" size="text-sm">
@@ -83,14 +87,20 @@ const MembersImportResultTable: FC<MembersImportResultTableProps> = ({
     <Table
       stickyHeader
       aria-label={t('label.import-entity', { entity: t('label.result') })}
-      containerClassName="tw:rounded-lg tw:border tw:border-secondary"
+      containerClassName="tw:rounded-lg"
       data-testid="import-result-table"
-      size="sm">
+      size="sm"
+      variant="muted">
       <Table.Header>
-        <Table.Head id={STATUS_KEY} label={t('label.status')} />
+        <Table.Head
+          id={STATUS_KEY}
+          isRowHeader={rowHeaderColumn === STATUS_KEY}
+          label={t('label.status')}
+        />
         {dataColumns.map((header) => (
           <Table.Head
             id={header}
+            isRowHeader={header === rowHeaderColumn}
             key={header}
             label={header.replace(/\*$/, '')}
           />

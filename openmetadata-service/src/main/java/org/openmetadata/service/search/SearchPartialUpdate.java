@@ -31,6 +31,8 @@ final class SearchPartialUpdate {
   private static final String UPDATED_AT = "updatedAt";
   private static final String FOLLOWERS_TO_ADD = "followersToAdd";
   private static final String FOLLOWERS_TO_REMOVE = "followersToRemove";
+  private static final Set<String> FOLLOWER_PARAMETERS =
+      Set.of(FOLLOWERS_TO_ADD, FOLLOWERS_TO_REMOVE);
   private static final String REQUIRE_EXISTING_DOCUMENT_SCRIPT =
       """
       if (ctx.op == 'create') {
@@ -83,11 +85,27 @@ final class SearchPartialUpdate {
       throw new IllegalArgumentException("Changes require complete search document preparation");
     }
     final SearchPartialUpdate update = new SearchPartialUpdate(entity);
-    update.replace(UPDATED_AT, entity.getUpdatedAt());
+    if (!changesOnlyFollowers(changes)) {
+      update.replace(UPDATED_AT, entity.getUpdatedAt());
+    }
     listOrEmpty(changes.getFieldsAdded()).forEach(change -> update.applyDelta(change, true));
     listOrEmpty(changes.getFieldsDeleted()).forEach(change -> update.applyDelta(change, false));
     listOrEmpty(changes.getFieldsUpdated()).forEach(update::applyReplacement);
     return new SearchDocumentUpdate(update.script.toString(), update.parameters);
+  }
+
+  /**
+   * Whether {@code update} only adds or removes followers. Following does not change the entity's
+   * version or update time, and follows by different users commute, so the read-time guard must not
+   * order them: the follow whose write lands second would otherwise be lost.
+   */
+  static boolean isFollowerDelta(final SearchDocumentUpdate update) {
+    return !update.parameters().isEmpty()
+        && FOLLOWER_PARAMETERS.containsAll(update.parameters().keySet());
+  }
+
+  private static boolean changesOnlyFollowers(final ChangeDescription changes) {
+    return Set.of(FIELD_FOLLOWERS).equals(SearchDocumentUpdates.getChangedFieldNames(changes));
   }
 
   private void applyDelta(final FieldChange change, final boolean added) {

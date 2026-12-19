@@ -3,6 +3,10 @@ package org.openmetadata.it.tests.mcp;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import es.co.elastic.clients.transport.rest5_client.low_level.Request;
+import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -17,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -32,6 +37,7 @@ import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.service.Entity;
 
 /**
  * Outcome-level coverage for the {@code get_user_context} MCP tool: identity projection from the
@@ -204,7 +210,8 @@ public class McpUserContextIT extends McpTestBase {
         adminUser.getId().toString(),
         JsonNode.class);
 
-    Awaitility.await("followed table should appear in the user context followed summary")
+    String columnPrefix = ownedTable.getFullyQualifiedName() + ".";
+    Awaitility.await("followed table, not its columns, should appear in the followed summary")
         .atMost(INDEX_WAIT)
         .pollInterval(Duration.ofSeconds(2))
         .untilAsserted(
@@ -214,7 +221,82 @@ public class McpUserContextIT extends McpTestBase {
               JsonNode followed = payload.get("followed");
               assertThat(followed.get("totalCount").asInt()).isGreaterThan(0);
               assertThat(fqns(followed.get("entities")))
-                  .contains(ownedTable.getFullyQualifiedName());
+                  .contains(ownedTable.getFullyQualifiedName())
+                  .noneMatch(fqn -> fqn.startsWith(columnPrefix));
             });
+    // A column cannot be followed, so its search document does not take the table's follower. The
+    // summary still leaves columns out for documents written before that, until a reindex.
+    assertThat(followedColumnHits()).isZero();
+  }
+
+  /**
+   * Column documents indexed before columns stopped copying their table's followers keep them until
+   * a reindex (ADR:2026-12-16-column-search-documents-carry-no-followers). This gives the column
+   * such a copy, and the newest updatedAt so that, without the exclusion, it would lead the summary.
+   */
+  @Test
+  @Order(6)
+  void followedSummaryLeavesOutAColumnStillCarryingItsTablesFollower() throws Exception {
+    put(
+        "tables/" + ownedTable.getId() + "/followers",
+        adminUser.getId().toString(),
+        JsonNode.class);
+    copyFollowerOntoColumnDocs();
+    assertThat(followedColumnHits()).isPositive();
+
+    String columnPrefix = ownedTable.getFullyQualifiedName() + ".";
+    Awaitility.await("the followed table, not its column, should appear in the followed summary")
+        .atMost(INDEX_WAIT)
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> {
+              JsonNode payload =
+                  callUserContext(Map.of("includeOwnedSummary", false, "followedLimit", 50));
+              assertThat(fqns(payload.get("followed").get("entities")))
+                  .contains(ownedTable.getFullyQualifiedName())
+                  .noneMatch(fqn -> fqn.startsWith(columnPrefix));
+            });
+  }
+
+  private static void copyFollowerOntoColumnDocs() throws IOException {
+    String body =
+        """
+        {"query":{"term":{"table.id":"%s"}},
+         "script":{"source":"ctx._source.followers = params.followers; ctx._source.updatedAt = params.updatedAt",
+                   "params":{"followers":["%s"],"updatedAt":%d}}}"""
+            .formatted(ownedTable.getId(), adminUser.getId(), System.currentTimeMillis());
+    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      Request request =
+          new Request(
+              "POST",
+              "/"
+                  + Entity.getSearchRepository().getIndexOrAliasName("column_search_index")
+                  + "/_update_by_query");
+      request.addParameter("refresh", "true");
+      request.setJsonEntity(body);
+      searchClient.performRequest(request);
+    }
+  }
+
+  // Query the search index directly instead of /api/v1/search/query so the Redis search cache
+  // populated at the end of @Order(5) does not mask the direct _update_by_query mutation in
+  // @Order(6).
+  private static int followedColumnHits() throws IOException {
+    final String body =
+        """
+        {"query":{"bool":{"must":[{"term":{"followers":"%s"}},{"term":{"table.id":"%s"}}]}}}"""
+            .formatted(adminUser.getId(), ownedTable.getId());
+    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      final Request request =
+          new Request(
+              "POST",
+              "/"
+                  + Entity.getSearchRepository().getIndexOrAliasName("column_search_index")
+                  + "/_count");
+      request.setJsonEntity(body);
+      try (InputStream content = searchClient.performRequest(request).getEntity().getContent()) {
+        return OBJECT_MAPPER.readTree(content).path("count").asInt();
+      }
+    }
   }
 }

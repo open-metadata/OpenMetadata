@@ -53,9 +53,14 @@ export interface QueryBuilderProps {
   entityType?: EntityType;
   // Seed field for an empty tree.
   defaultField?: string;
+  // A `!group` every rule lives under: its Field control is hidden, and new rules start inside it, so the first control
+  // a row shows is the group's own subfields.
+  rootField?: string;
   // Seed subfield, for the JSONLogic `rule_group` seed.
   subField?: string;
   readonly?: boolean;
+  // Lets the last remaining condition be removed; the caller must handle the emptied tree.
+  allowRemoveLastRule?: boolean;
 
   // ---- chrome ----
   label?: string;

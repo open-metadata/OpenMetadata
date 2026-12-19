@@ -59,4 +59,6 @@ export interface CustomPropertiesWidgetSettings {
   size: CustomPropertyCardSize;
   /** Order, width and size of the shown properties; unlisted ones follow, full width. */
   propertyLayout: CustomPropertyLayoutItem[];
+  /** Widget heading; blank falls back to "Custom Properties". */
+  title: string;
 }

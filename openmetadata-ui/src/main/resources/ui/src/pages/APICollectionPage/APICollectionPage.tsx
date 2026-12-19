@@ -11,7 +11,13 @@
  *  limitations under the License.
  */
 
-import { Box, Skeleton, Tabs } from '@openmetadata/ui-core-components';
+import {
+  Box,
+  ButtonUtility,
+  Skeleton,
+  Tabs,
+} from '@openmetadata/ui-core-components';
+import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { compare, Operation } from 'fast-json-patch';
@@ -26,18 +32,17 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { withActivityFeed } from '../../components/AppRouter/withActivityFeed';
-import ErrorPlaceHolder from '../../components/common/ErrorWithPlaceholder/ErrorPlaceHolder';
-import { AlignRightIconButton } from '../../components/common/IconButtons/EditIconButton';
-import { PageLoader } from '../../components/common/Loader/Loader';
+import NoDataPlaceholder from '../../components/common/EmptyPlaceholder/NoDataPlaceholder';
+import PermissionPlaceholder from '../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import { GenericProvider } from '../../components/Customization/GenericProvider/GenericProvider';
 import { DataAssetsHeader } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.component';
 import { DataAssetWithDomains } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.interface';
+import EntityDetailsPageSkeleton from '../../components/Entity/EntityDetailsPageSkeleton/EntityDetailsPageSkeleton';
+import { useEntityExportModalProvider } from '../../components/Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 import { EntityName } from '../../components/Modals/EntityNameModal/EntityNameModal.interface';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { ROUTES } from '../../constants/constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../constants/entity.constants';
 import { ClientErrors } from '../../enums/Axios.enum';
-import { ERROR_PLACEHOLDER_TYPE } from '../../enums/common.enum';
 import { EntityTabs, EntityType, FqnPart } from '../../enums/entity.enum';
 import { ResourceEntity } from '../../enums/permissions.enum';
 import { ServiceCategory } from '../../enums/service.enum';
@@ -46,11 +51,11 @@ import { APICollection } from '../../generated/entity/data/apiCollection';
 import { PageType } from '../../generated/system/ui/page';
 import { Include } from '../../generated/type/include';
 import { useCustomPages } from '../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../hooks/useFqn';
 import { useTableFilters } from '../../hooks/useTableFilters';
 import { QueryVote } from '../../interface/entity/vote.interface';
-import { FeedCounts } from '../../interface/feed.interface';
 import {
   patchApiCollection,
   restoreApiCollection,
@@ -74,11 +79,6 @@ import {
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
 import {
@@ -93,11 +93,9 @@ const APICollectionPage: FunctionComponent = () => {
   const { tab } = useRequiredParams<{ tab: EntityTabs }>();
   const { fqn: decodedAPICollectionFQN } = useFqn();
   const navigate = useNavigate();
+  const { showModal } = useEntityExportModalProvider();
   const queryClient = useQueryClient();
 
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
   const [apiEndpointCount, setApiEndpointCount] = useState<number>(0);
   const [isTabExpanded, setIsTabExpanded] = useState(false);
   const { filters, setFilters } = useTableFilters({
@@ -245,10 +243,17 @@ const APICollectionPage: FunctionComponent = () => {
             decodedAPICollectionFQN,
             apiCollectionPermission,
             apiCollection,
-            navigate
+            navigate,
+            showModal
           )
         : [],
-    [apiCollectionPermission, decodedAPICollectionFQN, apiCollection, navigate]
+    [
+      apiCollectionPermission,
+      decodedAPICollectionFQN,
+      apiCollection,
+      navigate,
+      showModal,
+    ]
   );
 
   const { currentVersion, apiCollectionId } = useMemo(
@@ -259,33 +264,10 @@ const APICollectionPage: FunctionComponent = () => {
     [apiCollection]
   );
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = useCallback(() => {
-    getFeedCounts(
-      EntityType.API_COLLECTION,
-      decodedAPICollectionFQN,
-      handleFeedCount
-    );
-  }, [handleFeedCount, decodedAPICollectionFQN]);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedAPICollectionFQN) {
-      fetchEntityTaskCountsInto(decodedAPICollectionFQN, setFeedCount);
-    }
-  }, [decodedAPICollectionFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedAPICollectionFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.API_COLLECTION,
-        decodedAPICollectionFQN,
-        setFeedCount
-      );
-    }
-  }, [decodedAPICollectionFQN]);
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.API_COLLECTION, decodedAPICollectionFQN, {
+      enabled: viewAPICollectionPermission,
+    });
 
   const getApiEndpointCount = useCallback(async () => {
     const res = await getApiEndPoints({
@@ -479,13 +461,6 @@ const APICollectionPage: FunctionComponent = () => {
   );
 
   useEffect(() => {
-    if (viewAPICollectionPermission) {
-      fetchTaskCounts();
-      fetchActivityCount();
-    }
-  }, [viewAPICollectionPermission, fetchTaskCounts, fetchActivityCount]);
-
-  useEffect(() => {
     if (viewAPICollectionPermission && decodedAPICollectionFQN) {
       getApiEndpointCount();
     }
@@ -594,9 +569,11 @@ const APICollectionPage: FunctionComponent = () => {
   const expandButton = useMemo(
     () =>
       isExpandViewSupported && (
-        <AlignRightIconButton
-          className={isTabExpanded ? 'rotate-180' : ''}
-          title={isTabExpanded ? t('label.collapse') : t('label.expand')}
+        <ButtonUtility
+          data-testid="tab-expand-button"
+          icon={isTabExpanded ? Collapse : Expand}
+          size="lg"
+          tooltip={isTabExpanded ? t('label.collapse') : t('label.expand')}
           onClick={toggleTabExpanded}
         />
       ),
@@ -604,34 +581,38 @@ const APICollectionPage: FunctionComponent = () => {
   );
 
   if (isPageLoading) {
-    return <PageLoader />;
+    return <EntityDetailsPageSkeleton />;
   }
 
   if (!viewAPICollectionPermission) {
     return (
-      <ErrorPlaceHolder
-        className="border-none"
-        permissionValue={t('label.view-entity', {
-          entity: t('label.api-collection'),
-        })}
-        type={ERROR_PLACEHOLDER_TYPE.PERMISSION}
-      />
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <PermissionPlaceholder
+          data-testid="permission-error-placeholder"
+          permissionValue={t('label.view-entity', {
+            entity: t('label.api-collection'),
+          })}
+        />
+      </div>
     );
   }
 
   if (isError) {
     return (
-      <ErrorPlaceHolder className="m-0">
-        {getEntityMissingError(
-          EntityType.API_COLLECTION,
-          decodedAPICollectionFQN
-        )}
-      </ErrorPlaceHolder>
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <NoDataPlaceholder
+          data-testid="no-data-placeholder"
+          title={getEntityMissingError(
+            EntityType.API_COLLECTION,
+            decodedAPICollectionFQN
+          )}
+        />
+      </div>
     );
   }
 
   return (
-    <PageLayoutV1 pageTitle={getEntityName(apiCollection)}>
+    <PageLayoutV1 fillEntityTabs pageTitle={getEntityName(apiCollection)}>
       <Box direction="col" gap={3}>
         <div>
           {isCollectionDataFetching || !apiCollection ? (
@@ -644,7 +625,7 @@ const APICollectionPage: FunctionComponent = () => {
             <DataAssetsHeader
               isRecursiveDelete
               afterDeleteAction={afterDeleteAction}
-              afterDomainUpdateAction={afterDomainUpdateAction}
+              afterEntityUpdateAction={afterDomainUpdateAction}
               dataAsset={apiCollection}
               entityType={EntityType.API_COLLECTION}
               extraDropdownContent={extraDropdownContent}

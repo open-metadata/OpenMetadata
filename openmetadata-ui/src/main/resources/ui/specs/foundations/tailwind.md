@@ -4,7 +4,7 @@ The go-forward styling system is **UntitledUI components
 (`@openmetadata/ui-core-components`) + Tailwind** with the `tw:` prefix, styled
 from the design tokens in
 [`globals.css`](../../../../../../../openmetadata-ui-core-components/src/main/resources/ui/src/styles/globals.css)
-(`@theme`). Ant Design + Less are deprecated — see [../README.md](../README.md).
+(`@theme`). Ant Design is removed and Less is deprecated — see [../README.md](../README.md).
 
 **Never hardcode a visual value in `.tsx`/`.ts`.** `yarn tw-audit` flags it;
 `yarn tw-audit:report` tells you which token a raw hex matches.
@@ -57,7 +57,7 @@ eslint rule. Full rationale: [../../docs/colors.md §2.3.1](../../docs/colors.md
 | --- | --- |
 | No arbitrary color/spacing/radius (`tw:bg-[#hex]`, `tw:p-[8px]`) | `yarn tw-audit` (error) |
 | No raw hex / `rgb()` in JSX / chart / SVG / `style={{}}` | `yarn tw-audit` (warning + token hint) |
-| No new `antd` import / new `.less` file / new `assets/svg/` raw-SVG file or import | `yarn tw-guard` (error) |
+| No new `.less` file / new `assets/svg/` raw-SVG file or import | `yarn tw-guard` (error for SVG, report for `.less`) |
 | No `tw:ring-*` | eslint `no-restricted-syntax` (error) |
 
 ## Cross-references

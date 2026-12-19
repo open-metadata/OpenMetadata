@@ -35,6 +35,7 @@ import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import type { PlatformSettingsFormProps } from './PlatformSettings.types';
 import SettingsFormLayout, {
   SettingsFormSection,
@@ -72,7 +73,8 @@ const DimensionSettingsForm = ({
 }: PlatformSettingsFormProps) => {
   const { t } = useTranslation();
   const isEditing = Boolean(itemId);
-  const { data, isLoading } = useSettingsFetch(fetchDimensions);
+  const { data, isLoading, isFetchFailed, reload } =
+    useSettingsFetch(fetchDimensions);
   const [isSaving, setIsSaving] = useState(false);
   const form = useForm<DimensionFormValues>({ defaultValues: toFormValues() });
   const [color, name, displayName] = useWatch({
@@ -194,6 +196,14 @@ const DimensionSettingsForm = ({
     }
   };
 
+  if (isEditing && isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
+
   if (isEditing && (isLoading || !editing)) {
     return (
       <div className="tw:p-8 tw:pt-0">
@@ -204,6 +214,7 @@ const DimensionSettingsForm = ({
 
   return (
     <SettingsFormLayout
+      centered
       form={form}
       isSaving={isSaving}
       showHint={showHint}

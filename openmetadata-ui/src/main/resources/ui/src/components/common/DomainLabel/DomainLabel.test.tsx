@@ -18,6 +18,12 @@ import { EntityReference } from '../../../generated/entity/type';
 import { DomainLabel } from './DomainLabel.component';
 import { DomainLabelProps } from './DomainLabel.interface';
 
+// Chip styles are looked up through React Query; these tests do not cover
+// chip styling and render without a QueryClientProvider.
+jest.mock('../../../hooks/governance/domain/useDomainStyles', () => ({
+  useDomainStyles: jest.fn().mockReturnValue(new Map()),
+}));
+
 jest.mock('../../../utils/EntityNameUtils', () => ({
   getEntityName: jest
     .fn()
@@ -35,29 +41,8 @@ jest.mock('../../../utils/Assets/AssetsUtils', () => ({
   getEntityAPifromSource: jest.fn().mockReturnValue(jest.fn()),
 }));
 
-jest.mock('../../../utils/DomainUtils', () => ({
-  renderDomainLink: jest
-    .fn()
-    .mockImplementation((domain, displayName, className) => (
-      <a
-        className={`domain-link ${className || ''}`}
-        data-testid="domain-link"
-        href={`/domain/${domain.fullyQualifiedName}`}>
-        {displayName || domain.name}
-      </a>
-    )),
-}));
-
 jest.mock('../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
-}));
-
-jest.mock('../../../assets/svg/ic-domain.svg', () => ({
-  ReactComponent: () => <div data-testid="domain-icon">Domain Icon</div>,
-}));
-
-jest.mock('../../../assets/svg/ic-inherit.svg', () => ({
-  ReactComponent: () => <div data-testid="inherit-icon">Inherit Icon</div>,
 }));
 
 jest.mock('../DomainSelectableList/DomainSelectableList.component', () => ({

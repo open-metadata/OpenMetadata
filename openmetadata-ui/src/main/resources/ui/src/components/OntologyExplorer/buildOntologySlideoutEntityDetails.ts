@@ -43,7 +43,10 @@ function buildAssetOrMetricDetails(
   };
 }
 
-const GLOSSARY_TERM_NODE_TYPES = ['glossaryTerm', 'glossaryTermIsolated'];
+const GLOSSARY_TERM_NODE_TYPES = new Set([
+  'glossaryTerm',
+  'glossaryTermIsolated',
+]);
 
 function resolveGlossaryTermSource(node: OntologyNode) {
   const source = node.originalNode ?? node;
@@ -71,7 +74,7 @@ function buildGlossaryTermDetails(
   name: string,
   displayName: string
 ): EntityDetailsObjectInterface | undefined {
-  if (!GLOSSARY_TERM_NODE_TYPES.includes(node.type)) {
+  if (!GLOSSARY_TERM_NODE_TYPES.has(node.type)) {
     return undefined;
   }
 

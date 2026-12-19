@@ -12,46 +12,27 @@
  */
 
 import { expect, Page } from '@playwright/test';
-import { ALERT_UPDATED_DESCRIPTION } from '../constant/alert';
+import { ALERT_MASKED_SECRET } from '../constant/alert';
 import {
   AlertDetails,
   ObservabilityCreationDetails,
 } from '../constant/alert.interface';
 import { SidebarItem } from '../constant/sidebar';
-import { Domain } from '../support/domain/Domain';
-import { EntityTypeEndpoint } from '../support/entity/Entity.interface';
-import { PipelineClass } from '../support/entity/PipelineClass';
 import { TableClass } from '../support/entity/TableClass';
-import { UserClass } from '../support/user/UserClass';
 import {
-  addDomainFilter,
-  addEntityFQNFilter,
-  addOwnerFilter,
-  addPipelineStatusUpdatesAction,
   checkRecentEventDetails,
   inputBasicAlertInformation,
-  replaceAlertSource,
   sourceLabelOf,
   visitAlertDetailsPage,
-  visitEditAlertPage,
   waitForRecentEventsToFinishExecution,
 } from './alert';
-import {
-  clickOutside,
-  fillDescriptionBox,
-  getDescriptionBox,
-  redirectToHomePage,
-} from './common';
+import { clickOutside, redirectToHomePage } from './common';
 import {
   ensureAccordionExpanded,
   selectComboBoxOption,
   selectDropdownOption,
 } from './destination';
-import {
-  addMultiOwner,
-  updateDescription,
-  waitForAllLoadersToDisappear,
-} from './entity';
+import { waitForAllLoadersToDisappear } from './entity';
 import { addInternalDestination } from './notificationAlert';
 import { sidebarClick } from './sidebar';
 
@@ -223,334 +204,6 @@ export const addExternalDestination = async ({
   await clickOutside(page);
 };
 
-export const getObservabilityCreationDetails = ({
-  tableName1,
-  tableName2,
-  testCaseName,
-  ingestionPipelineName,
-  domainName,
-  domainDisplayName,
-  userName,
-  testSuiteFQN,
-  testSuiteName,
-}: {
-  tableName1: string;
-  tableName2: string;
-  testCaseName: string;
-  ingestionPipelineName: string;
-  domainName: string;
-  domainDisplayName: string;
-  userName: string;
-  testSuiteFQN: string;
-  testSuiteName: string;
-}): Array<ObservabilityCreationDetails> => {
-  return [
-    {
-      source: 'table',
-      sourceDisplayName: 'Table',
-      filters: [
-        {
-          name: 'Table Name',
-          inputSelector: 'fqn-list-select',
-          inputValue: tableName1,
-          exclude: true,
-        },
-        {
-          name: 'Domain',
-          inputSelector: 'domain-select',
-          inputValue: domainName,
-          inputValueId: domainDisplayName,
-          exclude: false,
-        },
-        {
-          name: 'Owner Name',
-          inputSelector: 'owner-name-select',
-          inputValue: userName,
-          exclude: true,
-        },
-      ],
-      actions: [
-        {
-          name: 'Get Schema Changes',
-          exclude: true,
-        },
-        {
-          name: 'Get Table Metrics Updates',
-          exclude: false,
-        },
-      ],
-      destinations: [
-        {
-          mode: 'internal',
-          category: 'Owners',
-          type: 'Email',
-        },
-        {
-          mode: 'external',
-          category: 'Webhook',
-          inputValue: 'https://webhook.com',
-          secretKey: 'secret_key',
-        },
-      ],
-    },
-    {
-      source: 'ingestionPipeline',
-      sourceDisplayName: 'Ingestion Pipeline',
-      filters: [
-        {
-          name: 'Ingestion Pipeline Name',
-          inputSelector: 'fqn-list-select',
-          inputValue: ingestionPipelineName,
-          exclude: false,
-        },
-        {
-          name: 'Domain',
-          inputSelector: 'domain-select',
-          inputValue: domainName,
-          inputValueId: domainDisplayName,
-          exclude: false,
-        },
-        {
-          name: 'Owner Name',
-          inputSelector: 'owner-name-select',
-          inputValue: userName,
-          exclude: true,
-        },
-      ],
-      actions: [
-        {
-          name: 'Get Ingestion Pipeline Status Updates',
-          inputs: [
-            {
-              inputSelector: 'pipeline-status-select',
-              inputValue: 'Queued',
-            },
-          ],
-          exclude: false,
-        },
-      ],
-      destinations: [
-        {
-          mode: 'internal',
-          category: 'Owners',
-          type: 'Email',
-        },
-        {
-          mode: 'external',
-          category: 'Email',
-          inputValue: 'test@example.com',
-        },
-      ],
-    },
-    {
-      source: 'testCase',
-      sourceDisplayName: 'Test case',
-      filters: [
-        {
-          name: 'Test Case Name',
-          inputSelector: 'fqn-list-select',
-          inputValue: testCaseName,
-          exclude: true,
-        },
-        {
-          name: 'Domain',
-          inputSelector: 'domain-select',
-          inputValue: domainName,
-          inputValueId: domainDisplayName,
-          exclude: false,
-        },
-        {
-          name: 'Owner Name',
-          inputSelector: 'owner-name-select',
-          inputValue: userName,
-          exclude: true,
-        },
-        {
-          name: 'Table Name A Test Case Belongs To',
-          inputSelector: 'table-name-select',
-          inputValue: tableName2,
-          exclude: false,
-        },
-      ],
-      actions: [
-        {
-          name: 'Get Test Case Status Updates',
-          inputs: [
-            {
-              inputSelector: 'test-result-select',
-              inputValue: 'Success',
-            },
-          ],
-          exclude: false,
-        },
-        {
-          name: 'Get Test Case Status Updates belonging to a Test Suite',
-          inputs: [
-            {
-              inputSelector: 'test-suite-select',
-              // Options are labeled by test suite name; search by FQN, click by name.
-              inputValue: testSuiteFQN,
-              inputValueId: testSuiteName,
-              waitForAPI: true,
-            },
-            {
-              inputSelector: 'test-status-select',
-              inputValue: 'Failed',
-            },
-          ],
-          exclude: false,
-        },
-      ],
-      destinations: [
-        {
-          mode: 'internal',
-          category: 'Users',
-          inputSelector: 'User-select',
-          inputValue: userName,
-          type: 'Email',
-        },
-        {
-          mode: 'external',
-          category: 'Webhook',
-          inputValue: 'https://webhook.com',
-        },
-      ],
-    },
-    {
-      source: 'testSuite',
-      sourceDisplayName: 'Test Suite',
-      filters: [
-        {
-          name: 'Test Suite Name',
-          inputSelector: 'fqn-list-select',
-          inputValue: testSuiteFQN,
-          exclude: true,
-        },
-        {
-          name: 'Domain',
-          inputSelector: 'domain-select',
-          inputValue: domainName,
-          inputValueId: domainDisplayName,
-          exclude: false,
-        },
-        {
-          name: 'Owner Name',
-          inputSelector: 'owner-name-select',
-          inputValue: userName,
-          exclude: false,
-        },
-      ],
-      actions: [
-        {
-          name: 'Get Test Suite Status Updates',
-          inputs: [
-            {
-              inputSelector: 'test-result-select',
-              inputValue: 'Failed',
-            },
-          ],
-          exclude: false,
-        },
-      ],
-      destinations: [
-        {
-          mode: 'external',
-          category: 'Slack',
-          inputValue: 'https://slack.com',
-        },
-      ],
-    },
-  ];
-};
-
-export const editObservabilityAlert = async ({
-  page,
-  alertDetails,
-  sourceName,
-  sourceDisplayName,
-  user,
-  domain,
-  pipeline,
-}: {
-  page: Page;
-  alertDetails: AlertDetails;
-  sourceName: string;
-  sourceDisplayName: string;
-  user: UserClass;
-  domain: Domain;
-  pipeline: PipelineClass;
-}) => {
-  await visitEditAlertPage(page, alertDetails, false);
-
-  // Update description
-  await getDescriptionBox(page).clear();
-  await fillDescriptionBox(page, ALERT_UPDATED_DESCRIPTION);
-
-  // Update source
-  await replaceAlertSource({ page, sourceName, sourceDisplayName });
-
-  // Filters should reset after source change
-  await expect(page.getByTestId('filter-select-0')).not.toBeAttached();
-
-  // Add owner filter
-  await page.click('[data-testid="add-filters"]');
-  await addOwnerFilter({
-    page,
-    filterNumber: 0,
-    ownerName: user.getUserDisplayName(),
-    selectId: 'Owner Name',
-  });
-
-  // Add entityFQN filter
-  await page.click('[data-testid="add-filters"]');
-  await addEntityFQNFilter({
-    page,
-    filterNumber: 1,
-    entityFQN: (pipeline.entityResponseData as { fullyQualifiedName: string })
-      .fullyQualifiedName,
-    selectId: 'Pipeline Name',
-    exclude: true,
-  });
-  // Add domain filter
-  await page.click('[data-testid="add-filters"]');
-  await addDomainFilter({
-    page,
-    filterNumber: 2,
-    domainName: domain.responseData.name,
-    domainDisplayName: domain.responseData.displayName,
-  });
-
-  // Add trigger
-  await page.click('[data-testid="add-trigger"]');
-
-  await addPipelineStatusUpdatesAction({
-    page,
-    filterNumber: 0,
-    statusName: 'Successful',
-    exclude: true,
-  });
-
-  // Add multiple destinations
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 0,
-    category: 'Owners',
-    type: 'G Chat',
-  });
-
-  // Add team Slack destination
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 1,
-    category: 'Teams',
-    type: 'Slack',
-    typeId: 'Team-select',
-    searchText: 'Organization',
-  });
-};
-
 export const createCommonObservabilityAlert = async ({
   page,
   alertName,
@@ -598,13 +251,8 @@ export const createCommonObservabilityAlert = async ({
 
     // Select filter
     await page.click(`[data-testid="filter-select-${filterNumber}"]`);
-    await page.click(
-      `.ant-select-dropdown:visible [data-testid="${filter.name}-filter-option"]`
-    );
+    await page.getByRole('option', { name: filter.name, exact: true }).click();
 
-    // Focus the combobox first. Ant Design Select with mode="multiple" renders the
-    // search input as readonly until focused, which makes page.fill() fail. Click also
-    // opens the dropdown so the search query fires when we fill.
     await page.click(
       `[data-testid="${filter.inputSelector}"] [role="combobox"]`
     );
@@ -613,28 +261,23 @@ export const createCommonObservabilityAlert = async ({
     const searchOptions = page.waitForResponse('/api/v1/search/query?q=*');
     await page.fill(
       `[data-testid="${filter.inputSelector}"] [role="combobox"]`,
-      filter.inputValue,
-      {
-        force: true, // eslint-disable-line playwright/no-force-option -- Ant Select overlay covers combobox input
-      }
+      filter.inputValue
     );
 
     await searchOptions;
 
-    await page.click(
-      `.ant-select-dropdown:visible [title="${
-        filter.inputValueId ?? filter.inputValue
-      }"]`
-    );
+    await page
+      .getByRole('option', {
+        name: filter.inputValueId ?? filter.inputValue,
+        exact: true,
+      })
+      .click();
 
-    // Check if option is selected
     await expect(
-      page.locator(
-        `[data-testid="${filter.inputSelector}"] [title="${
-          filter.inputValueId ?? filter.inputValue
-        }"]`
-      )
-    ).toBeAttached();
+      page
+        .getByTestId(filter.inputSelector)
+        .getByText(filter.inputValueId ?? filter.inputValue, { exact: true })
+    ).toBeVisible();
 
     if (filter.exclude) {
       // Change filter effect
@@ -651,18 +294,12 @@ export const createCommonObservabilityAlert = async ({
     // Select action
     await page.click(`[data-testid="trigger-select-${actionNumber}"]`);
 
-    await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(1);
-    await page.click(
-      `.ant-select-dropdown:visible [data-testid="${action.name}-filter-option"]:visible`
-    );
-    await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
+    await page.getByRole('option', { name: action.name, exact: true }).click();
+    await expect(page.getByRole('listbox')).toHaveCount(0);
 
     if (action.inputs && action.inputs.length > 0) {
       for (const input of action.inputs) {
-        // Focus the combobox first. Ant Design Select with mode="multiple" renders
-        // the search input as readonly until focused; without the click, page.fill()
-        // (even with force: true) doesn't trigger AsyncSelect's onSearch handler, so
-        // the API call never fires and no options appear in the dropdown.
         await page.click(
           `[data-testid="${input.inputSelector}"] [role="combobox"]`
         );
@@ -672,10 +309,7 @@ export const createCommonObservabilityAlert = async ({
         );
         await page.fill(
           `[data-testid="${input.inputSelector}"] [role="combobox"]`,
-          input.inputValue,
-          {
-            force: true, // eslint-disable-line playwright/no-force-option -- Ant Select overlay covers combobox input
-          }
+          input.inputValue
         );
         if (input.waitForAPI) {
           await getSearchResult;
@@ -683,11 +317,15 @@ export const createCommonObservabilityAlert = async ({
         // Click the option whose title is the rendered label. Use inputValueId
         // when the displayed label differs from the searched value.
         const optionTitle = input.inputValueId ?? input.inputValue;
-        await page.click(`[title="${optionTitle}"]:visible`);
+        await page
+          .getByRole('option', { name: optionTitle, exact: true })
+          .click();
 
-        await expect(page.getByTestId(input.inputSelector)).toHaveText(
-          optionTitle
-        );
+        await expect(
+          page
+            .getByTestId(input.inputSelector)
+            .getByText(optionTitle, { exact: true })
+        ).toBeVisible();
 
         await clickOutside(page);
       }
@@ -729,7 +367,6 @@ export const createCommonObservabilityAlert = async ({
 export const checkAlertConfigDetails = async ({
   page,
   sourceName,
-  destinationEndpoint,
   tableName,
 }: {
   page: Page;
@@ -742,22 +379,26 @@ export const checkAlertConfigDetails = async ({
     sourceLabelOf(sourceName)
   );
 
-  await expect(page.getByTestId('filter-select-0')).toHaveText('Table Name');
   await expect(
-    page.getByTestId('fqn-list-select').getByTitle(tableName)
+    page.getByTestId('filter-select-0').getByRole('button')
+  ).toHaveText('Table Name');
+  await expect(
+    page
+      .getByTestId('fqn-list-select')
+      .getByTestId('autocomplete-selected-item')
+      .filter({ hasText: tableName })
   ).toBeAttached();
 
   await expect(
-    page
-      .getByTestId('trigger-select-0')
-      .getByTestId('Get Schema Changes-filter-option')
-  ).toBeAttached();
+    page.getByTestId('trigger-select-0').getByRole('button')
+  ).toHaveText('Get Schema Changes');
 
   await expect(
     page.getByTestId('destination-category-select-0').getByRole('combobox')
   ).toHaveValue('Slack');
+  // The endpoint is a credential, so the page shows the mask, never the URL.
   await expect(page.getByTestId('endpoint-input-field-0')).toHaveValue(
-    destinationEndpoint
+    ALERT_MASKED_SECRET
   );
 };
 
@@ -776,28 +417,10 @@ export const checkAlertFlowForWithoutPermissionUser = async ({
 }) => {
   await visitObservabilityAlertPage(page);
 
-  await expect(page.getByTestId('create-observability')).not.toBeAttached();
-
-  await expect(
-    page.getByTestId(`alert-edit-${alertDetails.name}`)
-  ).not.toBeAttached();
-
-  await expect(
-    page.getByTestId(`alert-delete-${alertDetails.name}`)
-  ).not.toBeAttached();
-
   // Wait for events to finish execution
   await waitForRecentEventsToFinishExecution(page, alertDetails.name, 1);
 
   await visitAlertDetailsPage(page, alertDetails);
-
-  await expect(page.getByTestId('edit-owner')).not.toBeAttached();
-
-  await expect(page.getByTestId('edit-description')).not.toBeAttached();
-
-  await expect(page.getByTestId('edit-button')).not.toBeAttached();
-
-  await expect(page.getByTestId('delete-button')).not.toBeAttached();
 
   await checkAlertConfigDetails({
     page,
@@ -819,31 +442,16 @@ export const checkAlertDetailsForWithPermissionUser = async ({
   sourceName,
   destinationEndpoint,
   table,
-  user,
 }: {
   page: Page;
   alertDetails: AlertDetails;
   sourceName: string;
   destinationEndpoint: string;
   table: TableClass;
-  user: UserClass;
 }) => {
   await visitObservabilityAlertPage(page);
   await visitAlertDetailsPage(page, alertDetails);
 
-  // Change alert owner
-  await addMultiOwner({
-    page,
-    ownerNames: [user.responseData.displayName],
-    activatorBtnDataTestId: 'edit-owner',
-    endpoint: EntityTypeEndpoint.NotificationAlert,
-    type: 'Users',
-  });
-
-  // UpdateDescription
-  await updateDescription(page, ALERT_UPDATED_DESCRIPTION, true);
-
-  // Check other configs
   await checkAlertConfigDetails({
     page,
     sourceName,

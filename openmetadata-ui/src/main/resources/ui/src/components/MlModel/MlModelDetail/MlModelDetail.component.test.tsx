@@ -12,7 +12,7 @@
  */
 
 import {
-  findAllByText,
+  findAllByTestId,
   findByTestId,
   findByText,
   render,
@@ -254,10 +254,13 @@ jest.mock('../../../context/PermissionProvider/PermissionProvider', () => ({
   })),
 }));
 
-jest.mock('../../../utils/FeedUtilsPure', () => ({
-  fetchEntityActivityCountInto: jest.fn(),
-  fetchEntityTaskCountsInto: jest.fn(),
-  getFeedCounts: jest.fn(),
+jest.mock('../../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 
 jest.mock('../../AppRouter/withActivityFeed', () => ({
@@ -289,10 +292,6 @@ jest.mock('../../Lineage/EntityLineageTab/EntityLineageTab', () => ({
   EntityLineageTab: jest.fn().mockReturnValue(<div>EntityLineageTab</div>),
 }));
 
-jest.mock('../../common/ErrorWithPlaceholder/ErrorPlaceHolder', () => {
-  return jest.fn().mockReturnValue(<div>ErrorPlaceHolder</div>);
-});
-
 jest.mock('../../common/TabsLabel/TabsLabel.component', () => {
   return jest.fn().mockImplementation(({ name }) => <p>{name}</p>);
 });
@@ -320,7 +319,7 @@ jest.mock('../../common/CustomPropertyTable/CustomPropertyTable', () => ({
 
 // --- Additional mocks for the permission-conversion tests below, on top of the shared
 // mocks above. `useFqn`, `useCustomPages`, `useApplicationStore`, `useRequiredParams`,
-// `DataAssetsHeader`, `GenericProvider`, `LimitWrapper` and `FeedUtilsPure` are already
+// `DataAssetsHeader`, `GenericProvider`, `LimitWrapper` and `useEntityFeedCounts` are already
 // mocked above and reused as-is — re-registering them here would silently win (last
 // `jest.mock` call for a given path wins) and diverge from the suite below. In particular,
 // `useRequiredParams` must stay the dynamic `mockParams`-backed mock above: the suite below
@@ -448,9 +447,9 @@ describe('Test MlModel entity detail component', () => {
     );
 
     const entityTabs = await findByTestId(container, 'tabs');
-    const emptyTablePlaceholder = await findAllByText(
+    const emptyTablePlaceholder = await findAllByTestId(
       container,
-      'ErrorPlaceHolder'
+      'no-data-placeholder'
     );
 
     expect(entityTabs).toBeInTheDocument();

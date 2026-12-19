@@ -17,35 +17,42 @@ spec:
             properties:
               schedule:
                 type: string
-                description: Cron schedule expression
+                description: "Cron schedule expression"
               timeZone:
                 type: string
-                description: Time zone for the schedule (default UTC)
+                description: "Time zone for the schedule (default UTC)"
+                default: "UTC"
               suspend:
                 type: boolean
-                description: Whether to suspend scheduling
+                description: "Whether to suspend scheduling"
+                default: false
               startingDeadlineSeconds:
                 type: integer
-                description: Deadline for starting the job if missed
+                description: "Deadline for starting the job if missed"
               successfulJobsHistoryLimit:
                 type: integer
-                description: Number of successful jobs to keep
+                description: "Number of successful jobs to keep"
+                default: 3
               failedJobsHistoryLimit:
                 type: integer
-                description: Number of failed jobs to keep
+                description: "Number of failed jobs to keep"
+                default: 3
               omJobSpec:
                 type: object
-                description: OMJob template to create
+                description: "OMJob template to create for each scheduled run"
                 properties:
                   mainPodSpec:
                     type: object
+                    description: "Pod specification for the main ingestion job"
                     properties:
                       image:
                         type: string
-                        description: Container image for the main pod
+                        description: "Container image for the ingestion job"
                       imagePullPolicy:
                         type: string
-                        description: Image pull policy
+                        description: "Image pull policy"
+                        enum: ["Always", "Never", "IfNotPresent"]
+                        default: "IfNotPresent"
                       imagePullSecrets:
                         type: array
                         items:
@@ -53,15 +60,14 @@ spec:
                           properties:
                             name:
                               type: string
-                        description: List of image pull secrets
                       serviceAccountName:
                         type: string
-                        description: Service account to use
+                        description: "Service account name for the pod"
                       command:
                         type: array
                         items:
                           type: string
-                        description: Command to run in the container
+                        description: "Command to execute in the container"
                       env:
                         type: array
                         items:
@@ -69,76 +75,75 @@ spec:
                           properties:
                             name:
                               type: string
-                              description: Name of the environment variable
+                              description: "Name of the environment variable"
                             value:
                               type: string
-                              description: Direct value of the environment variable
+                              description: "Direct value of the environment variable"
                             valueFrom:
                               type: object
-                              description: Source for the environment variable value
+                              description: "Source for the environment variable value"
                               properties:
                                 configMapKeyRef:
                                   type: object
-                                  description: Reference to a key in a ConfigMap
+                                  description: "Reference to a key in a ConfigMap"
                                   properties:
                                     name:
                                       type: string
-                                      description: Name of the ConfigMap
+                                      description: "Name of the ConfigMap"
                                     key:
                                       type: string
-                                      description: Key in the ConfigMap
+                                      description: "Key in the ConfigMap"
                                     optional:
                                       type: boolean
-                                      description: Whether the ConfigMap must exist
+                                      description: "Whether the ConfigMap must exist"
                                   required:
                                   - name
                                   - key
                                 secretKeyRef:
                                   type: object
-                                  description: Reference to a key in a Secret
+                                  description: "Reference to a key in a Secret"
                                   properties:
                                     name:
                                       type: string
-                                      description: Name of the Secret
+                                      description: "Name of the Secret"
                                     key:
                                       type: string
-                                      description: Key in the Secret
+                                      description: "Key in the Secret"
                                     optional:
                                       type: boolean
-                                      description: Whether the Secret must exist
+                                      description: "Whether the Secret must exist"
                                   required:
                                   - name
                                   - key
                                 fieldRef:
                                   type: object
-                                  description: Reference to a field in the pod
+                                  description: "Reference to a field in the pod"
                                   properties:
                                     apiVersion:
                                       type: string
-                                      description: API version of the field reference
+                                      description: "API version of the field reference"
                                     fieldPath:
                                       type: string
-                                      description: Path to the field
+                                      description: "Path to the field"
                                   required:
                                   - fieldPath
                                 resourceFieldRef:
                                   type: object
-                                  description: Reference to a resource field
+                                  description: "Reference to a resource field"
                                   properties:
                                     containerName:
                                       type: string
-                                      description: Name of the container
+                                      description: "Name of the container"
                                     resource:
                                       type: string
-                                      description: Resource to select
+                                      description: "Resource to select"
                                     divisor:
                                       type: string
-                                      description: Divisor for the resource
+                                      description: "Divisor for the resource"
                                   required:
                                   - resource
                           required:
                           - name
-                        description: Environment variables for the container
                       resources:
                         type: object
                         properties:
@@ -150,53 +155,60 @@ spec:
                             type: object
                             additionalProperties:
                               type: string
-                        description: Resource requirements
+                        description: "Resource requirements for the container"
                       nodeSelector:
                         type: object
                         additionalProperties:
                           type: string
-                        description: Node selector for pod placement
+                      tolerations:
+                        type: array
+                        description: "Tolerations for pod scheduling"
+                        items:
+                          type: object
+                          properties:
+                            key:
+                              type: string
+                            operator:
+                              type: string
+                              enum: ["Exists", "Equal"]
+                            value:
+                              type: string
+                            effect:
+                              type: string
+                              enum: ["NoSchedule", "PreferNoSchedule", "NoExecute"]
+                            tolerationSeconds:
+                              type: integer
+                              format: int64
                       securityContext:
                         type: object
                         x-kubernetes-preserve-unknown-fields: true
-                        description: Pod security context
+                        description: "Security context for the pod"
                       labels:
                         type: object
                         additionalProperties:
                           type: string
-                        description: Labels for the pod
                       annotations:
                         type: object
                         additionalProperties:
                           type: string
-                        description: Annotations for the pod
-                    required:
-                    - image
+                    required: ["image", "serviceAccountName", "command"]
                   exitHandlerSpec:
                     type: object
+                    description: "Pod specification for the exit handler job (runs after main pod completes)"
                     properties:
                       image:
                         type: string
-                        description: Container image for the exit handler pod
+                        description: "Container image for the exit handler"
                       imagePullPolicy:
                         type: string
-                        description: Image pull policy
-                      imagePullSecrets:
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            name:
-                              type: string
-                        description: List of image pull secrets
-                      serviceAccountName:
-                        type: string
-                        description: Service account to use
+                        description: "Image pull policy"
+                        enum: ["Always", "Never", "IfNotPresent"]
+                        default: "IfNotPresent"
                       command:
                         type: array
                         items:
                           type: string
-                        description: Command to run in the container
+                        description: "Command to execute in the exit handler container"
                       env:
                         type: array
                         items:
@@ -204,76 +216,75 @@ spec:
                           properties:
                             name:
                               type: string
-                              description: Name of the environment variable
+                              description: "Name of the environment variable"
                             value:
                               type: string
-                              description: Direct value of the environment variable
+                              description: "Direct value of the environment variable"
                             valueFrom:
                               type: object
-                              description: Source for the environment variable value
+                              description: "Source for the environment variable value"
                               properties:
                                 configMapKeyRef:
                                   type: object
-                                  description: Reference to a key in a ConfigMap
+                                  description: "Reference to a key in a ConfigMap"
                                   properties:
                                     name:
                                       type: string
-                                      description: Name of the ConfigMap
+                                      description: "Name of the ConfigMap"
                                     key:
                                       type: string
-                                      description: Key in the ConfigMap
+                                      description: "Key in the ConfigMap"
                                     optional:
                                       type: boolean
-                                      description: Whether the ConfigMap must exist
+                                      description: "Whether the ConfigMap must exist"
                                   required:
                                   - name
                                   - key
                                 secretKeyRef:
                                   type: object
-                                  description: Reference to a key in a Secret
+                                  description: "Reference to a key in a Secret"
                                   properties:
                                     name:
                                       type: string
-                                      description: Name of the Secret
+                                      description: "Name of the Secret"
                                     key:
                                       type: string
-                                      description: Key in the Secret
+                                      description: "Key in the Secret"
                                     optional:
                                       type: boolean
-                                      description: Whether the Secret must exist
+                                      description: "Whether the Secret must exist"
                                   required:
                                   - name
                                   - key
                                 fieldRef:
                                   type: object
-                                  description: Reference to a field in the pod
+                                  description: "Reference to a field in the pod"
                                   properties:
                                     apiVersion:
                                       type: string
-                                      description: API version of the field reference
+                                      description: "API version of the field reference"
                                     fieldPath:
                                       type: string
-                                      description: Path to the field
+                                      description: "Path to the field"
                                   required:
                                   - fieldPath
                                 resourceFieldRef:
                                   type: object
-                                  description: Reference to a resource field
+                                  description: "Reference to a resource field"
                                   properties:
                                     containerName:
                                       type: string
-                                      description: Name of the container
+                                      description: "Name of the container"
                                     resource:
                                       type: string
-                                      description: Resource to select
+                                      description: "Resource to select"
                                     divisor:
                                       type: string
-                                      description: Divisor for the resource
+                                      description: "Divisor for the resource"
                                   required:
                                   - resource
                           required:
                           - name
-                        description: Environment variables for the container
                       resources:
                         type: object
                         properties:
@@ -285,44 +296,74 @@ spec:
                             type: object
                             additionalProperties:
                               type: string
-                        description: Resource requirements
+                        description: "Resource requirements for the exit handler container"
+                      serviceAccountName:
+                        type: string
+                        description: "Service account name for the exit handler pod"
                       nodeSelector:
                         type: object
                         additionalProperties:
                           type: string
-                        description: Node selector for pod placement
+                      tolerations:
+                        type: array
+                        description: "Tolerations for pod scheduling"
+                        items:
+                          type: object
+                          properties:
+                            key:
+                              type: string
+                            operator:
+                              type: string
+                              enum: ["Exists", "Equal"]
+                            value:
+                              type: string
+                            effect:
+                              type: string
+                              enum: ["NoSchedule", "PreferNoSchedule", "NoExecute"]
+                            tolerationSeconds:
+                              type: integer
+                              format: int64
+                      imagePullSecrets:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                       securityContext:
                         type: object
                         x-kubernetes-preserve-unknown-fields: true
-                        description: Pod security context
+                        description: "Security context for the exit handler pod"
                       labels:
                         type: object
                         additionalProperties:
                           type: string
-                        description: Labels for the pod
                       annotations:
                         type: object
                         additionalProperties:
                           type: string
-                        description: Annotations for the pod
+                    required: ["image", "command"]
                   ttlSecondsAfterFinished:
                     type: integer
-                    description: Time to retain completed pods
-                required:
-                - mainPodSpec
-            required:
-            - schedule
-            - omJobSpec
+                    description: "Time in seconds to keep pods after completion"
+                    default: 86400
+                required: ["mainPodSpec"]
+            required: ["schedule", "omJobSpec"]
           status:
             type: object
             properties:
               lastScheduleTime:
                 type: string
                 format: date-time
+                description: "Last time the CronOMJob was scheduled"
               lastOMJobName:
                 type: string
+                description: "Name of the last OMJob created"
               message:
                 type: string
+                description: "Human-readable message about the current status"
+    subresources:
+      status: {}
     additionalPrinterColumns:
     - name: Schedule
       type: string

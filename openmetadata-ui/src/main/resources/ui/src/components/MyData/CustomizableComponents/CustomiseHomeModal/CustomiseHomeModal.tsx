@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import {
+  Badge,
   Box,
   Button,
   Dialog,
@@ -25,7 +26,6 @@ import classNames from 'classnames';
 import { startCase } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as AddIcon } from '../../../../assets/svg/add-square.svg';
 import { PAGE_SIZE_MEDIUM } from '../../../../constants/constants';
 import { DEFAULT_HEADER_BG_COLOR } from '../../../../constants/Mydata.constants';
 import {
@@ -41,7 +41,6 @@ import { showErrorToast } from '../../../../utils/ToastUtils';
 import Loader from '../../../common/Loader/Loader';
 import HeaderTheme from '../../HeaderTheme/HeaderTheme';
 import AllWidgetsContent from '../AllWidgetsContent/AllWidgetsContent';
-import './customise-home-modal.less';
 import { CustomiseHomeModalProps } from './CustomiseHomeModal.interface';
 
 const CustomiseHomeModal = ({
@@ -243,20 +242,23 @@ const CustomiseHomeModal = ({
               (widget) => widget.startsWith(item.key) || widget === item.id
             );
 
+          let labelWeight: 'regular' | 'medium' | 'semibold' = 'medium';
+          if (selectedKey === item.key) {
+            labelWeight = 'semibold';
+          } else if (isWidgetItem) {
+            labelWeight = 'regular';
+          }
+
           return (
             <div
               className={classNames(
-                'sidebar-option text-md font-medium border-radius-xs cursor-pointer d-flex flex-wrap items-center',
+                'sidebar-option border-radius-xs cursor-pointer d-flex items-center tw:gap-1.5',
                 isWidgetItem
-                  ? 'sidebar-widget-item tw:hover:bg-primary_hover'
-                  : '',
+                  ? 'sidebar-widget-item tw:py-2 tw:pr-4 tw:pl-6 tw:hover:bg-primary_hover'
+                  : 'tw:px-4 tw:py-2.5',
                 selectedKey === item.key
                   ? 'active tw:bg-brand-primary tw:text-brand-primary'
-                  : '',
-                isWidgetItem && selectedKey !== item.key
-                  ? 'tw:text-tertiary'
-                  : '',
-                isSelectedWidget ? 'selected' : ''
+                  : 'tw:text-secondary'
               )}
               data-testid={`sidebar-option-${item.key}`}
               key={item.key}
@@ -266,16 +268,21 @@ const CustomiseHomeModal = ({
               onKeyDown={handleKeyboardActivation(() =>
                 handleSidebarClick(item.key)
               )}>
-              <span>{item.label}</span>
+              <Typography
+                color={
+                  isWidgetItem && !isSelectedWidget ? 'secondary' : undefined
+                }
+                size="text-md"
+                weight={labelWeight}>
+                {item.label}
+              </Typography>
               {isAllWidgetsTab && (
-                <span className="widget-count tw:bg-brand-primary tw:text-brand-primary text-xs border-radius-md m-l-sm">
+                <Badge color="brand" size="sm" type="pill-color">
                   {widgets.length}
-                </span>
+                </Badge>
               )}
               {isSelectedWidget && (
-                <span className="selected-widget-icon">
-                  <Check />
-                </span>
+                <Check className="selected-widget-icon tw:size-4 tw:shrink-0 tw:text-fg-brand-primary" />
               )}
             </div>
           );
@@ -338,31 +345,24 @@ const CustomiseHomeModal = ({
       <Modal>
         <Dialog
           showCloseButton
-          aria-label={title}
           data-testid="customise-home-modal"
           dividers="scroll"
           panelClassName="customise-home-modal"
+          title={title}
           width={1800}
           onClose={onClose}>
-          <Box
-            align="center"
-            className="customise-home-modal-header p-box"
-            gap={3}>
-            <AddIcon className="add-icon tw:size-8" />
-            <Typography className="text-white" size="text-xl" weight="semibold">
-              {title}
-            </Typography>
-          </Box>
           {/* Fixed height: the sidebar and content columns scroll on their own. */}
           <Dialog.Content className="customise-home-modal-body tw:h-[70vh] tw:max-h-none tw:flex-row tw:gap-1 tw:p-0 tw:sm:px-0">
-            <div className="sidebar p-box tw:overflow-y-auto">
+            <div className="sidebar p-box tw:max-w-62.5 tw:min-w-45 tw:flex-[1_1_250px] tw:overflow-y-auto">
               {sidebarOptions}
             </div>
             <Divider
               className="tw:h-auto tw:self-stretch"
               orientation="vertical"
             />
-            <div className="content p-box tw:overflow-y-auto" ref={contentRef}>
+            <div
+              className="content p-box tw:min-w-0 tw:flex-[3_1_600px] tw:overflow-y-auto"
+              ref={contentRef}>
               {selectedKey === CustomiseHomeModalSelectedKey.ALL_WIDGETS &&
               isFetchingWidgets ? (
                 <Box align="center" className="tw:h-full" justify="center">

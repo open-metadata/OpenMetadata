@@ -15,15 +15,15 @@ import { isEmpty, omit } from 'lodash';
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ENTITY_PAGE_TYPE_MAP } from '../../../constants/Customize.constants';
-import { useTourProvider } from '../../../context/TourProvider/TourProvider';
 import { DetailPageWidgetKeys } from '../../../enums/CustomizeDetailPage.enum';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { Column, Table } from '../../../generated/entity/data/table';
+import { Field } from '../../../generated/entity/data/topic';
 import { EntityReference } from '../../../generated/entity/type';
 import { useChangeSummary } from '../../../hooks/useChangeSummary';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { WidgetConfig } from '../../../pages/CustomizablePage/CustomizablePage.interface';
-import { updateTableColumn } from '../../../rest/tableAPI';
+import { updateColumnByFQN } from '../../../rest/tableAPI';
 import { handleColumnFieldUpdate as handleColumnFieldUpdateUtil } from '../../../utils/ColumnUpdateUtils';
 import { EntityDataMapValue } from '../../../utils/ColumnUpdateUtils.interface';
 import {
@@ -37,7 +37,6 @@ import {
 } from '../../../utils/TablePureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
-import ActivityThreadPanel from '../../ActivityFeed/ActivityThreadPanel/ActivityThreadPanel';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import {
   ColumnFieldUpdate,
@@ -45,6 +44,10 @@ import {
 } from '../../Database/ColumnDetailPanel/ColumnDetailPanel.interface';
 import { createGenericContext } from './GenericContext';
 import { GenericProviderProps } from './GenericProvider.interface';
+
+const ThreadLinkDrawer = withSuspenseFallback(
+  lazy(() => import('../../activity-feed/ConversationDrawer/ThreadLinkDrawer'))
+);
 
 const ColumnDetailPanel = withSuspenseFallback(
   lazy(() =>
@@ -126,16 +129,13 @@ export const GenericProvider = <T extends Omit<EntityReference, 'type'>>({
   }, [selectedColumn]);
 
   const { entityRules, isRulesLoaded } = useEntityRules(type);
-  const { isTourPage } = useTourProvider();
-  // Version views and the tour's mock entity have no change history to fetch.
-  const skipChangeSummary = isVersionView || isTourPage;
-
   // limit=1000 is the backend max. Entities with more tracked field changes
   // will have entries beyond this limit silently omitted. Use fieldPrefix
   // filtering when targeting a specific section (e.g., 'columns.').
   const { changeSummary } = useChangeSummary(
-    skipChangeSummary ? '' : type,
-    skipChangeSummary ? '' : data.id ?? '',
+    // Version views have no change history to fetch.
+    isVersionView ? '' : type,
+    isVersionView ? '' : data.id ?? '',
     { limit: 1000 }
   );
 
@@ -312,13 +312,17 @@ export const GenericProvider = <T extends Omit<EntityReference, 'type'>>({
       update: ColumnFieldUpdate,
       skipGlobalError?: boolean
     ) => {
-      let apiResponseColumn: Column | undefined;
+      let apiResponseColumn: Column | Field | undefined;
 
-      // For Table entities, use the specific column update endpoint instead of generic patch
+      // For Table and Topic entities, use the column update endpoint instead of generic patch
       // This ensures custom properties and other column fields are updated correctly
-      if (type === EntityType.TABLE) {
+      if (type === EntityType.TABLE || type === EntityType.TOPIC) {
         try {
-          apiResponseColumn = await updateTableColumn(fqn, update);
+          apiResponseColumn = await updateColumnByFQN<Column | Field>(
+            fqn,
+            update,
+            type
+          );
         } catch (error) {
           // If called from ColumnDetailPanel, re-throw error so it can show local toast
           if (skipGlobalError) {
@@ -453,6 +457,7 @@ export const GenericProvider = <T extends Omit<EntityReference, 'type'>>({
       openColumnDetailPanel,
       closeColumnDetailPanel,
       setDisplayedColumns,
+      onColumnFieldUpdate: handleColumnFieldUpdate,
       changeSummary,
     }),
     [
@@ -476,6 +481,7 @@ export const GenericProvider = <T extends Omit<EntityReference, 'type'>>({
       openColumnDetailPanel,
       closeColumnDetailPanel,
       setDisplayedColumns,
+      handleColumnFieldUpdate,
       changeSummary,
     ]
   );
@@ -484,10 +490,9 @@ export const GenericProvider = <T extends Omit<EntityReference, 'type'>>({
     <GenericContext.Provider value={values}>
       {children}
       {threadLink ? (
-        <ActivityThreadPanel
-          open={Boolean(threadLink)}
+        <ThreadLinkDrawer
           threadLink={threadLink}
-          onCancel={onThreadPanelClose}
+          onClose={onThreadPanelClose}
         />
       ) : null}
       {columnsForPanel.length > 0 && (

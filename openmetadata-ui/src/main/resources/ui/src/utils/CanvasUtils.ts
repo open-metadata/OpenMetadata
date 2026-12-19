@@ -12,6 +12,7 @@
  */
 import type { Edge, Node, Viewport } from 'reactflow';
 import { Position } from 'reactflow';
+import type { ExportData } from '../components/Entity/EntityExportModalProvider/EntityExportModalProvider.interface';
 import {
   COLUMN_NODE_HEIGHT,
   LINEAGE_CHILD_ITEMS_PER_PAGE,
@@ -25,6 +26,7 @@ import { EntityType } from '../enums/entity.enum';
 import { useLineageStore } from '../hooks/useLineageStore';
 import { EntityChildren } from '../interface/lineage.interface';
 import { getEdgePathData } from './EntityLineageEdgeUtils';
+import { getExportViewportForNodes } from './EntityLineageLayoutUtils';
 import { getEntityChildrenAndLabel } from './EntityLineageNodeUtils';
 
 export interface BoundingBox {
@@ -64,7 +66,7 @@ export function setupCanvas(
   return ctx;
 }
 
-const BASE_HEIGHT_ENTITY_TYPES: string[] = [
+const BASE_HEIGHT_ENTITY_TYPES: Set<string> = new Set([
   EntityType.METRIC,
   EntityType.DRIVE_SERVICE,
   EntityType.DATABASE_SERVICE,
@@ -77,7 +79,7 @@ const BASE_HEIGHT_ENTITY_TYPES: string[] = [
   EntityType.SEARCH_SERVICE,
   EntityType.SECURITY_SERVICE,
   EntityType.API_SERVICE,
-];
+]);
 
 const getBaseNodeHeightFromType = (
   entityType: string,
@@ -88,7 +90,7 @@ const getBaseNodeHeightFromType = (
 
   let baseHeight = childrenPresent ? NODE_HEIGHT_WITH_CHILDREN : NODE_HEIGHT;
 
-  if (BASE_HEIGHT_ENTITY_TYPES.includes(entityType)) {
+  if (BASE_HEIGHT_ENTITY_TYPES.has(entityType)) {
     baseHeight = NODE_BASE_HEIGHT;
   }
 
@@ -246,27 +248,45 @@ function getColumnLineageCoordinates(
     targetData.isFilterActive
   );
 
+  const sourceX = sourceNode.position.x + NODE_WIDTH;
+
   return {
-    sourceX: sourceNode.position.x + NODE_WIDTH,
+    sourceX,
     sourceY: sourceNode.position.y + sourceY,
-    targetX: targetNode.position.x,
+    // Within one node, enter the target column beside its source so the edge
+    // can loop on the node's right side rather than cross the node body.
+    targetX: sourceNode.id === targetNode.id ? sourceX : targetNode.position.x,
     targetY: targetNode.position.y + targetY,
   };
 }
+
+// The expand / collapse handles sit at `top: min(58px, 50%)` of the node
+// (custom-node.less `.react-flow .lineage-node-handle`); node edges meet them.
+const NODE_HANDLE_MAX_TOP = 58;
+
+const getNodeAnchorY = (node: Node, isColumnLineage: boolean) => {
+  const computedHeight = getNodeHeight(node, isColumnLineage, 0);
+  // Temp table nodes carry no handles and have a fixed height.
+  if (node.data?.node?.isTempTable) {
+    return node.position.y + computedHeight / 2;
+  }
+
+  return (
+    node.position.y +
+    Math.min(NODE_HANDLE_MAX_TOP, (node.height ?? computedHeight) / 2)
+  );
+};
 
 function getEntityLineageCoordinates(
   sourceNode: Node,
   targetNode: Node,
   isColumnLineage: boolean
 ): EdgeCoordinates {
-  const sourceHeight = getNodeHeight(sourceNode, isColumnLineage, 0);
-  const targetHeight = getNodeHeight(targetNode, isColumnLineage, 0);
-
   return {
     sourceX: sourceNode.position.x + (sourceNode.width ?? 0),
-    sourceY: sourceNode.position.y + sourceHeight / 2,
-    targetX: targetNode.position.x - 10,
-    targetY: targetNode.position.y + targetHeight / 2,
+    sourceY: getNodeAnchorY(sourceNode, isColumnLineage),
+    targetX: targetNode.position.x,
+    targetY: getNodeAnchorY(targetNode, isColumnLineage),
   };
 }
 
@@ -684,6 +704,9 @@ function drawEdgeArrowMarker(
   );
 }
 
+/** The colour drawEdgesForExport strokes every edge and arrow in, as [r, g, b]. */
+export const EXPORT_EDGE_RGB = [177, 177, 183] as const;
+
 export function drawEdgesForExport(
   edges: Edge[],
   nodeMap: Map<string, Node>,
@@ -726,7 +749,7 @@ export function drawEdgesForExport(
     }
 
     const isColumnLineage = edge.data?.isColumnLineage ?? false;
-    const strokeColor = 'rgb(177, 177, 183)';
+    const strokeColor = `rgb(${EXPORT_EDGE_RGB.join(', ')})`;
 
     ctx.strokeStyle = strokeColor;
     ctx.lineWidth = isColumnLineage ? 1 : 2;
@@ -743,3 +766,54 @@ export function drawEdgesForExport(
 
   return canvas;
 }
+
+/**
+ * The PNG options shared by the lineage exports: the frame, the edge overlay
+ * drawn in that frame, and the hooks that mount every node for the capture.
+ */
+export const getLineagePngExportOptions = (
+  nodes: Node[],
+  edges: Edge[]
+): Required<
+  Pick<
+    ExportData,
+    'getViewport' | 'renderEdgesOverlay' | 'beforeCapture' | 'afterCapture'
+  >
+> => ({
+  getViewport: (imageWidth, imageHeight) =>
+    getExportViewportForNodes(nodes, imageWidth, imageHeight),
+  renderEdgesOverlay: (
+    imageWidth,
+    imageHeight,
+    padding,
+    pixelRatio,
+    viewport
+  ) => {
+    if (!viewport) {
+      return null;
+    }
+    const nodeMap = new Map(nodes.map((node) => [node.id, node]));
+    const { columnsInCurrentPages } = useLineageStore.getState();
+
+    return drawEdgesForExport(
+      edges,
+      nodeMap,
+      viewport,
+      imageWidth,
+      imageHeight,
+      padding,
+      pixelRatio,
+      columnsInCurrentPages
+    );
+  },
+  // The canvases leave off-screen nodes out of the DOM. Mount them for the
+  // capture, which clones the DOM, so the image holds every node and not only
+  // the ones in view.
+  beforeCapture: async () => {
+    useLineageStore.getState().setRenderAllNodes(true);
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))
+    );
+  },
+  afterCapture: () => useLineageStore.getState().setRenderAllNodes(false),
+});

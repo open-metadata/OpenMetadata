@@ -12,7 +12,11 @@ public interface QueryBuilderFactory {
 
   OMQueryBuilder termQuery(String field, String value);
 
+  OMQueryBuilder termQuery(String field, boolean value);
+
   OMQueryBuilder termsQuery(String field, List<String> values);
+
+  OMQueryBuilder prefixQuery(String field, String prefix);
 
   OMQueryBuilder existsQuery(String field);
 

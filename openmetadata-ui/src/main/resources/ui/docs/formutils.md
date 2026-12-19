@@ -6,17 +6,12 @@ Everything below explains that sentence. "RHF" is [`react-hook-form`](https://re
 
 ## Scope — which form API is this?
 
-The repo has **two** parallel form APIs. This document is about the **modern** one only.
-
-| | Modern (this doc) | Legacy (not this doc) |
-|---|---|---|
-| Import from | `@openmetadata/ui-core-components` | `@utils/formUtils` |
-| Foundation | `react-hook-form` + `react-aria-components`, Tailwind `tw:` | Ant Design `Form`/`Form.Item` |
-| Bulk renderer | `FormFields` | `generateFormFields` |
-| `FieldTypes` | `TEXT`, `SELECT`, `AUTOCOMPLETE`, … | Ant Design-backed field types |
-| Source | `openmetadata-ui-core-components/.../components/application/form-field/` | `openmetadata-ui/.../src/utils/formUtils.tsx` |
-
-Both export a `getField` and a `FieldProp` — they are **not** interchangeable. **Build all new forms on the modern stack.** If you land in `formUtils.tsx` (Ant Design), you're in the legacy API.
+All forms use one API, from `@openmetadata/ui-core-components`: `react-hook-form` +
+`react-aria-components`, styled with Tailwind `tw:` (source:
+`openmetadata-ui-core-components/.../components/application/form-field/`). The Ant Design form
+API it replaced (`Form`/`Form.Item`, `generateFormFields`) has been removed, and
+`src/utils/formUtils.tsx` now only holds form error helpers (`setInlineErrorValue`,
+`handleEntityCreationError`).
 
 ### Canonical worked example
 

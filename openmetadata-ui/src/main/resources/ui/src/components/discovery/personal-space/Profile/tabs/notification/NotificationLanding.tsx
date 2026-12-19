@@ -15,6 +15,7 @@ import { Badge, Box, Card, Typography } from '@openmetadata/ui-core-components';
 import { Bell01 } from '@openmetadata/ui-core-components/icons';
 import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { getLandingIconColor } from '../../../../../../constants/LandingIcon.constants';
 import { usePermissionProvider } from '../../../../../../context/PermissionProvider/PermissionProvider';
 import { useAuth } from '../../../../../../hooks/authHooks';
 import {
@@ -22,6 +23,7 @@ import {
   NotificationSectionContribution,
 } from '../../../../../../utils/ExtensionPointTypes';
 import { useApplicationsProvider } from '../../../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
+import { NATIVE_NOTIFICATION_SECTIONS } from './nativeNotificationSections';
 import type {
   NotificationLandingCard,
   NotificationLandingProps,
@@ -46,15 +48,14 @@ const NotificationLanding: FC<NotificationLandingProps> = ({ onNavigate }) => {
       view: { type: 'list' },
     };
 
-    // Downstream builds (e.g. Collate) contribute extra Notification sections;
-    // their cards come from the global-settings Notifications menu.
-    const contributions = getContributions<NotificationSectionContribution>(
-      EXTENSION_POINTS.NOTIFICATION_LANDING_SECTIONS
-    );
-
-    if (contributions.length === 0) {
-      return [alertsCard];
-    }
+    // Native sections, then those downstream builds (e.g. Collate) contribute;
+    // every card comes from the global-settings Notifications menu.
+    const contributions = [
+      ...NATIVE_NOTIFICATION_SECTIONS,
+      ...getContributions<NotificationSectionContribution>(
+        EXTENSION_POINTS.NOTIFICATION_LANDING_SECTIONS
+      ),
+    ];
 
     return [
       alertsCard,
@@ -69,7 +70,7 @@ const NotificationLanding: FC<NotificationLandingProps> = ({ onNavigate }) => {
     <div
       className="tw:grid tw:grid-cols-1 tw:sm:grid-cols-2 tw:lg:grid-cols-3 tw:gap-5 tw:px-8 tw:pb-8"
       data-testid="notification-landing">
-      {cards.map((card) => {
+      {cards.map((card, index) => {
         const Icon = card.icon;
 
         return (
@@ -87,7 +88,7 @@ const NotificationLanding: FC<NotificationLandingProps> = ({ onNavigate }) => {
                 onNavigate(card.view);
               }
             }}>
-            <Card.Content>
+            <Card.Content className="tw:px-3">
               <Box
                 align="start"
                 data-testid={`notification-card-${card.id}`}
@@ -95,9 +96,11 @@ const NotificationLanding: FC<NotificationLandingProps> = ({ onNavigate }) => {
                 gap={4}>
                 <Box
                   align="center"
-                  className="tw:shrink-0 tw:rounded-lg tw:bg-tertiary tw:h-10 tw:w-10"
+                  className={`tw:mt-1 tw:shrink-0 tw:rounded-lg tw:h-10 tw:w-10 ${getLandingIconColor(
+                    index
+                  )}`}
                   justify="center">
-                  <Icon className="tw:size-6 tw:text-secondary" />
+                  <Icon className="tw:size-6" />
                 </Box>
                 <Box className="tw:min-w-0" direction="col" gap={1}>
                   <Box align="center" direction="row" gap={2}>
@@ -108,7 +111,7 @@ const NotificationLanding: FC<NotificationLandingProps> = ({ onNavigate }) => {
                       {card.title}
                     </Typography>
                     {card.isBeta && (
-                      <Badge color="gray" size="sm" type="pill-color">
+                      <Badge color="brand" size="sm" type="pill-color">
                         {t('label.beta')}
                       </Badge>
                     )}

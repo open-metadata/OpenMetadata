@@ -10,10 +10,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateMlModel;
@@ -21,7 +25,9 @@ import org.openmetadata.schema.entity.data.Dashboard;
 import org.openmetadata.schema.entity.data.MlModel;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.MlModelService;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityHistory;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.MlFeature;
 import org.openmetadata.schema.type.MlFeatureDataType;
 import org.openmetadata.schema.type.MlHyperParameter;
@@ -42,11 +48,27 @@ import org.openmetadata.sdk.models.ListResponse;
 public class MlModelResourceIT extends BaseEntityIT<MlModel, CreateMlModel> {
 
   {
+    supportsLineage = true;
     supportsLifeCycle = true;
+    supportsAsyncDelete = true;
+    supportsCustomExtension = true;
     supportsCreationAudit = true;
     supportsListHistoryByTimestamp = true;
     supportsBulkAPI = true;
     supportsDataContract = true;
+  }
+
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("MlModelResourceIT");
+  private static MlModelService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = MlModelServiceTestFactory.createMlflow(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
   }
 
   // ===================================================================
@@ -55,11 +77,9 @@ public class MlModelResourceIT extends BaseEntityIT<MlModel, CreateMlModel> {
 
   @Override
   protected CreateMlModel createMinimalRequest(TestNamespace ns) {
-    MlModelService service = MlModelServiceTestFactory.createMlflow(ns);
-
     CreateMlModel request = new CreateMlModel();
     request.setName(ns.prefix("mlmodel"));
-    request.setService(service.getFullyQualifiedName());
+    request.setService(sharedService.getFullyQualifiedName());
     request.setAlgorithm("Random Forest");
     request.setDescription("Test ML model created by integration test");
 
@@ -68,11 +88,9 @@ public class MlModelResourceIT extends BaseEntityIT<MlModel, CreateMlModel> {
 
   @Override
   protected CreateMlModel createRequest(String name, TestNamespace ns) {
-    MlModelService service = MlModelServiceTestFactory.createMlflow(ns);
-
     CreateMlModel request = new CreateMlModel();
     request.setName(name);
-    request.setService(service.getFullyQualifiedName());
+    request.setService(sharedService.getFullyQualifiedName());
     request.setAlgorithm("Random Forest");
 
     return request;
@@ -210,6 +228,38 @@ public class MlModelResourceIT extends BaseEntityIT<MlModel, CreateMlModel> {
     assertNotNull(mlModel);
     assertNotNull(mlModel.getMlFeatures());
     assertEquals(2, mlModel.getMlFeatures().size());
+  }
+
+  @Test
+  void patch_featureWithADotInItsName_recordsItsChangeUnderTheQuotedName(TestNamespace ns) {
+    MlModelService service = MlModelServiceTestFactory.createMlflow(ns);
+    CreateMlModel request = new CreateMlModel();
+    request.setName(ns.prefix("mlmodel_dotted_feature"));
+    request.setService(service.getFullyQualifiedName());
+    request.setAlgorithm("XGBoost");
+    request.setMlFeatures(List.of(dottedFeature("Original")));
+    MlModel mlModel = createEntity(request);
+
+    mlModel.setMlFeatures(List.of(dottedFeature("Updated")));
+    MlModel updated = patchEntity(mlModel.getId().toString(), mlModel);
+
+    assertTrue(
+        changedFieldNames(updated.getChangeDescription())
+            .contains("mlFeatures.\"user.age\".description"));
+  }
+
+  private static MlFeature dottedFeature(String description) {
+    return new MlFeature()
+        .withName("user.age")
+        .withDataType(MlFeatureDataType.Numerical)
+        .withDescription(description);
+  }
+
+  private static List<String> changedFieldNames(ChangeDescription change) {
+    return Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
+        .flatMap(List::stream)
+        .map(FieldChange::getName)
+        .toList();
   }
 
   @Test
@@ -1111,5 +1161,28 @@ public class MlModelResourceIT extends BaseEntityIT<MlModel, CreateMlModel> {
     CreateMlModel request = new CreateMlModel();
     request.setName(ns.prefix("invalid_ml_model"));
     return request;
+  }
+
+  @Test
+  void patch_rejectedRenameKeepsFeatureFqns(TestNamespace ns) {
+    MlModel created =
+        createEntity(
+            createMinimalRequest(ns)
+                .withMlFeatures(
+                    List.of(
+                        new MlFeature()
+                            .withName("feature1")
+                            .withDataType(MlFeatureDataType.Numerical))));
+    MlModel patch = getEntity(created.getId().toString());
+    patch.setName(created.getName() + "_renamed");
+
+    MlModel updated = patchEntity(created.getId().toString(), patch);
+
+    String fqn = created.getFullyQualifiedName();
+    List<String> featureFqns =
+        updated.getMlFeatures().stream().map(MlFeature::getFullyQualifiedName).toList();
+    assertEquals(fqn, updated.getFullyQualifiedName());
+    assertEquals(1, featureFqns.size());
+    assertTrue(featureFqns.stream().allMatch(f -> f.startsWith(fqn + ".")), featureFqns::toString);
   }
 }

@@ -19,10 +19,11 @@ import java.util.regex.Pattern;
 
 /** Derives membership from the DAO's declared SQL, preserving its repository-owned predicates. */
 final class RelationshipMutationSql {
+  private static final String OPTIMIZER_HINT = "/\\*\\+[^*]+\\*/";
   private static final List<Shape> DELETIONS =
       List.of(
           shape(
-              "DELETE FROM entity_relationship WHERE (.+)",
+              "DELETE (?:" + OPTIMIZER_HINT + " )?FROM entity_relationship WHERE (.+)",
               "entity_relationship",
               match -> "FROM entity_relationship WHERE " + match.group(1)),
           shape("DELETE er (FROM entity_relationship er .+)", "er", match -> match.group(1)),

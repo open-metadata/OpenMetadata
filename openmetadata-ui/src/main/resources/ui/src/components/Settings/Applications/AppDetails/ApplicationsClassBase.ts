@@ -13,33 +13,53 @@
 
 import {
   AppAutopilot,
+  AppAutopilotColored,
   AppCacheWarmup,
+  AppCacheWarmupColored,
   AppCollateAiChat,
+  AppCollateAiChatColored,
   AppDataContractValidation,
+  AppDataContractValidationColored,
   AppDataInsights,
+  AppDataInsightsColored,
   AppDataInsightsReport,
+  AppDataInsightsReportColored,
   AppDataRetention,
+  AppDataRetentionColored,
   AppMcpServer,
-  AppMemberWeeklyEmails,
+  AppMcpServerColored,
+  AppMemberWeeklyEmailsColored,
+  AppMemoryReconciliationColored,
   AppMetadataExplorer,
+  AppMetadataExplorerColored,
   AppMicrosoftTeams,
+  AppMicrosoftTeamsColored,
   AppOnboarding,
+  AppOnboardingColored,
   AppQueryRunner,
+  AppQueryRunnerColored,
   AppRdfGraphIndexing,
-  AppRdfInferenceMaterialization,
+  AppRdfGraphIndexingColored,
   AppReverseMetadata,
+  AppReverseMetadataColored,
   AppSearchIndexing,
+  AppSearchIndexingColored,
   AppSlack,
+  AppSlackColored,
   AppSupport,
+  AppSupportColored,
   AppTelemetry,
+  AppTelemetryColored,
   AppWeeklyInsightsDigest,
+  AppWeeklyInsightsDigestColored,
+  AutoTaggerApplication,
   LayoutGrid01,
+  WeeklyEmails,
 } from '@openmetadata/ui-core-components/icons';
 import type { RJSFSchema } from '@rjsf/utils';
 import type { AxiosError } from 'axios';
 import type { ComponentType, FC } from 'react';
 import { lazy } from 'react';
-import { ReactComponent as DefaultAppLogo } from '../../../../assets/svg/application-colored.svg';
 import { SEARCH_INDEXING_APPLICATION } from '../../../../constants/explore.constants';
 import { AppType } from '../../../../generated/entity/applications/app';
 import { getSearchEntityTypes } from '../../../../rest/searchAPI';
@@ -55,9 +75,12 @@ import type { AppPlugin } from '../plugins/AppPlugin';
 // that ts-jest cannot parse). Runtime behaviour is unchanged.
 import {
   applicationSchemaLoaders,
-  appLogoLoaders,
   appScreenshotUrls,
 } from './ApplicationsClassBase.assets';
+
+// The lookup keys are built from the app name in the URL. A Map lookup only
+// returns loaders the glob produced, never an inherited object property.
+const schemaLoaderByPath = new Map(Object.entries(applicationSchemaLoaders));
 
 const ApplicationConfiguration =
   withSuspenseFallback<ApplicationConfigurationProps>(
@@ -87,18 +110,44 @@ const APP_ICONS: Record<string, AppIcon> = {
   DataInsightsReportApplication: AppDataInsightsReport,
   DataRetentionApplication: AppDataRetention,
   McpApplication: AppMcpServer,
-  MemberWeeklyEmailApplication: AppMemberWeeklyEmails,
+  MemberWeeklyEmailApplication: WeeklyEmails,
   MetadataExporterApplication: AppMetadataExplorer,
   OnboardingApplication: AppOnboarding,
   QueryRunner: AppQueryRunner,
   RdfIndexApp: AppRdfGraphIndexing,
-  RdfInferenceApp: AppRdfInferenceMaterialization,
   ReverseMetadata: AppReverseMetadata,
   SearchIndexingApplication: AppSearchIndexing,
   SlackApplication: AppSlack,
   TeamsApplication: AppMicrosoftTeams,
   TelemetryApplication: AppTelemetry,
   WeeklyInsightDigestApplication: AppWeeklyInsightsDigest,
+};
+
+// Full-colour tiles for the app landing and marketplace cards. Apps without one
+// keep their monochrome glyph on a neutral tile.
+const APP_COLORED_ICONS: Record<string, AppIcon> = {
+  AIChatApplication: AppCollateAiChatColored,
+  AutoPilotApplication: AppAutopilotColored,
+  AutoTaggerApplication,
+  CacheWarmupApplication: AppCacheWarmupColored,
+  CollateSupport: AppSupportColored,
+  DataContractValidationApplication: AppDataContractValidationColored,
+  DataInsightsApplication: AppDataInsightsColored,
+  DataInsightsReportApplication: AppDataInsightsReportColored,
+  DataRetentionApplication: AppDataRetentionColored,
+  McpApplication: AppMcpServerColored,
+  MemoryReconciliationApplication: AppMemoryReconciliationColored,
+  MemberWeeklyEmailApplication: AppMemberWeeklyEmailsColored,
+  MetadataExporterApplication: AppMetadataExplorerColored,
+  OnboardingApplication: AppOnboardingColored,
+  QueryRunner: AppQueryRunnerColored,
+  RdfIndexApp: AppRdfGraphIndexingColored,
+  ReverseMetadata: AppReverseMetadataColored,
+  SearchIndexingApplication: AppSearchIndexingColored,
+  SlackApplication: AppSlackColored,
+  TeamsApplication: AppMicrosoftTeamsColored,
+  TelemetryApplication: AppTelemetryColored,
+  WeeklyInsightDigestApplication: AppWeeklyInsightsDigestColored,
 };
 
 // The sentinel the backend expands to every registered index. It is not an index itself, so the
@@ -144,20 +193,18 @@ const withSearchEntityTypes = async (
 class ApplicationsClassBase {
   public async importSchema(fqn: string) {
     const key = `../../../../jsons/applicationSchemas/${fqn}.json`;
-    const loader = applicationSchemaLoaders[key];
-    if (!loader) {
+    const loader = schemaLoaderByPath.get(key);
+    if (typeof loader !== 'function') {
       // Callers (e.g. AppDetails.component) rely on a rejected promise to
       // surface a toast + fallback UI. Preserve that contract instead of
       // silently returning an empty object.
       throw new Error(`Application schema not found: ${fqn}`);
     }
     const module = await loader();
-    const schema =
-      (module as { default?: unknown }).default ??
-      (module as Record<string, unknown>);
+    const schema = module.default;
 
     return fqn === SEARCH_INDEXING_APPLICATION
-      ? withSearchEntityTypes(schema as RJSFSchema)
+      ? withSearchEntityTypes(schema)
       : schema;
   }
   public getJSONUISchema() {
@@ -177,18 +224,14 @@ class ApplicationsClassBase {
       },
     };
   }
+  /**
+   * @deprecated Use `getAppColoredIcon` / `getAppIcon`. Kept so downstream
+   * overrides that call `super.importAppLogo` still compile.
+   */
   public async importAppLogo(appName: string) {
-    const key = `../../../../assets/svg/${appName}.svg`;
-    const loader = appLogoLoaders[key];
-    if (!loader) {
-      return { ReactComponent: DefaultAppLogo };
-    }
-    try {
-      return await loader();
-    } catch {
-      return { ReactComponent: DefaultAppLogo };
-    }
+    return { ReactComponent: this.getAppIcon(appName) };
   }
+
   /**
    * Used to pass extra elements from installed Apps.
    *
@@ -246,11 +289,15 @@ class ApplicationsClassBase {
   }
 
   /**
-   * Settings-modal (core-ui) counterparts of `importAppLogo` and
+   * App icons from core-ui, and the settings-modal counterpart of
    * `getApplicationConfigurationComponent`, overridable the same way.
    */
   public getAppIcon(appName?: string): AppIcon {
     return (appName && APP_ICONS[appName]) || LayoutGrid01;
+  }
+
+  public getAppColoredIcon(appName?: string): AppIcon | undefined {
+    return appName ? APP_COLORED_ICONS[appName] : undefined;
   }
 
   public getModalAppConfigurationComponent(): ComponentType<AppConfigFormProps> {

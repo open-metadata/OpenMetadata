@@ -59,6 +59,21 @@ describe('Card theme roles', () => {
     );
   });
 
+  it('tile variant sits below the surface in dark and lightens on hover when clickable', () => {
+    render(
+      <Card isClickable data-testid="card" variant="tile">
+        Content
+      </Card>
+    );
+
+    expect(screen.getByTestId('card')).toHaveClass(
+      'tw:border-secondary',
+      'tw:bg-primary_alt',
+      'tw:shadow-xs',
+      'tw:hover:bg-primary_hover'
+    );
+  });
+
   it('paints the secondary colour on a ghost card', () => {
     render(
       <Card color="secondary" data-testid="card" variant="ghost">
@@ -90,4 +105,33 @@ describe('Card.Header divider', () => {
 
     expect(screen.getByTestId('header')).not.toHaveClass('tw:border-b');
   });
+
+  it.each([
+    ['tile', 'tw:border-1', 'tw:after:outline-1'],
+    ['outlined', 'tw:border-2', undefined],
+    ['ghost', undefined, 'tw:after:outline-2'],
+  ] as const)(
+    'gives a selected %s card a 2px brand edge without changing its border width',
+    (variant, border, afterOutline) => {
+      render(
+        <Card isSelected data-testid="card" variant={variant}>
+          Content
+        </Card>
+      );
+
+      const card = screen.getByTestId('card');
+
+      expect(card).toHaveClass('tw:border-brand', 'tw:after:outline-brand');
+      if (border) {
+        expect(card).toHaveClass(border);
+      }
+      if (afterOutline) {
+        expect(card).toHaveClass(afterOutline);
+      } else {
+        expect(card.className).not.toMatch(/tw:after:outline-\d/);
+      }
+      // The root's outline stays the focus ring.
+      expect(card).not.toHaveClass('tw:outline-2');
+    }
+  );
 });

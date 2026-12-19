@@ -12,6 +12,8 @@
  */
 
 import {
+  Badge,
+  BadgeColors,
   Box,
   ButtonUtility,
   Typography,
@@ -20,11 +22,10 @@ import { XClose } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
-import { TASK_ENTITY_TYPES } from '../../../constants/Task.constant';
 import { Task, TaskEntityStatus } from '../../../rest/tasksAPI';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getTaskDisplayId } from '../../../utils/TaskNavigationUtils';
-import './feed-panel-header.less';
+import { getTaskTypeMessageKey } from '../../Entity/Task/MetadataCompletionTask/MetadataCompletionTask.utils';
 
 interface TaskPanelHeaderProps {
   task: Task;
@@ -39,12 +40,20 @@ const TaskPanelHeader: FC<TaskPanelHeaderProps> = ({
 }) => {
   const { t } = useTranslation();
 
-  const taskTypeLabel = TASK_ENTITY_TYPES[task.type] ?? 'label.task';
-  const isOpen = task.status === TaskEntityStatus.Open;
-  const isGranted = task.status === TaskEntityStatus.Granted;
+  const taskTypeLabel = getTaskTypeMessageKey(task) ?? 'label.task';
+  let statusColor: BadgeColors = 'success';
+  if (task.status === TaskEntityStatus.Open) {
+    statusColor = 'blue';
+  } else if (task.status === TaskEntityStatus.Granted) {
+    statusColor = 'blue-light';
+  }
 
   return (
-    <div className={classNames('feed-panel-header', className)}>
+    <div
+      className={classNames(
+        'feed-panel-header tw:border-b tw:border-secondary tw:bg-secondary tw:p-4',
+        className
+      )}>
       <Box align="center" className="w-full" gap={2} justify="between">
         <Box direction="col">
           <Typography className="font-semibold text-md">
@@ -58,21 +67,19 @@ const TaskPanelHeader: FC<TaskPanelHeaderProps> = ({
           )}
         </Box>
         <Box align="center" gap={2}>
-          <Typography
-            className={classNames('task-status-badge', {
-              open: isOpen,
-              granted: isGranted,
-              closed: !isOpen && !isGranted,
-            })}>
+          <Badge
+            className="task-status-badge"
+            color={statusColor}
+            size="sm"
+            type="color">
             {task.status}
-          </Typography>
+          </Badge>
           {onCancel && (
             <ButtonUtility
-              aria-label={t('label.close')}
-              color="tertiary"
               data-testid="close-drawer-button"
               icon={XClose}
-              size="xs"
+              size="lg"
+              tooltip={t('label.close')}
               onClick={onCancel}
             />
           )}

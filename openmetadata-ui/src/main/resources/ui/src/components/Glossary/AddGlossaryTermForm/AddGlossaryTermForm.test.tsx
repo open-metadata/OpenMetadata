@@ -83,7 +83,9 @@ const Harness = ({
   editMode = false,
   intake = NO_INTAKE,
   defaultValues = GLOSSARY_TERM_FORM_DEFAULTS,
+  canCreateProperty = false,
 }: {
+  canCreateProperty?: boolean;
   editMode?: boolean;
   intake?: GlossaryTermIntakeFormState;
   defaultValues?: GlossaryTermFormValues;
@@ -93,6 +95,7 @@ const Harness = ({
   return (
     <>
       <AddGlossaryTermForm
+        canCreateProperty={canCreateProperty}
         editMode={editMode}
         form={form}
         intake={intake}
@@ -130,6 +133,19 @@ describe('AddGlossaryTermForm', () => {
     expect(screen.getByText('label.reference-plural')).toBeInTheDocument();
     expect(screen.getByText('label.owner-plural')).toBeInTheDocument();
     expect(screen.getByText('label.reviewer-plural')).toBeInTheDocument();
+  });
+
+  it('places references after reviewers, just above mutually exclusive', () => {
+    renderWithQueryClient(<Harness />);
+
+    const follows = (a: HTMLElement, b: HTMLElement) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const reviewers = screen.getByText('label.reviewer-plural');
+    const references = screen.getByText('label.reference-plural');
+    const mutuallyExclusive = screen.getByText('label.mutually-exclusive');
+
+    expect(follows(reviewers, references)).toBe(true);
+    expect(follows(references, mutuallyExclusive)).toBe(true);
   });
 
   it('seeds the description editor from the form defaults', () => {
@@ -235,5 +251,22 @@ describe('AddGlossaryTermForm', () => {
     rerender(<Harness editMode />);
 
     expect(screen.queryByTestId('extension-fields')).not.toBeInTheDocument();
+  });
+
+  it('shows no properties section when the parent defines none', () => {
+    renderWithQueryClient(<Harness />);
+
+    expect(
+      screen.queryByTestId('glossary-term-properties-section')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('add-property-row')).not.toBeInTheDocument();
+    expect(screen.queryByText('label.property-plural')).not.toBeInTheDocument();
+  });
+
+  it('offers only an add property action when the parent defines none and the user can create one', () => {
+    renderWithQueryClient(<Harness canCreateProperty />);
+
+    expect(screen.getByTestId('add-property-row')).toBeInTheDocument();
+    expect(screen.queryByText('label.property-plural')).not.toBeInTheDocument();
   });
 });

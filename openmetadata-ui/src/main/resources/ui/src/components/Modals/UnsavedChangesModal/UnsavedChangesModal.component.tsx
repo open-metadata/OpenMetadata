@@ -20,7 +20,7 @@ import {
   ModalOverlay,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { SaveOutlined } from '@openmetadata/ui-core-components/icons';
+import { Save } from '@openmetadata/ui-core-components/icons';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { UnsavedChangesModalProps } from './UnsavedChangesModal.interface';
@@ -40,19 +40,20 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
 
   return (
     <ModalOverlay
-      isDismissable
+      isDismissable={!loading}
+      isKeyboardDismissDisabled={loading}
       isOpen={open}
       onOpenChange={(isOpen) => !isOpen && onCancel?.()}>
       <Modal>
         <Dialog
-          showCloseButton
           aria-label={title || t('message.unsaved-changes')}
           data-testid="unsaved-changes-modal"
           dividers="scroll"
+          showCloseButton={!loading}
           width={400}
           onClose={onCancel}>
           <Box className="tw:p-6" direction="col" gap={4}>
-            <FeaturedIcon color="warning" icon={SaveOutlined} size="md" />
+            <FeaturedIcon color="warning" icon={Save} size="md" />
             <Box direction="col" gap={1}>
               <Typography
                 as="h5"
@@ -74,6 +75,7 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
                 className="tw:flex-1"
                 color="secondary"
                 data-testid="unsaved-changes-modal-discard"
+                isDisabled={loading}
                 onPress={onDiscard}>
                 {discardText || t('message.unsaved-changes-discard')}
               </Button>

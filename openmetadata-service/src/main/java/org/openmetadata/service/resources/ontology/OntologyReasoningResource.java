@@ -24,7 +24,6 @@ import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.SecurityContext;
-import java.time.Clock;
 import java.util.function.Supplier;
 import org.openmetadata.schema.api.data.OntologyInferenceExplanation;
 import org.openmetadata.schema.api.data.OntologyInferenceExplanationRequest;
@@ -85,7 +84,7 @@ public final class OntologyReasoningResource {
 
   private Glossary glossary(final OntologyInferenceExplanationRequest request) {
     return glossaryRepository.get(
-        null, request.getGlossaryId(), glossaryRepository.getFields("owners"));
+        null, request.getGlossaryId(), ResourceContext.authorizationFields(glossaryRepository));
   }
 
   private void authorizeView(final SecurityContext securityContext, final Glossary glossary) {
@@ -102,9 +101,7 @@ public final class OntologyReasoningResource {
     }
     final InferenceRuleRepository ruleRepository =
         new InferenceRuleRepository(
-            Entity.getCollectionDAO().rdfInferenceRuleDAO(),
-            Clock.systemUTC(),
-            rdfRepository.getBaseUri());
+            Entity.getCollectionDAO().rdfInferenceRuleDAO(), rdfRepository.getBaseUri());
     return new InferenceExplanationService(
         new RepositoryQueryExecutor(rdfRepository),
         ruleRepository::list,

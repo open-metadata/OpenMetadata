@@ -30,10 +30,16 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Icon as EntityStyleIcon } from '@openmetadata/ui-core-components/icon';
 import {
-  AlertTriangle,
+  Alert,
+  ChevronCollapseVertical,
   ChevronDown,
   ChevronRight,
+  ChevronSelectorVertical,
+  Edit01,
+  Plus,
+  Reorder,
 } from '@openmetadata/ui-core-components/icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { compare } from 'fast-json-patch';
@@ -42,6 +48,7 @@ import { debounce, isEmpty, isUndefined, uniqBy } from 'lodash';
 import {
   lazy,
   MouseEvent,
+  ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -58,11 +65,6 @@ import {
 } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
-import { ReactComponent as IconDrag } from '../../../assets/svg/drag.svg';
-import { ReactComponent as EditIcon } from '../../../assets/svg/edit-new.svg';
-import { ReactComponent as DownUpArrowIcon } from '../../../assets/svg/ic-down-up-arrow.svg';
-import { ReactComponent as UpDownArrowIcon } from '../../../assets/svg/ic-up-down-arrow.svg';
-import { ReactComponent as PlusOutlinedIcon } from '../../../assets/svg/plus-outlined.svg';
 import StatusBadge from '../../../components/common/StatusBadge/StatusBadge.component';
 import {
   NO_DATA_PLACEHOLDER,
@@ -74,6 +76,7 @@ import {
   GLOSSARY_TERM_TABLE_COLUMNS_KEYS,
   STATIC_VISIBLE_COLUMNS,
 } from '../../../constants/Glossary.contant';
+import { useOnAsyncDeleteCompleted } from '../../../context/AsyncDeleteProvider/AsyncDeleteProvider';
 import { EntityType, TabSpecificField } from '../../../enums/entity.enum';
 import { CursorType } from '../../../enums/pagination.enum';
 import type { ResolveTask } from '../../../generated/api/tasks/resolveTask';
@@ -83,23 +86,30 @@ import {
   GlossaryTerm,
 } from '../../../generated/entity/data/glossaryTerm';
 import { User } from '../../../generated/entity/teams/user';
+import {
+  APPROVAL_TASKS_QUERY_KEY,
+  GLOSSARY_PROPOSALS_QUERY_KEY,
+  isApprovalTasksQuery,
+  useTermApprovalTasks,
+  useTermDerivations,
+} from '../../../hooks/governance/glossary/useGlossaryProposals';
+import {
+  isGlossaryTermMoveBlocked,
+  useGlossaryTermMoveCheck,
+} from '../../../hooks/governance/useGlossaryTermMoveCheck';
 import { usePaging } from '../../../hooks/paging/usePaging';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import {
   getFirstLevelGlossaryTermsPaginated,
   getGlossaryTermChildrenLazy,
   getGlossaryTerms,
-  GlossaryTermWithChildren,
+  getGlossaryTermsByIds,
   patchGlossaryTerm,
   searchGlossaryTermsPaginated,
 } from '../../../rest/glossaryAPI';
 import {
-  listTasks,
   resolveTask as resolveTaskAPI,
   Task,
-  TaskCategory,
-  TaskEntityStatus,
-  TaskEntityType,
   TaskResolutionType,
 } from '../../../rest/tasksAPI';
 import { getBulkEditButton } from '../../../utils/EntityBulkEdit/EntityBulkEditUtils';
@@ -109,9 +119,20 @@ import { EntityStatusClass } from '../../../utils/EntityStatusUtils';
 import Fqn from '../../../utils/Fqn';
 import {
   buildTree,
+  getGlossaryEntityLink,
   glossaryTermTableColumnsWidth,
   permissionForApproveOrReject,
 } from '../../../utils/GlossaryPureUtils';
+import {
+  chunkPendingReviewIds,
+  collectAiDraftIds,
+  findTermsDecidedElsewhere,
+  getProposalSource,
+  getRequestAuthor,
+  groupApprovalTasksByTerm,
+  withTermStatuses,
+} from '../../../utils/GlossaryReview/GlossaryReview.utils';
+import { hasEffectiveProperties } from '../../../utils/governance/glossary/GlossaryTermProperties.utils';
 import { Transi18next } from '../../../utils/i18next/LocalUtil';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getGlossaryPath } from '../../../utils/RouterUtils';
@@ -132,6 +153,10 @@ import {
 } from '../../common/Table/Table.interface';
 import Table from '../../common/Table/TableV2';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
+import ProposalSourceMark from '../../governance/glossary/GlossaryReview/ProposalSourceMark';
+import ProposalStatusBadge from '../../governance/glossary/GlossaryReview/ProposalStatusBadge';
+import GlossaryTermMoveCheckAlert from '../../governance/glossary/GlossaryTermMoveCheck/GlossaryTermMoveCheckAlert';
+import GlossaryTermPropertyCounts from '../../governance/glossary/GlossaryTermProperties/GlossaryTermPropertyCounts';
 import { SynonymBadge } from '../GlossaryTermBadges/GlossaryTermBadges';
 import { ModifiedGlossary, useGlossaryStore } from '../useGlossary.store';
 import GlossaryTermEmptyPlaceholder from './GlossaryTermEmptyPlaceholder.component';
@@ -145,6 +170,8 @@ import {
   computeShowExpandTreeLoadMore,
   hasActiveSearchTerm,
   isStaleFetchResponse,
+  mergeChildTermsIntoHierarchy,
+  reconcileGlossaryTermHierarchy,
   resolveTotalTermsCount,
   shouldShowEmptyPlaceholder,
 } from './GlossaryTermTab.utils';
@@ -169,12 +196,11 @@ interface PendingGlossaryTermRejection {
   taskId: string | number;
 }
 
-const getTransferTargetName = (
-  movedGlossaryTerm: GlossaryTermMoveConfirmationModalProps['movedGlossaryTerm'],
-  activeGlossary: GlossaryTermMoveConfirmationModalProps['activeGlossary']
-) =>
-  movedGlossaryTerm?.to?.name ??
-  (activeGlossary && getEntityName(activeGlossary));
+// A drop outside any row sends no parent, which places the term at the root of its own glossary,
+// whatever glossary or term page the table is shown on.
+const getMoveDestination = (
+  movedGlossaryTerm: GlossaryTermMoveConfirmationModalProps['movedGlossaryTerm']
+) => movedGlossaryTerm?.to ?? movedGlossaryTerm?.from.glossary;
 
 const GlossaryTermMoveConfirmationModal = ({
   isModalOpen,
@@ -183,11 +209,19 @@ const GlossaryTermMoveConfirmationModal = ({
   confirmCheckboxChecked,
   onConfirmCheckboxChange,
   movedGlossaryTerm,
-  activeGlossary,
   onDragConfirmationModalClose,
   onChangeGlossaryTerm,
   t,
 }: GlossaryTermMoveConfirmationModalProps) => {
+  const destination = getMoveDestination(movedGlossaryTerm);
+  const moveCheck = useGlossaryTermMoveCheck(
+    isModalOpen ? movedGlossaryTerm?.from.id : undefined,
+    destination && {
+      id: destination.id,
+      type: movedGlossaryTerm?.to ? 'glossaryTerm' : 'glossary',
+    }
+  );
+
   return (
     <ModalOverlay
       isDismissable={false}
@@ -202,7 +236,7 @@ const GlossaryTermMoveConfirmationModal = ({
             <div className="tw:flex tw:items-center tw:gap-3">
               <FeaturedIcon
                 color="warning"
-                icon={AlertTriangle}
+                icon={Alert}
                 size="md"
                 theme="light"
               />
@@ -222,13 +256,16 @@ const GlossaryTermMoveConfirmationModal = ({
                 renderElement={<strong />}
                 values={{
                   from: movedGlossaryTerm?.from.name,
-                  to: getTransferTargetName(movedGlossaryTerm, activeGlossary),
+                  to: movedGlossaryTerm?.to
+                    ? movedGlossaryTerm.to.name
+                    : destination && getEntityName(destination),
                   entity: isUndefined(movedGlossaryTerm?.to)
                     ? ''
                     : t('label.term-lowercase'),
                 }}
               />
             </Typography>
+            <GlossaryTermMoveCheckAlert state={moveCheck} />
             {hasReviewers && (
               // StatusBadge renders a <div>, which the core Checkbox label's <p> cannot
               // hold, so the row is composed from the aria Checkbox and CheckboxBase.
@@ -275,7 +312,10 @@ const GlossaryTermMoveConfirmationModal = ({
             </Button>
             <Button
               color="primary"
-              isDisabled={hasReviewers && !confirmCheckboxChecked}
+              isDisabled={
+                isGlossaryTermMoveBlocked(moveCheck) ||
+                (hasReviewers && !confirmCheckboxChecked)
+              }
               isLoading={isTableLoading}
               onPress={onChangeGlossaryTerm}>
               {t('label.move')}
@@ -307,7 +347,7 @@ const renderGlossaryExpandIcon = (
           aria-label={t('label.move-the-entity', {
             entity: t('label.term-lowercase'),
           })}
-          className="glossary-term-drag-handle-hidden"
+          className="glossary-term-drag-handle-hidden tw:hidden"
           slot="drag">
           <span />
         </AriaButton>
@@ -323,9 +363,9 @@ const renderGlossaryExpandIcon = (
       aria-label={t('label.move-the-entity', {
         entity: t('label.term-lowercase'),
       })}
-      className="glossary-term-drag-handle m-r-xs"
+      className="glossary-term-drag-handle m-r-xs tw:inline-flex tw:items-center tw:border-0 tw:bg-transparent tw:p-0 tw:align-baseline tw:leading-none tw:text-inherit"
       slot="drag">
-      <IconDrag className="drag-icon" height={12} width={8} />
+      <Reorder className="drag-icon" size={16} />
     </AriaButton>
   );
 
@@ -342,8 +382,7 @@ const renderGlossaryExpandIcon = (
         <ButtonUtility
           aria-expanded={expanded}
           aria-label={t(expanded ? 'label.collapse' : 'label.expand')}
-          className="tw:mr-1 tw:p-0.5"
-          color="tertiary"
+          className="tw:mr-1"
           data-testid="expand-icon"
           icon={expanded ? ChevronDown : ChevronRight}
           size="xs"
@@ -419,6 +458,7 @@ const GlossaryTermNameCell = ({
   );
   const termCountKey =
     totalNested === 1 ? 'label.count-term' : 'label.count-term-plural';
+  const proposalSource = getProposalSource(record);
 
   return (
     <div className="tw:flex tw:min-w-0 tw:items-center">
@@ -429,6 +469,11 @@ const GlossaryTermNameCell = ({
         imageClassName="tw:block"
         size={18}
       />
+      {proposalSource && (
+        <span className="tw:mr-1.5 tw:inline-flex">
+          <ProposalSourceMark source={proposalSource} />
+        </span>
+      )}
       <Link
         className="cursor-pointer tw:inline-block tw:max-w-50 tw:truncate"
         data-testid={name}
@@ -456,11 +501,13 @@ const GlossaryTermNameCell = ({
 interface GlossaryTermStatusCellProps {
   record: ModifiedGlossaryTerm;
   status: EntityStatus;
+  children?: ReactNode;
 }
 
 const GlossaryTermStatusCell = ({
   record,
   status,
+  children,
 }: GlossaryTermStatusCellProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const closeTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
@@ -512,19 +559,24 @@ const GlossaryTermStatusCell = ({
     <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
       <AriaButton
         className="tw:cursor-default tw:rounded-md tw:outline-focus-ring tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2"
+        data-testid={`${record.fullyQualifiedName ?? ''}-status`}
         ref={triggerRef}
         onHoverEnd={closePopover}
         onHoverStart={openPopover}
         onKeyDown={(event) => event.key === 'Escape' && setIsOpen(false)}>
-        <StatusBadge
-          dataTestId={`${record.fullyQualifiedName ?? ''}-status`}
-          label={status}
-          status={EntityStatusClass[status]}
-        />
+        {children ?? (
+          <StatusBadge label={status} status={EntityStatusClass[status]} />
+        )}
       </AriaButton>
-      <Popover isNonModal placement="top start">
+      {/* The flex chain hands react-aria's max-height down to the timeline, so
+          only the steps scroll and the header stays in view. */}
+      <Popover
+        isNonModal
+        className="tw:flex tw:flex-col"
+        containerClassName="tw:flex tw:min-h-0 tw:flex-col"
+        placement="top start">
         <div
-          className="tw:min-w-65 tw:p-3"
+          className="tw:flex tw:min-h-0 tw:min-w-65 tw:flex-col tw:p-3"
           data-testid="workflow-history-popover"
           ref={popoverContentRef}
           {...popoverHoverProps}>
@@ -542,6 +594,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const draggedGlossaryTermRef = useRef<GlossaryTerm>();
   const fetchRequestSeqRef = useRef(0);
+  const childFetchSeqRef = useRef<Record<string, number>>({});
   const {
     activeGlossary,
     glossaryChildTerms,
@@ -552,7 +605,10 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
   } = useGlossaryStore();
   const { permissions } = useGenericContext<GlossaryTerm>();
   const { t } = useTranslation();
-
+  const selectedProposalId = useGlossaryStore(
+    (state) => state.selectedProposalId
+  );
+  const queryClient = useQueryClient();
   // Consumer via useGenericContext(). No `deleted` argument: the old expression here
   // (bare permissions.EditAll, bulk-edit button gate) never referenced a deleted
   // concept, so getDerivedPermissionFlags defaults to its `deleted = false` — nothing
@@ -562,26 +618,82 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     () => getDerivedPermissionFlags(permissions),
     [permissions]
   );
-  const [termTaskThreads, setTermTaskThreads] = useState<
-    Record<string, Task[]>
-  >({});
   const [pendingRejection, setPendingRejection] =
     useState<PendingGlossaryTermRejection>();
   const [rejectionComment, setRejectionComment] = useState('');
   const [isRejecting, setIsRejecting] = useState(false);
+  const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
 
-  const glossaryTerms = useMemo(() => {
-    // Deduplicate by FQN: the table keys rows on fullyQualifiedName, and
-    // duplicate keys make the underlying collection unrepresentable (it throws
-    // "Invalid array length" while building rows). Guard here so no write path
-    // can ever hand the table colliding keys.
-    return uniqBy(
-      Array.isArray(glossaryChildTerms)
-        ? (glossaryChildTerms as ModifiedGlossaryTerm[])
-        : [],
-      'fullyQualifiedName'
+  const glossaryTerms = useMemo(
+    () =>
+      reconcileGlossaryTermHierarchy(
+        Array.isArray(glossaryChildTerms)
+          ? (glossaryChildTerms as ModifiedGlossaryTerm[])
+          : [],
+        expandedRowKeys
+      ),
+    [glossaryChildTerms, expandedRowKeys]
+  );
+
+  // The column stays out of glossaries that do not use properties.
+  const termsUseProperties = useMemo(
+    () => hasEffectiveProperties(glossaryTerms),
+    [glossaryTerms]
+  );
+
+  // The evidence behind the AI drafts among the loaded rows, for their status badges.
+  const aiDraftIds = useMemo(
+    () => Array.from(new Set(collectAiDraftIds(glossaryTerms))),
+    [glossaryTerms]
+  );
+  const derivations = useTermDerivations(aiDraftIds);
+  const derivationByTermId = useMemo(
+    () =>
+      new Map(
+        derivations.map((derivation) => [derivation.entity.id, derivation])
+      ),
+    [derivations]
+  );
+
+  // The approval requests of the loaded rows awaiting review, behind their approve and reject actions.
+  const pendingReviewIdPages = useMemo(
+    () => chunkPendingReviewIds(glossaryTerms),
+    [glossaryTerms]
+  );
+  const {
+    tasks: approvalTasks,
+    error: approvalTasksError,
+    isPlaceholderData: isApprovalTasksPlaceholder,
+    isFetching: isFetchingApprovalTasks,
+  } = useTermApprovalTasks(pendingReviewIdPages);
+  const termTaskThreads = useMemo(
+    () => groupApprovalTasksByTerm(approvalTasks),
+    [approvalTasks]
+  );
+  const updateApprovalTasks = (update: (tasks: Task[]) => Task[]) =>
+    queryClient.setQueriesData<Task[]>(
+      { queryKey: APPROVAL_TASKS_QUERY_KEY },
+      (tasks) => tasks && update(tasks)
     );
-  }, [glossaryChildTerms]);
+
+  // Once per glossary until a read succeeds. A refetch of a query that never had data clears its
+  // error while it runs, so only a settled read without an error counts as recovered.
+  const approvalErrorToastedForRef = useRef<string>();
+  useEffect(() => {
+    const glossaryFqn = activeGlossary?.fullyQualifiedName ?? '';
+    if (approvalTasksError) {
+      if (approvalErrorToastedForRef.current !== glossaryFqn) {
+        approvalErrorToastedForRef.current = glossaryFqn;
+        showErrorToast(approvalTasksError as AxiosError);
+      }
+    } else if (!isFetchingApprovalTasks) {
+      approvalErrorToastedForRef.current = undefined;
+    }
+  }, [
+    approvalTasksError,
+    isFetchingApprovalTasks,
+    activeGlossary?.fullyQualifiedName,
+  ]);
 
   // Precompute each term's loaded-descendant count once per data change (the
   // API's childrenCount is the whole subtree size, so this must be recursive).
@@ -607,7 +719,6 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     useState<MoveGlossaryTermType>();
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [isTableLoading, setIsTableLoading] = useState(true);
-  const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
   const [isStatusDropdownVisible, setIsStatusDropdownVisible] =
     useState<boolean>(false);
   const [statusDropdownSelection, setStatusDropdownSelection] = useState<
@@ -618,10 +729,47 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
   ]);
   const selectedStatusRef = useRef(selectedStatus);
   selectedStatusRef.current = selectedStatus;
+
+  // A request that drops out of a refetch was decided elsewhere; re-read those rows' status so they
+  // do not stay "in review" with no actions until a reload.
+  const previousTaskLinksRef = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (isApprovalTasksPlaceholder) {
+      return;
+    }
+    const decidedIds = findTermsDecidedElsewhere(
+      previousTaskLinksRef.current,
+      termTaskThreads,
+      glossaryTerms
+    );
+    previousTaskLinksRef.current = new Set(Object.keys(termTaskThreads));
+    if (decidedIds.length > 0) {
+      getGlossaryTermsByIds(decidedIds)
+        .then((terms) => {
+          const statuses = terms.flatMap(
+            (term): Array<[string, EntityStatus]> =>
+              term.entityStatus && term.entityStatus !== EntityStatus.InReview
+                ? [[term.fullyQualifiedName ?? '', term.entityStatus]]
+                : []
+          );
+          if (statuses.length > 0) {
+            setGlossaryChildTerms(
+              withTermStatuses(
+                useGlossaryStore.getState().glossaryChildTerms,
+                statuses,
+                selectedStatusRef.current
+              )
+            );
+          }
+        })
+        .catch((error: AxiosError) => showErrorToast(error));
+    }
+  }, [termTaskThreads, isApprovalTasksPlaceholder]);
   const [confirmCheckboxChecked, setConfirmCheckboxChecked] = useState(false);
   const [totalTermsCount, setTotalTermsCount] = useState<number>(0);
 
-  const { paging, handlePagingChange, pageSize } = usePaging(PAGE_SIZE_LARGE);
+  const { paging, handlePagingChange, pageSize, handlePageSizeChange } =
+    usePaging();
   const [currentPage, setCurrentPage] = useState(1);
   const [loadingChildren, setLoadingChildren] = useState<
     Record<string, boolean>
@@ -655,56 +803,57 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     handleSearch,
   ]);
 
-  const fetchChildTerms = async (parentFQN: string, after?: string) => {
-    setLoadingChildren((prev) => ({ ...prev, [parentFQN]: true }));
-    try {
-      const response = await getGlossaryTermChildrenLazy(parentFQN, 50, after);
-      const { data, paging } = response;
+  const fetchChildTerms = useCallback(
+    async (parentFQN: string, after?: string) => {
+      const childReqSeq = (childFetchSeqRef.current[parentFQN] ?? 0) + 1;
+      childFetchSeqRef.current[parentFQN] = childReqSeq;
+      const fetchGlossaryFqn = activeGlossary?.fullyQualifiedName;
+      const fetchSearch = searchTermRef.current;
+      const fetchPageSeq = fetchRequestSeqRef.current;
 
-      // Validate glossaryChildTerms is an array
-      if (!Array.isArray(glossaryChildTerms)) {
-        return;
+      // Read the store live: the render closure is stale once the request
+      // resolves, and a concurrent expand of another parent may have written.
+      const isStaleChildContext = () =>
+        childFetchSeqRef.current[parentFQN] !== childReqSeq ||
+        fetchPageSeq !== fetchRequestSeqRef.current ||
+        fetchGlossaryFqn !==
+          useGlossaryStore.getState().activeGlossary?.fullyQualifiedName ||
+        fetchSearch !== searchTermRef.current;
+
+      setLoadingChildren((prev) => ({ ...prev, [parentFQN]: true }));
+      try {
+        const response = await getGlossaryTermChildrenLazy(
+          parentFQN,
+          50,
+          after
+        );
+        const currentTerms = useGlossaryStore.getState().glossaryChildTerms;
+
+        if (isStaleChildContext() || !Array.isArray(currentTerms)) {
+          return;
+        }
+
+        setGlossaryChildTerms(
+          mergeChildTermsIntoHierarchy(
+            currentTerms,
+            parentFQN,
+            response.data,
+            response.paging?.after,
+            Boolean(after)
+          )
+        );
+      } catch (error) {
+        if (!isStaleChildContext()) {
+          showErrorToast(error as AxiosError);
+        }
+      } finally {
+        if (childFetchSeqRef.current[parentFQN] === childReqSeq) {
+          setLoadingChildren((prev) => ({ ...prev, [parentFQN]: false }));
+        }
       }
-
-      // Recursive function to update nested terms
-      const updateNestedTerms = (
-        terms: ModifiedGlossary[]
-      ): ModifiedGlossary[] => {
-        return terms.map((term) => {
-          if (term.fullyQualifiedName === parentFQN) {
-            const existingChildren = after ? term.children ?? [] : [];
-            const newChildren = data;
-
-            return {
-              ...term,
-              children: [...existingChildren, ...newChildren],
-              hasMoreChildren: !!paging?.after,
-              childrenPagingAfter: paging?.after,
-            };
-          }
-
-          // Check if this term has children and recursively update them
-          if (term.children && term.children.length > 0) {
-            return {
-              ...term,
-              children: updateNestedTerms(
-                term.children as ModifiedGlossary[]
-              ) as GlossaryTermWithChildren[],
-            };
-          }
-
-          return term;
-        });
-      };
-
-      const updatedTerms = updateNestedTerms(glossaryChildTerms);
-      setGlossaryChildTerms(updatedTerms);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    } finally {
-      setLoadingChildren((prev) => ({ ...prev, [parentFQN]: false }));
-    }
-  };
+    },
+    [activeGlossary?.fullyQualifiedName, setGlossaryChildTerms]
+  );
 
   // Search uses offset-based paging; the first-level listing uses cursor
   // (before/after) paging. Either way the response replaces the current
@@ -728,7 +877,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
         limit: pageSize,
         offset: options?.offset ?? 0,
         fields:
-          'children,relatedTerms,reviewers,owners,tags,usageCount,domains,extension,childrenCount',
+          'relatedTerms,reviewers,owners,tags,usageCount,domains,extension,childrenCount,effectiveProperties',
         entityStatus: entityStatusParam,
       });
 
@@ -828,6 +977,10 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
   };
 
   const fetchExpadedTree = async (loadMore = false) => {
+    // Shares fetchAllTerms' sequence so a first-level page still in flight
+    // (e.g. the tab's mount fetch) cannot land after this and re-collapse
+    // the tree while the button already reads "Collapse All".
+    const requestSeq = ++fetchRequestSeqRef.current;
     if (loadMore) {
       setIsLoadingMoreTree(true);
     } else {
@@ -847,8 +1000,13 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           TabSpecificField.PARENT,
           TabSpecificField.CHILDREN,
           TabSpecificField.CHILDREN_COUNT,
+          TabSpecificField.EFFECTIVE_PROPERTIES,
         ],
       });
+
+      if (requestSeq !== fetchRequestSeqRef.current) {
+        return;
+      }
 
       // Accumulate the flat term list across pages and rebuild the tree from
       // it; nesting fills in progressively as parents/children load.
@@ -890,63 +1048,13 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     } catch (error) {
       showErrorToast(error as AxiosError);
     } finally {
-      setIsTableLoading(false);
+      if (requestSeq === fetchRequestSeqRef.current) {
+        setIsTableLoading(false);
+      }
       setIsExpandingAll(false);
       setIsLoadingMoreTree(false);
     }
   };
-  const lastFetchedTaskFqnRef = useRef<string | undefined>(undefined);
-
-  const fetchAllTasks = useCallback(async () => {
-    const fqn = activeGlossary?.fullyQualifiedName;
-    if (!fqn || fqn === lastFetchedTaskFqnRef.current) {
-      return;
-    }
-
-    try {
-      // aboutEntity uses server-side prefix matching (FQN LIKE 'glossary.%'), so
-      // only tasks for terms under this glossary are returned — no client-side
-      // prefix filter needed and the limit is now glossary-scoped, not platform-wide.
-      const { data } = await listTasks({
-        status: TaskEntityStatus.Open,
-        category: TaskCategory.Approval,
-        type: TaskEntityType.RequestApproval,
-        aboutEntity: fqn,
-        limit: PAGE_SIZE_LARGE,
-        fields: 'about,assignees',
-      });
-      lastFetchedTaskFqnRef.current = fqn;
-
-      // Glossary approvals are now workflow-managed RequestApproval tasks created
-      // for each glossary term, not legacy glossary-root tasks.
-      const tasksByTerm = data.reduce(
-        (acc: Record<string, Task[]>, task: Task) => {
-          const termFQN = task.about?.fullyQualifiedName;
-          // Keep only term tasks — the prefix filter also returns the root glossary
-          // entity exact-match, so guard against tasks on the glossary itself.
-          if (task.about?.type === EntityType.GLOSSARY_TERM && termFQN) {
-            const entityLink = `<#E::${EntityType.GLOSSARY_TERM}::${termFQN}>`;
-            if (!acc[entityLink]) {
-              acc[entityLink] = [];
-            }
-            acc[entityLink].push(task);
-          }
-
-          return acc;
-        },
-        {}
-      );
-
-      setTermTaskThreads(tasksByTerm);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    }
-  }, [activeGlossary?.fullyQualifiedName]);
-
-  useEffect(() => {
-    fetchAllTasks();
-  }, [fetchAllTasks]);
-
   useEffect(() => {
     const currentFQN = activeGlossary?.fullyQualifiedName;
 
@@ -974,9 +1082,10 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     searchTerm,
   ]);
 
-  // Clear terms when component unmounts
+  // Clear terms and invalidate in-flight page/child requests when component unmounts
   useEffect(() => {
     return () => {
+      fetchRequestSeqRef.current += 1;
       setGlossaryChildTerms([]);
     };
   }, []);
@@ -993,49 +1102,6 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
 
   const tableColumnsWidth = useMemo(() => glossaryTermTableColumnsWidth(), []);
 
-  const updateGlossaryTermStatus = (
-    terms: ModifiedGlossary[],
-    targetFqn: string,
-    newStatus: EntityStatus
-  ): ModifiedGlossary[] => {
-    return terms.map((term) => {
-      if (term.fullyQualifiedName === targetFqn) {
-        return {
-          ...term,
-          entityStatus: newStatus,
-        };
-      }
-
-      if (term.children && term.children.length > 0) {
-        return {
-          ...term,
-          children: updateGlossaryTermStatus(
-            term.children as ModifiedGlossary[],
-            targetFqn,
-            newStatus
-          ),
-        };
-      }
-
-      return term;
-    }) as ModifiedGlossary[];
-  };
-
-  const updateGlossaryTermTask = (
-    tasks: Record<string, Task[]>,
-    entityLink: string,
-    updatedTask: Task
-  ) => {
-    const existingTasks = tasks[entityLink] ?? [];
-
-    return {
-      ...tasks,
-      [entityLink]: existingTasks.map((task) =>
-        task.id === updatedTask.id ? updatedTask : task
-      ),
-    };
-  };
-
   // `resolveTaskAPI` accepts a resolutionType that mirrors the vote value;
   // extracted so the ternary lives in its own (already-low) complexity unit.
   const getTaskResolutionType = (newValue: string) =>
@@ -1046,50 +1112,28 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
   const getTaskResolutionStatus = (newValue: string) =>
     newValue === 'approved' ? EntityStatus.Approved : EntityStatus.Rejected;
 
-  const notifyPendingApprovalTasks = (
-    entityLink: string,
-    updatedTask: Task
-  ) => {
-    if (termTaskThreads[entityLink]) {
-      setTermTaskThreads(
-        updateGlossaryTermTask(termTaskThreads, entityLink, updatedTask)
-      );
-    }
+  const notifyPendingApprovalTasks = (updatedTask: Task) => {
+    updateApprovalTasks((tasks) =>
+      tasks.map((task) => (task.id === updatedTask.id ? updatedTask : task))
+    );
   };
 
   const applyGlossaryTermApprovalOutcome = (
     glossaryTermFqn: string,
     newStatus: EntityStatus,
-    entityLink: string,
     taskId: string | number
   ) => {
-    const updatedTerms = updateGlossaryTermStatus(
-      glossaryChildTerms,
-      glossaryTermFqn,
-      newStatus
+    setGlossaryChildTerms(
+      withTermStatuses(
+        glossaryChildTerms,
+        [[glossaryTermFqn, newStatus]],
+        selectedStatus
+      )
     );
 
-    if (
-      !selectedStatus.includes('all') &&
-      !selectedStatus.includes(newStatus)
-    ) {
-      setGlossaryChildTerms(
-        updatedTerms.filter(
-          (term) => term.fullyQualifiedName !== glossaryTermFqn
-        )
-      );
-    } else {
-      setGlossaryChildTerms(updatedTerms);
-    }
-
-    if (termTaskThreads[entityLink]) {
-      const updatedThreads = { ...termTaskThreads };
-      updatedThreads[entityLink] = updatedThreads[entityLink].filter(
-        (task) => !(task.id && task.id.toString() === taskId)
-      );
-
-      setTermTaskThreads(updatedThreads);
-    }
+    updateApprovalTasks((tasks) =>
+      tasks.filter((task) => String(task.id) !== String(taskId))
+    );
   };
 
   const updateTaskData = useCallback(
@@ -1110,10 +1154,18 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
         });
         const isPendingFurtherApproval =
           isTaskPendingFurtherApproval(updatedTask);
+        // The table's own task pages are left out: the decided row leaves its page, which re-reads
+        // that page (and, when the row leaves the table, the later pages of its sibling list, which
+        // show their cached requests meanwhile); a vote that keeps the request open was applied to
+        // the cache above.
+        void queryClient.invalidateQueries({
+          queryKey: GLOSSARY_PROPOSALS_QUERY_KEY,
+          predicate: (query) => !isApprovalTasksQuery(query.queryKey),
+        });
 
         showSuccessToast(
           isPendingFurtherApproval
-            ? 'Vote recorded.'
+            ? t('message.vote-recorded')
             : t('server.task-resolved-successfully')
         );
 
@@ -1124,10 +1176,8 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           return true;
         }
 
-        const entityLink = `<#E::${EntityType.GLOSSARY_TERM}::${glossaryTermFqn}>`;
-
         if (isPendingFurtherApproval) {
-          notifyPendingApprovalTasks(entityLink, updatedTask);
+          notifyPendingApprovalTasks(updatedTask);
 
           return true;
         }
@@ -1135,7 +1185,6 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
         applyGlossaryTermApprovalOutcome(
           glossaryTermFqn,
           getTaskResolutionStatus(data.newValue),
-          entityLink,
           taskId
         );
 
@@ -1146,7 +1195,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
         return false;
       }
     },
-    [expandedRowKeys, glossaryChildTerms, selectedStatus, termTaskThreads]
+    [expandedRowKeys, glossaryChildTerms, selectedStatus]
   );
 
   const handleApproveGlossaryTerm = useCallback(
@@ -1209,7 +1258,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
         title: t('label.term-plural'),
         dataIndex: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.NAME,
         key: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.NAME,
-        className: 'glossary-name-column',
+        className: 'glossary-name-column tw:min-w-75 tw:whitespace-nowrap',
         ellipsis: true,
         width: tableColumnsWidth.name,
         render: (_, record) =>
@@ -1292,8 +1341,31 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
               />
             );
           }
+          const proposalSource = getProposalSource(record);
+          if (!proposalSource) {
+            return <GlossaryTermStatusCell record={record} status={status} />;
+          }
+          const approvalTask =
+            termTaskThreads[
+              getGlossaryEntityLink(record.fullyQualifiedName ?? '')
+            ]?.[0];
 
-          return <GlossaryTermStatusCell record={record} status={status} />;
+          const proposalBadge = (
+            <ProposalStatusBadge
+              author={getRequestAuthor(approvalTask, record.updatedBy)}
+              derivation={derivationByTermId.get(record.id)}
+              source={proposalSource}
+              updatedAt={record.updatedAt}
+            />
+          );
+
+          return proposalSource === 'person' ? (
+            <GlossaryTermStatusCell record={record} status={status}>
+              {proposalBadge}
+            </GlossaryTermStatusCell>
+          ) : (
+            proposalBadge
+          );
         },
         onFilter: (value, record) => record.entityStatus === value,
       },
@@ -1312,6 +1384,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           return (
             <Owner
               isCompactView={false}
+              labelVariant="cell"
               owners={reviewers ?? []}
               placeHolder={t('label.no-entity', {
                 entity: t('label.reviewer-plural'),
@@ -1344,6 +1417,22 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           );
         },
       },
+      ...(termsUseProperties
+        ? [
+            {
+              title: t('label.property-plural'),
+              dataIndex: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.PROPERTIES,
+              key: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.PROPERTIES,
+              width: tableColumnsWidth.properties,
+              render: (_: unknown, record: ModifiedGlossaryTerm) =>
+                record.isLoadMoreButton ? null : (
+                  <GlossaryTermPropertyCounts
+                    effectiveProperties={record.effectiveProperties}
+                  />
+                ),
+            },
+          ]
+        : []),
       ...ownerTableObject<ModifiedGlossaryTerm>().map((col) => ({
         ...col,
         render: (owners: EntityReference[], record: ModifiedGlossaryTerm) => {
@@ -1377,10 +1466,9 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
             <div className="tw:flex tw:items-center tw:gap-1">
               {allowAddTerm && (
                 <ButtonUtility
-                  color="tertiary"
                   data-testid="add-classification"
-                  icon={PlusOutlinedIcon}
-                  size="xs"
+                  icon={Plus}
+                  size="lg"
                   tooltip={t('label.add-entity', {
                     entity: t('label.glossary-term'),
                   })}
@@ -1389,10 +1477,9 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
               )}
 
               <ButtonUtility
-                color="tertiary"
                 data-testid="edit-button"
-                icon={EditIcon}
-                size="xs"
+                icon={Edit01}
+                size="lg"
                 tooltip={t('label.edit-entity', {
                   entity: t('label.glossary-term'),
                 })}
@@ -1415,6 +1502,8 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     loadingChildren,
     expandedRowKeys,
     loadedNestedCountByFqn,
+    derivationByTermId,
+    termsUseProperties,
   ]);
 
   const handleCheckboxChange = useCallback(
@@ -1488,6 +1577,26 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     }
   }, [toggleExpandBtn, fetchAllTerms, fetchExpadedTree, handlePagingChange]);
 
+  // Deleting a term returns here as soon as the delete job is queued, so the
+  // first fetch can still list the term and its children. Reload the current
+  // view once the job finishes; both fetches share the request sequence, so a
+  // slower earlier response cannot write the deleted rows back.
+  const refreshAfterAsyncDelete = useCallback(() => {
+    if (toggleExpandBtn) {
+      fetchExpadedTree();
+    } else {
+      setCurrentPage(1);
+      handlePagingChange((prev) => ({
+        ...prev,
+        after: undefined,
+        before: undefined,
+      }));
+      fetchAllTerms();
+    }
+  }, [toggleExpandBtn, fetchAllTerms, fetchExpadedTree, handlePagingChange]);
+
+  useOnAsyncDeleteCompleted(refreshAfterAsyncDelete);
+
   const handleEditGlossary = () => {
     navigate({
       pathname: getEntityBulkEditPath(
@@ -1519,8 +1628,9 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     return (
       <>
         <Input
-          // min-w-0: w-80 is a hard floor otherwise, pushing Customize out of the row.
-          className="tw:mr-auto tw:w-80 tw:min-w-0"
+          autoComplete="off"
+          // A narrow persona widget wraps the actions below rather than squeezing the search box.
+          className="tw:mr-auto tw:w-80 tw:min-w-48"
           inputDataTestId="search-glossary-terms-input"
           placeholder={t('label.search-entity', {
             entity: t('label.term-plural'),
@@ -1530,7 +1640,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           onChange={handleSearchChange}
         />
 
-        <div className="tw:flex tw:shrink tw:items-center tw:gap-5">
+        <div className="tw:flex tw:shrink tw:flex-wrap tw:items-center tw:gap-5">
           <PopoverTrigger
             isOpen={isStatusDropdownVisible}
             onOpenChange={setIsStatusDropdownVisible}>
@@ -1586,7 +1696,11 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
             showTextWhileLoading
             color="link-color"
             data-testid="expand-collapse-all-button"
-            iconLeading={toggleExpandBtn ? DownUpArrowIcon : UpDownArrowIcon}
+            iconLeading={
+              toggleExpandBtn
+                ? ChevronCollapseVertical
+                : ChevronSelectorVertical
+            }
             isDisabled={isExpandingAll}
             isLoading={isExpandingAll}
             size="sm"
@@ -1627,10 +1741,21 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
       if (isNested || isExpanded) {
         rowClasses.push('glossary-nested-row');
       }
+      const proposalSource = getProposalSource(record);
+      if (proposalSource) {
+        rowClasses.push(
+          proposalSource === 'ai'
+            ? 'glossary-ai-draft-row'
+            : 'glossary-person-proposal-row'
+        );
+      }
+      if (proposalSource && record.id === selectedProposalId) {
+        rowClasses.push('glossary-proposal-row-selected');
+      }
 
       return rowClasses.join(' ');
     },
-    [expandedRowKeys]
+    [expandedRowKeys, selectedProposalId]
   );
 
   const expandableConfig: ExpandableConfig<ModifiedGlossaryTerm> = useMemo(
@@ -1943,8 +2068,8 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     };
   }, [isDraggingTerm, moveDraggedGlossaryTermToRoot]);
 
-  // Trigger new fetch when search term or status filter changes. Both reset
-  // pagination back to the first page.
+  // Trigger new fetch when the search term, status filter or page size
+  // changes. Each resets pagination back to the first page.
   useEffect(() => {
     if (
       activeGlossary &&
@@ -1958,7 +2083,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
       }));
       fetchAllTerms();
     }
-  }, [searchTerm, selectedStatus]);
+  }, [searchTerm, selectedStatus, pageSize]);
 
   // Check if this is due to search or filter returning no results
   const isSearchActive = hasActiveSearchTerm(searchTerm);
@@ -2025,7 +2150,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
   const renderTableSection = () =>
     glossaryTerms.length > 0 ? (
       <TableCard.Root
-        className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:border tw:border-subtle tw:outline-0"
+        className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col"
         size="sm">
         <Table
           cellClassName="tw:p-2 tw:align-middle"
@@ -2038,6 +2163,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           dragAndDropHooks={dragAndDropHooks}
           expandable={expandableConfig}
           extraTableFilters={extraTableFilters}
+          extraTableFiltersClassName="tw:flex-wrap tw:gap-y-2"
           loading={isTableLoading || isExpandingAll}
           pagination={false}
           rowClassName={getRowClassName}
@@ -2079,6 +2205,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
               pageSize={pageSize}
               paging={paging}
               pagingHandler={handleGlossaryTermPageChange}
+              onShowSizeChange={handlePageSizeChange}
             />
           </div>
         )}
@@ -2086,9 +2213,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     ) : (
       // Show empty state within the table container when search returns no results
       // This keeps the search bar and filters visible
-      <TableCard.Root
-        className="tw:border tw:border-subtle tw:outline-0"
-        size="sm">
+      <TableCard.Root size="sm">
         <Table
           columns={columns}
           containerClassName="glossary-terms-table tw:border-0 tw:rounded-none"
@@ -2098,6 +2223,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           dragAndDropHooks={dragAndDropHooks}
           expandable={expandableConfig}
           extraTableFilters={extraTableFilters}
+          extraTableFiltersClassName="tw:flex-wrap tw:gap-y-2"
           loading={isTableLoading}
           locale={{
             emptyText: (
@@ -2192,7 +2318,6 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           </Modal>
         </ModalOverlay>
         <GlossaryTermMoveConfirmationModal
-          activeGlossary={activeGlossary}
           confirmCheckboxChecked={confirmCheckboxChecked}
           hasReviewers={hasReviewers}
           isModalOpen={isModalOpen}
