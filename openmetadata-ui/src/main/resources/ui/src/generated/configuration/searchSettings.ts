@@ -427,7 +427,9 @@ export interface GlobalSettings {
      */
     aggregations?: Aggregation[];
     /**
-     * Flag to enable or disable RBAC Search Configuration globally.
+     * Deprecated and ignored. Search enforcement moved to
+     * rbacPreferences.policyEnforcement.search (/api/v1/rbac/preferences). Kept only so search
+     * settings stored before the move still deserialize.
      */
     enableAccessControl?: boolean;
     /**
@@ -445,14 +447,14 @@ export interface GlobalSettings {
      */
     highlightFields?: string[];
     /**
-     * Weight for BM25 keyword search in hybrid RRF pipeline (0.0-1.0)
+     * Weight for BM25 keyword search in hybrid search (0.0-1.0)
      */
     keywordWeight?:     number;
     maxAggregateSize?:  number;
     maxAnalyzedOffset?: number;
     maxResultHits?:     number;
     /**
-     * Weight for semantic vector search in hybrid RRF pipeline (0.0-1.0)
+     * Weight for semantic vector search in hybrid search (0.0-1.0)
      */
     semanticWeight?: number;
     /**

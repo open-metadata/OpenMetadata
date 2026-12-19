@@ -33,18 +33,29 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: "openmetadata-ui/src/main/resources/ui/.nvmrc"
           cache: "yarn"
           cache-dependency-path: openmetadata-ui/src/main/resources/ui/yarn.lock
 
-      - name: Install Yarn
-        run: corepack enable
+      - name: Install yarn
+        run: npm install -g yarn@1.22.22
 
       - name: Install Dependencies
         working-directory: openmetadata-ui/src/main/resources/ui
-        run: yarn install --frozen-lockfile --ignore-scripts
+        run: |
+          # Retry transient registry failures (5xx on tarball fetches) —
+          # Yarn retries each request, but not a sustained outage.
+          for attempt in 1 2 3; do
+            YARN_HTTP_TIMEOUT=100000 yarn install --immutable --mode=skip-build && break
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "yarn install failed after 3 attempts" >&2
+              exit 1
+            fi
+            echo "::warning::yarn install attempt $attempt failed (registry blip?); retrying in $((attempt * 15))s"
+            sleep $((attempt * 15))
+          done
 
       - name: Install Playwright Browsers
         working-directory: openmetadata-ui/src/main/resources/ui

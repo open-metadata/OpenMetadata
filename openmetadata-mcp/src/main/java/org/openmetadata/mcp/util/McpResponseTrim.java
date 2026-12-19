@@ -1,5 +1,6 @@
 package org.openmetadata.mcp.util;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +41,11 @@ public final class McpResponseTrim {
    */
   public static final int DESCRIPTION_TRUNCATE_LENGTH = 450;
 
+  /** Read-side ceiling on the metric expression a summary carries. */
+  public static final int MAX_METRIC_CODE_CHARS = 1000;
+
+  private static final String METRIC_CODE_KEY = "code";
+
   /** Final safety net: even slimmed, a wide payload can blow the LLM/MCP context limit. */
   public static final int MAX_RESPONSE_CHARS = 100_000;
 
@@ -74,6 +80,9 @@ public final class McpResponseTrim {
   public static final String NEXT_CURSOR_KEY = "nextCursor";
   public static final String TOTAL_KEY = "total";
   public static final String MESSAGE_KEY = "message";
+  private static final String TIMESTAMP_KEY = "timestamp";
+  private static final String UTC_KEY = "utc";
+  private static final String ACCESSED_BY_KEY = "accessedBy";
 
   /**
    * Set by the lineage tools when the per-node permission filter removed nodes. Centralized here
@@ -231,6 +240,50 @@ public final class McpResponseTrim {
     return expiry;
   }
 
+  /**
+   * Each lifecycle stage keeps its epoch-millis timestamp, which a range filter compares against,
+   * and gains the same instant as UTC text so a caller does not convert it by hand. {@code
+   * accessedBy} becomes its FQN like every other reference.
+   * ADR:2026-12-01-mcp-returns-and-filters-source-lifecycle-times
+   */
+  public static Object slimLifeCycle(Object value) {
+    Object result = value;
+    if (value instanceof Map<?, ?> lifeCycle) {
+      Map<String, Object> slim = new LinkedHashMap<>();
+      lifeCycle.forEach((stage, details) -> slim.put(String.valueOf(stage), slimStage(details)));
+      result = slim;
+    }
+    return result;
+  }
+
+  private static Object slimStage(Object value) {
+    Object result = value;
+    if (value instanceof Map<?, ?> stage) {
+      Map<String, Object> slim = new LinkedHashMap<>();
+      stage.forEach((key, field) -> slim.put(String.valueOf(key), field));
+      if (stage.get(TIMESTAMP_KEY) instanceof Number millis) {
+        slim.put(UTC_KEY, Instant.ofEpochMilli(millis.longValue()).toString());
+      }
+      slim.computeIfPresent(ACCESSED_BY_KEY, (key, reference) -> slimRef(reference));
+      result = slim;
+    }
+    return result;
+  }
+
+  /**
+   * A metric expression as every metric summary returns it, with its code capped. A metric without
+   * its definition tells a caller almost nothing, but a 30 KB SQL body would crowd everything else
+   * out of the response budget.
+   */
+  public static Map<String, Object> cappedMetricExpression(Map<?, ?> expression) {
+    Map<String, Object> summary = new LinkedHashMap<>(expression.size());
+    expression.forEach((key, value) -> summary.put(String.valueOf(key), value));
+    if (summary.get(METRIC_CODE_KEY) instanceof String sql) {
+      summary.put(METRIC_CODE_KEY, truncate(sql, MAX_METRIC_CODE_CHARS));
+    }
+    return summary;
+  }
+
   /** Cuts {@code value} to {@code maxLength} characters plus an ellipsis when it is longer. */
   public static String truncate(String value, int maxLength) {
     String result = value;
@@ -326,6 +379,14 @@ public final class McpResponseTrim {
   }
 
   /**
+   * The request line a search client puts in front of its error: {@code method [POST], host
+   * [http://search:9200], URI [/index/_search?preference=user], }. It names the internal search
+   * host, which a caller has no use for; the status line after it is what says what went wrong.
+   */
+  private static final Pattern SEARCH_REQUEST_LINE =
+      Pattern.compile("method \\[[^\\]]*], host \\[[^\\]]*], URI \\[[^\\]]*], ");
+
+  /**
    * Returns the throwable's message, or a placeholder when it is null, so a client-facing payload
    * never renders {@code "... null"}. Use only for the message surfaced to the caller — logging
    * should keep passing the throwable itself for the stack trace.
@@ -333,7 +394,7 @@ public final class McpResponseTrim {
   public static String safeMessage(Throwable t) {
     String result = NO_MESSAGE;
     if (t != null && t.getMessage() != null) {
-      result = t.getMessage();
+      result = SEARCH_REQUEST_LINE.matcher(t.getMessage()).replaceAll("search request failed, ");
     }
     return result;
   }

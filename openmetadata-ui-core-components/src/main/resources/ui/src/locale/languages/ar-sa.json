@@ -13,15 +13,18 @@
     "current-page": "الصفحة الحالية",
     "date-range-picker": "منتقي نطاق التاريخ",
     "delete": "حذف",
+    "deleted": "محذوف",
     "edit": "تحرير",
     "edit-assignees": "تعديل المُعيَّنين",
     "expand-navigation-menu": "توسيع قائمة التنقل",
     "field-documentation": "وثائق الحقل",
     "hidden-breadcrumbs": "مسارات التنقل المخفية",
+    "inherited": "موروث",
     "loading": "جارٍ التحميل…",
+    "next": "التالي",
     "next-page": "الانتقال إلى الصفحة التالية",
     "no-data-found": "لم يتم العثور على بيانات",
-    "no-owners": "لا يوجد مالكون",
+    "no-entity-found": "لم يتم العثور على {{entity}}",
     "none-selected": "لم يتم تحديد أي عنصر",
     "ok": "موافق",
     "open-menu": "فتح القائمة",
@@ -29,11 +32,14 @@
     "page": "صفحة",
     "pagination": "ترقيم الصفحات",
     "pagination-navigation": "تنقل ترقيم الصفحات",
+    "previous": "السابق",
     "previous-page": "الانتقال إلى الصفحة السابقة",
     "records": "السجلات",
+    "remove": "إزالة",
     "remove-entity": "إزالة {{entity}}",
     "remove-filter": "إزالة التصفية",
     "search": "بحث",
+    "select": "تحديد",
     "select-all": "تحديد الكل",
     "select-date": "اختر التاريخ",
     "select-dates": "اختر التواريخ",
@@ -41,6 +47,10 @@
     "show-count-more": "عرض {{count}} إضافية",
     "show-hidden-breadcrumbs": "إظهار مسارات التنقل المخفية",
     "today": "اليوم",
-    "tree-select": "تحديد شجري"
+    "tree-select": "تحديد شجري",
+    "view-more": "عرض المزيد"
+  },
+  "message": {
+    "no-access-to-asset": "ليس لديك صلاحية الوصول إلى هذا الأصل"
   }
 }

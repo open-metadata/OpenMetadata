@@ -49,10 +49,12 @@ import org.openmetadata.schema.auth.RefreshToken;
 import org.openmetadata.schema.auth.TokenType;
 import org.openmetadata.schema.auth.collate.SupportToken;
 import org.openmetadata.schema.configuration.AssetCertificationSettings;
+import org.openmetadata.schema.configuration.ContextHealthSettings;
 import org.openmetadata.schema.configuration.EntityRulesSettings;
 import org.openmetadata.schema.configuration.GlossarySettings;
 import org.openmetadata.schema.configuration.GlossaryTermRelationSettings;
 import org.openmetadata.schema.configuration.OpenLineageSettings;
+import org.openmetadata.schema.configuration.RbacPreferences;
 import org.openmetadata.schema.configuration.SparqlQuerySettings;
 import org.openmetadata.schema.configuration.StartupChecksums;
 import org.openmetadata.schema.configuration.WorkflowSettings;
@@ -206,8 +208,8 @@ public interface SystemTokenDAOs {
     ServicesCount getAggregatedServicesCount(@Define("cond") String cond) throws StatementException;
 
     @SqlQuery("SELECT configType,json FROM openmetadata_settings")
-    @RegisterRowMapper(SettingsRowMapper.class)
-    List<Settings> getAllConfig() throws StatementException;
+    @RegisterRowMapper(StoredSettingJsonRowMapper.class)
+    List<StoredSettingJson> getAllConfigJson() throws StatementException;
 
     @SqlQuery("SELECT configType, json FROM openmetadata_settings WHERE configType = :configType")
     @RegisterRowMapper(SettingsRowMapper.class)
@@ -464,10 +466,22 @@ public interface SystemTokenDAOs {
             case SPARQL_QUERY_SETTINGS -> JsonUtils.readValue(json, SparqlQuerySettings.class);
             case APP_CONFIGURATION -> JsonUtils.readValue(json, AppConfiguration.class);
             case STARTUP_CHECKSUMS -> JsonUtils.readValue(json, StartupChecksums.class);
+            case RBAC_PREFERENCES -> JsonUtils.readValue(json, RbacPreferences.class);
+            case CONTEXT_HEALTH_SETTINGS -> JsonUtils.readValue(json, ContextHealthSettings.class);
             default -> throw new IllegalArgumentException("Invalid Settings Type " + configType);
           };
       settings.setConfigValue(value);
       return settings;
+    }
+  }
+
+  /** A stored setting not yet mapped to its type, so a row that no longer maps can be skipped. */
+  record StoredSettingJson(String configType, String json) {}
+
+  class StoredSettingJsonRowMapper implements RowMapper<StoredSettingJson> {
+    @Override
+    public StoredSettingJson map(ResultSet rs, StatementContext ctx) throws SQLException {
+      return new StoredSettingJson(rs.getString("configType"), rs.getString("json"));
     }
   }
 
@@ -596,13 +610,14 @@ public interface SystemTokenDAOs {
         connectionType = POSTGRES)
     void insert(@BindJson("json") String json);
 
+    /** The number of rows changed: 0 once the token was replaced or deleted. */
     @ConnectionAwareSqlUpdate(
         value = "UPDATE user_tokens SET json = :json WHERE token = :token",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
         value = "UPDATE user_tokens SET json = (:json :: jsonb) WHERE token = :token",
         connectionType = POSTGRES)
-    void update(@Bind("token") String token, @BindJson("json") String json);
+    int update(@Bind("token") String token, @BindJson("json") String json);
 
     @SqlUpdate(value = "DELETE from user_tokens WHERE token = :token")
     void delete(@Bind("token") String token);
@@ -613,6 +628,19 @@ public interface SystemTokenDAOs {
     @SqlUpdate(value = "DELETE from user_tokens WHERE userid = :userid AND tokenType = :tokenType")
     void deleteTokenByUserAndType(
         @BindUUID("userid") UUID userid, @Bind("tokenType") String tokenType);
+
+    /** Every token row of the user, whatever its type. */
+    @SqlUpdate(value = "DELETE from user_tokens WHERE userid = :userid")
+    void deleteAllForUser(@BindUUID("userid") UUID userid);
+
+    @SqlUpdate(
+        value =
+            "DELETE from user_tokens WHERE userid = :userid AND tokenType = :tokenType"
+                + " AND token IN (<tokenIds>)")
+    void deletePersonalAccessTokens(
+        @BindUUID("userid") UUID userid,
+        @Bind("tokenType") String tokenType,
+        @BindList("tokenIds") List<String> tokenIds);
   }
 
   interface UserSessionDAO {

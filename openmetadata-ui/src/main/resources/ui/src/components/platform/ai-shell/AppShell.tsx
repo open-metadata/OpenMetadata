@@ -15,11 +15,14 @@ import { PageLayout } from '@openmetadata/ui-core-components';
 import React, { PropsWithChildren, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAnalytics } from 'use-analytics';
+import { useAppConfigurations } from '../../../hooks/useAppConfigurations';
 import { useSettingsHash } from '../../../hooks/useSettingsHash';
+import { useSettingsModalHost } from '../../../hooks/useSettingsModalHost';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import { isFullscreenPersonaHash } from '../../discovery/personal-space/Profile/tabs/personas/Personas.utils';
 import { useAppModeBanners, useAppModeOverlays } from './appModeExtensions';
 import './AssistantLayout/assistant-layout.less';
+import GlobalSearchModal from './GlobalSearch/GlobalSearchModal';
 import Sidebar from './Sidebar/Sidebar';
 
 // Core personal-space chrome is OSS-owned, while proprietary overlays continue
@@ -42,6 +45,10 @@ const PersonaFullscreenPortal = withSuspenseFallback(
   )
 );
 
+const AiModeIntroVideo = withSuspenseFallback(
+  React.lazy(() => import('./AiModeIntroVideo/AiModeIntroVideo'))
+);
+
 /**
  * Outer chrome for app mode — sidebar, banners, routed content, and overlays.
  * Mounted exactly once by `AppModeRoutes` so individual modules only own their
@@ -53,12 +60,17 @@ export const AppShell = ({ children }: PropsWithChildren) => {
   const { pathname, search, hash } = useLocation();
   const analytics = useAnalytics();
   const { state: settingsHash } = useSettingsHash();
+  useSettingsModalHost();
   // Hidden, not unmounted: the routed page keeps its state for when the
   // persona fullscreen view closes and the personal-space modal reopens on it.
   const isPersonaFullscreen = isFullscreenPersonaHash(
     settingsHash.tab,
     settingsHash.subPath
   );
+
+  // App-mode routes render outside `AppContainer`, so the shell also loads the
+  // app configuration (lineage settings, limits) that `AppContainer` loads.
+  useAppConfigurations();
 
   // App-mode routes render outside `AppContainer`, so the shell owns the page
   // tracking that authenticated OpenMetadata routes normally receive there.
@@ -97,6 +109,8 @@ export const AppShell = ({ children }: PropsWithChildren) => {
       {overlays.map(({ key, component: Overlay }) => (
         <Overlay key={key} />
       ))}
+      <GlobalSearchModal />
+      <AiModeIntroVideo />
       <PersonalSpaceModal />
       <PersonaFullscreenPortal />
     </>

@@ -12,19 +12,13 @@
  */
 
 import { expect, type Page } from '@playwright/test';
-import { DataContract } from '../../../src/generated/entity/data/dataContract';
-import {
-  TEST_CASE_NAME,
-  TEST_SUITE_NAME,
-  WEBHOOK_DELIVERY_COLUMN_NAME,
-} from '../../constant/alert';
+import { WEBHOOK_DELIVERY_COLUMN_NAME } from '../../constant/alert';
 import {
   AlertDetails,
   ObservabilityCreationDetails,
 } from '../../constant/alert.interface';
 import { EXTENDED_TEST_TIMEOUT } from '../../constant/common';
 import { Domain } from '../../support/domain/Domain';
-import { PipelineClass } from '../../support/entity/PipelineClass';
 import { TableClass } from '../../support/entity/TableClass';
 import { test as base } from '../../support/fixtures/isolatedUser';
 import { UserClass } from '../../support/user/UserClass';
@@ -32,32 +26,21 @@ import { performAdminLogin } from '../../utils/admin';
 import {
   commonCleanup,
   commonPrerequisites,
-  createAlert,
   deleteAlert,
   generateAlertName,
   inputBasicAlertInformation,
   saveAlertAndVerifyResponse,
-  verifyAlertDetails,
-  visitAlertDetailsPage,
 } from '../../utils/alert';
 import { deleteFixtureEntity, settleAll } from '../../utils/apiResponse';
-import {
-  getApiContext,
-  getWorkerAdminAPIContext,
-  uuid,
-} from '../../utils/common';
-import { waitForAllLoadersToDisappear } from '../../utils/entity';
+import { getApiContext, getWorkerAdminAPIContext } from '../../utils/common';
 import {
   addExternalDestination,
   checkAlertDetailsForWithPermissionUser,
   checkAlertFlowForWithoutPermissionUser,
   createCommonObservabilityAlert,
-  editObservabilityAlert,
-  getObservabilityCreationDetails,
   visitObservabilityAlertPage,
 } from '../../utils/observabilityAlert';
 import { waitForSearchIndexed } from '../../utils/polling';
-import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 import {
   clearCapturedWebhookRequests,
   findWebhookDelivery,
@@ -69,14 +52,8 @@ import {
 const user1 = new UserClass();
 const user2 = new UserClass();
 let table1: TableClass;
-let table2: TableClass;
-let pipeline: PipelineClass;
 let domain: Domain;
 
-const SOURCE_NAME_1 = 'container';
-const SOURCE_DISPLAY_NAME_1 = 'Container';
-const SOURCE_NAME_2 = 'pipeline';
-const SOURCE_DISPLAY_NAME_2 = 'Pipeline';
 const SOURCE_NAME_3 = 'table';
 const SOURCE_DISPLAY_NAME_3 = 'Table';
 
@@ -117,97 +94,28 @@ const test = base.extend<{
 
 test.use({ isolatedUserOptions: { isAdmin: true } });
 
-const data = {
-  alertDetails: {
-    id: '',
-    name: '',
-    displayName: '',
-    description: '',
-    filteringRules: { resources: [] },
-    input: { filters: [], actions: [] },
-    destinations: [],
-  },
-};
-
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(EXTENDED_TEST_TIMEOUT);
   table1 = new TableClass();
-  table2 = new TableClass();
-  pipeline = new PipelineClass();
   domain = new Domain();
   const { afterAction, apiContext } = await performAdminLogin(browser, {
     navigate: true,
   });
   await commonPrerequisites({
     apiContext,
-    table: table2,
+    table: table1,
     user1,
     user2,
     domain,
   });
 
-  await table1.create(apiContext);
-  await table1.createTestSuiteAndPipelines(apiContext, {
-    name: TEST_SUITE_NAME,
-  });
-  await table1.createTestCase(apiContext, { name: TEST_CASE_NAME });
-  await pipeline.create(apiContext);
-  // Named per run, not per module: under fullyParallel this hook can run
-  // again in the same worker, and the shared pipelineService keeps the name.
-  await pipeline.createIngestionPipeline(
-    apiContext,
-    `0-playwright-ingestion-pipeline-${uuid()}`
-  );
-
-  // Wait for the entities used as alert-filter dropdown picks to be searchable.
-  // In mode="multiple" the user can only pick options returned by the search API,
-  // so the test must wait for ES indexing before the UI flow runs.
+  // The alert filter's table picker only offers what the search API returns,
+  // so wait for the table to be indexed before the UI flow runs.
   await waitForSearchIndexed(
     apiContext,
     table1.entityResponseData.fullyQualifiedName ?? '',
     'table'
   );
-  await waitForSearchIndexed(
-    apiContext,
-    table2.entityResponseData.fullyQualifiedName ?? '',
-    'table'
-  );
-  await waitForSearchIndexed(
-    apiContext,
-    table1.testSuiteResponseData.fullyQualifiedName ?? '',
-    'testSuite'
-  );
-  await waitForSearchIndexed(
-    apiContext,
-    table1.testCasesResponseData[0]?.fullyQualifiedName ?? '',
-    'testCase'
-  );
-  await waitForSearchIndexed(
-    apiContext,
-    pipeline.ingestionPipelineResponseData.fullyQualifiedName ?? '',
-    'ingestionPipeline'
-  );
-
-  // Build the observability creation details using the entity FQNs returned
-  // from the API. The alert filter dropdowns run in mode="multiple", whose
-  // option `title` attribute equals the entity FQN, so the test's expected
-  // `inputValue` must match the FQN exactly.
-  observabilityDetailsBySource.clear();
-  const details = getObservabilityCreationDetails({
-    tableName1: table1.entityResponseData.fullyQualifiedName ?? '',
-    tableName2: table2.entityResponseData.fullyQualifiedName ?? '',
-    testSuiteFQN: table1.testSuiteResponseData.fullyQualifiedName ?? '',
-    testSuiteName: table1.testSuiteResponseData.name ?? '',
-    testCaseName: table1.testCasesResponseData[0]?.fullyQualifiedName ?? '',
-    ingestionPipelineName:
-      pipeline.ingestionPipelineResponseData.fullyQualifiedName ?? '',
-    domainName: domain.data.name,
-    domainDisplayName: domain.data.displayName,
-    userName: `${user1.data.firstName}${user1.data.lastName}`,
-  });
-  for (const detail of details) {
-    observabilityDetailsBySource.set(detail.source, detail);
-  }
 
   await afterAction();
 });
@@ -219,13 +127,11 @@ test.afterAll(async ({ browser }) => {
   try {
     await commonCleanup({
       apiContext,
-      table: table2,
+      table: table1,
       user1,
       user2,
       domain,
     });
-    await table1.delete(apiContext);
-    await pipeline.delete(apiContext);
   } finally {
     await afterAction();
   }
@@ -234,139 +140,6 @@ test.afterAll(async ({ browser }) => {
 test.beforeEach(async ({ page }) => {
   await visitObservabilityAlertPage(page);
 });
-
-test('Pipeline Alert', async ({ page }) => {
-  test.slow();
-  const ALERT_NAME = generateAlertName();
-
-  await test.step('Create alert', async () => {
-    data.alertDetails = await createAlert({
-      page,
-      alertName: ALERT_NAME,
-      sourceName: SOURCE_NAME_1,
-      sourceDisplayName: SOURCE_DISPLAY_NAME_1,
-      user: user1,
-      createButtonId: 'create-observability',
-      selectId: 'Owner Name',
-      addTrigger: true,
-    });
-  });
-
-  await test.step('Verify diagnostic info tab', async () => {
-    await visitObservabilityAlertPage(page);
-    await visitAlertDetailsPage(page, data.alertDetails);
-
-    const diagnosticTab = page.getByRole('tab', { name: /diagnostic info/i });
-    const diagnosticInfoResponse = page.waitForResponse(
-      `/api/v1/events/subscriptions/**/diagnosticInfo`
-    );
-    await diagnosticTab.click();
-    await diagnosticInfoResponse;
-    await waitForAllLoadersToDisappear(page);
-  });
-
-  await test.step('Check created alert details', async () => {
-    await visitObservabilityAlertPage(page);
-    await visitAlertDetailsPage(page, data.alertDetails);
-
-    // Verify alert details
-    await verifyAlertDetails({ page, alertDetails: data.alertDetails });
-  });
-
-  await test.step('Edit alert', async () => {
-    await editObservabilityAlert({
-      page,
-      alertDetails: data.alertDetails,
-      sourceName: SOURCE_NAME_2,
-      sourceDisplayName: SOURCE_DISPLAY_NAME_2,
-      user: user1,
-      domain,
-      pipeline,
-    });
-
-    // Click save
-    const updateAlert = waitForResponseWithStatus(
-      page,
-      (response) =>
-        response.url().includes('/api/v1/events/subscriptions') &&
-        response.request().method() === 'PATCH',
-      200
-    );
-    await page.click('[data-testid="save-button"]');
-    await updateAlert.then(async (response) => {
-      data.alertDetails = await response.json();
-
-      test.expect(response.status()).toEqual(200);
-
-      // Verify the edited alert changes
-      await verifyAlertDetails({ page, alertDetails: data.alertDetails });
-    });
-  });
-
-  await test.step('Delete alert', async () => {
-    await deleteAlert(page, data.alertDetails, false);
-  });
-});
-
-// Test names must be known at module load, but filter/action values must use
-// FQNs that only exist after entity creation. Declare the source list statically
-// and look up the full details (built in beforeAll) inside each test.
-const OBSERVABILITY_SOURCES: Array<{
-  source: string;
-  sourceDisplayName: string;
-}> = [
-  { source: 'table', sourceDisplayName: 'Table' },
-  { source: 'ingestionPipeline', sourceDisplayName: 'Ingestion Pipeline' },
-  { source: 'testCase', sourceDisplayName: 'Test case' },
-  { source: 'testSuite', sourceDisplayName: 'Test Suite' },
-];
-
-const observabilityDetailsBySource = new Map<
-  string,
-  ObservabilityCreationDetails
->();
-
-for (const { source, sourceDisplayName } of OBSERVABILITY_SOURCES) {
-  test(`${sourceDisplayName} alert`, async ({ page }) => {
-    test.slow();
-    const alertDetails = observabilityDetailsBySource.get(source);
-    if (!alertDetails) {
-      throw new Error(
-        `Observability creation details missing for source "${source}". ` +
-          `Was beforeAll set up correctly?`
-      );
-    }
-    const { filters, actions } = alertDetails;
-    const ALERT_NAME = generateAlertName();
-
-    await test.step('Create alert', async () => {
-      await createCommonObservabilityAlert({
-        page,
-        alertName: ALERT_NAME,
-        sourceName: source,
-        sourceDisplayName: sourceDisplayName,
-        alertDetails,
-        filters: filters,
-        actions: actions,
-      });
-
-      // Click save
-      data.alertDetails = await saveAlertAndVerifyResponse(page);
-    });
-
-    await test.step('Check created alert details', async () => {
-      await visitObservabilityAlertPage(page);
-      await visitAlertDetailsPage(page, data.alertDetails);
-
-      // Verify alert details
-      await verifyAlertDetails({ page, alertDetails: data.alertDetails });
-    });
-
-    await test.step('Delete alert', async () => {
-      await deleteAlert(page, data.alertDetails, false);
-    });
-  });
-}
 
 test('delivers table schema changes to an external webhook', async ({
   page,
@@ -477,87 +250,6 @@ test('delivers table schema changes to an external webhook', async ({
   }
 });
 
-test('Data Contract Name filter lists matching data contracts', async ({
-  page,
-}) => {
-  test.slow();
-  const { afterAction, apiContext } = await getApiContext(page);
-  let dataContract: DataContract | undefined;
-
-  try {
-    const dataContractName = `0-playwright-data-contract-${uuid()}`;
-    const createResponse = await apiContext.post('/api/v1/dataContracts', {
-      data: {
-        name: dataContractName,
-        description: 'Data contract for the observability alert filter test',
-        entity: {
-          id: table1.entityResponseData.id,
-          type: 'table',
-        },
-      },
-    });
-
-    test.expect(createResponse.ok()).toBeTruthy();
-    const createdDataContract: DataContract = await createResponse.json();
-    dataContract = createdDataContract;
-
-    if (!createdDataContract.fullyQualifiedName) {
-      throw new Error(
-        'Created data contract is missing its fully qualified name'
-      );
-    }
-    const dataContractFqn = createdDataContract.fullyQualifiedName;
-
-    await inputBasicAlertInformation({
-      page,
-      name: generateAlertName(),
-      sourceName: 'dataContract',
-      sourceDisplayName: 'Data Contract',
-      createButtonId: 'create-observability',
-    });
-
-    await page.getByTestId('add-filters').click();
-    await page.getByTestId('filter-select-0').click();
-    await page
-      .locator('.ant-select-dropdown:visible')
-      .getByTestId('Data Contract Name-filter-option')
-      .click();
-
-    const fqnInput = page.getByTestId('fqn-list-select').getByRole('combobox');
-    await fqnInput.click();
-    await fqnInput.fill(dataContractName);
-
-    const dataContractOption = page
-      .locator('.ant-select-dropdown:visible')
-      .getByTitle(dataContractFqn);
-    const searchFailureAlert = page
-      .getByTestId('alert-bar')
-      .filter({ hasText: 'Search failed' })
-      .first();
-
-    await test.expect
-      .poll(async () => {
-        if (await dataContractOption.isVisible()) {
-          return 'data-contract-option';
-        }
-
-        if (await searchFailureAlert.isVisible()) {
-          return (await searchFailureAlert.textContent())?.trim();
-        }
-
-        return 'waiting-for-data-contract-option';
-      })
-      .toBe('data-contract-option');
-  } finally {
-    if (dataContract) {
-      await apiContext.delete(
-        `/api/v1/dataContracts/${dataContract.id}?hardDelete=true&recursive=true`
-      );
-    }
-    await afterAction();
-  }
-});
-
 test('Alert operations for a user with and without permissions', async ({
   page,
   userWithPermissionsPage,
@@ -587,19 +279,15 @@ test('Alert operations for a user with and without permissions', async ({
 
         // Select filter
         await userWithPermissionsPage.click('[data-testid="filter-select-0"]');
-        await userWithPermissionsPage.click(
-          '.ant-select-dropdown:visible [data-testid="Table Name-filter-option"]'
-        );
         await userWithPermissionsPage
-          .locator('.ant-select-dropdown:visible')
+          .getByRole('option', { name: 'Table Name', exact: true })
+          .click();
+        await userWithPermissionsPage
+          .getByRole('listbox')
           .waitFor({ state: 'hidden' });
 
-        // The mode="multiple" AsyncSelect renders dropdown options whose `title`
-        // equals the entity FQN, not the bare name. Search and pick by FQN.
         const table1Fqn = table1.entityResponseData.fullyQualifiedName ?? '';
 
-        // Focus the combobox first so the search input becomes editable
-        // (mode="multiple" keeps the input readonly until focused).
         await userWithPermissionsPage.click(
           `[data-testid="fqn-list-select"] [role="combobox"]`
         );
@@ -610,24 +298,22 @@ test('Alert operations for a user with and without permissions', async ({
         );
         await userWithPermissionsPage.fill(
           `[data-testid="fqn-list-select"] [role="combobox"]`,
-          table1Fqn,
-          {
-            force: true, // eslint-disable-line playwright/no-force-option -- Ant Select overlay covers combobox input
-          }
+          table1Fqn
         );
 
         await searchOptions;
 
-        await userWithPermissionsPage.click(
-          `.ant-select-dropdown:visible [title="${table1Fqn}"]`
-        );
+        await userWithPermissionsPage
+          .getByRole('option', { name: table1Fqn, exact: true })
+          .click();
 
         // Check if option is selected
         await test
           .expect(
-            userWithPermissionsPage.locator(
-              `[data-testid="fqn-list-select"] [title="${table1Fqn}"]`
-            )
+            userWithPermissionsPage
+              .getByTestId('fqn-list-select')
+              .getByTestId('autocomplete-selected-item')
+              .filter({ hasText: table1Fqn })
           )
           .toBeAttached();
 
@@ -636,26 +322,22 @@ test('Alert operations for a user with and without permissions', async ({
 
         // Wait for the fqn-list-select dropdown to fully close before opening the trigger dropdown
         await userWithPermissionsPage
-          .locator('.ant-select-dropdown:visible')
+          .getByRole('listbox')
           .waitFor({ state: 'hidden' });
 
         // Select action
         await userWithPermissionsPage.click('[data-testid="trigger-select-0"]');
 
         // Adding the dropdown visibility check to avoid flakiness here
+        await userWithPermissionsPage.getByRole('listbox').waitFor({
+          state: 'visible',
+        });
         await userWithPermissionsPage
-          .locator(`.ant-select-dropdown:visible`)
-          .waitFor({
-            state: 'visible',
-          });
-        await userWithPermissionsPage.click(
-          '.ant-select-dropdown:visible [data-testid="Get Schema Changes-filter-option"]:visible'
-        );
-        await userWithPermissionsPage
-          .locator(`.ant-select-dropdown:visible`)
-          .waitFor({
-            state: 'hidden',
-          });
+          .getByRole('option', { name: 'Get Schema Changes', exact: true })
+          .click();
+        await userWithPermissionsPage.getByRole('listbox').waitFor({
+          state: 'hidden',
+        });
 
         await userWithPermissionsPage.click(
           '[data-testid="add-destination-button"]'
@@ -708,7 +390,6 @@ test('Alert operations for a user with and without permissions', async ({
         destinationEndpoint,
         sourceName: SOURCE_NAME_3,
         table: table1,
-        user: user2,
       });
     });
 

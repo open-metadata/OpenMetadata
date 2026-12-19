@@ -12,15 +12,13 @@
  */
 import { useCallback, useRef, useState } from 'react';
 import type { ItemCallback, Layout } from 'react-grid-layout';
-import {
-  GRID_VERTICAL_MARGIN,
-  TAB_GRID_MAX_COLUMNS,
-} from '../../constants/CustomizeWidgets.constants';
+import { TAB_GRID_MAX_COLUMNS } from '../../constants/CustomizeWidgets.constants';
 import type { WidgetConfig } from '../../interface/customization.interface';
 import {
   FULL_PANEL_WIDTH,
   getColumnLockedDragHandlers,
   getGridRowAt,
+  getLeftPanelHeight,
   HALF_PANEL_WIDTH,
 } from '../../utils/CustomizePage/GridLayoutDragUtils';
 
@@ -81,8 +79,8 @@ interface UseLeftPanelCrossDropProps {
  *
  * Both directions are hit-tested with the pointer against the panel's box.
  * Rows map one to one between the grids, which share row height and margin;
- * the panel's grid starts one margin of padding below the panel's top, so a
- * drop into it takes that off and a drop out of it does not.
+ * the panel's edit grid has no container padding, so both directions map the
+ * pointer's offset from the panel's top straight to a row.
  */
 export const useLeftPanelCrossDrop = ({
   leftPanelWidget,
@@ -102,12 +100,37 @@ export const useLeftPanelCrossDrop = ({
     return drop;
   }, []);
 
-  const handleTabDrag = useCallback<ItemCallback>((...args) => {
-    COLUMN_LOCKED_DRAG_HANDLERS.onDrag(...args);
-    const panel = panelRef.current?.getBoundingClientRect();
-    const isOverPanel = panel && getPointerTarget(args[4], panel) === 'panel';
-    setDropTarget(isOverPanel ? 'panel' : null);
-  }, []);
+  const isInSideColumn = useCallback(
+    (x: number) =>
+      Boolean(leftPanelWidget) &&
+      x >= (leftPanelWidget?.x ?? 0) + (leftPanelWidget?.w ?? 0),
+    [leftPanelWidget]
+  );
+
+  // Only widgets in the side column, in the panel's rows, are column-locked;
+  // everything else moves freely so widgets can sit side by side. The rows are
+  // the panel's drawn height, not its stored one: in edit mode the panel grows
+  // to fit the widgets inside it.
+  const isColumnLocked = useCallback(
+    ({ x, y }: Layout) =>
+      isInSideColumn(x) &&
+      y <
+        (leftPanelWidget?.y ?? 0) +
+          getLeftPanelHeight(leftPanelWidget?.children),
+    [isInSideColumn, leftPanelWidget]
+  );
+
+  const handleTabDrag = useCallback<ItemCallback>(
+    (...args) => {
+      if (isColumnLocked(args[1])) {
+        COLUMN_LOCKED_DRAG_HANDLERS.onDrag(...args);
+      }
+      const panel = panelRef.current?.getBoundingClientRect();
+      const isOverPanel = panel && getPointerTarget(args[4], panel) === 'panel';
+      setDropTarget(isOverPanel ? 'panel' : null);
+    },
+    [isColumnLocked]
+  );
 
   // A side widget dropped over the panel moves into it at the drop point.
   const handleTabDragStop = useCallback<ItemCallback>(
@@ -118,32 +141,33 @@ export const useLeftPanelCrossDrop = ({
       const isDropIntoPanel =
         panel && widget && getPointerTarget(event, panel) === 'panel';
       if (!isDropIntoPanel || !leftPanelWidget) {
-        COLUMN_LOCKED_DRAG_HANDLERS.onDragStop(
-          layout,
-          oldItem,
-          newItem,
-          placeholder,
-          event,
-          element
-        );
+        isColumnLocked(oldItem) &&
+          COLUMN_LOCKED_DRAG_HANDLERS.onDragStop(
+            layout,
+            oldItem,
+            newItem,
+            placeholder,
+            event,
+            element
+          );
 
         return;
       }
 
-      const isFromSideColumn =
-        widget.x >= leftPanelWidget.x + leftPanelWidget.w;
+      const isFromSideColumn = isInSideColumn(widget.x);
       removeLayoutItemInPlace(layout, newItem.i);
       dropRef.current = {
         kind: 'in',
         widget,
-        row: getGridRowAt(event.clientY - panel.top - GRID_VERTICAL_MARGIN),
+        // The edit grid has no container padding, so rows start at its top.
+        row: getGridRowAt(event.clientY - panel.top),
         x: event.clientX < panel.left + panel.width / 2 ? 0 : HALF_PANEL_WIDTH,
         // A side widget keeps its square shape as half the panel; a main-area
         // widget spans it.
         w: isFromSideColumn ? HALF_PANEL_WIDTH : FULL_PANEL_WIDTH,
       };
     },
-    [leftPanelWidget, tabLayout]
+    [leftPanelWidget, tabLayout, isInSideColumn, isColumnLocked]
   );
 
   const handlePanelDrag = useCallback<ItemCallback>((...args) => {

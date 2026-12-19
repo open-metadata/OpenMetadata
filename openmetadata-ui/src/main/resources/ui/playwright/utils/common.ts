@@ -142,10 +142,10 @@ export const INVALID_NAMES = {
 };
 
 export const NAME_VALIDATION_ERROR =
-  'Name must contain only letters, numbers, underscores, hyphens, periods, parenthesis, and ampersands.';
+  'Name cannot contain double colons (::), greater-than (>), double quotes ("), or control characters.';
 
 export const NAME_MIN_MAX_LENGTH_VALIDATION_ERROR =
-  'Name size must be between 2 and 64';
+  'Name size must be between 1 and 256';
 
 export const NAME_MAX_LENGTH_VALIDATION_ERROR =
   'Name can be a maximum of 128 characters';
@@ -281,6 +281,47 @@ export const suppressWelcomeScreen = async (page: Page, userName: string) => {
     }
   };
   const arg = { key: LOGGED_IN_USERS_KEY, value: name };
+
+  await page.addInitScript(seed, arg);
+
+  if (/^https?:/.test(page.url())) {
+    await page.evaluate(seed, arg);
+  }
+};
+
+const USER_PREFERENCES_STORE_KEY = 'user-preferences-store';
+
+/**
+ * Mark the AI-mode intro video as already seen for this user.
+ *
+ * The AI shell opens that video in a modal on a user's first AI-mode visit
+ * (AiModeIntroVideo.tsx), and the modal makes the rest of the page inert, so
+ * every AI-mode click would time out behind it. The flag is seeded into the
+ * persisted `user-preferences-store` slice keyed by `currentUser.name` before
+ * the first navigation, the same way as `suppressWelcomeScreen`; at sign-in
+ * the app uploads it as the user's `aiModeIntroVideo` server preference.
+ */
+export const suppressAiModeIntroVideo = async (
+  page: Page,
+  userName: string
+) => {
+  const name = userName.includes('@') ? userName.split('@')[0] : userName;
+  const seed = ({ key, user }: { key: string; user: string }) => {
+    const stored = JSON.parse(localStorage.getItem(key) ?? 'null') ?? {
+      state: {},
+      version: 0,
+    };
+    const preferences = stored.state?.preferences ?? {};
+    stored.state = {
+      ...stored.state,
+      preferences: {
+        ...preferences,
+        [user]: { ...preferences[user], hasSeenAiModeIntroVideo: true },
+      },
+    };
+    localStorage.setItem(key, JSON.stringify(stored));
+  };
+  const arg = { key: USER_PREFERENCES_STORE_KEY, user: name };
 
   await page.addInitScript(seed, arg);
 
@@ -607,29 +648,6 @@ export const clickOutside = async (page: Page) => {
   });
 };
 
-/**
- * Blocks until every open Ant Design overlay has finished its enter animation.
- *
- * Ant Design animates a dropdown open with `transform: scaleY(0.8) -> scaleY(1)`
- * around `transform-origin: 0 0`, and rc-motion applies the start class one frame
- * before the `-active` class that begins the transition. Playwright's actionability
- * check ("bounding box unchanged across two consecutive animation frames") can be
- * satisfied on those pre-transition frames, so the click point gets computed against
- * the 0.8-scaled menu. Once the menu finishes growing, that point has slid onto the
- * item above the intended one — the click silently selects the wrong option.
- *
- * rc-motion strips the `-appear`/`-enter` classes on `animationend`, so their absence
- * is the signal that the popup geometry is final.
- */
-export const waitForAntdPopupToSettle = async (page: Page) => {
-  await expect(
-    page.locator(
-      '.ant-dropdown:not(.ant-dropdown-hidden)[class*="-appear"], ' +
-        '.ant-dropdown:not(.ant-dropdown-hidden)[class*="-enter"]'
-    )
-  ).toHaveCount(0);
-};
-
 export const searchFromSearchInput = async (
   page: Page,
   searchInput: Locator,
@@ -650,15 +668,20 @@ export const searchFromSearchInput = async (
 };
 
 export const visitOwnProfilePage = async (page: Page) => {
-  await page.locator('[data-testid="dropdown-profile"] svg').click();
-  await page.locator('[role="menu"].profile-dropdown').waitFor({
-    state: 'visible',
-  });
-  const userResponse = page.waitForResponse(
-    '/api/v1/users/name/*?fields=*&include=all'
-  );
-  await page.getByTestId('user-name').click();
-  await userResponse;
+  await page.getByTestId('dropdown-profile').click();
+  const menu = page.locator('[role="menu"].profile-dropdown');
+  await expect(menu).toBeVisible();
+  const profileLink = menu.getByTestId('user-name');
+  const href = await profileLink.getAttribute('href');
+  if (!href) {
+    throw new Error('Profile menu item is missing its destination.');
+  }
+  const profileUrl = new URL(href, page.url()).href;
+
+  // Returning to a cached profile does not issue another user request.
+  await profileLink.click();
+  await expect(page).toHaveURL(profileUrl);
+  await waitForAllLoadersToDisappear(page);
   await clickOutside(page);
 };
 
@@ -842,7 +865,8 @@ export const visitGlossaryPage = async (page: Page, glossaryName: string) => {
   await waitForAllLoadersToDisappear(page);
   await page
     .getByTestId('glossary-left-panel')
-    .getByRole('link', { name: glossaryName, exact: true })
+    .getByRole('link')
+    .filter({ has: page.getByText(glossaryName, { exact: true }) })
     .click({ timeout: ACTION_TIMEOUT });
   await waitForAllLoadersToDisappear(page);
 };
@@ -950,133 +974,6 @@ export const waitForSearchResult = async (
       { timeout: 45_000, intervals: [1_000, 2_000, 5_000] }
     )
     .toBe(true);
-};
-
-export const verifyDomainPropagation = async (
-  page: Page,
-  domain: Domain['responseData'],
-  childFqnSearchTerm: string,
-  exploreTabName?: string
-) => {
-  // Domain propagation from the parent service to its children — and the
-  // subsequent search reindex — is eventually consistent. Gate on the search
-  // API actually reflecting the propagated domain before touching the UI, so
-  // the test converges on real backend state instead of racing a fixed UI-poll
-  // window under CI load.
-  const { apiContext, afterAction } = await getApiContext(page);
-  await expect
-    .poll(
-      async () => {
-        const response = await apiContext.get(
-          `/api/v1/search/query?q=${encodeURIComponent(
-            childFqnSearchTerm
-          )}&index=all&from=0&size=10`
-        );
-
-        const hits: {
-          _source?: {
-            name?: string;
-            fullyQualifiedName?: string;
-            domains?: { name?: string; fullyQualifiedName?: string }[];
-          };
-        }[] = response.ok() ? (await response.json())?.hits?.hits ?? [] : [];
-        const source = hits.find(
-          (hit) =>
-            hit._source?.fullyQualifiedName === childFqnSearchTerm ||
-            hit._source?.name === childFqnSearchTerm
-        )?._source;
-
-        return Boolean(
-          source?.domains?.some(
-            (entityDomain) =>
-              entityDomain.fullyQualifiedName === domain.fullyQualifiedName ||
-              entityDomain.name === domain.name
-          )
-        );
-      },
-      { timeout: 90_000, intervals: [2_000, 5_000, 10_000] }
-    )
-    .toBe(true);
-  await afterAction();
-
-  // The propagated domain is now indexed. Run a single explore search and
-  // web-first wait for the entity card, then assert it carries the domain by
-  // display name. (The old poll reloaded the page between attempts, dropping
-  // the search term so it could never re-find the card; and the explore card
-  // renders domains via DomainLabel, which exposes no `domain-link` testid.)
-  const searchBox = page.getByTestId('searchBox');
-  await searchBox.fill(childFqnSearchTerm);
-  await searchBox.press('Enter');
-  await waitForAllLoadersToDisappear(page);
-
-  if (exploreTabName) {
-    await page
-      .getByTestId('explore-left-panel')
-      .getByRole('tab', { name: exploreTabName })
-      .click();
-    await waitForAllLoadersToDisappear(page);
-  }
-
-  const entityCard = page.getByTestId(`table-data-card_${childFqnSearchTerm}`);
-  await expect(entityCard).toBeVisible({ timeout: ACTION_TIMEOUT });
-  await expect(entityCard).toContainText(domain.displayName);
-};
-
-/**
- * Wait for a hard-deleted entity to disappear from the search index.
- *
- * Search-index deletion is eventually consistent: a selection dropdown
- * queried immediately after `DELETE /api/v1/...?hardDelete=true` can still
- * return the deleted entity and fail a `not.toBeVisible()` assertion (the
- * ExplorePageRightPanel deleted-entity flake family — run 32500973433).
- * Gate on the search API no longer returning the entity before asserting
- * its absence in the UI, mirroring how verifyDomainPropagation gates on
- * presence.
- */
-export const waitForDeletionFromSearchIndex = async (
-  apiContext: APIRequestContext,
-  searchTerm: string,
-  searchIndex: string,
-  matchNames: string[]
-) => {
-  await expect
-    .poll(
-      async () => {
-        const response = await apiContext.get(
-          `/api/v1/search/query?q=${encodeURIComponent(
-            searchTerm
-          )}&index=${searchIndex}&from=0&size=10`
-        );
-
-        // This poll resolves on `false` ("entity gone"), the OPPOSITE
-        // polarity of verifyDomainPropagation — so a transient search error
-        // must read as "still present" (keep polling), never as an empty
-        // result set, or a single flaky 5xx would pass the gate against a
-        // stale index.
-        if (!response.ok()) {
-          return true;
-        }
-
-        const hits: {
-          _source?: {
-            name?: string;
-            displayName?: string;
-            fullyQualifiedName?: string;
-          };
-        }[] = (await response.json())?.hits?.hits ?? [];
-
-        return hits.some((hit) =>
-          matchNames.some(
-            (name) =>
-              hit._source?.name === name ||
-              hit._source?.displayName === name ||
-              hit._source?.fullyQualifiedName === name
-          )
-        );
-      },
-      { timeout: 30_000, intervals: [1_000, 2_000, 3_000, 5_000] }
-    )
-    .toBe(false);
 };
 
 export const replaceAllSpacialCharWith_ = (text: string) => {
@@ -1261,7 +1158,22 @@ export const testPaginationNavigation = async (
     expect(afterValue).toBeTruthy();
   }
 
-  if (page1FirstItemName) {
+  const page2FirstItem = (await page2Response.json()).data?.[0];
+  // Columns (/columns) carry no id, so fall back to FQN, then name.
+  const itemKey = (item?: {
+    id?: string;
+    fullyQualifiedName?: string;
+    name?: string;
+  }) => item?.id ?? item?.fullyQualifiedName ?? item?.name;
+  expect(itemKey(page1FirstItem)).toBeDefined();
+  expect(itemKey(page2FirstItem)).not.toBe(itemKey(page1FirstItem));
+
+  // Display names are not unique (fixture users can share one), so the row-text
+  // check only proves the page changed when the two first-row labels differ.
+  if (
+    page1FirstItemName &&
+    page1FirstItemName !== (page2FirstItem?.displayName || page2FirstItem?.name)
+  ) {
     const firstRow = page.locator('tbody tr').first();
     await expect(firstRow.locator('td').nth(0)).not.toHaveText(
       page1FirstItemName
@@ -1407,111 +1319,6 @@ export const isMetricsListingResponse = (response: ResponseWithRequest) => {
 
 export const waitForMetricsListingResponse = (page: Page) =>
   page.waitForResponse(isMetricsListingResponse);
-
-export const testMetricsPaginationNavigation = async (page: Page) => {
-  const page1ResponsePromise = waitForMetricsListingResponse(page);
-
-  await page.goto('/metrics', { waitUntil: 'domcontentloaded' });
-
-  const page1Response = await page1ResponsePromise;
-  expect(page1Response.status()).toBe(200);
-  const page1Url = new URL(page1Response.url());
-  expect(page1Url.pathname).toContain('/api/v1/metrics/hierarchy');
-  expect(page1Url.searchParams.get('limit')).toBe('20');
-  expect(page1Url.searchParams.get('offset')).toBe('0');
-
-  await page.locator('table').waitFor({ state: 'visible' });
-  await waitForAllLoadersToDisappear(page);
-
-  await expect(page.getByTestId('metric-page-previous')).toBeDisabled();
-  const nextButton = page.getByTestId('metric-page-next');
-  await expect(nextButton).toBeEnabled();
-
-  const [page2Response] = await Promise.all([
-    waitForMetricsListingResponse(page),
-    nextButton.click(),
-  ]);
-  expect(page2Response.status()).toBe(200);
-  const page2Url = new URL(page2Response.url());
-  expect(page2Url.searchParams.get('limit')).toBe('20');
-  expect(page2Url.searchParams.get('offset')).toBe('20');
-
-  await waitForAllLoadersToDisappear(page);
-  await expect(page.getByTestId('metric-page-previous')).toBeEnabled();
-  await expect(page.getByTestId('metric-page-indicator')).toHaveText(
-    /2\s*of\s*\d+/
-  );
-};
-
-export const testClientSidePaginationNavigation = async (
-  page: Page,
-  waitForLoadSelector: string,
-  validateRowCount = true
-) => {
-  if (waitForLoadSelector) {
-    await page.locator(waitForLoadSelector).waitFor({ state: 'visible' });
-  }
-  await waitForAllLoadersToDisappear(page);
-
-  await expect(page.getByTestId('previous')).toBeDisabled();
-  const nextButton = page.locator('[data-testid="next"]');
-
-  await nextButton.click();
-  await waitForAllLoadersToDisappear(page);
-
-  await expect(page.getByTestId('previous')).toBeEnabled();
-
-  const currentUrl = page.url();
-  expect(new URL(currentUrl).searchParams.get('currentPage')).toBe('2');
-
-  await page.reload();
-
-  if (waitForLoadSelector) {
-    await page.locator(waitForLoadSelector).waitFor({ state: 'visible' });
-  }
-  await waitForAllLoadersToDisappear(page);
-
-  await expect(page.getByTestId('previous')).toBeEnabled();
-  const paginationText = page.locator('[data-testid="page-indicator"]');
-  await expect(paginationText).toBeVisible();
-  expect(await paginationText.textContent()).toMatch(/2\s*of\s*\d+/);
-
-  const reloadedSearchParams = new URL(page.url()).searchParams;
-  expect(reloadedSearchParams.get('currentPage')).toBe('2');
-
-  await page.waitForLoadState('domcontentloaded');
-  const pageSizeDropdown = page.getByTestId('page-size-selection-dropdown');
-
-  await expect(pageSizeDropdown).toHaveText('15 / Page');
-
-  const initialRowCount = await page
-    .locator('tbody > tr[data-row-key]:visible')
-    .count();
-  if (validateRowCount) {
-    expect(initialRowCount).toBeLessThanOrEqual(15);
-  }
-
-  const menuItem = page.getByRole('menuitem', { name: '25 / Page' });
-  await expect(async () => {
-    await pageSizeDropdown.hover();
-    if (!(await menuItem.isVisible())) {
-      await pageSizeDropdown.click();
-    }
-    await expect(menuItem).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 15_000, intervals: [500, 1_000, 2_000] });
-  await menuItem.click();
-  await waitForAllLoadersToDisappear(page);
-
-  await expect(pageSizeDropdown).toHaveText('25 / Page');
-
-  const newRowCount = await page
-    .locator('tbody > tr[data-row-key]:visible')
-    .count();
-  if (validateRowCount) {
-    expect(newRowCount).toBeLessThanOrEqual(25);
-    expect(newRowCount).not.toBe(initialRowCount);
-  }
-};
 
 export interface PaginationTestConfig {
   page: Page;
@@ -1766,7 +1573,16 @@ export const selectOptionWithRetry = async (
   }).toPass({ timeout: 15000 });
 };
 
-export const chooseSelectOption = async (trigger: Locator, option: Locator) => {
+/**
+ * `selected`, when given, is visible only once the pick took: the retry then
+ * also covers an option click that resolves but picks nothing, which happens
+ * when the options are replaced under the pointer.
+ */
+export const chooseSelectOption = async (
+  trigger: Locator,
+  option: Locator,
+  selected?: Locator
+) => {
   await expect(trigger).toBeVisible();
   const nestedControl = trigger.locator(
     'input[role="combobox"], button[aria-haspopup="listbox"]'
@@ -1786,6 +1602,9 @@ export const chooseSelectOption = async (trigger: Locator, option: Locator) => {
   // dismissed by anything else, with a short option timeout so a detached
   // option reopens quickly instead of waiting out a long click.
   await expect(async () => {
+    if (selected && (await selected.isVisible())) {
+      return;
+    }
     if ((await control.getAttribute('aria-expanded')) !== 'true') {
       await scrollIntoViewAndSettle(control);
       if ((await control.getAttribute('role')) === 'combobox') {
@@ -1796,14 +1615,33 @@ export const chooseSelectOption = async (trigger: Locator, option: Locator) => {
     }
     await expect(option).toBeVisible({ timeout: 5_000 });
     await option.click({ timeout: 2_000 });
+    if (selected) {
+      await expect(selected).toBeVisible({ timeout: 2_000 });
+    }
   }).toPass({ timeout: 30_000 });
 };
 
-export const dismissHoverPopovers = async (page: Page) => {
-  await page.mouse.move(0, 0);
-  await expect(
-    page.locator('.ant-popover:not(.ant-popover-hidden)')
-  ).toHaveCount(0);
+/**
+ * Picks a React Aria Select option with the keyboard: focuses it and presses Enter, retrying until
+ * `selected` (visible only once the pick took) shows. Use it when the option list can jump into
+ * place after opening: a mouse pick selects on release over whichever row is then under the
+ * pointer, so it can pick the next row or nothing. A repeat after the pick took is a no-op.
+ */
+export const pickSelectOption = async (
+  trigger: Locator,
+  option: Locator,
+  selected: Locator
+) => {
+  await expect(async () => {
+    if (await selected.isVisible()) {
+      return;
+    }
+    if ((await trigger.getAttribute('aria-expanded')) !== 'true') {
+      await trigger.press('Enter', { timeout: 2_000 });
+    }
+    await option.press('Enter', { timeout: 2_000 });
+    await expect(selected).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
 };
 
 export const dismissToasts = async (page: Page) => {

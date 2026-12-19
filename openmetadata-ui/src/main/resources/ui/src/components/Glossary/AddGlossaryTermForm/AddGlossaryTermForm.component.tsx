@@ -13,6 +13,7 @@
 import {
   Box,
   Button,
+  ButtonUtility,
   FieldProp,
   FieldTypes,
   FormField,
@@ -38,6 +39,7 @@ import {
 import RichTextEditor from '../../common/RichTextEditor/RichTextEditor';
 import { DomainFormValues } from '../../Domain/AddDomainForm/AddDomainForm.interface';
 import AddDomainFormExtensionFields from '../../Domain/AddDomainForm/AddDomainFormExtensionFields';
+import GlossaryTermPropertiesFormSection from '../../governance/glossary/GlossaryTermProperties/GlossaryTermPropertiesFormSection';
 import TagSelector from '../../Tag/TagSelector/TagSelector';
 import { useUserTeamOptions } from '../hooks/useEntityReferenceOptions';
 import { useGlossaryFormFields } from '../hooks/useGlossaryFormFields';
@@ -52,9 +54,12 @@ const ICON_OPTIONS: FormSelectItem[] = [
 ].map((icon) => ({ icon: icon.component, id: icon.name, label: icon.name }));
 
 const AddGlossaryTermForm = ({
+  canCreateProperty,
   editMode,
   form,
   glossaryTerm,
+  inheritedProperties = [],
+  parentName,
   intake,
   onSubmit,
 }: AddGlossaryTermFormProps) => {
@@ -287,6 +292,8 @@ const AddGlossaryTermForm = ({
         )}
       </FormField>
 
+      {getField(applyIntakeRequired(ownersField))}
+      {getField(applyIntakeRequired(reviewersField))}
       <Box className="tw:gap-3" data-testid="references" direction="col">
         <Box align="center" justify="between">
           <FormItemLabel label={t('label.reference-plural')} />
@@ -332,21 +339,27 @@ const AddGlossaryTermForm = ({
                 type: FieldTypes.TEXT,
               })}
             </div>
-            <Button
-              aria-label={t('label.remove')}
+            <ButtonUtility
               className="tw:mt-6"
-              color="tertiary"
               data-testid={`remove-reference-${index}`}
-              iconLeading={Trash01}
-              size="sm"
-              onPress={() => removeReference(index)}
+              icon={Trash01}
+              size="lg"
+              tooltip={t('label.remove')}
+              onClick={() => removeReference(index)}
             />
           </Box>
         ))}
       </Box>
 
-      {getField(applyIntakeRequired(ownersField))}
-      {getField(applyIntakeRequired(reviewersField))}
+      {!editMode && (
+        <GlossaryTermPropertiesFormSection
+          canCreateProperty={canCreateProperty}
+          form={form}
+          inheritedProperties={inheritedProperties}
+          parentName={parentName}
+        />
+      )}
+
       {getField(
         applyIntakeRequired(
           getMutuallyExclusiveField(

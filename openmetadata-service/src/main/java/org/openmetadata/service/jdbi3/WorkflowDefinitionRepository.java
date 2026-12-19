@@ -3,42 +3,81 @@ package org.openmetadata.service.jdbi3;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.json.JsonPatch;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
+import org.flowable.bpmn.exceptions.XMLException;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
+import org.openmetadata.schema.entity.app.AppSchedule;
+import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.EdgeDefinition;
 import org.openmetadata.schema.governance.workflows.elements.WorkflowNodeDefinitionInterface;
+import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.ExpiryTimer;
+import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.UserApprovalTaskDefinition;
+import org.openmetadata.schema.governance.workflows.elements.triggers.PeriodicBatchEntityTriggerDefinition;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.governance.approval.ApprovalDecisionService.ReviewOutcome;
+import org.openmetadata.service.governance.approval.ChangeRequestService;
+import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
+import org.openmetadata.service.governance.workflows.LifecycleTransitionRules;
 import org.openmetadata.service.governance.workflows.SinkEntityTypeRule;
 import org.openmetadata.service.governance.workflows.Workflow;
 import org.openmetadata.service.governance.workflows.WorkflowExpressionValidator;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.WorkflowTriggeringBots;
+import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 import org.openmetadata.service.resources.governance.WorkflowDefinitionResource;
 import org.openmetadata.service.secrets.WorkflowSinkSecrets;
 import org.openmetadata.service.secrets.masker.WorkflowDefinitionMasker;
 import org.openmetadata.service.secrets.masker.WorkflowDefinitionSecretGuards;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.TimezoneUtil;
 
 @Slf4j
 public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefinition> {
 
   private static final String USER_APPROVAL_TASK = "userApprovalTask";
+
+  private static final String CREATE_AND_RUN_INGESTION_PIPELINE_TASK =
+      "createAndRunIngestionPipelineTask";
+
+  /**
+   * Subtypes whose delegates dereference the deserialized {@code recognizerFeedback} workflow
+   * variable (and so NPE without a null guard when the variable is missing). The schema for these
+   * nodes declares every {@code inputNamespaceMap} key as {@code required} with a {@code "global"}
+   * default — but only when the map itself is present. Deploying such a node with the
+   * {@code inputNamespaceMap} absent leaves the delegate reading {@code null} feedback and failing
+   * at runtime, so this shape is rejected by {@link #validateRecognizerFeedbackInputNamespaceMap}
+   * on creation and on graph-changing updates; a stored definition that predates the rule can still
+   * be edited for unrelated fields, with the delegate null-guard as a safety net.
+   */
+  private static final Set<String> RECOGNIZER_FEEDBACK_NODE_SUBTYPES =
+      Set.of(
+          "applyRecognizerFeedbackTask",
+          "rejectRecognizerFeedbackTask",
+          "createRecognizerFeedbackApprovalTask");
 
   public WorkflowDefinitionRepository() {
     super(
@@ -55,23 +94,114 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     return getEntitiesFromSeedData(".*json/data/governance/workflows/.*\\.json$");
   }
 
+  /** Runs on every start, after seed data, so the deployed workflows follow this server's code. */
+  public void deployChangedWorkflows() {
+    final List<String> deployed = WorkflowHandler.getInstance().deployChanged(listReadable());
+    LOG.info(
+        "Deployed {} workflow(s) that changed since their last deployment: {}",
+        deployed.size(),
+        deployed);
+  }
+
+  /**
+   * The stored, non-deleted workflows this server can read. A definition it cannot read, such as
+   * one with a node type from another version, is logged and left out, so it does not stop the
+   * others.
+   */
+  public List<WorkflowDefinition> listReadable() {
+    return readable(
+        getDao().listAfter(new ListFilter(Include.NON_DELETED), Integer.MAX_VALUE, "", ""));
+  }
+
+  static List<WorkflowDefinition> readable(List<String> storedDefinitions) {
+    final List<WorkflowDefinition> workflows = new ArrayList<>();
+    for (final String json : storedDefinitions) {
+      try {
+        workflows.add(JsonUtils.readValue(json, WorkflowDefinition.class));
+      } catch (JsonParsingException e) {
+        LOG.error(
+            "Skipping workflow '{}': this server cannot read its stored definition",
+            JsonUtils.readTree(json).path("name").asText(),
+            e);
+      }
+    }
+    return List.copyOf(workflows);
+  }
+
   @Override
   protected void postCreate(WorkflowDefinition entity) {
     WorkflowHandler.getInstance().deploy(new Workflow(entity));
+    // A new workflow may add/remove approval gating for an entity type; drop the cached rules so
+    // the
+    // gate reflects it on the next edit instead of after the cache TTL.
+    GovernanceApprovalRegistry.invalidate();
     EntityStatusWorkflows.invalidate();
   }
 
   @Override
   protected void postUpdate(WorkflowDefinition original, WorkflowDefinition updated) {
     WorkflowHandler.getInstance().deploy(new Workflow(updated));
+    GovernanceApprovalRegistry.invalidate();
+    if (GovernanceApprovalRegistry.holdsChanges(updated)) {
+      ChangeRequestService.redeliverStuck(updated.getId());
+    } else {
+      ChangeRequestService.cancelAllForWorkflow(
+          updated.getId(),
+          "Approval workflow %s no longer reviews changes".formatted(updated.getName()));
+    }
     EntityStatusWorkflows.invalidate();
   }
 
   @Override
   protected void postDelete(WorkflowDefinition entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    WorkflowHandler.getInstance().deleteWorkflowDefinition(entity);
+    if (hardDelete) {
+      WorkflowHandler.getInstance().deleteWorkflowDefinition(entity);
+    } else {
+      stopNewRuns(entity);
+    }
+    GovernanceApprovalRegistry.invalidate();
+    ChangeRequestService.cancelAllForWorkflow(
+        entity.getId(), "Approval workflow %s was deleted".formatted(entity.getName()));
     EntityStatusWorkflows.invalidate();
+  }
+
+  @Override
+  protected void postRestore(WorkflowDefinition entity) {
+    super.postRestore(entity);
+    if (entity != null) {
+      startNewRunsAgain(entity);
+      GovernanceApprovalRegistry.invalidate();
+      EntityStatusWorkflows.invalidate();
+    }
+  }
+
+  // A soft delete keeps the deployed workflow while runs it already started are open, so they can
+  // still finish; with none open it undeploys, as before, and a restore deploys it again. Only a
+  // hard delete removes open runs
+  // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+  private static void stopNewRuns(WorkflowDefinition entity) {
+    WorkflowHandler handler = WorkflowHandler.getInstance();
+    if (handler.hasOpenRuns(entity.getName())) {
+      try {
+        handler.suspendWorkflow(entity.getName());
+      } catch (IllegalArgumentException notDeployed) {
+        LOG.debug("Workflow '{}' was never deployed; nothing to suspend", entity.getName());
+      }
+    } else {
+      handler.deleteWorkflowDefinition(entity);
+    }
+  }
+
+  // A restored workflow takes new runs again unless it was suspended before it was deleted. One
+  // soft-deleted by an earlier server lost its deployment, so it is deployed again.
+  private static void startNewRunsAgain(WorkflowDefinition entity) {
+    WorkflowHandler handler = WorkflowHandler.getInstance();
+    if (!handler.isDeployed(entity)) {
+      handler.deploy(new Workflow(entity));
+    } else if (!Boolean.TRUE.equals(entity.getSuspended())) {
+      handler.resumeWorkflow(entity.getName());
+    }
   }
 
   @Override
@@ -93,6 +223,26 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     // trigger (getUpdater), so a stored definition that breaks them can still be edited otherwise.
     LOG.info("Validating workflow configuration for: {}", entity.getName());
     validateWorkflowStructure(entity);
+    if (entity.getTrigger() instanceof PeriodicBatchEntityTriggerDefinition periodic
+        && periodic.getConfig() != null
+        && periodic.getConfig().getSchedule() != null) {
+      AppSchedule schedule = periodic.getConfig().getSchedule();
+      schedule.setTimezone(TimezoneUtil.normalize(schedule.getTimezone()));
+      PeriodicBatchEntityTrigger.requireServerTimezone(schedule);
+    }
+    requireDeployable(entity);
+  }
+
+  // postCreate and postUpdate deploy the stored definition, so one whose BPMN cannot be built is
+  // refused here instead of being stored behind a failed deploy.
+  private static void requireDeployable(WorkflowDefinition workflowDefinition) {
+    try {
+      WorkflowHandler.toBpmn(new Workflow(workflowDefinition));
+    } catch (XMLException e) {
+      throw BadRequestException.of(
+          "Workflow '%s' cannot be deployed: %s"
+              .formatted(workflowDefinition.getName(), e.getMessage()));
+    }
   }
 
   @Override
@@ -109,6 +259,7 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     updated.setSuspended(original.getSuspended());
     WorkflowDefinitionMasker.restoreMaskedSecrets(original, updated);
     if (operation != Operation.SOFT_DELETE) {
+      requireNewTriggeringBotsAllowed(original, updated);
       WorkflowDefinitionSecretGuards.requireNoMaskedSecrets(updated);
       WorkflowDefinitionSecretGuards.requireStoredEncryptedSecrets(original, updated);
     }
@@ -117,8 +268,31 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     WorkflowSinkSecrets.encrypt(original, updated);
     if (changesWorkflowGraph(original, updated)) {
       validateBatchAndSinkRules(updated);
+      validateRecognizerFeedbackInputNamespaceMap(updated);
     }
     return new WorkflowDefinitionRepository.WorkflowDefinitionUpdater(original, updated, operation);
+  }
+
+  /**
+   * Only a bot an admin created can trigger a workflow. Only bots newly listed are checked, so a
+   * listed bot deleted later never blocks another edit of the workflow; it simply starts nothing.
+   */
+  private static void requireNewTriggeringBotsAllowed(
+      WorkflowDefinition original, WorkflowDefinition updated) {
+    List<String> added = triggeringBotsOf(updated);
+    added.removeAll(triggeringBotsOf(original));
+    WorkflowTriggeringBots.requireAdminCreatedBots(updated.getName(), added);
+  }
+
+  private static List<String> triggeringBotsOf(WorkflowDefinition workflowDefinition) {
+    List<String> bots = new ArrayList<>();
+    if (workflowDefinition != null) {
+      JsonUtils.valueToTree(workflowDefinition.getTrigger())
+          .path("config")
+          .path("triggeringBots")
+          .forEach(bot -> bots.add(bot.asText()));
+    }
+    return bots;
   }
 
   /** PATCH is the one write that can read a stored secret, through a copy or move operation. */
@@ -214,7 +388,9 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
   }
 
   private static void prepareForCreate(WorkflowDefinition entity) {
+    requireNewTriggeringBotsAllowed(null, entity);
     validateBatchAndSinkRules(entity);
+    validateRecognizerFeedbackInputNamespaceMap(entity);
     WorkflowDefinitionSecretGuards.requireNoMaskedSecrets(entity);
     WorkflowDefinitionSecretGuards.requireNoEncryptedSecrets(entity);
     WorkflowSinkSecrets.encrypt(entity);
@@ -225,7 +401,12 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
 
   public UUID getIdFromName(String workflowDefinitionName) {
     EntityReference workflowDefinitionReference =
-        getByName(null, workflowDefinitionName, new EntityUtil.Fields(Set.of("*")))
+        getByName(
+                null,
+                workflowDefinitionName,
+                new EntityUtil.Fields(Set.of("*")),
+                Include.ALL,
+                false)
             .getEntityReference();
     return workflowDefinitionReference.getId();
   }
@@ -235,7 +416,10 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
    * This returns the full object so callers can extract both ID and stage displayName without additional DB calls.
    */
   public WorkflowDefinition getByNameForStageProcessing(String workflowDefinitionName) {
-    return getByName(null, workflowDefinitionName, EntityUtil.Fields.EMPTY_FIELDS);
+    // A soft-deleted workflow keeps running the runs it already started, so their stages are
+    // still recorded (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+    return getByName(
+        null, workflowDefinitionName, EntityUtil.Fields.EMPTY_FIELDS, Include.ALL, false);
   }
 
   /**
@@ -249,6 +433,7 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
   public void validateWorkflow(WorkflowDefinition workflowDefinition) {
     validateWorkflowStructure(workflowDefinition);
     validateBatchAndSinkRules(workflowDefinition);
+    validateRecognizerFeedbackInputNamespaceMap(workflowDefinition);
   }
 
   private void validateWorkflowStructure(WorkflowDefinition workflowDefinition) {
@@ -263,8 +448,209 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     validateNodeInputOutputMapping(workflowDefinition);
     // 5. Conditional task validations
     validateConditionalTasks(workflowDefinition);
-    // 6. Restrict the values interpolated into conditional-edge JUEL expressions
+    // 6. Workflows that hold edits decide them in exactly one approval step per path
+    validateEnforceMode(workflowDefinition);
+    // 7. Restrict the values interpolated into conditional-edge JUEL expressions
     validateEdgeConditions(workflowDefinition);
+    // 8. Restrict every other value the BPMN builders interpolate into JUEL expressions
+    validateExpressionInterpolation(workflowDefinition);
+    // 9. Trigger filter entries are JSON Logic strings
+    validateTriggerFilterEntries(workflowDefinition);
+    // 10. A lifecycle's transitions follow the rules its editor enforces
+    validateLifecycleTransitions(workflowDefinition);
+  }
+
+  private static void validateLifecycleTransitions(WorkflowDefinition workflowDefinition) {
+    if (workflowDefinition.getConfig() != null
+        && workflowDefinition.getConfig().getLifecycle() != null) {
+      List<String> problems =
+          LifecycleTransitionRules.problems(
+              workflowDefinition.getConfig().getLifecycle().getTransitions());
+      if (!problems.isEmpty()) {
+        throw BadRequestException.of(
+            "Workflow '%s' has an invalid lifecycle: %s"
+                .formatted(workflowDefinition.getName(), String.join("; ", problems)));
+      }
+    }
+  }
+
+  private static void validateTriggerFilterEntries(WorkflowDefinition workflowDefinition) {
+    JsonNode filter =
+        JsonUtils.valueToTree(workflowDefinition.getTrigger()).path("config").path("filter");
+    List<String> invalid = new ArrayList<>();
+    filter
+        .fields()
+        .forEachRemaining(
+            entry -> {
+              if (!entry.getValue().isTextual() && !entry.getValue().isNull()) {
+                invalid.add(entry.getKey());
+              }
+            });
+    if (!invalid.isEmpty()) {
+      throw BadRequestException.of(
+          "Workflow '%s': trigger filter entries must be JSON Logic strings: %s"
+              .formatted(workflowDefinition.getName(), String.join(", ", invalid)));
+    }
+  }
+
+  /**
+   * A workflow in Enforce approval mode holds edits until an approval step decides them: it starts
+   * from edits, filters with JSON Logic, and has exactly one approval step on every path, since each
+   * one publishes or drops the edit it decides.
+   */
+  private void validateEnforceMode(WorkflowDefinition workflowDefinition) {
+    if (GovernanceApprovalRegistry.holdsChanges(workflowDefinition)) {
+      validateHookTrigger(workflowDefinition);
+      validateJsonLogicFilter(workflowDefinition);
+      Set<String> approvals = new HashSet<>();
+      listOrEmpty(workflowDefinition.getNodes()).stream()
+          .filter(node -> USER_APPROVAL_TASK.equals(node.getSubType()))
+          .forEach(
+              node -> {
+                requireApproveAndRejectOnly(workflowDefinition, node);
+                approvals.add(node.getName());
+              });
+      if (approvals.isEmpty()) {
+        throw BadRequestException.of(
+            "Workflow '%s' holds edits for approval but has no user approval task to decide them"
+                .formatted(workflowDefinition.getName()));
+      }
+      Map<String, List<String>> outgoing = outgoingNodes(workflowDefinition);
+      requireOneApprovalPerPath(workflowDefinition, approvals, outgoing);
+      requireApprovalOnEveryPath(workflowDefinition, approvals, outgoing);
+    }
+  }
+
+  private static final Set<String> HELD_EDIT_TRANSITIONS =
+      Set.of(Workflow.APPROVE_CONDITION, Workflow.REJECT_CONDITION);
+
+  // An approval step of a workflow that holds edits publishes the edit on approve and drops it on
+  // reject, so it offers no other transition.
+  private void requireApproveAndRejectOnly(
+      WorkflowDefinition workflowDefinition, WorkflowNodeDefinitionInterface node) {
+    getConfiguredUserApprovalTransitions(node).stream()
+        .filter(transition -> !HELD_EDIT_TRANSITIONS.contains(transition))
+        .findFirst()
+        .ifPresent(
+            transition -> {
+              throw BadRequestException.of(
+                  String.format(
+                      "Workflow '%s': User approval task '%s' has a '%s' transition; in a workflow "
+                          + "that holds edits an approval task only approves or rejects",
+                      workflowDefinition.getName(), node.getNodeDisplayName(), transition));
+            });
+  }
+
+  // An approval step publishes or drops the edit it decides, so no approval step may follow
+  // another.
+  private static void requireOneApprovalPerPath(
+      WorkflowDefinition workflowDefinition,
+      Set<String> approvals,
+      Map<String, List<String>> outgoing) {
+    for (String approval : approvals) {
+      Deque<String> pending = new ArrayDeque<>(listOrEmpty(outgoing.get(approval)));
+      Set<String> visited = new HashSet<>();
+      while (!pending.isEmpty()) {
+        String node = pending.pop();
+        if (approvals.contains(node)) {
+          throw BadRequestException.of(
+              String.format(
+                  "Workflow '%s': user approval tasks '%s' and '%s' are on the same path. In a "
+                      + "workflow that holds edits each path has one approval task, which "
+                      + "publishes or discards the edit.",
+                  workflowDefinition.getName(), approval, node));
+        }
+        if (visited.add(node)) {
+          pending.addAll(listOrEmpty(outgoing.get(node)));
+        }
+      }
+    }
+  }
+
+  // An edit is held until an approval task publishes or discards it, so a run that ends without
+  // passing one would leave the edit pending.
+  private static void requireApprovalOnEveryPath(
+      WorkflowDefinition workflowDefinition,
+      Set<String> approvals,
+      Map<String, List<String>> outgoing) {
+    Deque<String> pending = new ArrayDeque<>(nodeNamesOfSubType(workflowDefinition, "startEvent"));
+    Set<String> ends = new HashSet<>(nodeNamesOfSubType(workflowDefinition, "endEvent"));
+    Set<String> visited = new HashSet<>();
+    String unsettledEnd = null;
+    while (!pending.isEmpty() && unsettledEnd == null) {
+      String node = pending.pop();
+      if (ends.contains(node)) {
+        unsettledEnd = node;
+      } else if (!approvals.contains(node) && visited.add(node)) {
+        pending.addAll(listOrEmpty(outgoing.get(node)));
+      }
+    }
+    if (unsettledEnd != null) {
+      throw BadRequestException.of(
+          String.format(
+              "Workflow '%s' holds edits for approval, but a path reaches '%s' without a user "
+                  + "approval task. Every path needs one to publish or discard the held edit.",
+              workflowDefinition.getName(), unsettledEnd));
+    }
+  }
+
+  private static Map<String, List<String>> outgoingNodes(WorkflowDefinition workflowDefinition) {
+    Map<String, List<String>> outgoing = new HashMap<>();
+    for (EdgeDefinition edge : listOrEmpty(workflowDefinition.getEdges())) {
+      outgoing.computeIfAbsent(edge.getFrom(), key -> new ArrayList<>()).add(edge.getTo());
+    }
+    return outgoing;
+  }
+
+  private static List<String> nodeNamesOfSubType(
+      WorkflowDefinition workflowDefinition, String subType) {
+    return listOrEmpty(workflowDefinition.getNodes()).stream()
+        .filter(node -> subType.equals(node.getSubType()))
+        .map(WorkflowNodeDefinitionInterface::getName)
+        .toList();
+  }
+
+  // Change requests are submitted by edits, and hook workflows start only from them.
+  private void validateHookTrigger(WorkflowDefinition workflowDefinition) {
+    JsonNode trigger = JsonUtils.valueToTree(workflowDefinition.getTrigger());
+    boolean updated = false;
+    for (JsonNode event : trigger.path("config").path("events")) {
+      updated = updated || "Updated".equals(event.asText());
+    }
+    if (!"eventBasedEntity".equals(trigger.path("type").asText(null)) || !updated) {
+      throw BadRequestException.of(
+          "Workflow '%s' reviews change requests, so it must use an eventBasedEntity trigger on the Updated event"
+              .formatted(workflowDefinition.getName()));
+    }
+  }
+
+  // Hook workflows are evaluated by the RuleEngine at admission; an Elasticsearch query filter
+  // would
+  // be silently ignored there, so it is rejected instead.
+  private void validateJsonLogicFilter(WorkflowDefinition workflowDefinition) {
+    JsonNode filter =
+        JsonUtils.valueToTree(workflowDefinition.getTrigger()).path("config").path("filter");
+    List<String> logics = new ArrayList<>();
+    filter.fields().forEachRemaining(entry -> logics.add(entry.getValue().asText()));
+    if (filter.isTextual()) {
+      logics.add(filter.asText());
+    }
+    for (String logic : logics) {
+      if (isElasticsearchQuery(logic)) {
+        throw BadRequestException.of(
+            "Workflow '%s': approval workflow filters must be JSON Logic; Elasticsearch query filters are not supported"
+                .formatted(workflowDefinition.getName()));
+      }
+    }
+  }
+
+  private static boolean isElasticsearchQuery(String logic) {
+    boolean query = false;
+    if (logic != null && logic.trim().startsWith("{")) {
+      JsonNode parsed = JsonUtils.readTree(logic);
+      query = parsed.has("query") || parsed.has("bool");
+    }
+    return query;
   }
 
   /**
@@ -276,6 +662,37 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     validateBatchExecution(workflowDefinition);
     // Provider capabilities determine the entity types a sink can sync
     validateSinkEntityTypes(workflowDefinition);
+  }
+
+  /**
+   * Rejects a recognizer-feedback node deployed without an {@code inputNamespaceMap}: its delegate
+   * dereferences the deserialized {@code recognizerFeedback} variable and NPEs when the map is
+   * absent. Gated to creation and graph-changing updates (see {@link #changesWorkflowGraph}) so a
+   * stored definition that predates this rule can still be edited for unrelated fields; the
+   * runtime null-guard in the delegates remains as a safety net for those older definitions.
+   */
+  private static void validateRecognizerFeedbackInputNamespaceMap(
+      WorkflowDefinition workflowDefinition) {
+    if (workflowDefinition.getNodes() == null || workflowDefinition.getNodes().isEmpty()) {
+      return;
+    }
+    for (WorkflowNodeDefinitionInterface node : workflowDefinition.getNodes()) {
+      if (!RECOGNIZER_FEEDBACK_NODE_SUBTYPES.contains(node.getSubType())) {
+        continue;
+      }
+      Map<String, String> inputNamespaceMap =
+          JsonUtils.readOrConvertValue(node.getInputNamespaceMap(), Map.class);
+      if (inputNamespaceMap == null) {
+        throw BadRequestException.of(
+            String.format(
+                "Invalid Workflow: Node '%s' of subType '%s' requires an inputNamespaceMap that "
+                    + "maps recognizerFeedback (and the related inputs) to a namespace, but the "
+                    + "inputNamespaceMap was omitted; provide an inputNamespaceMap with at least "
+                    + "{\"relatedEntity\":\"global\", \"updatedBy\":\"global\", "
+                    + "\"triggeringObjectId\":\"global\", \"recognizerFeedback\":\"global\"}",
+                node.getName(), node.getSubType()));
+      }
+    }
   }
 
   /** Checked on write only: a stored definition that fails it is still deployed and run. */
@@ -331,6 +748,77 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
               "Workflow '%s' conditional edge '%s' -> '%s' has an invalid source node reference; "
                   + "allowed characters: letters, digits, '_'",
               workflowName, edge.getFrom(), edge.getTo()));
+    }
+  }
+
+  // These nodes' names land in JUEL code position through their namespaced process variables
+  // (e.g. ${<node>_result == ...}) on flows that exist regardless of edge conditionality, so their
+  // names must read as variable references even when their edges are unconditional.
+  private static final Set<String> NODE_NAMES_INTERPOLATED_INTO_EXPRESSIONS =
+      Set.of(USER_APPROVAL_TASK, CREATE_AND_RUN_INGESTION_PIPELINE_TASK);
+
+  /**
+   * Beyond conditional-edge values ({@link #validateEdgeConditions}), the BPMN builders interpolate
+   * node names (namespaced process-variable prefixes) and expiry-timer process-variable names into
+   * JUEL expressions. Validate every expression-bearing field so a definition is rejected with a
+   * 400 at write time instead of failing (or worse, deploying) at build time.
+   */
+  static void validateExpressionInterpolation(WorkflowDefinition workflowDefinition) {
+    if (workflowDefinition.getNodes() == null) {
+      return;
+    }
+    String workflowName = workflowDefinition.getName();
+    for (WorkflowNodeDefinitionInterface node : workflowDefinition.getNodes()) {
+      if (NODE_NAMES_INTERPOLATED_INTO_EXPRESSIONS.contains(node.getSubType())
+          && !WorkflowExpressionValidator.isSafeNodeReference(node.getName())) {
+        throw BadRequestException.of(
+            String.format(
+                "Workflow '%s' node '%s' of type '%s' is referenced inside generated expressions; "
+                    + "its name must only contain letters, digits and '_'",
+                workflowName, node.getName(), node.getSubType()));
+      }
+      if (USER_APPROVAL_TASK.equals(node.getSubType())
+          && node instanceof UserApprovalTaskDefinition userTask
+          && userTask.getConfig() != null) {
+        checkExpressionVariables(
+            workflowName, node.getName(), userTask.getConfig().getExpiryTimer());
+      }
+    }
+  }
+
+  private static void checkExpressionVariables(
+      String workflowName, String nodeName, ExpiryTimer expiryTimer) {
+    if (expiryTimer == null) {
+      return;
+    }
+    for (TimerField field : TimerField.values()) {
+      String variableName = field.get(expiryTimer);
+      if (!nullOrEmpty(variableName)
+          && !WorkflowExpressionValidator.isSafeExpressionVariable(variableName)) {
+        throw BadRequestException.of(
+            String.format(
+                "Workflow '%s' node '%s' has an expiryTimer.%s that is not a bare "
+                    + "process-variable name (letters, digits, '_', starting with a letter or "
+                    + "underscore, not a reserved word): '%s'",
+                workflowName, nodeName, field.label, variableName));
+      }
+    }
+  }
+
+  private enum TimerField {
+    DATE_VARIABLE("dateVariable", ExpiryTimer::getDateVariable),
+    DURATION_VARIABLE("durationVariable", ExpiryTimer::getDurationVariable);
+
+    private final String label;
+    private final Function<ExpiryTimer, String> getter;
+
+    TimerField(String label, Function<ExpiryTimer, String> getter) {
+      this.label = label;
+      this.getter = getter;
+    }
+
+    String get(ExpiryTimer expiryTimer) {
+      return getter.apply(expiryTimer);
     }
   }
 
@@ -517,13 +1005,15 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     String workflowName = workflow.getName();
 
     try {
-      // Suspend all active process instances for this workflow
+      // New runs stop; runs already open keep going so their tasks can still be decided
       WorkflowHandler.getInstance().suspendWorkflow(workflowName);
 
-      workflow.setSuspended(true);
+      // updatedAt moves the definition epoch, so every server drops its cached approval rules.
+      workflow.withSuspended(true).withUpdatedAt(System.currentTimeMillis());
       dao.update(workflow);
       EntityRepository.invalidateCacheForEntity(
           entityType, workflow.getId(), workflow.getFullyQualifiedName());
+      GovernanceApprovalRegistry.invalidate();
       EntityStatusWorkflows.invalidate();
       LOG.info("Suspended workflow '{}' in Flowable engine", workflowName);
     } catch (IllegalArgumentException e) {
@@ -546,10 +1036,12 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
       // Resume all suspended process instances for this workflow
       WorkflowHandler.getInstance().resumeWorkflow(workflowName);
 
-      workflow.setSuspended(false);
+      workflow.withSuspended(false).withUpdatedAt(System.currentTimeMillis());
       dao.update(workflow);
       EntityRepository.invalidateCacheForEntity(
           entityType, workflow.getId(), workflow.getFullyQualifiedName());
+      GovernanceApprovalRegistry.invalidate();
+      ChangeRequestService.redeliverStuck(workflow.getId());
       EntityStatusWorkflows.invalidate();
 
       // Log the resumption
@@ -844,13 +1336,15 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
         }
 
         if (USER_APPROVAL_TASK.equals(node.getSubType())) {
+          validatePartialDecisions(workflowDefinition, node, outgoingEdges);
+          List<EdgeDefinition> decisionEdges = outgoingEdges;
           List<String> configuredTransitions = getConfiguredUserApprovalTransitions(node);
           if (!configuredTransitions.isEmpty()) {
             validateUserApprovalTransitions(
-                workflowName, node.getNodeDisplayName(), configuredTransitions, outgoingEdges);
+                workflowName, node.getNodeDisplayName(), configuredTransitions, decisionEdges);
             continue;
           }
-          validateApprovalConditions(workflowName, node.getNodeDisplayName(), outgoingEdges);
+          validateApprovalConditions(workflowName, node.getNodeDisplayName(), decisionEdges);
           continue;
         }
 
@@ -903,6 +1397,54 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
                   + "Add sequence flows with conditions for both outcomes to prevent workflow execution errors.",
               workflowName, nodeDisplayName));
     }
+  }
+
+  private static final Set<String> PARTIAL_DECISION_CONDITIONS =
+      Set.of(ReviewOutcome.PARTIAL_APPROVE.transition(), ReviewOutcome.PARTIAL_REJECT.transition());
+
+  /**
+   * Partial decisions publish or drop a change request's changes one by one inside the approval
+   * step, so only a workflow in Enforce approval mode can allow them, and the step still leaves the
+   * workflow only through its approve and reject edges.
+   */
+  private static void validatePartialDecisions(
+      WorkflowDefinition workflowDefinition,
+      WorkflowNodeDefinitionInterface node,
+      List<EdgeDefinition> outgoingEdges) {
+    if (allowsPartialDecisions(node)
+        && !GovernanceApprovalRegistry.holdsChanges(workflowDefinition)) {
+      throw BadRequestException.of(
+          String.format(
+              "Workflow '%s': User approval task '%s' allows partial decisions, which only a "
+                  + "workflow in Enforce approval mode supports",
+              workflowDefinition.getName(), node.getNodeDisplayName()));
+    }
+    outgoingEdges.stream()
+        .map(EdgeDefinition::getCondition)
+        .filter(Objects::nonNull)
+        .map(String::trim)
+        .filter(
+            condition -> PARTIAL_DECISION_CONDITIONS.stream().anyMatch(condition::equalsIgnoreCase))
+        .findFirst()
+        .ifPresent(
+            condition -> {
+              throw BadRequestException.of(
+                  String.format(
+                      "Workflow '%s': User approval task '%s' has a '%s' sequence flow; partial "
+                          + "decisions are handled inside the approval step, which leaves only "
+                          + "through its approve and reject flows",
+                      workflowDefinition.getName(), node.getNodeDisplayName(), condition));
+            });
+  }
+
+  @SuppressWarnings("unchecked")
+  private static boolean allowsPartialDecisions(WorkflowNodeDefinitionInterface node) {
+    boolean allowed = false;
+    if (node.getConfig() != null) {
+      Map<String, Object> config = JsonUtils.readOrConvertValue(node.getConfig(), Map.class);
+      allowed = Boolean.TRUE.equals(config.get("allowPartialDecisions"));
+    }
+    return allowed;
   }
 
   private static final Set<String> APPROVE_CONDITIONS =

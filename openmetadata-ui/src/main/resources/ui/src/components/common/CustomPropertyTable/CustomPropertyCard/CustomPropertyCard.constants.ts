@@ -15,7 +15,7 @@ import {
   Calendar,
   Clock,
   Code01,
-  Database01,
+  Database,
   Hash02,
   Hourglass01,
   Link01,
@@ -110,13 +110,13 @@ export const CUSTOM_PROPERTY_TYPE_META: Record<string, CustomPropertyTypeMeta> =
       emptyActionLabelKey: 'label.add-link',
     },
     entityReference: {
-      icon: Database01,
+      icon: Database,
       color: 'indigo',
       labelKey: 'label.entity-ref',
       emptyActionLabelKey: 'label.add-reference',
     },
     entityReferenceList: {
-      icon: Database01,
+      icon: Database,
       color: 'indigo',
       labelKey: 'label.entity-ref-list',
       emptyActionLabelKey: 'label.add-reference',
@@ -150,6 +150,15 @@ export const CUSTOM_PROPERTY_TYPE_META: Record<string, CustomPropertyTypeMeta> =
       isWide: true,
     },
   };
+
+// Half-width ("compact") cards keep title, description and value on one line
+// and share one minimum height (icon row 40px + one-line value or empty state
+// 38px + padding and border), so collapsed cards line up across a row.
+export const COMPACT_CARD_CLASS = 'tw:min-h-32';
+
+// Design spec: 20px tall header badges (18px line + 1px border each side).
+export const HEADER_BADGE_CLASS =
+  'tw:py-px tw:px-[7px] tw:leading-[18px] tw:font-medium';
 
 // Full class strings (not interpolated) so Tailwind can see them at build time.
 export const TYPE_ICON_TILE_CLASS: Record<CustomPropertyTypeColor, string> = {

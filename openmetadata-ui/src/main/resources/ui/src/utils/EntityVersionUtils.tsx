@@ -16,6 +16,7 @@ import { get, isEmpty, isObject, startCase, toString } from 'lodash';
 import type { ReactNode } from 'react';
 import { Fragment, lazy } from 'react';
 import withSuspenseFallback from '../components/AppRouter/withSuspenseFallback';
+import type { EntityVersionButtonProps } from '../components/Entity/EntityVersionTimeLine/EntityVersionTimeline.interface';
 import { VersionButton } from '../components/Entity/EntityVersionTimeLine/VersionButton';
 import { NO_DATA_PLACEHOLDER } from '../constants/constants';
 import { TabSpecificField } from '../enums/entity.enum';
@@ -30,6 +31,7 @@ import {
   getChangedEntityNewValue,
   getChangedEntityOldValue,
   getDiffByFieldName,
+  parseVersionDiffObject,
 } from './EntityDiffPureUtils';
 import {
   getAddedDiffElement,
@@ -172,20 +174,35 @@ export const getSummary = ({
   );
 };
 
+type RenderVersionButtonOptions = {
+  hasNext?: boolean;
+  versionLabels?: ReadonlyMap<number, string>;
+};
+
 export const renderVersionButton = (
   version: string,
   current: string,
   versionHandler: (version: string) => void,
-  className?: string
+  className?: string,
+  { hasNext, versionLabels }: RenderVersionButtonOptions = {}
 ) => {
-  const currV = JSON.parse(version);
+  const currV =
+    parseVersionDiffObject<EntityVersionButtonProps['version']>(version);
+
+  if (
+    isEmpty(currV) ||
+    (typeof currV.version !== 'string' && typeof currV.version !== 'number') ||
+    !Number.isFinite(Number.parseFloat(toString(currV.version)))
+  ) {
+    return null;
+  }
 
   const majorVersionChecks = () => {
     return Pure.isMajorVersion(
-      Number.parseFloat(currV?.changeDescription?.previousVersion)
+      Number.parseFloat(toString(currV?.changeDescription?.previousVersion))
         .toFixed(1)
         .toString(),
-      Number.parseFloat(currV?.version).toFixed(1).toString()
+      Number.parseFloat(toString(currV?.version)).toFixed(1).toString()
     );
   };
 
@@ -193,7 +210,9 @@ export const renderVersionButton = (
     <Fragment key={currV.version}>
       <VersionButton
         className={className}
+        hasNext={hasNext}
         isMajorVersion={majorVersionChecks()}
+        label={versionLabels?.get(Number(currV.version))}
         selected={toString(currV.version) === current}
         summary={getSummary({
           changeDescription: currV.changeDescription,
@@ -279,7 +298,7 @@ export const getParameterValueDiffRows = (
         <Typography className="right-panel-label">
           {startCase(sqlParamDiff.name)}
         </Typography>
-        <div className="m-t-sm version-sql-expression-container">
+        <div className="tw:mt-3 tw:whitespace-pre-wrap tw:rounded-sm tw:bg-utility-gray-100 tw:p-3 tw:font-mono">
           {getDiffDisplayValue(sqlParamDiff)}
         </div>
       </>

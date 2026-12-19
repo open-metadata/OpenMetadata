@@ -37,9 +37,38 @@ public final class OntologyChangeSetValidator {
       throw new BadRequestException(
           "Ontology change set undoCursor must be between 0 and " + operations.size());
     }
-    validateOperations(operations, cursor, plannedTermIds(operations));
+    if (changeSet.getOntology() != null) {
+      NativeOntologyChanges.validate(changeSet, cursor);
+    } else {
+      validateOperations(operations, cursor, plannedTermIds(operations));
+    }
+    operations.forEach(OntologyChangeSetValidator::normalizeSupport);
     changeSet.setOperations(operations);
     changeSet.setUndoCursor(cursor);
+  }
+
+  /**
+   * What an operation may carry beside its payload. A basis says where a shape comes from, so only
+   * a shape operation takes one. The count of withheld evidence belongs to a read and is dropped,
+   * so it is never stored. An empty evidence list is stored as no evidence, so the two never
+   * differ in a recorded change.
+   */
+  private static void normalizeSupport(final OntologyChangeOperation operation) {
+    if (operation.getBasis() != null
+        && operation.getOperationType() != OntologyChangeOperationType.UPSERT_SHAPE) {
+      throw invalid(operation, "only a shape operation carries a basis");
+    }
+    final boolean incomplete =
+        listOrEmpty(operation.getEvidence()).stream()
+            .anyMatch(
+                entry -> entry == null || entry.getTableId() == null || entry.getKind() == null);
+    if (incomplete) {
+      throw invalid(operation, "every evidence entry names a table and a kind");
+    }
+    if (listOrEmpty(operation.getEvidence()).isEmpty()) {
+      operation.setEvidence(null);
+    }
+    operation.setWithheldEvidenceCount(null);
   }
 
   private static void validateOperations(
@@ -150,13 +179,16 @@ public final class OntologyChangeSetValidator {
     return requirement;
   }
 
-  private static int payloadCount(final OntologyChangeOperation operation) {
+  static int payloadCount(final OntologyChangeOperation operation) {
     int count = operation.getTerm() == null ? 0 : 1;
     count += operation.getGlossary() == null ? 0 : 1;
     count += operation.getRelationship() == null ? 0 : 1;
-    count += operation.getAttribute() == null ? 0 : 1;
     count += operation.getMapping() == null ? 0 : 1;
     count += operation.getAxiom() == null ? 0 : 1;
+    count += operation.getConcept() == null ? 0 : 1;
+    count += operation.getProperty() == null ? 0 : 1;
+    count += operation.getBinding() == null ? 0 : 1;
+    count += operation.getShape() == null ? 0 : 1;
     return count;
   }
 
@@ -168,9 +200,7 @@ public final class OntologyChangeSetValidator {
           case GLOSSARY -> operation.getGlossary() != null;
           case TERM -> operation.getTerm() != null;
           case RELATIONSHIP -> operation.getRelationship() != null;
-          case ATTRIBUTE -> operation.getAttribute() != null;
           case MAPPING -> operation.getMapping() != null;
-          case AXIOM -> operation.getAxiom() != null;
         };
     return isPresent;
   }
@@ -179,9 +209,7 @@ public final class OntologyChangeSetValidator {
       final OntologyChangeOperation operation, final Set<UUID> plannedTermIds) {
     final boolean isCreate =
         operation.getOperationType() == OntologyChangeOperationType.CREATE_TERM
-            || operation.getOperationType() == OntologyChangeOperationType.CREATE_GLOSSARY
-            || (operation.getOperationType() == OntologyChangeOperationType.UPSERT_AXIOM
-                && operation.getTargetId() == null);
+            || operation.getOperationType() == OntologyChangeOperationType.CREATE_GLOSSARY;
     final boolean targetsPlannedTerm =
         operation.getTargetId() != null && plannedTermIds.contains(operation.getTargetId());
     if (isCreate && (operation.getTargetId() != null || operation.getBaseVersion() != null)) {
@@ -251,13 +279,8 @@ public final class OntologyChangeSetValidator {
       case UPDATE_TERM -> requireTarget(operation, operation.getTerm().getId(), "updated term");
       case ADD_RELATIONSHIP, UPDATE_RELATIONSHIP, DELETE_RELATIONSHIP -> requireTarget(
           operation, operation.getRelationship().getFromTerm().getId(), "relationship source");
-      case UPSERT_AXIOM -> validateAxiomTarget(operation);
-      case DELETE_TERM,
-          UPSERT_ATTRIBUTE,
-          DELETE_ATTRIBUTE,
-          UPSERT_MAPPING,
-          DELETE_MAPPING,
-          DELETE_AXIOM -> {}
+      case UPSERT_AXIOM -> throw invalid(operation, "axioms require an ontology");
+      case DELETE_TERM, UPSERT_MAPPING, DELETE_MAPPING, DELETE_AXIOM -> {}
     }
   }
 
@@ -269,13 +292,6 @@ public final class OntologyChangeSetValidator {
         || operation.getGlossary().getDescription() == null
         || operation.getGlossary().getDescription().isBlank()) {
       throw invalid(operation, "glossary name, fullyQualifiedName, and description are required");
-    }
-  }
-
-  private static void validateAxiomTarget(final OntologyChangeOperation operation) {
-    requireEntityId(operation, operation.getAxiom().getId(), "axiom");
-    if (operation.getTargetId() != null) {
-      requireTarget(operation, operation.getAxiom().getId(), "updated axiom");
     }
   }
 
@@ -299,17 +315,24 @@ public final class OntologyChangeSetValidator {
         switch (operationType) {
           case CREATE_GLOSSARY -> PayloadKind.GLOSSARY;
           case CREATE_TERM, UPDATE_TERM -> PayloadKind.TERM;
-          case DELETE_TERM, DELETE_AXIOM -> PayloadKind.NONE;
+          case DELETE_TERM -> PayloadKind.NONE;
           case ADD_RELATIONSHIP, UPDATE_RELATIONSHIP, DELETE_RELATIONSHIP -> PayloadKind
               .RELATIONSHIP;
-          case UPSERT_ATTRIBUTE, DELETE_ATTRIBUTE -> PayloadKind.ATTRIBUTE;
           case UPSERT_MAPPING, DELETE_MAPPING -> PayloadKind.MAPPING;
-          case UPSERT_AXIOM -> PayloadKind.AXIOM;
+          case UPSERT_CONCEPT,
+              DELETE_CONCEPT,
+              UPSERT_PROPERTY,
+              DELETE_PROPERTY,
+              UPSERT_AXIOM,
+              DELETE_AXIOM -> throw new BadRequestException(
+              "Axioms must be authored in an ontology, not a glossary change set");
+          case UPSERT_BINDING, UPSERT_SHAPE -> throw new BadRequestException(
+              "Bindings and shapes must be authored in an ontology, not a glossary change set");
         };
     return payloadKind;
   }
 
-  private static BadRequestException invalid(
+  static BadRequestException invalid(
       final OntologyChangeOperation operation, final String message) {
     return new BadRequestException(
         "Ontology operation '" + operation.getId() + "' is invalid: " + message);
@@ -320,8 +343,6 @@ public final class OntologyChangeSetValidator {
     GLOSSARY,
     TERM,
     RELATIONSHIP,
-    ATTRIBUTE,
-    MAPPING,
-    AXIOM
+    MAPPING
   }
 }

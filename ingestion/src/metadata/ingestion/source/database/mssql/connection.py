@@ -60,6 +60,7 @@ from metadata.ingestion.source.database.mssql.queries import (
     MSSQL_GET_DATABASE,
     MSSQL_TEST_GET_QUERIES,
     MSSQL_TEST_GET_QUERIES_FROM_QUERY_STORE,
+    MSSQL_TEST_GET_QUERIES_FROM_TABLE,
     MSSQL_TEST_GET_TABLES,
     MSSQL_TEST_GET_VIEWS,
 )
@@ -157,6 +158,26 @@ SQLSERVER_ERRORS = ErrorPack(
         "Insufficient privileges",
         fix="Grant the login SELECT on the objects the failing step reads (and VIEW SERVER STATE for query history).",
     ),
+    # Azure SQL DTU/vCore resource-governance throttling - not an auth or permission
+    # error. Verified against Microsoft's own error catalog (Azure SQL troubleshooting
+    # docs + a live `sys.messages` lookup): 10928 = per-database worker/request limit
+    # reached, 10936 = the same for an elastic pool, 10929 = server too busy to admit
+    # new requests for this database. pyodbc never exposes a number (see _mssql_number),
+    # so it needs the text fallback like every other pyodbc-reachable rule here. The
+    # reference URL in these messages has changed across SQL Server versions, so match
+    # on the stable message body instead.
+    when(
+        Matchers.any_of(
+            _sqlserver_errno(10928, 10929, 10936),
+            Matchers.contains("limit for the database is"),
+            Matchers.contains("limit for the elastic pool is"),
+            Matchers.contains("is currently too busy to support requests"),
+        )
+    ).diagnose(
+        "Azure SQL resource limit reached (throttled)",
+        fix="The database's DTU/vCore limit was reached. Reduce concurrent load or scale up the "
+        "Azure SQL database, then retry.",
+    ),
 )
 
 MSSQL_ERRORS = SQLSERVER_ERRORS.including(NETWORK_ERRORS)
@@ -244,9 +265,15 @@ class MssqlChecks:
 
     errors = MSSQL_ERRORS
 
-    def __init__(self, db: Borrowed[Engine], get_databases_statement: str) -> None:
+    def __init__(
+        self,
+        db: Borrowed[Engine],
+        get_databases_statement: str,
+        query_history_table: str | None = None,
+    ) -> None:
         self._db = db
         self.get_databases_statement = get_databases_statement
+        self.query_history_table = query_history_table
 
     @check(DatabaseStep.CheckAccess)
     def check_access(self) -> Evidence:
@@ -298,6 +325,9 @@ class MssqlChecks:
 
     @check(DatabaseStep.GetQueries)
     def get_queries(self) -> Evidence:
+        if self.query_history_table:
+            query = MSSQL_TEST_GET_QUERIES_FROM_TABLE.format(query_history_table=self.query_history_table)
+            return run_sql(self._db.client, query, lambda _: "query history accessible via the query history table")
         status = get_query_store_status(self._db.client)
         if status.enabled:
             query = MSSQL_TEST_GET_QUERIES_FROM_QUERY_STORE
@@ -387,4 +417,5 @@ class MssqlConnection(BaseConnection[MssqlConnectionConfig, Engine]):
         return MssqlChecks(
             db=self.borrow(),
             get_databases_statement=self._get_databases_statement(),
+            query_history_table=self.service_connection.queryHistoryTable,
         )

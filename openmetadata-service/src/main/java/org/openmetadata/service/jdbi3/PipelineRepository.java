@@ -19,23 +19,24 @@ import static org.openmetadata.schema.type.EventType.ENTITY_NO_CHANGE;
 import static org.openmetadata.schema.type.EventType.ENTITY_UPDATED;
 import static org.openmetadata.schema.type.Include.NON_DELETED;
 import static org.openmetadata.schema.type.Relationship.OWNS;
+import static org.openmetadata.service.Entity.FIELD_DESCRIPTION;
 import static org.openmetadata.service.Entity.FIELD_DISPLAY_NAME;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 import static org.openmetadata.service.Entity.FIELD_TAGS;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsGracefully;
-import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusive;
+import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusiveForUserAppliedTags;
 import static org.openmetadata.service.util.EntityUtil.taskMatch;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.base.Suppliers;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -44,11 +45,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.Triple;
-import org.jdbi.v3.core.statement.PreparedBatch;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Pipeline;
@@ -79,16 +82,18 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.PipelineStatusTimeSeriesDAO.PipelineStatusFilter;
+import org.openmetadata.service.jdbi3.PipelineStatusTimeSeriesDAO.RunCursor;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfUpdater;
-import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.resources.pipelines.PipelineResource;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
+import org.openmetadata.service.util.EntityFieldPath;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
-import org.openmetadata.service.util.JsonStorageUtils;
+import org.openmetadata.service.util.PipelineStatusUtils;
 import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
@@ -97,7 +102,9 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
   private static final String PIPELINE_UPDATE_FIELDS = "tasks";
   private static final String PIPELINE_PATCH_FIELDS = "tasks";
   private static final Set<String> CHANGE_SUMMARY_FIELDS = Set.of("tasks.description");
-  public static final String PIPELINE_STATUS_EXTENSION = "pipeline.pipelineStatus";
+
+  /** The most pipeline statuses one read loads, and so the largest page the status list serves. */
+  public static final int MAX_PIPELINE_STATUS_PAGE_SIZE = 1000;
 
   public PipelineRepository() {
     super(
@@ -243,11 +250,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
   }
 
   private PipelineStatus getPipelineStatus(Pipeline pipeline) {
-    PipelineStatus status =
-        JsonUtils.readValue(
-            getLatestExtensionFromTimeSeries(
-                pipeline.getFullyQualifiedName(), PIPELINE_STATUS_EXTENSION),
-            PipelineStatus.class);
+    PipelineStatus status = getLatestPipelineStatus(pipeline.getId());
 
     if (status != null && status.getTaskStatus() != null && !status.getTaskStatus().isEmpty()) {
       status
@@ -266,18 +269,31 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     return status;
   }
 
+  /** The execution that started last (ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time). */
+  private PipelineStatus getLatestPipelineStatus(UUID pipelineId) {
+    return JsonUtils.readValue(
+        runs().getLatestPipelineStatus(pipelineId.toString()), PipelineStatus.class);
+  }
+
+  private PipelineStatusTimeSeriesDAO runs() {
+    return daoCollection.pipelineStatusTimeSeriesDao();
+  }
+
+  private boolean isLatestRun(UUID pipelineId, PipelineStatus status) {
+    PipelineStatus latest = getLatestPipelineStatus(pipelineId);
+    return latest != null && latest.getTimestamp().equals(status.getTimestamp());
+  }
+
   public RestUtil.PutResponse<?> addPipelineStatus(String fqn, PipelineStatus pipelineStatus) {
     // Validate the request content
     Pipeline pipeline = daoCollection.pipelineDAO().findEntityByName(fqn);
     pipeline.setService(getContainer(pipeline.getId()));
 
     // validate all the Tasks
-    for (Status taskStatus : listOrEmpty(pipelineStatus.getTaskStatus())) {
-      validateTask(pipeline, taskStatus.getName());
-    }
+    validateTasks(pipeline, List.of(pipelineStatus));
+    PipelineStatusUtils.withStartTime(pipelineStatus);
 
-    StatusChange statusChange =
-        resolveStatusChange(pipeline.getFullyQualifiedName(), pipelineStatus);
+    StatusChange statusChange = resolveStatusChange(pipeline.getId(), pipelineStatus);
     if (statusChange.outcome() == StatusOutcome.UNCHANGED) {
       // A re-sent identical status writes nothing: every ES call here forces a segment refresh, and
       // ENTITY_NO_CHANGE keeps ChangeEventHandler from emitting an event the alert would fire on.
@@ -285,43 +301,31 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
           Response.Status.OK, pipeline.withPipelineStatus(pipelineStatus), ENTITY_NO_CHANGE);
     }
 
-    if (statusChange.outcome() == StatusOutcome.UPDATED) {
-      daoCollection
-          .entityExtensionTimeSeriesDao()
-          .update(
-              pipeline.getFullyQualifiedName(),
-              PIPELINE_STATUS_EXTENSION,
-              JsonUtils.pojoToJson(pipelineStatus),
-              pipelineStatus.getTimestamp());
-    } else {
-      storeTimeSeries(
-          pipeline.getFullyQualifiedName(),
-          PIPELINE_STATUS_EXTENSION,
-          "pipelineStatus",
-          JsonUtils.pojoToJson(pipelineStatus));
-    }
+    runs().upsert(pipeline.getId().toString(), List.of(JsonUtils.pojoToJson(pipelineStatus)));
 
     applyStatusChange(pipeline, pipelineStatus, statusChange.previous());
 
-    // Store PROV-O execution details in RDF
-    if (RdfUpdater.isEnabled()) {
-      storePipelineExecutionInRdf(pipeline, pipelineStatus);
-    }
+    // PROV-O execution details reach RDF through the durable live-write queue.
+    RdfUpdater.recordPipelineExecution(pipeline.getId(), pipelineStatus.getTimestamp());
 
     // Index pipeline execution in Elasticsearch for analytics
     try {
-      indexPipelineExecutionInES(pipeline, pipelineStatus);
+      indexPipelineExecutionInES(
+          PipelineExecutionIndex.withAccessFields(pipeline.getEntityReference()), pipelineStatus);
     } catch (Exception e) {
       LOG.error("Failed to index pipeline execution in Elasticsearch", e);
       // Don't fail the entire operation if ES indexing fails
     }
 
-    // Update the pipeline's own ES index with latest status
-    searchRepository.updateEntityIndex(pipeline);
-    searchRepository
-        .getSearchClient()
-        .reindexAcrossIndices(
-            "upstreamLineage.pipeline.fullyQualifiedName", pipeline.getEntityReference());
+    // The pipeline's document holds its latest run only. An older run, such as a backfill of a past
+    // slot, still returns ENTITY_UPDATED, so its change event and alerts are unaffected.
+    if (isLatestRun(pipeline.getId(), pipelineStatus)) {
+      searchRepository.updateEntityIndex(pipeline);
+      searchRepository
+          .getSearchClient()
+          .reindexAcrossIndices(
+              "upstreamLineage.pipeline.fullyQualifiedName", pipeline.getEntityReference());
+    }
 
     return new RestUtil.PutResponse<>(
         Response.Status.OK,
@@ -343,30 +347,28 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
     Map<Long, PipelineStatus> stored = loadStoredStatuses(pipeline, incoming);
     List<PipelineStatus> written = new ArrayList<>();
-    List<String> changeEvents = new ArrayList<>();
-
-    // incoming is ordered oldest first, so change events are emitted chronologically.
     for (PipelineStatus status : incoming) {
       StatusChange statusChange = resolveStatusChange(stored.get(status.getTimestamp()), status);
-      if (statusChange.outcome() == StatusOutcome.UNCHANGED) {
-        continue;
+      if (statusChange.outcome() != StatusOutcome.UNCHANGED) {
+        written.add(status);
       }
-      written.add(status);
-      buildStatusChangeEvent(pipeline, status, statusChange.previous(), updatedBy)
-          .ifPresent(changeEvents::add);
     }
-
-    PipelineStatus latestStatus = incoming.getLast();
-    boolean latestChanged =
-        !written.isEmpty() && written.getLast().getTimestamp().equals(latestStatus.getTimestamp());
 
     if (!written.isEmpty()) {
-      bulkUpsertPipelineStatuses(pipeline.getFullyQualifiedName(), written);
+      runs()
+          .upsert(
+              pipeline.getId().toString(), written.stream().map(JsonUtils::pojoToJson).toList());
       searchRepository.bulkIndexPipelineExecutions(pipeline, written);
-      if (RdfUpdater.isEnabled()) {
-        written.forEach(status -> storePipelineExecutionInRdf(pipeline, status));
-      }
+      written.forEach(
+          status -> RdfUpdater.recordPipelineExecution(pipeline.getId(), status.getTimestamp()));
     }
+
+    // The latest run is decided across the whole history, not this request: a batch of backfilled
+    // past runs does not replace a run that started later.
+    PipelineStatus latestStatus = getLatestPipelineStatus(pipeline.getId());
+    boolean latestChanged =
+        latestStatus != null
+            && written.stream().anyMatch(s -> s.getTimestamp().equals(latestStatus.getTimestamp()));
 
     if (latestChanged) {
       applyStatusChange(pipeline, latestStatus, stored.get(latestStatus.getTimestamp()));
@@ -375,7 +377,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
     // This endpoint emits one change event per status, which the response filter cannot do, so the
     // repository owns emission and ENTITY_NO_CHANGE stops the filter adding a duplicate.
-    insertChangeEventsInChunks(changeEvents);
+    insertStatusChangeEvents(pipeline, written, stored, updatedBy);
 
     return new RestUtil.PutResponse<>(
         Response.Status.OK, pipeline.withPipelineStatus(latestStatus), ENTITY_NO_CHANGE);
@@ -384,32 +386,34 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
   private static List<PipelineStatus> dedupeByTimestamp(List<PipelineStatus> pipelineStatuses) {
     Map<Long, PipelineStatus> byTimestamp = new LinkedHashMap<>();
     for (PipelineStatus status : listOrEmpty(pipelineStatuses)) {
-      byTimestamp.put(status.getTimestamp(), status);
+      byTimestamp.put(status.getTimestamp(), PipelineStatusUtils.withStartTime(status));
     }
-    return byTimestamp.values().stream()
-        .sorted(Comparator.comparing(PipelineStatus::getTimestamp))
-        .toList();
+    return byTimestamp.values().stream().sorted(BY_RUN_START).toList();
   }
 
-  private void validateTasks(Pipeline pipeline, List<PipelineStatus> statuses) {
-    Set<String> validatedTasks = new HashSet<>();
+  static void validateTasks(Pipeline pipeline, List<PipelineStatus> statuses) {
+    Set<String> taskNames = new HashSet<>();
+    for (Task task : listOrEmpty(pipeline.getTasks())) {
+      taskNames.add(task.getName());
+    }
     for (PipelineStatus status : statuses) {
       for (Status taskStatus : listOrEmpty(status.getTaskStatus())) {
-        if (validatedTasks.add(taskStatus.getName())) {
-          validateTask(pipeline, taskStatus.getName());
+        if (!taskNames.contains(taskStatus.getName())) {
+          throw new IllegalArgumentException("Invalid task name " + taskStatus.getName());
         }
       }
     }
   }
 
-  private Map<Long, PipelineStatus> loadStoredStatuses(
-      Pipeline pipeline, List<PipelineStatus> incoming) {
-    long from = incoming.getFirst().getTimestamp();
-    long to = incoming.getLast().getTimestamp();
+  Map<Long, PipelineStatus> loadStoredStatuses(Pipeline pipeline, List<PipelineStatus> incoming) {
+    // Only the rows this request can overwrite: the span between its first and last timestamp is
+    // the caller's choice, so it can cover the whole history.
+    List<Long> timestamps = incoming.stream().map(PipelineStatus::getTimestamp).toList();
     Map<Long, PipelineStatus> stored = new HashMap<>();
     for (String json :
-        getResultsFromAndToTimestamps(
-            pipeline.getFullyQualifiedName(), PIPELINE_STATUS_EXTENSION, from, to)) {
+        daoCollection
+            .pipelineStatusTimeSeriesDao()
+            .listAtTimestamps(pipeline.getId().toString(), timestamps)) {
       PipelineStatus status = JsonUtils.readValue(json, PipelineStatus.class);
       stored.put(status.getTimestamp(), status);
     }
@@ -425,10 +429,42 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     return buildChangeEventJsonForBulkOperation(snapshot, ENTITY_UPDATED, updatedBy);
   }
 
-  private void insertChangeEventsInChunks(List<String> changeEvents) {
-    for (int i = 0; i < changeEvents.size(); i += CHANGE_EVENT_CHUNK_SIZE) {
-      insertChangeEventsBatch(
-          changeEvents.subList(i, Math.min(i + CHANGE_EVENT_CHUNK_SIZE, changeEvents.size())));
+  /**
+   * Inserts one change event per written status. Every event embeds the whole pipeline, so each
+   * chunk is inserted before the next is built: a request holds one chunk of events, not one event
+   * per status.
+   */
+  void insertStatusChangeEvents(
+      Pipeline pipeline,
+      List<PipelineStatus> written,
+      Map<Long, PipelineStatus> stored,
+      String updatedBy) {
+    ChangeEventChunk chunk = new ChangeEventChunk();
+    // written is ordered oldest first, so change events are emitted chronologically.
+    for (PipelineStatus status : written) {
+      buildStatusChangeEvent(pipeline, status, stored.get(status.getTimestamp()), updatedBy)
+          .ifPresent(chunk::add);
+    }
+    chunk.flush();
+  }
+
+  /** Change events waiting to be inserted, flushed once they reach a count or a size. */
+  private final class ChangeEventChunk {
+    private List<String> events = new ArrayList<>();
+    private long chars;
+
+    void add(String event) {
+      events.add(event);
+      chars += event.length();
+      if (events.size() >= CHANGE_EVENT_CHUNK_SIZE || chars >= MAX_CHANGE_EVENT_CHUNK_CHARS) {
+        flush();
+      }
+    }
+
+    void flush() {
+      insertChangeEventsBatch(events);
+      events = new ArrayList<>();
+      chars = 0;
     }
   }
 
@@ -454,12 +490,22 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
   private static final int CHANGE_EVENT_CHUNK_SIZE = 100;
 
+  /**
+   * About 8 MB of change-event JSON per insert, so a large pipeline's events go out a few at a time
+   * (ADR:2026-11-05-bulk-status-change-events-are-inserted-a-chunk-at-a-time).
+   */
+  static final long MAX_CHANGE_EVENT_CHUNK_CHARS = 8L * 1024 * 1024;
+
+  /** Oldest run first, in the order the database ranks runs. */
+  private static final Comparator<PipelineStatus> BY_RUN_START =
+      Comparator.comparingLong(PipelineStatusUtils::runStartTime)
+          .thenComparing(PipelineStatus::getTimestamp);
+
   private static final Comparator<Status> BY_TASK_NAME =
       Comparator.comparing(Status::getName, Comparator.nullsFirst(String::compareTo));
 
-  private StatusChange resolveStatusChange(String pipelineFqn, PipelineStatus incoming) {
-    String storedJson =
-        getExtensionAtTimestamp(pipelineFqn, PIPELINE_STATUS_EXTENSION, incoming.getTimestamp());
+  private StatusChange resolveStatusChange(UUID pipelineId, PipelineStatus incoming) {
+    String storedJson = runs().getAtTimestamp(pipelineId.toString(), incoming.getTimestamp());
     return resolveStatusChange(
         storedJson == null ? null : JsonUtils.readValue(storedJson, PipelineStatus.class),
         incoming);
@@ -510,39 +556,6 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     return change;
   }
 
-  private void bulkUpsertPipelineStatuses(String fqn, List<PipelineStatus> pipelineStatuses) {
-    String entityFQNHash = FullyQualifiedName.buildHash(fqn);
-    String sql;
-    if (Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())) {
-      sql =
-          "INSERT INTO entity_extension_time_series(entityFQNHash, extension, jsonSchema, json) "
-              + "VALUES (:entityFQNHash, :extension, :jsonSchema, :json) "
-              + "ON DUPLICATE KEY UPDATE json = VALUES(json)";
-    } else {
-      sql =
-          "INSERT INTO entity_extension_time_series(entityFQNHash, extension, jsonSchema, json) "
-              + "VALUES (:entityFQNHash, :extension, :jsonSchema, cast(:json as jsonb)) "
-              + "ON CONFLICT (entityFQNHash, extension, timestamp) DO UPDATE SET json = EXCLUDED.json";
-    }
-    Entity.getJdbi()
-        .useTransaction(
-            handle -> {
-              PreparedBatch batch = handle.prepareBatch(sql);
-              for (PipelineStatus pipelineStatus : pipelineStatuses) {
-                batch
-                    .bind("entityFQNHash", entityFQNHash)
-                    .bind("extension", PIPELINE_STATUS_EXTENSION)
-                    .bind("jsonSchema", "pipelineStatus")
-                    .bind(
-                        "json",
-                        JsonStorageUtils.sanitizeNulCharacters(
-                            JsonUtils.pojoToJson(pipelineStatus)))
-                    .add();
-              }
-              batch.execute();
-            });
-  }
-
   /**
    * Index a pipeline execution record in Elasticsearch for analytics queries.
    * Creates one document per execution with executionId, runtime, and status.
@@ -556,17 +569,18 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     Map<String, Object> doc = pipelineExecutionIndex.buildSearchIndexDoc();
     String docId = PipelineExecutionIndex.getDocumentId(pipeline, pipelineStatus);
     String docJson = JsonUtils.pojoToJson(doc);
-    String indexName =
-        searchRepository.routeToStagedIfActive(
+    List<String> indexNames =
+        searchRepository.writeIndexesFor(
             searchRepository.getIndexOrAliasName("pipeline_status_search_index"));
-
-    searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    for (String indexName : indexNames) {
+      searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    }
 
     LOG.debug(
-        "Indexed pipeline execution for {} with executionId {} to index {}",
+        "Indexed pipeline execution for {} with executionId {} to {}",
         pipeline.getFullyQualifiedName(),
         pipelineStatus.getExecutionId(),
-        indexName);
+        indexNames);
   }
 
   public Pipeline deletePipelineStatus(String fqn, Long timestamp) {
@@ -575,10 +589,9 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     pipeline.setService(getContainer(pipeline.getId()));
     PipelineStatus storedPipelineStatus =
         JsonUtils.readValue(
-            getExtensionAtTimestamp(fqn, PIPELINE_STATUS_EXTENSION, timestamp),
-            PipelineStatus.class);
+            runs().getAtTimestamp(pipeline.getId().toString(), timestamp), PipelineStatus.class);
     if (storedPipelineStatus != null) {
-      deleteExtensionAtTimestamp(fqn, PIPELINE_STATUS_EXTENSION, timestamp);
+      runs().deleteAtTimestamp(pipeline.getId().toString(), timestamp);
       pipeline.setPipelineStatus(storedPipelineStatus);
       return pipeline;
     }
@@ -587,163 +600,72 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
             "Failed to find pipeline status for %s at %s", pipeline.getName(), timestamp));
   }
 
-  private Long calculateActualDuration(PipelineStatus pipelineStatus) {
-    if (pipelineStatus.getTaskStatus() == null || pipelineStatus.getTaskStatus().isEmpty()) {
-      return null;
-    }
-
-    Long minStartTime =
-        pipelineStatus.getTaskStatus().stream()
-            .map(Status::getStartTime)
-            .filter(java.util.Objects::nonNull)
-            .min(Long::compare)
-            .orElse(null);
-
-    Long maxEndTime =
-        pipelineStatus.getTaskStatus().stream()
-            .map(Status::getEndTime)
-            .filter(java.util.Objects::nonNull)
-            .max(Long::compare)
-            .orElse(null);
-
-    if (minStartTime != null && maxEndTime != null && maxEndTime >= minStartTime) {
-      return maxEndTime - minStartTime;
-    }
-
-    return null;
-  }
-
+  /**
+   * One page of a pipeline's statuses, newest first, filtered and paged in SQL so a request reads
+   * at most {@code limit} rows. A {@code limit} of 0 returns only the total.
+   */
   public ResultList<PipelineStatus> getPipelineStatuses(
       String fqn,
       Long starTs,
       Long endTs,
-      Integer limit,
+      int limit,
       String before,
       String after,
       String status,
       String search,
+      String taskStatus,
       Long minDuration,
-      Long maxDuration) {
-    List<PipelineStatus> pipelineStatuses;
-    pipelineStatuses =
-        JsonUtils.readObjects(
-            getResultsFromAndToTimestamps(fqn, PIPELINE_STATUS_EXTENSION, starTs, endTs),
-            PipelineStatus.class);
-
-    // Apply multi-value status filter
-    if (status != null && !status.isEmpty()) {
-      List<String> statusValues =
-          Arrays.asList(status.split(",")).stream()
-              .map(String::trim)
-              .collect(java.util.stream.Collectors.toList());
-      pipelineStatuses =
-          pipelineStatuses.stream()
-              .filter(
-                  ps ->
-                      ps.getExecutionStatus() != null
-                          && statusValues.contains(ps.getExecutionStatus().value()))
-              .collect(java.util.stream.Collectors.toList());
-    }
-
-    // Apply search filter on taskStatus names
-    if (search != null && !search.isEmpty()) {
-      String searchLower = search.toLowerCase();
-      pipelineStatuses =
-          pipelineStatuses.stream()
-              .map(
-                  ps -> {
-                    if (ps.getTaskStatus() == null || ps.getTaskStatus().isEmpty()) {
-                      return ps;
-                    }
-                    List<org.openmetadata.schema.type.Status> filteredTasks =
-                        ps.getTaskStatus().stream()
-                            .filter(
-                                task ->
-                                    task.getName() != null
-                                        && task.getName().toLowerCase().contains(searchLower))
-                            .collect(java.util.stream.Collectors.toList());
-                    return ps.withTaskStatus(filteredTasks);
-                  })
-              .filter(ps -> ps.getTaskStatus() != null && !ps.getTaskStatus().isEmpty())
-              .collect(java.util.stream.Collectors.toList());
-    }
-
-    // Apply duration filters using task-level timings
-    if (minDuration != null || maxDuration != null) {
-      pipelineStatuses =
-          pipelineStatuses.stream()
-              .filter(
-                  ps -> {
-                    Long actualDuration = calculateActualDuration(ps);
-                    if (actualDuration == null) {
-                      return false;
-                    }
-                    boolean meetsMin = minDuration == null || actualDuration >= minDuration;
-                    boolean meetsMax = maxDuration == null || actualDuration <= maxDuration;
-                    return meetsMin && meetsMax;
-                  })
-              .collect(java.util.stream.Collectors.toList());
-    }
-
-    // Sort by timestamp (descending - newest first)
-    pipelineStatuses.sort((a, b) -> Long.compare(b.getTimestamp(), a.getTimestamp()));
-
-    // Store total count before pagination
-    int total = pipelineStatuses.size();
-
-    // Apply cursor-based pagination
-    // Note: With DESCENDING sort (newest first), cursor semantics are:
-    // - "before" cursor: get newer records (previous page, higher timestamps)
-    // - "after" cursor: get older records (next page, lower timestamps)
-    if (before != null) {
-      // Pagination BACKWARDS: get newer/previous page records (higher timestamps)
-      // Decode base64-encoded cursor before parsing
-      String decodedBefore = RestUtil.decodeCursor(before);
-      Long beforeTs = Long.parseLong(decodedBefore);
-      pipelineStatuses =
-          pipelineStatuses.stream()
-              .filter(ps -> ps.getTimestamp() > beforeTs)
-              .collect(java.util.stream.Collectors.toList());
-    } else if (after != null) {
-      // Pagination FORWARD: get older/next page records (lower timestamps)
-      // Decode base64-encoded cursor before parsing
-      String decodedAfter = RestUtil.decodeCursor(after);
-      Long afterTs = Long.parseLong(decodedAfter);
-      pipelineStatuses =
-          pipelineStatuses.stream()
-              .filter(ps -> ps.getTimestamp() < afterTs)
-              .collect(java.util.stream.Collectors.toList());
-    }
-
-    // Apply limit only if provided
-    List<PipelineStatus> paginatedResults;
-    if (limit != null && limit > 0 && pipelineStatuses.size() > limit) {
-      paginatedResults = pipelineStatuses.subList(0, limit);
-    } else {
-      paginatedResults = pipelineStatuses;
-    }
-
-    // Build cursors for pagination - only when limit is provided
-    String beforeCursor = null;
-    String afterCursor = null;
-
-    // Only generate cursors if pagination is active (limit was provided)
-    if (limit != null && !paginatedResults.isEmpty()) {
-      beforeCursor = String.valueOf(paginatedResults.get(0).getTimestamp());
-      afterCursor =
-          String.valueOf(paginatedResults.get(paginatedResults.size() - 1).getTimestamp());
-    }
-
-    return new ResultList<>(paginatedResults, beforeCursor, afterCursor, total);
+      Long maxDuration,
+      Long minTimestamp,
+      Long maxTimestamp) {
+    var filter =
+        PipelineStatusFilter.fromRequest(
+            starTs,
+            endTs,
+            status,
+            search,
+            taskStatus,
+            minDuration,
+            maxDuration,
+            minTimestamp,
+            maxTimestamp,
+            before == null ? null : RunCursor.parse(RestUtil.decodeCursor(before)),
+            before == null && after != null ? RunCursor.parse(RestUtil.decodeCursor(after)) : null);
+    String pipelineId = daoCollection.pipelineDAO().findIdByName(fqn);
+    return pipelineId == null
+        ? new ResultList<>(List.of(), null, null, 0)
+        : getPipelineStatusPage(pipelineId, filter, limit);
   }
 
-  // Validate if a given task exists in the pipeline
-  private void validateTask(Pipeline pipeline, String taskName) {
-    boolean validTask =
-        pipeline.getTasks().stream().anyMatch(task -> task.getName().equals(taskName));
-    if (!validTask) {
-      throw new IllegalArgumentException("Invalid task name " + taskName);
-    }
+  private ResultList<PipelineStatus> getPipelineStatusPage(
+      String pipelineId, PipelineStatusFilter filter, int limit) {
+    int total = runs().countPipelineStatuses(pipelineId, filter);
+    List<PipelineStatus> scanned =
+        runs().listPipelineStatuses(pipelineId, filter, limit, filter.scanOrder());
+    List<PipelineStatus> page = filter.pagesBackward() ? scanned.reversed() : scanned;
+    boolean reachedScanEnd = page.size() < limit;
+    boolean noNewer = filter.pagesBackward() ? reachedScanEnd : filter.after() == null;
+    boolean noOlder = !filter.pagesBackward() && reachedScanEnd;
+    String before =
+        page.isEmpty()
+            ? null
+            : cursorWhenBeyond(pipelineId, page.getFirst(), noNewer, filter::newerThan);
+    String after =
+        page.isEmpty()
+            ? null
+            : cursorWhenBeyond(pipelineId, page.getLast(), noOlder, filter::olderThan);
+    return new ResultList<>(page, before, after, total);
+  }
+
+  /** The cursor at {@code edge} only when a status lies past it, so a list ends where its rows do. */
+  private String cursorWhenBeyond(
+      String pipelineId,
+      PipelineStatus edge,
+      boolean knownEmpty,
+      Function<RunCursor, PipelineStatusFilter> beyond) {
+    RunCursor cursor = RunCursor.of(edge);
+    boolean hasMore = !knownEmpty && runs().hasPipelineStatuses(pipelineId, beyond.apply(cursor));
+    return hasMore ? cursor.encode() : null;
   }
 
   @Override
@@ -800,6 +722,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
   @Override
   protected void entitySpecificCleanup(Pipeline pipeline) {
+    runs().deleteAll(pipeline.getId().toString());
     // When a pipeline is removed , the linege needs to be removed
     daoCollection
         .relationshipDAO()
@@ -900,7 +823,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     for (Task task : listOrEmpty(entity.getTasks())) {
       validateTags(task.getTags());
       task.setTags(addDerivedTags(task.getTags()));
-      checkMutuallyExclusive(task.getTags());
+      checkMutuallyExclusiveForUserAppliedTags(task.getTags());
     }
   }
 
@@ -968,6 +891,11 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
   public EntityRepository<Pipeline>.EntityUpdater getUpdater(
       Pipeline original, Pipeline updated, Operation operation, ChangeSource changeSource) {
     return new PipelineUpdater(original, updated, operation, changeSource);
+  }
+
+  @Override
+  public Fields getPolicyTagFields() {
+    return getOnlySupportedFields("tags,tasks");
   }
 
   @Override
@@ -1081,6 +1009,13 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
           "concurrency",
           () -> recordChange("concurrency", original.getConcurrency(), updated.getConcurrency()));
       compareAndUpdate(
+          "scheduleInterval",
+          () ->
+              recordChange(
+                  "scheduleInterval",
+                  original.getScheduleInterval(),
+                  updated.getScheduleInterval()));
+      compareAndUpdate(
           "pipelineLocation",
           () ->
               recordChange(
@@ -1125,11 +1060,13 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
         }
         updateTaskDescription(storedTask, updatedTask);
         updateTaskDisplayName(storedTask, updatedTask);
-        updateTags(
-            storedTask.getFullyQualifiedName(),
-            EntityUtil.getFieldName(TASKS_FIELD, updatedTask.getName(), FIELD_TAGS),
-            storedTask.getTags(),
-            updatedTask.getTags());
+        updatedTask.setTags(
+            updateTags(
+                storedTask.getFullyQualifiedName(),
+                EntityUtil.getFieldName(
+                    EntityFieldPath.childKey(TASKS_FIELD, updatedTask.getName()), FIELD_TAGS),
+                storedTask.getTags(),
+                updatedTask.getTags()));
       }
 
       boolean removedTasks = updatedTasks.size() < origTasks.size();
@@ -1160,7 +1097,8 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
         return;
       }
       recordChange(
-          EntityUtil.getFieldName(TASKS_FIELD, origTask.getName(), FIELD_DISPLAY_NAME),
+          EntityUtil.getFieldName(
+              EntityFieldPath.childKey(TASKS_FIELD, origTask.getName()), FIELD_DISPLAY_NAME),
           origTask.getDisplayName(),
           updatedTask.getDisplayName());
     }
@@ -1177,7 +1115,8 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
                   && !origTask.getDescription().equals(updatedTask.getDescription()))
               || !nullOrEmpty(updatedTask.getDescription()))) {
         recordChange(
-            "tasks." + origTask.getName() + ".description",
+            EntityUtil.getFieldName(
+                EntityFieldPath.childKey(TASKS_FIELD, origTask.getName()), FIELD_DESCRIPTION),
             origTask.getDescription(),
             updatedTask.getDescription());
       }
@@ -1194,185 +1133,187 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
                     CatalogExceptionMessage.invalidFieldName("task", taskName)));
   }
 
-  private void storePipelineExecutionInRdf(Pipeline pipeline, PipelineStatus pipelineStatus) {
-    try {
-      RdfRepository rdfRepository = RdfRepository.getInstance();
+  /**
+   * Writes the PROV-O triples of one pipeline run. Only the durable live-write queue calls it: the
+   * queue retries a failure, so nothing is caught here, and a run deleted meanwhile has nothing to
+   * write.
+   */
+  public void writePipelineExecutionToRdf(
+      final RdfRepository rdfRepository, final UUID pipelineId, final long timestamp) {
+    final Pipeline pipeline = Entity.getEntityOrNull(Entity.PIPELINE, pipelineId, "", Include.ALL);
+    final String stored =
+        pipeline == null ? null : runs().getAtTimestamp(pipelineId.toString(), timestamp);
+    if (stored != null) {
+      rdfRepository.executeSparqlUpdate(
+          executionSparql(pipeline, JsonUtils.readValue(stored, PipelineStatus.class)));
+    }
+  }
 
-      // Create unique execution URI
-      String executionUri =
-          String.format(
-              "https://open-metadata.org/execution/%s/%d",
-              pipeline.getId(), pipelineStatus.getTimestamp());
-      String pipelineUri = "https://open-metadata.org/entity/pipeline/" + pipeline.getId();
+  private String executionSparql(final Pipeline pipeline, final PipelineStatus pipelineStatus) {
+    // Create unique execution URI
+    String executionUri =
+        String.format(
+            "https://open-metadata.org/execution/%s/%d",
+            pipeline.getId(), pipelineStatus.getTimestamp());
+    String pipelineUri = "https://open-metadata.org/entity/pipeline/" + pipeline.getId();
 
-      StringBuilder sparql = new StringBuilder();
-      sparql.append("PREFIX prov: <http://www.w3.org/ns/prov#>\n");
-      sparql.append("PREFIX om: <https://open-metadata.org/ontology/>\n");
-      sparql.append("PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>\n");
-      sparql.append("INSERT DATA {\n");
+    StringBuilder sparql = new StringBuilder();
+    sparql.append("PREFIX prov: <http://www.w3.org/ns/prov#>\n");
+    sparql.append("PREFIX om: <https://open-metadata.org/ontology/>\n");
+    sparql.append("PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>\n");
+    sparql.append("INSERT DATA {\n");
 
-      // Basic execution info
+    // Basic execution info
+    sparql.append(String.format("  <%s> a om:PipelineExecution, prov:Activity ;\n", executionUri));
+    sparql.append(String.format("    prov:wasAssociatedWith <%s> ;\n", pipelineUri));
+    sparql.append(
+        String.format(
+            "    prov:startedAtTime \"%s\"^^xsd:dateTime ;\n",
+            formatTimestamp(PipelineStatusUtils.runStartTime(pipelineStatus))));
+
+    // Add end time if available
+    if (pipelineStatus.getEndTime() != null) {
       sparql.append(
-          String.format("  <%s> a om:PipelineExecution, prov:Activity ;\n", executionUri));
-      sparql.append(String.format("    prov:wasAssociatedWith <%s> ;\n", pipelineUri));
-      sparql.append(
           String.format(
-              "    prov:startedAtTime \"%s\"^^xsd:dateTime ;\n",
-              formatTimestamp(pipelineStatus.getTimestamp())));
+              "    prov:endedAtTime \"%s\"^^xsd:dateTime ;\n",
+              formatTimestamp(pipelineStatus.getEndTime())));
+    }
 
-      // Add end time if available
-      if (pipelineStatus.getEndTime() != null) {
+    sparql.append(
+        String.format("    om:executionStatus \"%s\" ;\n", pipelineStatus.getExecutionStatus()));
+
+    // Add execution ID if available
+    if (pipelineStatus.getExecutionId() != null) {
+      sparql.append(
+          String.format("    om:executionId \"%s\" ;\n", pipelineStatus.getExecutionId()));
+    }
+
+    // Add executed by if available
+    if (pipelineStatus.getExecutedBy() != null) {
+      String agentUri =
+          "https://open-metadata.org/entity/"
+              + pipelineStatus.getExecutedBy().getType()
+              + "/"
+              + pipelineStatus.getExecutedBy().getId();
+      sparql.append(String.format("    prov:wasAssociatedWith <%s> ;\n", agentUri));
+    }
+
+    // Add inputs (prov:used)
+    if (pipelineStatus.getInputs() != null) {
+      for (var input : pipelineStatus.getInputs()) {
+        if (input.getDatasetFQN() != null) {
+          try {
+            EntityReference dataset =
+                Entity.getEntityReferenceByName(
+                    Entity.TABLE, input.getDatasetFQN(), Include.NON_DELETED);
+            String datasetUri = "https://open-metadata.org/entity/table/" + dataset.getId();
+            sparql.append(String.format("    prov:used <%s> ;\n", datasetUri));
+
+            if (input.getRowCount() != null) {
+              sparql.append(
+                  String.format(
+                      "    om:inputRowCount_%s %d ;\n", dataset.getId(), input.getRowCount()));
+            }
+          } catch (Exception e) {
+            // Dataset not found, skip
+          }
+        }
+      }
+    }
+
+    // Add outputs (prov:generated)
+    if (pipelineStatus.getOutputs() != null) {
+      for (var output : pipelineStatus.getOutputs()) {
+        if (output.getDatasetFQN() != null) {
+          try {
+            EntityReference dataset =
+                Entity.getEntityReferenceByName(
+                    Entity.TABLE, output.getDatasetFQN(), Include.NON_DELETED);
+            String datasetUri = "https://open-metadata.org/entity/table/" + dataset.getId();
+            sparql.append(String.format("    prov:generated <%s> ;\n", datasetUri));
+
+            if (output.getRowCount() != null) {
+              sparql.append(
+                  String.format(
+                      "    om:outputRowCount_%s %d ;\n", dataset.getId(), output.getRowCount()));
+            }
+          } catch (Exception e) {
+            // Dataset not found, skip
+          }
+        }
+      }
+    }
+
+    // Add metrics
+    if (pipelineStatus.getMetrics() != null) {
+      if (pipelineStatus.getMetrics().getTotalRowsProcessed() != null) {
         sparql.append(
             String.format(
-                "    prov:endedAtTime \"%s\"^^xsd:dateTime ;\n",
-                formatTimestamp(pipelineStatus.getEndTime())));
+                "    om:rowsProcessed %d ;\n",
+                pipelineStatus.getMetrics().getTotalRowsProcessed()));
       }
-
-      sparql.append(
-          String.format("    om:executionStatus \"%s\" ;\n", pipelineStatus.getExecutionStatus()));
-
-      // Add execution ID if available
-      if (pipelineStatus.getExecutionId() != null) {
+      if (pipelineStatus.getMetrics().getTotalBytesProcessed() != null) {
         sparql.append(
-            String.format("    om:executionId \"%s\" ;\n", pipelineStatus.getExecutionId()));
+            String.format(
+                "    om:bytesProcessed %d ;\n",
+                pipelineStatus.getMetrics().getTotalBytesProcessed()));
       }
-
-      // Add executed by if available
-      if (pipelineStatus.getExecutedBy() != null) {
-        String agentUri =
-            "https://open-metadata.org/entity/"
-                + pipelineStatus.getExecutedBy().getType()
-                + "/"
-                + pipelineStatus.getExecutedBy().getId();
-        sparql.append(String.format("    prov:wasAssociatedWith <%s> ;\n", agentUri));
-      }
-
-      // Add inputs (prov:used)
-      if (pipelineStatus.getInputs() != null) {
-        for (var input : pipelineStatus.getInputs()) {
-          if (input.getDatasetFQN() != null) {
-            try {
-              EntityReference dataset =
-                  Entity.getEntityReferenceByName(
-                      Entity.TABLE, input.getDatasetFQN(), Include.NON_DELETED);
-              String datasetUri = "https://open-metadata.org/entity/table/" + dataset.getId();
-              sparql.append(String.format("    prov:used <%s> ;\n", datasetUri));
-
-              if (input.getRowCount() != null) {
-                sparql.append(
-                    String.format(
-                        "    om:inputRowCount_%s %d ;\n", dataset.getId(), input.getRowCount()));
-              }
-            } catch (Exception e) {
-              // Dataset not found, skip
-            }
-          }
-        }
-      }
-
-      // Add outputs (prov:generated)
-      if (pipelineStatus.getOutputs() != null) {
-        for (var output : pipelineStatus.getOutputs()) {
-          if (output.getDatasetFQN() != null) {
-            try {
-              EntityReference dataset =
-                  Entity.getEntityReferenceByName(
-                      Entity.TABLE, output.getDatasetFQN(), Include.NON_DELETED);
-              String datasetUri = "https://open-metadata.org/entity/table/" + dataset.getId();
-              sparql.append(String.format("    prov:generated <%s> ;\n", datasetUri));
-
-              if (output.getRowCount() != null) {
-                sparql.append(
-                    String.format(
-                        "    om:outputRowCount_%s %d ;\n", dataset.getId(), output.getRowCount()));
-              }
-            } catch (Exception e) {
-              // Dataset not found, skip
-            }
-          }
-        }
-      }
-
-      // Add metrics
-      if (pipelineStatus.getMetrics() != null) {
-        if (pipelineStatus.getMetrics().getTotalRowsProcessed() != null) {
-          sparql.append(
-              String.format(
-                  "    om:rowsProcessed %d ;\n",
-                  pipelineStatus.getMetrics().getTotalRowsProcessed()));
-        }
-        if (pipelineStatus.getMetrics().getTotalBytesProcessed() != null) {
-          sparql.append(
-              String.format(
-                  "    om:bytesProcessed %d ;\n",
-                  pipelineStatus.getMetrics().getTotalBytesProcessed()));
-        }
-      }
-
-      // Add parameters as JSON
-      if (pipelineStatus.getParameters() != null) {
-        String paramsJson =
-            JsonUtils.pojoToJson(pipelineStatus.getParameters()).replace("\"", "\\\"");
-        sparql.append(String.format("    om:parameters \"%s\" ;\n", paramsJson));
-      }
-
-      // Close the execution entity
-      sparql.setLength(sparql.length() - 2); // Remove last semicolon and newline
-      sparql.append(" .\n");
-
-      // Add task executions
-      if (pipelineStatus.getTaskStatus() != null) {
-        for (Status taskStatus : pipelineStatus.getTaskStatus()) {
-          String taskUri =
-              executionUri + "/task/" + taskStatus.getName().replaceAll("[^a-zA-Z0-9]", "_");
-          sparql.append(String.format("\n  <%s> a om:Transformation, prov:Activity ;\n", taskUri));
-          sparql.append(String.format("    prov:wasInformedBy <%s> ;\n", executionUri));
-          sparql.append(String.format("    om:taskName \"%s\" ;\n", taskStatus.getName()));
-          sparql.append(
-              String.format("    om:executionStatus \"%s\" ;\n", taskStatus.getExecutionStatus()));
-
-          if (taskStatus.getStartTime() != null) {
-            sparql.append(
-                String.format(
-                    "    prov:startedAtTime \"%s\"^^xsd:dateTime ;\n",
-                    formatTimestamp(taskStatus.getStartTime())));
-          }
-
-          if (taskStatus.getEndTime() != null) {
-            sparql.append(
-                String.format(
-                    "    prov:endedAtTime \"%s\"^^xsd:dateTime ;\n",
-                    formatTimestamp(taskStatus.getEndTime())));
-          }
-
-          if (taskStatus.getTransformationType() != null) {
-            sparql.append(
-                String.format(
-                    "    om:transformationType \"%s\" ;\n", taskStatus.getTransformationType()));
-          }
-
-          if (taskStatus.getTransformationLogic() != null) {
-            String logic = taskStatus.getTransformationLogic().replace("\"", "\\\"");
-            sparql.append(String.format("    om:transformationLogic \"%s\" ;\n", logic));
-          }
-
-          sparql.setLength(sparql.length() - 2);
-          sparql.append(" .\n");
-        }
-      }
-
-      sparql.append("}");
-
-      try {
-        rdfRepository.executeSparqlUpdate(sparql.toString());
-      } finally {
-        // A failure can arrive after Fuseki applied the update, such as a timeout on the response.
-        RdfUpdater.recordUntrackedWrite();
-      }
-
-    } catch (Exception e) {
-      LOG.error("Failed to store pipeline execution in RDF", e);
     }
+
+    // Add parameters as JSON
+    if (pipelineStatus.getParameters() != null) {
+      String paramsJson =
+          JsonUtils.pojoToJson(pipelineStatus.getParameters()).replace("\"", "\\\"");
+      sparql.append(String.format("    om:parameters \"%s\" ;\n", paramsJson));
+    }
+
+    // Close the execution entity
+    sparql.setLength(sparql.length() - 2); // Remove last semicolon and newline
+    sparql.append(" .\n");
+
+    // Add task executions
+    if (pipelineStatus.getTaskStatus() != null) {
+      for (Status taskStatus : pipelineStatus.getTaskStatus()) {
+        String taskUri =
+            executionUri + "/task/" + taskStatus.getName().replaceAll("[^a-zA-Z0-9]", "_");
+        sparql.append(String.format("\n  <%s> a om:Transformation, prov:Activity ;\n", taskUri));
+        sparql.append(String.format("    prov:wasInformedBy <%s> ;\n", executionUri));
+        sparql.append(String.format("    om:taskName \"%s\" ;\n", taskStatus.getName()));
+        sparql.append(
+            String.format("    om:executionStatus \"%s\" ;\n", taskStatus.getExecutionStatus()));
+
+        if (taskStatus.getStartTime() != null) {
+          sparql.append(
+              String.format(
+                  "    prov:startedAtTime \"%s\"^^xsd:dateTime ;\n",
+                  formatTimestamp(taskStatus.getStartTime())));
+        }
+
+        if (taskStatus.getEndTime() != null) {
+          sparql.append(
+              String.format(
+                  "    prov:endedAtTime \"%s\"^^xsd:dateTime ;\n",
+                  formatTimestamp(taskStatus.getEndTime())));
+        }
+
+        if (taskStatus.getTransformationType() != null) {
+          sparql.append(
+              String.format(
+                  "    om:transformationType \"%s\" ;\n", taskStatus.getTransformationType()));
+        }
+
+        if (taskStatus.getTransformationLogic() != null) {
+          String logic = taskStatus.getTransformationLogic().replace("\"", "\\\"");
+          sparql.append(String.format("    om:transformationLogic \"%s\" ;\n", logic));
+        }
+
+        sparql.setLength(sparql.length() - 2);
+        sparql.append(" .\n");
+      }
+    }
+
+    sparql.append("}");
+    return sparql.toString();
   }
 
   /**
@@ -1421,6 +1362,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     // Query entity_extension table for pipeline observability data
     // The extension key pattern is: table.pipelineObservability.{pipelineFqn}
     String extensionKey = "table.pipelineObservability." + pipelineFqn;
+    Supplier<Double> averageRuntime = Suppliers.memoize(() -> calculateAverageRuntime(pipelineId));
 
     List<TableObservabilityData> tableObservabilityList = new ArrayList<>();
 
@@ -1462,9 +1404,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
               // Calculate and set average runtime
               if (observability.getPipeline() != null) {
-                Double avgRuntime =
-                    calculateAverageRuntime(observability.getPipeline().getFullyQualifiedName());
-                observability.setAverageRunTime(avgRuntime);
+                observability.setAverageRunTime(averageRuntime.get());
               }
 
               // Apply filters
@@ -1694,9 +1634,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     // Build tier filter using tag_usage table (works on both MySQL and PostgreSQL)
     String tierFilterSql =
         tier != null
-            ? "AND EXISTS (SELECT 1 FROM tag_usage tu WHERE tu.targetFQNHash = pe.fqnHash AND tu.tagFQN = '"
-                + tier.replace("'", "''")
-                + "')"
+            ? "AND EXISTS (SELECT 1 FROM tag_usage tu WHERE tu.targetFQNHash = pe.fqnHash AND tu.tagFQN = :psTier)"
             : "";
 
     // Parse timestamp filters
@@ -1713,14 +1651,14 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       LOG.warn("Invalid timestamp filter value: {}", e.getMessage());
     }
 
-    // Calculate offset for pagination
+    // Both cursors encode the absolute offset where the requested page starts
     int offset = 0;
-    if (after != null && !after.isEmpty()) {
+    String cursor = nullOrEmpty(before) ? after : before;
+    if (!nullOrEmpty(cursor)) {
       try {
-        String decodedAfter = RestUtil.decodeCursor(after);
-        offset = Integer.parseInt(decodedAfter);
-      } catch (Exception e) {
-        LOG.warn("Invalid after cursor: {}", after);
+        offset = Math.max(0, Integer.parseInt(RestUtil.decodeCursor(cursor)));
+      } catch (IllegalArgumentException e) {
+        LOG.warn("Invalid pagination cursor: {}", cursor);
       }
     }
 
@@ -1729,41 +1667,34 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     if (statusFilter != null && (startTs != null || endTs != null)) {
       // Case 1: Status + timestamps = check latest status in time range
       mysqlStatusFilter =
-          "AND (SELECT JSON_UNQUOTE(JSON_EXTRACT(eets_filter.json, '$.executionStatus')) "
-              + "FROM entity_extension_time_series eets_filter "
-              + "WHERE eets_filter.entityFQNHash = pe.fqnHash "
-              + "  AND eets_filter.extension = 'pipeline.pipelineStatus' ";
+          "AND (SELECT pst_filter.executionStatus "
+              + "FROM pipeline_status_time_series pst_filter "
+              + "WHERE pst_filter.pipelineId = pe.id ";
       if (startTs != null) {
-        mysqlStatusFilter += "  AND eets_filter.timestamp >= " + startTs + " ";
+        mysqlStatusFilter += "  AND pst_filter.runStartTime >= " + startTs + " ";
       }
       if (endTs != null) {
-        mysqlStatusFilter += "  AND eets_filter.timestamp <= " + endTs + " ";
+        mysqlStatusFilter += "  AND pst_filter.runStartTime <= " + endTs + " ";
       }
       mysqlStatusFilter +=
-          "ORDER BY eets_filter.timestamp DESC LIMIT 1) = '"
-              + statusFilter.replace("'", "''")
-              + "'";
+          "ORDER BY pst_filter.runStartTime DESC, pst_filter.timestamp DESC LIMIT 1) = :psStatus";
     } else if (statusFilter != null) {
       // Case 2: Status only = check overall latest status
       mysqlStatusFilter =
-          "AND (SELECT JSON_UNQUOTE(JSON_EXTRACT(eets_filter.json, '$.executionStatus')) "
-              + "FROM entity_extension_time_series eets_filter "
-              + "WHERE eets_filter.entityFQNHash = pe.fqnHash "
-              + "  AND eets_filter.extension = 'pipeline.pipelineStatus' "
-              + "ORDER BY eets_filter.timestamp DESC LIMIT 1) = '"
-              + statusFilter.replace("'", "''")
-              + "'";
+          "AND (SELECT pst_filter.executionStatus "
+              + "FROM pipeline_status_time_series pst_filter "
+              + "WHERE pst_filter.pipelineId = pe.id "
+              + "ORDER BY pst_filter.runStartTime DESC, pst_filter.timestamp DESC LIMIT 1) = :psStatus";
     } else if (startTs != null || endTs != null) {
       // Case 3: Timestamps only = check if pipeline ran in time range
       mysqlStatusFilter =
-          "AND EXISTS (SELECT 1 FROM entity_extension_time_series eets_filter "
-              + "WHERE eets_filter.entityFQNHash = pe.fqnHash "
-              + "  AND eets_filter.extension = 'pipeline.pipelineStatus' ";
+          "AND EXISTS (SELECT 1 FROM pipeline_status_time_series pst_filter "
+              + "WHERE pst_filter.pipelineId = pe.id ";
       if (startTs != null) {
-        mysqlStatusFilter += "  AND eets_filter.timestamp >= " + startTs + " ";
+        mysqlStatusFilter += "  AND pst_filter.runStartTime >= " + startTs + " ";
       }
       if (endTs != null) {
-        mysqlStatusFilter += "  AND eets_filter.timestamp <= " + endTs + " ";
+        mysqlStatusFilter += "  AND pst_filter.runStartTime <= " + endTs + " ";
       }
       mysqlStatusFilter += ")";
     }
@@ -1773,41 +1704,34 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     if (statusFilter != null && (startTs != null || endTs != null)) {
       // Case 1: Status + timestamps = check latest status in time range
       postgresStatusFilter =
-          "AND (SELECT eets_filter.json->>'executionStatus' "
-              + "FROM entity_extension_time_series eets_filter "
-              + "WHERE eets_filter.entityFQNHash = pe.fqnHash "
-              + "  AND eets_filter.extension = 'pipeline.pipelineStatus' ";
+          "AND (SELECT pst_filter.executionStatus "
+              + "FROM pipeline_status_time_series pst_filter "
+              + "WHERE pst_filter.pipelineId = pe.id ";
       if (startTs != null) {
-        postgresStatusFilter += "  AND eets_filter.timestamp >= " + startTs + " ";
+        postgresStatusFilter += "  AND pst_filter.runStartTime >= " + startTs + " ";
       }
       if (endTs != null) {
-        postgresStatusFilter += "  AND eets_filter.timestamp <= " + endTs + " ";
+        postgresStatusFilter += "  AND pst_filter.runStartTime <= " + endTs + " ";
       }
       postgresStatusFilter +=
-          "ORDER BY eets_filter.timestamp DESC LIMIT 1) = '"
-              + statusFilter.replace("'", "''")
-              + "'";
+          "ORDER BY pst_filter.runStartTime DESC, pst_filter.timestamp DESC LIMIT 1) = :psStatus";
     } else if (statusFilter != null) {
       // Case 2: Status only = check overall latest status
       postgresStatusFilter =
-          "AND (SELECT eets_filter.json->>'executionStatus' "
-              + "FROM entity_extension_time_series eets_filter "
-              + "WHERE eets_filter.entityFQNHash = pe.fqnHash "
-              + "  AND eets_filter.extension = 'pipeline.pipelineStatus' "
-              + "ORDER BY eets_filter.timestamp DESC LIMIT 1) = '"
-              + statusFilter.replace("'", "''")
-              + "'";
+          "AND (SELECT pst_filter.executionStatus "
+              + "FROM pipeline_status_time_series pst_filter "
+              + "WHERE pst_filter.pipelineId = pe.id "
+              + "ORDER BY pst_filter.runStartTime DESC, pst_filter.timestamp DESC LIMIT 1) = :psStatus";
     } else if (startTs != null || endTs != null) {
       // Case 3: Timestamps only = check if pipeline ran in time range
       postgresStatusFilter =
-          "AND EXISTS (SELECT 1 FROM entity_extension_time_series eets_filter "
-              + "WHERE eets_filter.entityFQNHash = pe.fqnHash "
-              + "  AND eets_filter.extension = 'pipeline.pipelineStatus' ";
+          "AND EXISTS (SELECT 1 FROM pipeline_status_time_series pst_filter "
+              + "WHERE pst_filter.pipelineId = pe.id ";
       if (startTs != null) {
-        postgresStatusFilter += "  AND eets_filter.timestamp >= " + startTs + " ";
+        postgresStatusFilter += "  AND pst_filter.runStartTime >= " + startTs + " ";
       }
       if (endTs != null) {
-        postgresStatusFilter += "  AND eets_filter.timestamp <= " + endTs + " ";
+        postgresStatusFilter += "  AND pst_filter.runStartTime <= " + endTs + " ";
       }
       postgresStatusFilter += ")";
     }
@@ -1815,7 +1739,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     // Call database-level filtered query
     List<SharedRowMappers.PipelineSummaryRow> rows =
         daoCollection
-            .entityExtensionTimeSeriesDao()
+            .pipelineStatusTimeSeriesDao()
             .listPipelineSummariesFiltered(
                 serviceFilterSql,
                 serviceType,
@@ -1826,12 +1750,15 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
                 postgresStatusFilter,
                 searchFilter,
                 limit,
-                offset);
+                offset,
+                service,
+                statusFilter,
+                tier);
 
     // Get total count for pagination
     int total =
         daoCollection
-            .entityExtensionTimeSeriesDao()
+            .pipelineStatusTimeSeriesDao()
             .countPipelineSummariesFiltered(
                 serviceFilterSql,
                 serviceType,
@@ -1840,7 +1767,10 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
                 tierFilterSql,
                 mysqlStatusFilter,
                 postgresStatusFilter,
-                searchFilter);
+                searchFilter,
+                service,
+                statusFilter,
+                tier);
 
     // Convert rows to Pipeline objects and build summaries
     List<PipelineSummary> summaries = new ArrayList<>();
@@ -1896,7 +1826,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     }
 
     if (pipeline.getPipelineStatus() != null) {
-      summary.setLastRunTime(pipeline.getPipelineStatus().getTimestamp());
+      summary.setLastRunTime(lastRunTime(pipeline.getPipelineStatus()));
       if (pipeline.getPipelineStatus().getExecutionStatus() != null) {
         String statusString = pipeline.getPipelineStatus().getExecutionStatus().toString();
         summary.setLastRunStatus(PipelineSummary.LastRunStatus.fromValue(statusString));
@@ -1910,6 +1840,17 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     summary.setImpactedAssets(impactedAssetsFqns);
 
     return summary;
+  }
+
+  /**
+   * When the run last did something: its end, else its tasks' times, else when it started, such as
+   * the time an Airflow run was queued. Its key only when it has none of them.
+   */
+  static Long lastRunTime(PipelineStatus status) {
+    final OptionalLong executionTime = PipelineStatusUtils.effectiveExecutionTime(status);
+    return executionTime.isPresent()
+        ? executionTime.getAsLong()
+        : PipelineStatusUtils.runStartTime(status);
   }
 
   private PipelineSummary buildFallbackSummary(Pipeline pipeline) {
@@ -1927,68 +1868,14 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
         .withImpactedAssets(Collections.emptyList());
   }
 
-  private Double calculateAverageRuntime(String pipelineFqn) {
-    if (nullOrEmpty(pipelineFqn)) {
-      return null;
-    }
-
+  Double calculateAverageRuntime(UUID pipelineId) {
     try {
-      long thirtyDaysAgo = System.currentTimeMillis() - (30L * 24 * 60 * 60 * 1000);
       long now = System.currentTimeMillis();
-
-      List<PipelineStatus> statuses =
-          JsonUtils.readObjects(
-              getResultsFromAndToTimestamps(
-                  pipelineFqn, PIPELINE_STATUS_EXTENSION, thirtyDaysAgo, now),
-              PipelineStatus.class);
-
-      if (statuses == null || statuses.isEmpty()) {
-        return null;
-      }
-
-      List<Double> runtimes = new ArrayList<>();
-
-      for (PipelineStatus status : statuses) {
-        Double runtime = null;
-
-        if (status.getTaskStatus() != null && !status.getTaskStatus().isEmpty()) {
-          Long minStart = null;
-          Long maxEnd = null;
-
-          for (org.openmetadata.schema.type.Status task : status.getTaskStatus()) {
-            if (task.getStartTime() != null && task.getEndTime() != null) {
-              if (minStart == null || task.getStartTime() < minStart) {
-                minStart = task.getStartTime();
-              }
-              if (maxEnd == null || task.getEndTime() > maxEnd) {
-                maxEnd = task.getEndTime();
-              }
-            }
-          }
-
-          if (minStart != null && maxEnd != null) {
-            runtime = (double) (maxEnd - minStart);
-          }
-        }
-
-        if (runtime == null && status.getEndTime() != null && status.getTimestamp() != null) {
-          runtime = (double) (status.getEndTime() - status.getTimestamp());
-        }
-
-        if (runtime != null && runtime > 0) {
-          runtimes.add(runtime);
-        }
-      }
-
-      if (runtimes.isEmpty()) {
-        return null;
-      }
-
-      return runtimes.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
-
+      return runs()
+          .averagePipelineRuntime(pipelineId.toString(), now - (30L * 24 * 60 * 60 * 1000), now);
     } catch (Exception e) {
       LOG.warn(
-          "Failed to calculate average runtime for pipeline {}: {}", pipelineFqn, e.getMessage());
+          "Failed to calculate average runtime for pipeline {}: {}", pipelineId, e.getMessage());
       return null;
     }
   }
@@ -2049,7 +1936,8 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       Long endTs) {
     try {
       String serviceFilter = buildServiceFilter(service);
-      String serviceTypeFilter = buildServiceTypeFilter(serviceType);
+      String mysqlServiceTypeFilter = buildMysqlServiceTypeFilter(serviceType);
+      String postgresServiceTypeFilter = buildPostgresServiceTypeFilter(serviceType);
       String mysqlStatusFilter = buildMysqlStatusFilter(status);
       String postgresStatusFilter = buildPostgresStatusFilter(status);
       String domainFilter = buildDomainFilter(domain);
@@ -2060,9 +1948,10 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
       SharedRowMappers.PipelineMetricsRow metricsRow =
           daoCollection
-              .entityExtensionTimeSeriesDao()
+              .pipelineStatusTimeSeriesDao()
               .getPipelineMetricsData(
-                  serviceTypeFilter,
+                  mysqlServiceTypeFilter,
+                  postgresServiceTypeFilter,
                   serviceFilter,
                   mysqlStatusFilter,
                   postgresStatusFilter,
@@ -2070,12 +1959,17 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
                   ownerFilter,
                   tierFilter,
                   startTsFilter,
-                  endTsFilter);
+                  endTsFilter,
+                  service,
+                  serviceType,
+                  status,
+                  tier);
       List<SharedRowMappers.ServiceBreakdownRow> serviceRows =
           daoCollection
-              .entityExtensionTimeSeriesDao()
+              .pipelineStatusTimeSeriesDao()
               .getServiceBreakdown(
-                  serviceTypeFilter,
+                  mysqlServiceTypeFilter,
+                  postgresServiceTypeFilter,
                   serviceFilter,
                   mysqlStatusFilter,
                   postgresStatusFilter,
@@ -2083,7 +1977,11 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
                   ownerFilter,
                   tierFilter,
                   startTsFilter,
-                  endTsFilter);
+                  endTsFilter,
+                  service,
+                  serviceType,
+                  status,
+                  tier);
 
       PipelineMetrics metrics = new PipelineMetrics();
       metrics.setDataAvailable(true);
@@ -2183,7 +2081,8 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     try {
       String pipelineFqnFilter = buildPipelineFqnFilter(pipelineFqn);
       String serviceFilter = buildServiceFilter(service);
-      String serviceTypeFilter = buildServiceTypeFilter(serviceType);
+      String mysqlServiceTypeFilter = buildMysqlServiceTypeFilter(serviceType);
+      String postgresServiceTypeFilter = buildPostgresServiceTypeFilter(serviceType);
       String mysqlStatusFilter = buildMysqlStatusFilter(status);
       String postgresStatusFilter = buildPostgresStatusFilter(status);
       String domainFilter = buildDomainFilter(domain);
@@ -2192,18 +2091,23 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
       List<SharedRowMappers.ExecutionTrendRow> rows =
           daoCollection
-              .entityExtensionTimeSeriesDao()
+              .pipelineStatusTimeSeriesDao()
               .getExecutionTrendData(
                   startTs,
                   endTs,
                   pipelineFqnFilter,
-                  serviceTypeFilter,
+                  mysqlServiceTypeFilter,
+                  postgresServiceTypeFilter,
                   serviceFilter,
                   mysqlStatusFilter,
                   postgresStatusFilter,
                   domainFilter,
                   ownerFilter,
-                  tierFilter);
+                  tierFilter,
+                  service,
+                  serviceType,
+                  status,
+                  tier);
 
       Map<String, PipelineExecutionTrend> trendMap = new HashMap<>();
       int totalSuccess = 0, totalFailed = 0, totalExecutions = 0;
@@ -2351,7 +2255,8 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     try {
       String pipelineFqnFilter = buildPipelineFqnFilter(pipelineFqn);
       String serviceFilter = buildServiceFilter(service);
-      String serviceTypeFilter = buildServiceTypeFilter(serviceType);
+      String mysqlServiceTypeFilter = buildMysqlServiceTypeFilter(serviceType);
+      String postgresServiceTypeFilter = buildPostgresServiceTypeFilter(serviceType);
       String mysqlStatusFilter = buildMysqlStatusFilter(status);
       String postgresStatusFilter = buildPostgresStatusFilter(status);
       String domainFilter = buildDomainFilter(domain);
@@ -2360,18 +2265,23 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
       List<SharedRowMappers.RuntimeTrendRow> rows =
           daoCollection
-              .entityExtensionTimeSeriesDao()
+              .pipelineStatusTimeSeriesDao()
               .getRuntimeTrendData(
                   startTs,
                   endTs,
                   pipelineFqnFilter,
-                  serviceTypeFilter,
+                  mysqlServiceTypeFilter,
+                  postgresServiceTypeFilter,
                   serviceFilter,
                   mysqlStatusFilter,
                   postgresStatusFilter,
                   domainFilter,
                   ownerFilter,
-                  tierFilter);
+                  tierFilter,
+                  service,
+                  serviceType,
+                  status,
+                  tier);
 
       List<PipelineRuntimeTrend> trends = new ArrayList<>();
       for (SharedRowMappers.RuntimeTrendRow row : rows) {
@@ -2424,7 +2334,8 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
     // Get all pipelines
     ListFilter filter = new ListFilter(NON_DELETED);
-    List<Pipeline> pipelines = listAll(new Fields(Set.of("service")), filter);
+    List<Pipeline> pipelines =
+        listAll(getFields("service," + PipelineExecutionIndex.ACCESS_FIELDS), filter);
 
     int totalIndexed = 0;
     int totalFailed = 0;
@@ -2436,8 +2347,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
         // Get all pipeline statuses from time series
         List<PipelineStatus> statuses =
             JsonUtils.readObjects(
-                getResultsFromAndToTimestamps(pipelineFqn, PIPELINE_STATUS_EXTENSION, null, null),
-                PipelineStatus.class);
+                runs().listAll(pipeline.getId().toString()), PipelineStatus.class);
 
         LOG.info("Reindexing {} executions for pipeline {}", statuses.size(), pipelineFqn);
 
@@ -2475,32 +2385,35 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     return "";
   }
 
-  private String buildServiceTypeFilter(String serviceType) {
+  // Per-dialect serviceType fragments, mirroring buildMysqlStatusFilter /
+  // buildPostgresStatusFilter.
+  // The MySQL expression uses JSON_UNQUOTE(JSON_EXTRACT(...)); the PostgreSQL expression uses the
+  // ->> operator on the JSONB column. Splicing a single MySQL-only fragment into the PostgreSQL
+  // query variants fails with "function json_unquote(jsonb, unknown) does not exist".
+  private String buildMysqlServiceTypeFilter(String serviceType) {
     if (serviceType != null && !serviceType.isEmpty()) {
-      String safeServiceType = serviceType.replace("'", "''");
-      String filter =
-          "AND JSON_UNQUOTE(JSON_EXTRACT(pe.json, '$.serviceType')) = '" + safeServiceType + "'";
-      LOG.debug("buildServiceTypeFilter: input='{}', filter='{}'", serviceType, filter);
-      return filter;
+      return "AND JSON_UNQUOTE(JSON_EXTRACT(pe.json, '$.serviceType')) = :psServiceType";
     }
-    LOG.debug("buildServiceTypeFilter: returning empty filter (serviceType was null or empty)");
+    return "";
+  }
+
+  private String buildPostgresServiceTypeFilter(String serviceType) {
+    if (serviceType != null && !serviceType.isEmpty()) {
+      return "AND pe.json->>'serviceType' = :psServiceType";
+    }
     return "";
   }
 
   private String buildMysqlStatusFilter(String status) {
     if (status != null && !status.isEmpty()) {
-      String safeStatus = status.replace("'", "''");
-      return "AND eets.json IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(eets.json, '$.executionStatus')) = '"
-          + safeStatus
-          + "'";
+      return "AND pst.executionStatus = :psStatus";
     }
     return "";
   }
 
   private String buildPostgresStatusFilter(String status) {
     if (status != null && !status.isEmpty()) {
-      String safeStatus = status.replace("'", "''");
-      return "AND eets.json IS NOT NULL AND eets.json->>'executionStatus' = '" + safeStatus + "'";
+      return "AND pst.executionStatus = :psStatus";
     }
     return "";
   }
@@ -2582,28 +2495,22 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
   private String buildTierFilter(String tier) {
     if (tier != null && !tier.isEmpty()) {
-      String safeTier = tier.replace("'", "''");
       return "AND EXISTS (SELECT 1 FROM tag_usage tu "
           + "WHERE tu.targetFQNHash = pe.fqnHash "
-          + "AND tu.tagFQN = '"
-          + safeTier
-          + "')";
+          + "AND tu.tagFQN = :psTier)";
     }
     return "";
   }
 
   private String buildServiceFilter(String service) {
     if (service != null && !service.isEmpty()) {
-      String safeService = service.replace("'", "''");
       return "AND EXISTS (SELECT 1 FROM entity_relationship er "
           + "JOIN pipeline_service_entity pse ON er.fromId = pse.id "
           + "WHERE er.toId = pe.id "
           + "AND er.fromEntity = 'pipelineService' "
           + "AND er.toEntity = 'pipeline' "
           + "AND er.relation = 0 "
-          + "AND pse.name = '"
-          + safeService
-          + "')";
+          + "AND pse.name = :psService)";
     }
     LOG.debug("buildServiceFilter: returning empty filter (service was null or empty)");
     return "";
@@ -2611,14 +2518,14 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
   private String buildStartTsFilter(Long startTs) {
     if (startTs != null) {
-      return "AND eets.timestamp IS NOT NULL AND eets.timestamp >= " + startTs;
+      return "AND pst.runStartTime >= " + startTs;
     }
     return "";
   }
 
   private String buildEndTsFilter(Long endTs) {
     if (endTs != null) {
-      return "AND eets.timestamp IS NOT NULL AND eets.timestamp <= " + endTs;
+      return "AND pst.runStartTime <= " + endTs;
     }
     return "";
   }

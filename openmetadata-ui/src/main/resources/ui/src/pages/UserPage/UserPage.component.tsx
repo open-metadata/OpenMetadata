@@ -31,7 +31,10 @@ import { useFqn } from '../../hooks/useFqn';
 import { getUserByName, updateUserDetail } from '../../rest/userAPI';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import { Transi18next } from '../../utils/i18next/LocalUtil';
-import { getTermQuery } from '../../utils/SearchPureUtils';
+import {
+  getFollowedAssetsQuery,
+  getTermQuery,
+} from '../../utils/SearchPureUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 const UserPage = () => {
   const navigate = useNavigate();
@@ -83,7 +86,7 @@ const UserPage = () => {
   }, [userData]);
 
   const followingQueryFilter: Record<string, unknown> = useMemo(() => {
-    return getTermQuery({ followers: userData.id }, 'should', 1);
+    return getFollowedAssetsQuery(userData.id);
   }, [userData.id]);
 
   const handleEntityPaginate = (page: string | number) => {
@@ -127,11 +130,13 @@ const UserPage = () => {
               isAdmin: response.isAdmin,
             };
           } else if (key === 'teams') {
-            // Handle teams update - this affects inherited domains
+            // Handle teams update - this affects inherited domains and personas
             updatedKeyData = {
               [key]: response[key],
-              // Also update domains since they are inherited from teams
+              // Also update domains and personas since they are inherited from teams
               domains: response.domains,
+              inheritedPersonas: response.inheritedPersonas,
+              defaultPersona: response.defaultPersona,
             };
           } else {
             updatedKeyData = { [key]: response[key] };

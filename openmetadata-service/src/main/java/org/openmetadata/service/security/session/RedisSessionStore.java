@@ -14,7 +14,6 @@ package org.openmetadata.service.security.session;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
-import io.lettuce.core.Range;
 import io.lettuce.core.ScriptOutputType;
 import io.lettuce.core.SetArgs;
 import io.lettuce.core.api.sync.RedisCommands;
@@ -34,10 +33,17 @@ import org.openmetadata.schema.utils.JsonUtils;
  * {@link #findSessionsToPrune} return empty lists (the SessionService cleanup loop becomes a no-op
  * when this store is active).
  *
- * <p>Per-user session enumeration is supported by a secondary ZSET index per
- * {@code (userId, status)} scored by {@code lastAccessedAt}. Updates that change a session's
- * status maintain the indexes in the same CAS script (active → terminal moves the entry out of the
- * active index).
+ * <p>Per-user session enumeration is supported by a secondary ZSET index per user and status,
+ * scored by {@code lastAccessedAt}. A REFRESHING session is an ACTIVE one holding a refresh lease,
+ * so both share the ACTIVE index. On Redis Cluster the session key and the index keys hash to
+ * different slots, so a script that touched both would fail with CROSSSLOT. The CAS script
+ * rewrites only the session row, and the indexes are maintained with separate single-key commands.
+ * Each index is therefore a superset of the sessions in its statuses, and
+ * {@link #findByUserIdAndStatus} filters on the stored status. An update writes the target index
+ * before the CAS, so a crash between the two leaves an extra entry rather than a missing one. Only
+ * a transition to a terminal status removes the session from the indexes, which is safe because
+ * SessionService never moves a terminal session back to a live status. See
+ * ADR:2026-10-15-redis-commands-keep-their-keys-in-one-hash-slot.
  *
  * <p>Optimistic CAS on the {@code version} field is implemented as a server-side Lua script that
  * reads the current JSON, parses out the version, compares against the expected value, and
@@ -56,38 +62,59 @@ public class RedisSessionStore implements SessionStore {
   private static final int USER_INDEX_OVERSAMPLE = 3;
 
   private static final List<SessionStatus> INDEXED_STATUSES =
-      Arrays.stream(SessionStatus.values()).filter(status -> !isTerminal(status)).toList();
+      Arrays.stream(SessionStatus.values())
+          .filter(status -> !isTerminal(status))
+          .map(RedisSessionStore::indexedAs)
+          .distinct()
+          .toList();
 
-  // Lua CAS: parses "version":N from the stored JSON, compares against ARGV[1], rewrites with
-  // ARGV[2] and TTL ARGV[3] when matched, and updates secondary indexes in the same Redis script.
-  // Returns 1 on success, 0 on miss (key absent or version mismatch). Pattern keeps the script
-  // tiny and self-contained — no JSON parsing dependency beyond the version check.
+  // Lua CAS over the session key alone. Parses "version":N from the stored JSON, compares against
+  // ARGV[1], and rewrites with ARGV[2] and TTL ARGV[3] when matched. Returns 1 on success, 0 on
+  // miss (key absent or version mismatch). The per-user index keys hash to other cluster slots, so
+  // they stay out of KEYS.
   //
   //   KEYS[1] = session key
-  //   KEYS[2..n] = non-terminal status index keys for this session's user
   //   ARGV[1] = expected version (decimal string)
   //   ARGV[2] = new JSON
-  //   ARGV[3] = TTL seconds (positive; 0 means "no TTL set")
-  //   ARGV[4] = session ID
-  //   ARGV[5] = target index key position in KEYS (0 for terminal/no-user sessions)
-  //   ARGV[6] = target index score
+  //   ARGV[3] = TTL seconds (never below MIN_TTL_SECONDS)
   private static final String CAS_LUA =
       "local current = redis.call('GET', KEYS[1])\n"
           + "if current == false then return 0 end\n"
           + "local _, _, v = string.find(current, '\"version\"%s*:%s*(%-?%d+)')\n"
           + "if v == nil or tonumber(v) ~= tonumber(ARGV[1]) then return 0 end\n"
-          + "local ttl = tonumber(ARGV[3])\n"
-          + "if ttl and ttl > 0 then\n"
-          + "  redis.call('SET', KEYS[1], ARGV[2], 'EX', ttl)\n"
-          + "else\n"
-          + "  redis.call('SET', KEYS[1], ARGV[2])\n"
+          + "redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])\n"
+          + "return 1\n";
+
+  // Single-key Lua script that records a session in its user ZSET index and ensures newly created
+  // or finite-TTL indexes carry a TTL at least as long as the session's TTL. Reads TTL before ZADD
+  // so a new key (-2) is distinguished from a pre-upgrade persistent index (-1), preventing a short
+  // session from prematurely expiring a legacy index that still tracks longer live sessions.
+  // Touches only KEYS[1] so it stays in a single Redis Cluster hash slot.
+  //
+  //   KEYS[1] = user index ZSET key
+  //   ARGV[1] = score (lastAccessedAt)
+  //   ARGV[2] = member (session ID)
+  //   ARGV[3] = TTL seconds (never below MIN_TTL_SECONDS)
+  private static final String ZADD_WITH_MAX_TTL_LUA =
+      "local prior = redis.call('TTL', KEYS[1])\n"
+          + "redis.call('ZADD', KEYS[1], ARGV[1], ARGV[2])\n"
+          + "local target = tonumber(ARGV[3])\n"
+          + "if prior == -2 or (prior >= 0 and prior < target) then\n"
+          + "  redis.call('EXPIRE', KEYS[1], target)\n"
           + "end\n"
-          + "for i = 2, #KEYS do\n"
-          + "  redis.call('ZREM', KEYS[i], ARGV[4])\n"
-          + "end\n"
-          + "local targetIndex = tonumber(ARGV[5])\n"
-          + "if targetIndex and targetIndex > 1 then\n"
-          + "  redis.call('ZADD', KEYS[targetIndex], ARGV[6], ARGV[4])\n"
+          + "return 1\n";
+
+  // Single-key Lua script used after a full user-index scan to transition a pre-upgrade persistent
+  // index (TTL == -1) — or extend a shorter finite TTL — to the max remaining horizon of all
+  // surviving live sessions. Preserves any existing longer finite TTL.
+  //
+  //   KEYS[1] = user index ZSET key
+  //   ARGV[1] = max remaining TTL seconds across surviving live sessions
+  private static final String EXPIRE_IF_UNBOUNDED_OR_SHORTER_LUA =
+      "local ttl = redis.call('TTL', KEYS[1])\n"
+          + "local target = tonumber(ARGV[1])\n"
+          + "if ttl == -1 or (ttl >= 0 and ttl < target) then\n"
+          + "  redis.call('EXPIRE', KEYS[1], target)\n"
           + "end\n"
           + "return 1\n";
 
@@ -96,7 +123,12 @@ public class RedisSessionStore implements SessionStore {
 
   public RedisSessionStore(RedisCommands<String, String> commands, String keyspace) {
     this.commands = commands;
-    this.keyspace = keyspace == null || keyspace.isBlank() ? "om" : keyspace;
+    this.keyspace = effectiveKeyspace(keyspace);
+  }
+
+  /** The keyspace the session keys start with: a blank configured one means {@code om}. */
+  public static String effectiveKeyspace(String configured) {
+    return configured == null || configured.isBlank() ? "om" : configured;
   }
 
   private String sessionKey(String id) {
@@ -104,7 +136,13 @@ public class RedisSessionStore implements SessionStore {
   }
 
   private String userIndexKey(String userId, SessionStatus status) {
-    return keyspace + ":session:idx:user:" + userId + ":" + status.name();
+    return keyspace + ":session:idx:user:" + userId + ":" + indexedAs(status).name();
+  }
+
+  // A separate REFRESHING index would keep an entry for every session that ever refreshed: nothing
+  // removes it when the session returns to ACTIVE, and most sessions end by TTL with no update.
+  private static SessionStatus indexedAs(SessionStatus status) {
+    return status == SessionStatus.REFRESHING ? SessionStatus.ACTIVE : status;
   }
 
   private long ttlSecondsFor(UserSession session) {
@@ -123,6 +161,10 @@ public class RedisSessionStore implements SessionStore {
 
   private static boolean isTerminal(SessionStatus status) {
     return status == SessionStatus.REVOKED || status == SessionStatus.EXPIRED;
+  }
+
+  private static boolean isIndexed(UserSession session) {
+    return !isTerminal(session.getStatus()) && !nullOrEmpty(session.getUserId());
   }
 
   @Override
@@ -145,16 +187,19 @@ public class RedisSessionStore implements SessionStore {
     String indexKey = userIndexKey(userId, status);
     // Oversample so lazy cleanup of stale index entries doesn't shrink the result below
     // the requested limit for a user whose oldest entries are TTL-expired.
-    long stop = (long) limit * USER_INDEX_OVERSAMPLE - 1;
-    List<String> ids = commands.zrange(indexKey, 0, stop);
+    long oversample = (long) limit * USER_INDEX_OVERSAMPLE;
+    List<String> ids = commands.zrange(indexKey, 0, oversample - 1);
     if (ids == null || ids.isEmpty()) {
       return Collections.emptyList();
     }
     List<UserSession> sessions = new ArrayList<>(limit);
     List<String> stale = new ArrayList<>();
     long now = System.currentTimeMillis();
+    long maxLiveTtl = 0L;
+    boolean truncated = false;
     for (String id : ids) {
       if (sessions.size() >= limit) {
+        truncated = true;
         break;
       }
       String json = commands.get(sessionKey(id));
@@ -165,13 +210,27 @@ public class RedisSessionStore implements SessionStore {
       UserSession session = JsonUtils.readValue(json, UserSession.class);
       if (session.getStatus() == status && !session.isExpired(now)) {
         sessions.add(session);
-      } else {
-        // Status drifted or the session expired while Redis keeps the key for its minimum TTL.
+        maxLiveTtl = Math.max(maxLiveTtl, ttlSecondsFor(session));
+      } else if (isTerminal(session.getStatus()) || session.isExpired(now)) {
+        // Redis keeps the row until its minimum TTL lapses. An entry for a session live in the
+        // other status sharing this index is kept: this GET may predate a concurrent update, and
+        // removing the entry would hide a live session.
         stale.add(id);
+      } else {
+        // Live session in the other status sharing this index (e.g. REFRESHING in ACTIVE index).
+        maxLiveTtl = Math.max(maxLiveTtl, ttlSecondsFor(session));
       }
     }
     if (!stale.isEmpty()) {
       commands.zrem(indexKey, stale.toArray(new String[0]));
+    }
+    boolean fullScan = ids.size() < oversample && !truncated;
+    if (fullScan && maxLiveTtl > 0L) {
+      commands.eval(
+          EXPIRE_IF_UNBOUNDED_OR_SHORTER_LUA,
+          ScriptOutputType.INTEGER,
+          new String[] {indexKey},
+          Long.toString(maxLiveTtl));
     }
     return sessions;
   }
@@ -193,57 +252,47 @@ public class RedisSessionStore implements SessionStore {
     String json = JsonUtils.pojoToJson(session);
     long ttl = ttlSecondsFor(session);
     commands.set(sessionKey(session.getId()), json, SetArgs.Builder.ex(ttl));
-    if (!isTerminal(session.getStatus()) && !nullOrEmpty(session.getUserId())) {
-      double score = scoreFor(session);
-      commands.zadd(userIndexKey(session.getUserId(), session.getStatus()), score, session.getId());
+    if (isIndexed(session)) {
+      addToUserIndex(session, ttl);
     }
   }
 
   @Override
   public boolean updateIfVersion(UserSession session, long expectedVersion) {
-    String json = JsonUtils.pojoToJson(session);
     long ttl = ttlSecondsFor(session);
+    if (isIndexed(session)) {
+      // Before the CAS, so a crash between the two commands cannot leave a live session out of
+      // its index.
+      addToUserIndex(session, ttl);
+    }
     Long result =
         commands.eval(
             CAS_LUA,
             ScriptOutputType.INTEGER,
-            casKeysFor(session),
+            new String[] {sessionKey(session.getId())},
             Long.toString(expectedVersion),
-            json,
-            Long.toString(ttl),
-            session.getId(),
-            Integer.toString(targetIndexKeyPosition(session)),
-            Double.toString(scoreFor(session)));
-    return result != null && result > 0L;
+            JsonUtils.pojoToJson(session),
+            Long.toString(ttl));
+    boolean updated = result != null && result > 0L;
+    if (updated && isTerminal(session.getStatus())) {
+      removeFromAllUserIndexes(session);
+    }
+    return updated;
+  }
+
+  private void addToUserIndex(final UserSession session, final long ttlSeconds) {
+    commands.eval(
+        ZADD_WITH_MAX_TTL_LUA,
+        ScriptOutputType.INTEGER,
+        new String[] {userIndexKey(session.getUserId(), session.getStatus())},
+        Double.toString(scoreFor(session)),
+        session.getId(),
+        Long.toString(ttlSeconds));
   }
 
   private double scoreFor(UserSession session) {
     Long lastAccessed = session.getLastAccessedAt();
     return lastAccessed == null ? 0.0 : lastAccessed.doubleValue();
-  }
-
-  private String[] casKeysFor(UserSession session) {
-    if (nullOrEmpty(session.getUserId())) {
-      return new String[] {sessionKey(session.getId())};
-    }
-    List<String> keys = new ArrayList<>(INDEXED_STATUSES.size() + 1);
-    keys.add(sessionKey(session.getId()));
-    for (SessionStatus status : INDEXED_STATUSES) {
-      keys.add(userIndexKey(session.getUserId(), status));
-    }
-    return keys.toArray(new String[0]);
-  }
-
-  private int targetIndexKeyPosition(UserSession session) {
-    if (nullOrEmpty(session.getUserId()) || isTerminal(session.getStatus())) {
-      return 0;
-    }
-    for (int i = 0; i < INDEXED_STATUSES.size(); i++) {
-      if (INDEXED_STATUSES.get(i) == session.getStatus()) {
-        return i + 2;
-      }
-    }
-    return 0;
   }
 
   @Override
@@ -286,10 +335,8 @@ public class RedisSessionStore implements SessionStore {
     if (nullOrEmpty(session.getUserId())) {
       return;
     }
-    for (SessionStatus s : SessionStatus.values()) {
-      if (!isTerminal(s)) {
-        commands.zrem(userIndexKey(session.getUserId(), s), session.getId());
-      }
+    for (SessionStatus status : INDEXED_STATUSES) {
+      commands.zrem(userIndexKey(session.getUserId(), status), session.getId());
     }
   }
 
@@ -297,10 +344,5 @@ public class RedisSessionStore implements SessionStore {
   long userIndexSize(String userId, SessionStatus status) {
     Long size = commands.zcard(userIndexKey(userId, status));
     return size == null ? 0L : size;
-  }
-
-  @SuppressWarnings("unused")
-  private static Range<Double> openRangeFrom(double from) {
-    return Range.create(from, Double.POSITIVE_INFINITY);
   }
 }

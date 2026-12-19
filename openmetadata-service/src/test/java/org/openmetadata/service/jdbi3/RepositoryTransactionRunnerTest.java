@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -32,6 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.StatementContext;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -423,6 +425,50 @@ class RepositoryTransactionRunnerTest {
 
     assertEquals(1, attempts.get(), "a lock wait timeout rolls back only its statement");
     verify(connection, times(1)).commit();
+  }
+
+  @Test
+  void aUnitOpensItsTransactionAtTheIsolationItNeeds() throws SQLException {
+    final AtomicInteger currentIsolation = trackTransactionIsolation();
+    final int insideIsolation = readCommittedRunner().execute(currentIsolation::get);
+    assertEquals(Connection.TRANSACTION_READ_COMMITTED, insideIsolation);
+    assertEquals(Connection.TRANSACTION_REPEATABLE_READ, currentIsolation.get());
+  }
+
+  @Test
+  void aUnitThatNeedsReadCommittedCannotJoinATransactionOpenedWithoutIt() {
+    assertThrows(
+        IllegalStateException.class,
+        () -> runner.execute(() -> readCommittedRunner().execute(() -> "unexpected")));
+  }
+
+  @Test
+  void aReadCommittedTransactionIsJoinedByMatchingAndDefaultUnits() throws SQLException {
+    final AtomicInteger currentIsolation = trackTransactionIsolation();
+    final int insideIsolation =
+        readCommittedRunner()
+            .execute(
+                () -> readCommittedRunner().execute(() -> runner.execute(currentIsolation::get)));
+    assertEquals(Connection.TRANSACTION_READ_COMMITTED, insideIsolation);
+    assertEquals(Connection.TRANSACTION_REPEATABLE_READ, currentIsolation.get());
+  }
+
+  private RepositoryTransactionRunner readCommittedRunner() {
+    return new RepositoryTransactionRunner(
+        transactionRoot, TransactionIsolationLevel.READ_COMMITTED);
+  }
+
+  private AtomicInteger trackTransactionIsolation() throws SQLException {
+    final AtomicInteger current = new AtomicInteger(Connection.TRANSACTION_REPEATABLE_READ);
+    when(connection.getTransactionIsolation()).thenAnswer(ignored -> current.get());
+    doAnswer(
+            invocation -> {
+              current.set(invocation.getArgument(0));
+              return null;
+            })
+        .when(connection)
+        .setTransactionIsolation(anyInt());
+    return current;
   }
 
   /** What the SQL logger sees when a statement loses a deadlock that its caller then catches. */

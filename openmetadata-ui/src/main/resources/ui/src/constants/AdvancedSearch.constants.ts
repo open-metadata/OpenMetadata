@@ -441,11 +441,11 @@ export const LINEAGE_DROPDOWN_ITEMS = [
 
 export const KNOWLEDGE_PAGE_DROPDOWN_ITEMS = [
   {
-    label: t('label.owner-plural'),
+    label: 'label.owner-plural',
     key: EntityFields.OWNERS,
   },
   {
-    label: t('label.tag'),
+    label: 'label.tag',
     key: EntityFields.TAG,
   },
 ];

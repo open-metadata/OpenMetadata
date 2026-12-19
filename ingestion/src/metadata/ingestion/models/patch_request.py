@@ -425,6 +425,7 @@ def build_patch(  # noqa: C901
         # content changed.  The merge in _sort_array_entity_fields already
         # applied the restrict_update_fields / override_metadata logic, so
         # the replacement value is ready to use as-is.
+        patch.patch = list(patch.patch)
         for field in active_array_fields:
             if hasattr(source, field) and hasattr(destination, field):
                 src_json = json.loads(
@@ -441,14 +442,20 @@ def build_patch(  # noqa: C901
                         include={field: True},
                     )
                 )
-                if src_json.get(field) != dst_json.get(field):
-                    patch.patch.append(
+                # The replace carries the whole array from the patch's original
+                # snapshot, so one sent only because _sort_array_entity_fields
+                # renumbered ordinalPosition would overwrite anything written to
+                # these items since that snapshot was read.
+                # ADR:2026-12-04-ingestion-replaces-columns-only-when-more-than-ordinal-position-changed
+                if _without_ordinal_positions(src_json.get(field)) != _without_ordinal_positions(dst_json.get(field)):
+                    patch.patch = [
+                        *patch.patch,
                         {
                             "op": "replace",
                             "path": f"/{field}",
                             "value": dst_json.get(field, []),
-                        }
-                    )
+                        },
+                    ]
 
         if not patch.patch:
             return None
@@ -553,6 +560,14 @@ def _table_constraints_handler(source: T, destination: T):
 
     # Update the destination constraints with the rearranged list
     setattr(destination, "tableConstraints", rearranged_constraints)  # noqa: B010
+
+
+def _without_ordinal_positions(items: list | None) -> list | None:
+    if not items:
+        return items
+    return [
+        {k: v for k, v in item.items() if k != "ordinalPosition"} if isinstance(item, dict) else item for item in items
+    ]
 
 
 def _should_update_restricted_field(source_value, dest_value, override_metadata: bool) -> bool:

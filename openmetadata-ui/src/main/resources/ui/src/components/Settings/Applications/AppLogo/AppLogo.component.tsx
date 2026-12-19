@@ -10,47 +10,25 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { Box } from '@openmetadata/ui-core-components';
 import applicationsClassBase from '../AppDetails/ApplicationsClassBase';
 
-const AppLogo = ({
-  logo,
-  appName,
-}: {
-  logo?: JSX.Element;
-  appName: string;
-}) => {
-  const [appLogo, setAppLogo] = useState<JSX.Element | null>(null);
-
-  const fetchLogo = useCallback(async () => {
-    if (!logo) {
-      const data = await applicationsClassBase.importAppLogo(appName);
-      const Icon = data.ReactComponent as React.ComponentType<
-        JSX.IntrinsicElements['svg']
-      >;
-      setAppLogo(<Icon />);
-    } else {
-      setAppLogo(logo);
-    }
-  }, [logo, appName]);
-
-  useEffect(() => {
-    fetchLogo();
-  }, [appName]);
+/** The app's full-colour core icon, or its glyph on a neutral tile when it has none. */
+const AppLogo = ({ appName }: { appName: string }) => {
+  const ColoredIcon = applicationsClassBase.getAppColoredIcon(appName);
+  if (ColoredIcon) {
+    return <ColoredIcon className="tw:size-16 tw:shrink-0" />;
+  }
+  const Icon = applicationsClassBase.getAppIcon(appName);
 
   return (
-    <div
-      className="flex-center bg-grey-1"
-      style={{
-        alignItems: 'center',
-        borderRadius: '50%',
-        display: 'inline-flex',
-        height: 100,
-        justifyContent: 'center',
-        width: 100,
-      }}>
-      {appLogo}
-    </div>
+    <Box
+      align="center"
+      className="tw:size-16 tw:shrink-0 tw:rounded-xl tw:bg-secondary"
+      data-testid="app-logo-fallback"
+      justify="center">
+      <Icon className="tw:size-8 tw:text-fg-secondary" />
+    </Box>
   );
 };
 

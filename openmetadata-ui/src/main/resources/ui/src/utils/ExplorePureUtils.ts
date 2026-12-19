@@ -10,8 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import type { OldJsonTree } from '@react-awesome-query-builder/ui';
 import type { AxiosError } from 'axios';
-import { get, isEmpty, isString, isUndefined } from 'lodash';
+import {
+  castArray,
+  get,
+  isEmpty,
+  isObject,
+  isString,
+  isUndefined,
+  omit,
+} from 'lodash';
 import type { Bucket } from 'Models';
 import Qs, { ParsedQs } from 'qs';
 import type { Key } from 'react';
@@ -87,6 +96,30 @@ export const getParseValueFromLocation = (
   return result;
 };
 
+/**
+ * The values a `must` clause can offer the chips: its `should` options, or
+ * itself when it is a plain `term`. A chip edit rebuilds the clause as a bare
+ * `should`, so a `bool` that carries anything else (`must_not`, `filter`, a
+ * `minimum_should_match` other than 1) offers none and stays whole.
+ */
+const getChipCandidates = (
+  clause: QueryFieldInterface
+): QueryFieldInterface[] => {
+  const { bool } = clause;
+
+  if (bool?.should) {
+    const rebuildsUnchanged =
+      isEmpty(omit(bool, ['should', 'minimum_should_match'])) &&
+      (bool.minimum_should_match ?? 1) === 1;
+
+    return rebuildsUnchanged
+      ? castArray(bool.should as QueryFieldInterface | QueryFieldInterface[])
+      : [];
+  }
+
+  return clause.term ? [clause] : [];
+};
+
 export const getSelectedValuesFromQuickFilter = (
   dropdownItems: SearchDropdownOption[],
   queryFilter?: QueryFilterInterface
@@ -97,10 +130,7 @@ export const getSelectedValuesFromQuickFilter = (
 
   const mustFilters: Array<QueryFieldInterface> = (
     get(queryFilter, 'query.bool.must', []) as QueryFieldInterface[]
-  ).flatMap(
-    (item: QueryFieldInterface) =>
-      (item.bool?.should || []) as QueryFieldInterface[]
-  );
+  ).flatMap(getChipCandidates);
   const combinedData: Record<string, SearchDropdownOption[]> = {};
 
   dropdownItems.forEach((item) => {
@@ -569,6 +599,48 @@ export const getQuickFilterMust = (
   return [];
 };
 
+/**
+ * The part of a quickFilter that no filter chip represents. Links into Explore
+ * send clauses the chips cannot show (a `must_not`, a nested owner query, a
+ * plain `term` on a field with no dropdown); rebuilding the filter from the
+ * chips alone dropped them. A `must` clause belongs to the chips once it yields
+ * a chip value — the parse `getSelectedValuesFromQuickFilter` runs, which also
+ * reads a plain `term` on a dropdown field, as the curated-assets link sends —
+ * so a removed chip cannot come back from a kept clause.
+ *
+ * Trade-off: one chip value is enough, so a clause mixing chip options with
+ * others (`should: [term tier, prefix tier]`) goes to the chips, and the first
+ * chip edit drops the `prefix`. Counting it only when every option is a chip
+ * would keep it, but then `getSelectedValuesFromQuickFilter` must skip that
+ * clause too, or a removed chip would come back. No link sends that mix today.
+ */
+export const getNonChipQuickFilter = (
+  dropdownItems: SearchDropdownOption[],
+  quickFilter?: QueryFilterInterface
+): QueryFilterInterface | undefined => {
+  const nonChipMust = getQueryFilterMust(quickFilter).filter((clause) =>
+    isEmpty(getParseValueFromLocation(getChipCandidates(clause), dropdownItems))
+  );
+  const otherBool = omit(quickFilter?.query?.bool, 'must');
+  const bool = isEmpty(nonChipMust)
+    ? otherBool
+    : { ...otherBool, must: nonChipMust };
+
+  return isEmpty(bool) ? undefined : { query: { bool } };
+};
+
+/** ANDs the chips' `must` clauses onto the part of the quickFilter no chip represents. */
+export const buildQuickFilterWithChips = (
+  chipMust: QueryFieldInterface[],
+  nonChipQuickFilter?: QueryFilterInterface
+): QueryFilterInterface | undefined => {
+  const must = [...chipMust, ...getQueryFilterMust(nonChipQuickFilter)];
+  const otherBool = omit(nonChipQuickFilter?.query?.bool, 'must');
+  const bool = isEmpty(must) ? otherBool : { ...otherBool, must };
+
+  return isEmpty(bool) ? undefined : { query: { bool } };
+};
+
 const SERVICE_DRILL_DOWN_KEYS: ReadonlySet<string> = new Set([
   EntityFields.SERVICE_TYPE,
   EntityFields.SERVICE,
@@ -812,6 +884,48 @@ export const findTreeNodeKeyByBrowsePath = (
   return result;
 };
 
+/**
+ * Keys of the loaded nodes that sit above the browsed node on the active
+ * browse path. A tree rebuild (chip removal) or a deep link re-keys every
+ * level below the roots, so the tree expands these to reveal the path again.
+ * Category roots carry no filterField; once their totalCount is refreshed for
+ * this browse path, the roots holding the path are the ones with matches.
+ * Callers pass `rootCountsMatchPath: false` while the counts still reflect an
+ * earlier path, or every populated root would open.
+ */
+export const getBrowsePathAncestorKeys = (
+  treeNodes: ExploreTreeNode[],
+  browseFields: ExploreQuickFilterField[],
+  { rootCountsMatchPath = false }: { rootCountsMatchPath?: boolean } = {}
+): string[] => {
+  const keys: string[] = [];
+  if (isEmpty(browseFields) || isCategoryBrowsePath(browseFields)) {
+    return keys;
+  }
+
+  const visit = (nodes: ExploreTreeNode[]) => {
+    nodes.forEach((node) => {
+      const filterField = node.data?.filterField;
+      const isMatchingRoot =
+        rootCountsMatchPath && node.data?.isRoot && (node.totalCount ?? 0) > 0;
+      const isPathAncestor =
+        filterField &&
+        filterField.length < browseFields.length &&
+        getBrowsePathSignature(filterField) ===
+          getBrowsePathSignature(browseFields.slice(0, filterField.length));
+      if (isMatchingRoot || isPathAncestor) {
+        keys.push(node.key);
+      }
+      if (node.children) {
+        visit(node.children);
+      }
+    });
+  };
+  visit(treeNodes);
+
+  return keys;
+};
+
 export const findTreeNodeByKey = (
   treeNodes: ExploreTreeNode[],
   key: string
@@ -914,17 +1028,60 @@ export const getExploreResetFiltersSearchParams = (parsedSearch: ParsedQs) =>
     ...parsedSearch,
     browsePath: undefined,
     currentPage: '1',
+    customPropertyFilter: undefined,
     quickFilter: undefined,
     queryFilter: undefined,
     showDeleted: undefined,
   });
 
+// What the URL's `queryFilter` holds: the Elasticsearch filter Explore writes, or — on links written before that, and
+// links other screens still build — the query builder's tree.
+export const parseExploreQueryFilterParam = (
+  value: unknown
+): { queryFilter?: QueryFilterInterface; tree?: OldJsonTree } => {
+  if (!isString(value)) {
+    return {};
+  }
+
+  try {
+    const parsed = JSON.parse(value);
+
+    if (parsed?.type === 'group') {
+      return { tree: parsed };
+    }
+    if (isObject(parsed?.query)) {
+      return { queryFilter: parsed };
+    }
+  } catch {
+    return {};
+  }
+
+  return {};
+};
+
+// The Custom Properties quick filter's URL value as one required clause: merged as-is, the top-level `should` an "any"
+// filter produces would sit beside other filters' `must` clauses and stop being required.
+export const getCustomPropertyQueryFilter = (
+  value: unknown
+): QueryFilterInterface | undefined => {
+  const { queryFilter } = parseExploreQueryFilterParam(value);
+
+  return queryFilter
+    ? ({
+        query: { bool: { must: [queryFilter.query] } },
+      } as QueryFilterInterface)
+    : undefined;
+};
+
+// The URL keeps the advanced search as the Elasticsearch filter it applies, not the builder tree it came from: the tree
+// repeats ids, paths and widget state per rule, and a long one overflows the server's request header limit (HTTP 431).
 export const getExploreClearQueryFilterSearchParams = (
   parsedSearch: ParsedQs,
-  tree?: unknown
+  // `query` is absent when the builder holds no complete condition.
+  queryFilter?: Partial<QueryFilterInterface>
 ) =>
   Qs.stringify({
     ...parsedSearch,
     currentPage: '1',
-    queryFilter: tree ? JSON.stringify(tree) : undefined,
+    queryFilter: queryFilter?.query ? JSON.stringify(queryFilter) : undefined,
   });

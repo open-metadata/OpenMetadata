@@ -143,7 +143,9 @@ class TestSsrsDashboardChartLineage:
 
     def test_each_report_links_its_own_chart(self, metadata, ingested):
         for report_id in ("report-1", "report-2"):
-            assert self._chart_edges(metadata, report_id) == [(f"{self.SERVICE}.{report_id}_chart", "DashboardLineage")]
+            assert self._chart_edges(metadata, report_id) == [
+                (f"{self.SERVICE}.{report_id}_chart", "DashboardChartLineage")
+            ]
 
     def test_a_filtered_chart_gets_no_entity_and_no_edge(self, metadata, ingested):
         assert {"Report 3": "Chart Pattern not allowed"} in ingested.source.status.filtered

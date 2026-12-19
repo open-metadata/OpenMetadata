@@ -55,6 +55,14 @@ jest.mock('../../../rest/glossaryAPI', () => ({
   addGlossaries: jest.fn(),
 }));
 
+jest.mock('../../../rest/intakeFormsAPI', () => ({
+  getIntakeFormByEntityType: jest.fn().mockResolvedValue(null),
+}));
+
+jest.mock('../../../rest/metadataTypeAPI', () => ({
+  getCustomPropertiesByEntityType: jest.fn().mockResolvedValue([]),
+}));
+
 jest.mock('../../../rest/searchAPI', () => ({
   searchQuery: jest.fn().mockResolvedValue({ hits: { hits: [] } }),
 }));
@@ -99,6 +107,10 @@ const openAndFill = async () => {
   fireEvent.change(screen.getByLabelText('description-editor'), {
     target: { value: 'Business terms' },
   });
+  // Saving waits for the intake form, which loads when the drawer opens.
+  await waitFor(() =>
+    expect(screen.getByTestId('save-glossary')).toBeEnabled()
+  );
   fireEvent.click(screen.getByTestId('save-glossary'));
 };
 
@@ -117,7 +129,9 @@ describe('useGlossaryCreateDrawer', () => {
     const dialog = await screen.findByRole('dialog');
 
     // The panel is full-width, so capping it at 40vw makes it 40% of the screen.
-    expect(dialog.parentElement).toHaveStyle({ maxWidth: '40vw' });
+    expect(
+      dialog.parentElement?.style.getPropertyValue('--slideout-width')
+    ).toBe('40vw');
     expect(screen.getByTestId('add-glossary-form')).toBeInTheDocument();
     expect(screen.queryByTestId('right-panel')).not.toBeInTheDocument();
   });

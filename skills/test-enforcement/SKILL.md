@@ -1,19 +1,27 @@
 ---
 name: test-enforcement
-description: Use after implementing any feature or fix to ensure comprehensive test coverage. Enforces 90% line coverage in openmetadata-service, integration tests for all API endpoints in openmetadata-integration-tests, and Playwright E2E tests for UI changes.
+description: Use after implementing any feature or fix to ensure comprehensive test coverage. Enforces 90% line coverage in openmetadata-service, integration tests for all API endpoints in openmetadata-integration-tests, and browser tests for UI page behaviour + Playwright E2E for cross-feature journeys.
 user-invocable: true
 argument-hint: "[PR number, branch name, or file paths]"
 ---
 
 # Test Enforcement for OpenMetadata
 
-Ensure every code change has comprehensive tests — 90% line coverage for service code, integration tests for APIs, and Playwright E2E tests for UI changes.
+Ensure every code change has comprehensive tests — 90% line coverage for service code, integration tests for APIs, and browser tests for UI page behaviour + Playwright E2E for cross-feature journeys.
 
 ## When to Use
 
 - After implementing any feature or bug fix (before creating a PR)
 - When reviewing a PR to check test completeness
 - When the `/tdd` skill was not used during implementation
+
+## Scope and evidence reuse
+
+Apply AGENTS.md's completion boundary. Check coverage and test gaps for changed behavior;
+do not treat each skill as a separate execution requirement. Reuse applicable results. For
+implementation, push or PR creation run focused checks and list broader coverage as outstanding;
+full impacted runs are required for merge-readiness tasks. An infrastructure blocker is a
+reported limitation, not permission to retry indefinitely or dispatch new workflows.
 
 ## Workflow
 
@@ -40,7 +48,7 @@ Classify each changed file:
 | `openmetadata-spec/src/main/resources/json/schema/` | Schema | Regeneration verification + downstream tests |
 | `openmetadata-integration-tests/` | Integration tests | Self — verify they pass |
 | `ingestion/src/metadata/` | Python ingestion | pytest unit tests (90% coverage) |
-| `openmetadata-ui/.../ui/src/` | React frontend | Jest unit tests + Playwright E2E |
+| `openmetadata-ui/.../ui/src/` | React frontend | Jest unit tests + browser tests for page behaviour + Playwright only for cross-feature journeys (`.claude/rules/frontend-browser-tests.md`) |
 | `bootstrap/sql/migrations/` | Database | Integration tests verifying migration |
 
 ### Step 2: Check Java Service Coverage
@@ -167,7 +175,7 @@ If an API endpoint lacks integration test coverage:
    ```
    PR CI does not run integration tests; see the `java-affected-tests` skill.
 
-### Step 4: Check Playwright E2E Tests
+### Step 4: Check Browser Tests, Then Playwright for Journeys
 
 For any changes under `openmetadata-ui/src/main/resources/ui/src/`:
 
@@ -183,55 +191,52 @@ git diff main...HEAD --name-only | grep -E '\.(tsx?|component\.tsx)$'
 # Check the component's imports and route usage
 ```
 
-#### 4b. Check existing Playwright coverage
+#### 4b. Check existing coverage
 
 ```bash
-# Find specs that test the affected feature
-find openmetadata-ui/src/main/resources/ui/playwright/e2e -name "*.spec.ts" | xargs grep -l "<feature-keyword>"
+cd openmetadata-ui/src/main/resources/ui
 
-# List all spec files by category
-ls openmetadata-ui/src/main/resources/ui/playwright/e2e/Features/
-ls openmetadata-ui/src/main/resources/ui/playwright/e2e/Pages/
-ls openmetadata-ui/src/main/resources/ui/playwright/e2e/Flow/
+# Browser tests that cover the affected page or feature
+find src -name "*.browser.test.tsx" | xargs grep -l "<feature-keyword>"
+
+# Playwright journeys that touch it
+find playwright/e2e -name "*.spec.ts" | xargs grep -l "<feature-keyword>"
 ```
 
-#### 4c. Determine if new Playwright tests are needed
+#### 4c. Pick the layer for each missing check
 
-**New Playwright tests ARE needed when:**
+Decide per check (`.claude/rules/frontend-browser-tests.md`):
+
+**A browser test (`*.browser.test.tsx`) is needed when** a page or feature's own behaviour changed:
 - A new page or major UI section was added
-- User-facing workflow was changed (e.g., entity creation flow)
-- New permissions or role-based behavior was added
+- Paging, search, sort, URL state, forms and validation, pickers, empty/error states changed
+- New permissions or role-based controls were added
 - A UI bug was fixed (regression test)
 
-**New Playwright tests are NOT needed when:**
+**A Playwright spec is needed only when** a journey across features against a real server changed:
+the real search index, cross-page state, auth/SSO, async jobs, or the production build. If the
+assertion would still mean something with the backend mocked, it belongs in a browser test.
+
+**Neither is needed when:**
 - Only internal refactoring with no visible behavior change
 - Style-only changes (colors, spacing)
-- Changes already covered by existing specs (verify by running them)
+- Changes already covered by existing tests (verify by running them)
 
-#### 4d. Generate missing Playwright tests
+#### 4d. Write the missing tests
 
-Use the `/playwright` skill to generate tests. At minimum, verify:
-
-1. **Read the Playwright Developer Handbook first:**
+1. **Browser tests:** follow `.claude/rules/frontend-browser-tests.md` and
+   `src/test/browser/README.md` (`renderApp`, MSW fixtures; assert what the user sees and the request
+   the page sent). Run:
+   ```bash
+   cd openmetadata-ui/src/main/resources/ui
+   yarn test:ui:run <path/to/X.browser.test.tsx>
    ```
-   openmetadata-ui/src/main/resources/ui/playwright/PLAYWRIGHT_DEVELOPER_HANDBOOK.md
-   ```
 
-2. **Required test coverage for new features:**
-   - Happy path — feature works as expected
-   - Permission boundaries — admin vs. data consumer vs. data steward
-   - Data persistence — changes survive page reload
-   - Error states — invalid input, network errors
-   - Navigation — feature accessible from expected entry points
-
-3. **Run and verify:**
+2. **Playwright journeys:** use the `/playwright` skill, after reading
+   `openmetadata-ui/src/main/resources/ui/playwright/PLAYWRIGHT_DEVELOPER_HANDBOOK.md`. Run and lint:
    ```bash
    cd openmetadata-ui/src/main/resources/ui
    yarn playwright:run --grep "<test name>"
-   ```
-
-4. **Run the linter:**
-   ```bash
    yarn lint:playwright
    ```
 
@@ -286,10 +291,15 @@ Produce a summary for the PR:
 |----------|--------|-----|------|--------|--------|--------|
 | /api/v1/myEntity | PASS | PASS | PASS | PASS | PASS | PASS |
 
-### Playwright E2E
-| Feature | Happy Path | Permissions | Persistence | Status |
-|---------|------------|-------------|-------------|--------|
+### Browser Tests (page behaviour)
+| Page | Happy Path | Permissions | Empty/Error | Status |
+|------|------------|-------------|-------------|--------|
 | New Feature Page | PASS | PASS | PASS | PASS |
+
+### Playwright E2E (cross-feature journeys)
+| Journey | Status |
+|---------|--------|
+| Create entity, then find it in search | PASS |
 
 ### Python Ingestion
 | Module | Lines | Status |
@@ -305,7 +315,8 @@ Produce a summary for the PR:
 |-------|--------|--------|----------------|
 | openmetadata-service | Line coverage | 90% | JaCoCo with `-P static-code-analysis` |
 | openmetadata-integration-tests | API endpoint coverage | 100% of changed endpoints | Manual check against resource classes |
-| Playwright | Feature coverage | All new/changed user-facing flows | Spec file existence + test pass |
+| Browser tests (UI page behaviour) | Page behaviour coverage | New/changed page behaviour | `yarn test:ui:coverage` |
+| Playwright | Feature coverage | New/changed cross-feature UI journeys | Spec file existence + test pass |
 | Jest | Component coverage | 90% lines | `yarn test --coverage` |
 | Python ingestion | Line coverage | 90% | `pytest --cov` |
 
@@ -315,6 +326,7 @@ Produce a summary for the PR:
 openmetadata-service/src/test/java/org/openmetadata/         # Java unit tests
 openmetadata-integration-tests/src/test/java/org/openmetadata/it/  # Integration tests
 openmetadata-ui/.../ui/src/**/*.test.{ts,tsx}                 # Jest unit tests
+openmetadata-ui/.../ui/src/**/*.browser.test.tsx               # Vitest browser tests (page behaviour)
 openmetadata-ui/.../ui/playwright/e2e/                        # Playwright E2E
 ingestion/tests/unit/                                         # Python unit tests
 ingestion/tests/integration/                                  # Python integration tests

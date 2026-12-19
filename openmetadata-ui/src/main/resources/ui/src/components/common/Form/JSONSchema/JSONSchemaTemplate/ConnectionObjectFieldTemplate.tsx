@@ -194,7 +194,7 @@ const SectionHeader = ({
     {collapsible && (
       <ChevronDown
         className={classNames(
-          'tw:flex-shrink-0 tw:text-fg-quaternary tw:transition-transform',
+          'tw:flex-shrink-0 tw:text-quaternary tw:transition-transform',
           open && 'tw:rotate-180'
         )}
         size={18}
@@ -308,6 +308,12 @@ const SectionFields = ({
     const fullRowProperties = remainingProperties.filter((element) =>
       isWideProperty(element.name)
     );
+    // A divider only separates a full row from fields above it; the section
+    // header already draws one over the first row when nothing else is there.
+    const fullRowClassName = (index: number) =>
+      index === 0 && primaryProperties.length + scalarProperties.length === 0
+        ? 'connection-advanced-full-row'
+        : 'connection-advanced-full-row tw:pt-4 tw:border-t tw:border-secondary';
 
     return (
       <div
@@ -333,11 +339,7 @@ const SectionFields = ({
         {fullRowProperties.length > 0 && (
           <div className="connection-advanced-full-rows tw:flex tw:flex-col tw:gap-5">
             {fullRowProperties.map((element, index) =>
-              renderProperty(
-                element,
-                index,
-                'connection-advanced-full-row tw:pt-4 tw:border-t tw:border-secondary'
-              )
+              renderProperty(element, index, fullRowClassName(index))
             )}
           </div>
         )}

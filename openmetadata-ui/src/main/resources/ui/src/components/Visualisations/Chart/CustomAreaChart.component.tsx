@@ -60,7 +60,7 @@ const CustomAreaChart = ({
     () => ({
       render: (_items, row) =>
         row ? (
-          <div className="tw:flex tw:items-center tw:gap-2 tw:rounded-lg tw:border tw:border-secondary tw:bg-primary tw:p-2 tw:shadow-md">
+          <div className="tw:flex tw:items-center tw:gap-2 tw:rounded-lg tw:border tw:border-secondary tw:bg-floating tw:p-2 tw:shadow-md">
             <Typography size="text-md" weight="medium">
               {valueFormatter ? valueFormatter(row.count) : row.count}
             </Typography>
@@ -74,6 +74,17 @@ const CustomAreaChart = ({
     }),
     [valueFormatter]
   );
+
+  // A single point draws a lone dot, not a trend; keep the card height instead.
+  if (rows.length < 2) {
+    return (
+      <div
+        className="tw:w-full"
+        id={`${name}-area-chart`}
+        style={{ height: height ?? 150 }}
+      />
+    );
+  }
 
   return (
     <div className="tw:w-full" id={`${name}-area-chart`}>

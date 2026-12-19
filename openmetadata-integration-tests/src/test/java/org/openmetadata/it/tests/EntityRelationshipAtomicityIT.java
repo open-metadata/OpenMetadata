@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -25,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.core.statement.StatementContext;
@@ -41,7 +43,9 @@ import org.openmetadata.it.util.SqlFailureProbe;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Chart;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Relationship;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.ChartRepository;
@@ -174,6 +178,61 @@ class EntityRelationshipAtomicityIT {
     assertEquals(0, relationships(user.getId(), target.getId()));
   }
 
+  @Test
+  void concurrentUpdatesOfOneEntityQueueInsteadOfDeadlocking(TestNamespace ns) throws Exception {
+    final Chart chart = fixture(ns);
+    final var owner = UserTestFactory.createUser(ns, "queuedOwner");
+    final AtomicInteger attempts = new AtomicInteger();
+    final AtomicInteger contenderFailures = new AtomicInteger();
+    final CountDownLatch attempted = new CountDownLatch(1);
+    final ChartRepository charts = repository();
+    try (var executor = Executors.newSingleThreadExecutor()) {
+      final Future<?> contender =
+          charts.executeInTransaction(
+              () -> {
+                attempts.incrementAndGet();
+                // What an update holds once it has written a relationship of its own entity.
+                charts
+                    .getDao()
+                    .lockExistingIds(
+                        charts.getDao().getTableName(), List.of(chart.getId().toString()));
+                final Future<?> update =
+                    executor.submit(
+                        () ->
+                            Entity.getJdbi()
+                                .useHandle(
+                                    handle -> {
+                                      handle
+                                          .getConfig(SqlStatements.class)
+                                          .setSqlLogger(
+                                              new LockAttempt(
+                                                  "FROM chart_entity",
+                                                  attempted,
+                                                  contenderFailures));
+                                      assignOwner(chart, owner.getEntityReference());
+                                    }));
+                await(attempted);
+                assertThrows(TimeoutException.class, () -> update.get(250, TimeUnit.MILLISECONDS));
+                // The same update then rewrites the row.
+                charts
+                    .getDao()
+                    .lockIdsForUpdate(
+                        charts.getDao().getTableName(), List.of(chart.getId().toString()));
+                return update;
+              });
+      contender.get(30, TimeUnit.SECONDS);
+    }
+    assertEquals(1, attempts.get(), "the first update must not be replayed after a deadlock");
+    assertEquals(0, contenderFailures.get(), "the second update must not lose a deadlock");
+    assertEquals(1, relationships(owner.getId(), chart.getId()));
+  }
+
+  private static void assignOwner(final Chart chart, final EntityReference owner) {
+    final Chart original = repository().get(null, chart.getId(), repository().getFields("owners"));
+    final Chart updated = JsonUtils.deepCopy(original, Chart.class).withOwners(List.of(owner));
+    repository().update(null, original, updated, "admin");
+  }
+
   // Hold the first transaction open until the competitor reaches the conflicting SQL.
   // A task merely starting does not prove that the database operations overlapped.
   private static void race(Runnable first, Runnable second, String statement) throws Exception {
@@ -202,18 +261,24 @@ class EntityRelationshipAtomicityIT {
             handle -> {
               handle
                   .getConfig(SqlStatements.class)
-                  .setSqlLogger(new LockAttempt(statement, attempted));
+                  .setSqlLogger(new LockAttempt(statement, attempted, new AtomicInteger()));
               second.run();
             });
   }
 
-  private record LockAttempt(String statement, CountDownLatch attempted) implements SqlLogger {
+  private record LockAttempt(String statement, CountDownLatch attempted, AtomicInteger failures)
+      implements SqlLogger {
     @Override
     public void logBeforeExecution(StatementContext context) {
       final String sql = context.getRenderedSql();
       if (sql.contains(statement) && (sql.contains("FOR SHARE") || sql.contains("FOR UPDATE"))) {
         attempted.countDown();
       }
+    }
+
+    @Override
+    public void logException(StatementContext context, SQLException failure) {
+      failures.incrementAndGet();
     }
   }
 

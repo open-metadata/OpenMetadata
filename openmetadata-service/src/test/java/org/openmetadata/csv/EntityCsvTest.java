@@ -19,11 +19,13 @@ import static org.openmetadata.csv.EntityCsv.ENTITY_UPDATED;
 import com.networknt.schema.Schema;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
+import java.io.StringReader;
 import java.io.StringWriter;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -68,9 +70,11 @@ import org.openmetadata.schema.type.csv.CsvErrorType;
 import org.openmetadata.schema.type.csv.CsvFile;
 import org.openmetadata.schema.type.csv.CsvHeader;
 import org.openmetadata.schema.type.csv.CsvImportResult;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.TypeRegistry;
-import org.openmetadata.service.formatter.util.FormatterUtil;
+import org.openmetadata.service.events.ChangeEvents;
+import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.DatabaseSchemaRepository;
 import org.openmetadata.service.jdbi3.EntityRelationshipRepository;
@@ -82,15 +86,22 @@ import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.rules.RuleEngine;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.security.AuthorizationException;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.AsyncService.DatabaseOperation;
 import org.openmetadata.service.util.EntityUtil;
+import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.RestUtil.PutResponse;
 import org.openmetadata.service.util.ValidatorUtil;
 
 public class EntityCsvTest {
+  private static final String IMPORTING_BOT = "caip-bot";
   private static final List<CsvHeader> CSV_HEADERS;
   private static final String HEADER_STRING = "h1*,h2,h3" + LINE_SEPARATOR;
+  // The stray character after the closing quote makes Commons CSV fail while iterating records.
+  private static final String MALFORMED_QUOTED_CSV =
+      HEADER_STRING + "\"value1\"x,value2,value3" + LINE_SEPARATOR;
 
   static {
     Object[][] headers = {
@@ -118,6 +129,40 @@ public class EntityCsvTest {
     csvFile.withHeaders(CSV_HEADERS);
     String file = CsvUtil.formatCsv(csvFile);
     assertEquals(HEADER_STRING, file);
+  }
+
+  @Test
+  void test_exportNeutralizesFormulaCellsAndImportRestoresThem() throws IOException {
+    Map<String, String> exportedByValue = new LinkedHashMap<>();
+    exportedByValue.put("=HYPERLINK(\"http://x\",\"y\")", "'=HYPERLINK(\"http://x\",\"y\")");
+    exportedByValue.put("+1", "'+1");
+    exportedByValue.put("-staging.db", "'-staging.db");
+    exportedByValue.put("@SUM(A1)", "'@SUM(A1)");
+    exportedByValue.put("\tx", "'\tx");
+    exportedByValue.put("\rx", "'\rx");
+    exportedByValue.put("'=already quoted", "''=already quoted");
+    exportedByValue.put("\"local.mysql\".default", "\"local.mysql\".default");
+    exportedByValue.put(
+        "service.db.\"schema.with.dots\".table", "service.db.\"schema.with.dots\".table");
+    exportedByValue.put("'plain quote", "'plain quote");
+    exportedByValue.put("user:admin;team:data", "user:admin;team:data");
+    List<String> values = new ArrayList<>(exportedByValue.keySet());
+    List<List<String>> records = new ArrayList<>();
+    for (String value : values) {
+      records.add(List.of(value, "", ""));
+    }
+    String exported =
+        CsvUtil.formatCsv(new CsvFile().withHeaders(CSV_HEADERS).withRecords(records));
+
+    List<CSVRecord> exportedRows = CSVFormat.DEFAULT.parse(new StringReader(exported)).getRecords();
+    List<CSVRecord> imported = new TestCsv().parse(exported);
+    List<CSVRecord> importedRecursive = new TestCsv().parse(exported, true);
+    for (int i = 0; i < values.size(); i++) {
+      String value = values.get(i);
+      assertEquals(exportedByValue.get(value), exportedRows.get(i + 1).get(0));
+      assertEquals(value, imported.get(i + 1).get(0));
+      assertEquals(value, importedRecursive.get(i + 1).get(0));
+    }
   }
 
   @Test
@@ -447,6 +492,109 @@ public class EntityCsvTest {
     }
   }
 
+  // The hyperlink-cp definition from customProperties/complexTypes.json.
+  private static final String HYPERLINK_SCHEMA =
+      "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"format\":\"uri\"},"
+          + "\"displayText\":{\"type\":\"string\"}},\"required\":[\"url\"],"
+          + "\"additionalProperties\":false}";
+
+  private static MockedStatic<TypeRegistry> mockDocsHyperlinkAndRegionString() {
+    TypeRegistry registry = mock(TypeRegistry.class);
+    Mockito.when(registry.getSchema(Entity.TABLE, "docs"))
+        .thenReturn(JsonUtils.getJsonSchema(HYPERLINK_SCHEMA));
+    Mockito.when(registry.getSchema(Entity.TABLE, "region"))
+        .thenReturn(JsonUtils.getJsonSchema("{\"type\":\"string\"}"));
+    MockedStatic<TypeRegistry> typeRegistry = Mockito.mockStatic(TypeRegistry.class);
+    typeRegistry.when(TypeRegistry::instance).thenReturn(registry);
+    typeRegistry
+        .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "docs"))
+        .thenReturn("hyperlink-cp");
+    typeRegistry
+        .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "region"))
+        .thenReturn("string");
+    return typeRegistry;
+  }
+
+  private static TestCsv processingCsv() {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    return testCsv;
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyIsItsUrlThenOptionallyItsDisplayText() throws IOException {
+    Map<String, Map<String, String>> expectedByCell = new LinkedHashMap<>();
+    expectedByCell.put("docs:https://example.com/docs", Map.of("url", "https://example.com/docs"));
+    expectedByCell.put(
+        "docs:https://example.com/docs|Payments documentation",
+        Map.of("url", "https://example.com/docs", "displayText", "Payments documentation"));
+    expectedByCell.put(
+        "docs:https://example.com/a?b=1|Runbook | on-call",
+        Map.of("url", "https://example.com/a?b=1", "displayText", "Runbook | on-call"));
+    expectedByCell.put("docs: https://example.com/x |", Map.of("url", "https://example.com/x"));
+
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      for (Map.Entry<String, Map<String, String>> entry : expectedByCell.entrySet()) {
+        TestCsv testCsv = processingCsv();
+        Map<String, Object> extension =
+            testCsv.parseExtension(singleRecord(testCsv, "", entry.getKey(), ""), 1);
+        assertTrue(testCsv.isProcessRecord(), "Should accept " + entry.getKey());
+        assertEquals(entry.getValue(), extension.get("docs"), entry.getKey());
+      }
+    }
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyParsesAlongsideOtherProperties() throws IOException {
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      TestCsv testCsv = processingCsv();
+      Map<String, Object> extension =
+          testCsv.parseExtension(
+              singleRecord(testCsv, "", "region:eu-west-1;docs:https://example.com/docs|Docs", ""),
+              1);
+
+      assertTrue(testCsv.isProcessRecord());
+      assertEquals("eu-west-1", extension.get("region"));
+      assertEquals(
+          Map.of("url", "https://example.com/docs", "displayText", "Docs"), extension.get("docs"));
+    }
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyRejectsANonHttpOrMissingUrl() throws IOException {
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      for (String invalid :
+          List.of("docs:javascript:alert(1)", "docs:ftp://example.com/f", "docs:|Docs")) {
+        TestCsv testCsv = processingCsv();
+        testCsv.parseExtension(singleRecord(testCsv, "", invalid, ""), 1);
+        assertFalse(testCsv.isProcessRecord(), "Should reject " + invalid);
+      }
+    }
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyExportImportsBackUnchanged() throws IOException {
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      for (Map<String, String> original :
+          List.of(
+              Map.of("url", "https://example.com/docs"),
+              Map.of("url", "https://example.com/docs", "displayText", "Payments, EU; v2"))) {
+        List<String> exported = new ArrayList<>();
+        CsvUtil.addExtension(exported, Map.of("docs", original, "region", "eu-west-1"));
+        TestCsv testCsv = processingCsv();
+        // Written as the export writes it, so the cell's own quotes are escaped.
+        String line = CSVFormat.DEFAULT.format("", exported.getFirst(), "");
+        CSVRecord exportedRecord =
+            testCsv.parse(createCsv(CSV_HEADERS, new ArrayList<>(List.of(line))), true).get(1);
+        Map<String, Object> imported = testCsv.parseExtension(exportedRecord, 1);
+
+        assertTrue(testCsv.isProcessRecord(), exported.getFirst());
+        assertEquals(original, imported.get("docs"));
+        assertEquals("eu-west-1", imported.get("region"));
+      }
+    }
+  }
+
   @Test
   void test_parseRecursivePadsAndTrimsRows() {
     TestCsv testCsv = new TestCsv();
@@ -463,6 +611,34 @@ public class EntityCsvTest {
     assertEquals(List.of("h1*", "h2", "h3"), records.get(0).toList());
     assertEquals(List.of("value1", "value2", ""), records.get(1).toList());
     assertEquals(List.of("value3", "value4", "value5"), records.get(2).toList());
+  }
+
+  @Test
+  void test_importMalformedCsvAbortsWithParserFailure() throws IOException {
+    TestCsv testCsv = new TestCsv();
+
+    assertParserFailureAbort(testCsv.importCsv(MALFORMED_QUOTED_CSV, true));
+  }
+
+  @Test
+  void test_recursiveImportOfMalformedCsvAbortsWithParserFailure() throws IOException {
+    // Mirrors the recursive import path of DatabaseRepository and DatabaseSchemaRepository.
+    TestCsv testCsv = new TestCsv();
+    List<CSVRecord> records = testCsv.parse(MALFORMED_QUOTED_CSV, true);
+
+    assertNull(records);
+    assertParserFailureAbort(testCsv.importCsv(records, true));
+  }
+
+  private static void assertParserFailureAbort(CsvImportResult importResult) {
+    assertEquals(ApiStatus.ABORTED, importResult.getStatus(), importResult.toString());
+    assertTrue(
+        importResult
+            .getAbortReason()
+            .startsWith(
+                "#PARSER_FAILURE: Failed to parse the CSV file: line 2 has characters after the"
+                    + " closing quote of a quoted value."),
+        importResult.getAbortReason());
   }
 
   @Test
@@ -561,6 +737,87 @@ public class EntityCsvTest {
             "100:bad");
     assertNull(invalidInterval);
     assertFalse(invalidIntervalCsv.isProcessRecord());
+  }
+
+  @Test
+  void test_numberCustomPropertyAcceptsDecimalsAndIntegersThroughJsonSchema() throws IOException {
+    Schema numberSchema = JsonUtils.getJsonSchema("{\"type\":\"number\"}");
+    Schema integerSchema = JsonUtils.getJsonSchema("{\"type\":\"integer\"}");
+    TypeRegistry registry = mock(TypeRegistry.class);
+    Mockito.when(registry.getSchema(Entity.TABLE, "score")).thenReturn(numberSchema);
+    Mockito.when(registry.getSchema(Entity.TABLE, "count")).thenReturn(integerSchema);
+
+    try (MockedStatic<TypeRegistry> typeRegistry = Mockito.mockStatic(TypeRegistry.class)) {
+      typeRegistry.when(TypeRegistry::instance).thenReturn(registry);
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "score"))
+          .thenReturn("number");
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyConfig(Entity.TABLE, "score"))
+          .thenReturn(null);
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "count"))
+          .thenReturn("integer");
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyConfig(Entity.TABLE, "count"))
+          .thenReturn(null);
+
+      Map<String, Number> expectedByInput = new LinkedHashMap<>();
+      expectedByInput.put("4.5", 4.5);
+      expectedByInput.put("0.1", 0.1);
+      expectedByInput.put("-3.14", -3.14);
+      expectedByInput.put("1.5e2", 150.0);
+      expectedByInput.put("42", 42);
+      expectedByInput.put("0", 0);
+      expectedByInput.put("3000000000", 3000000000L);
+      expectedByInput.put("99999999999999999999", 1.0e20);
+
+      for (Map.Entry<String, Number> entry : expectedByInput.entrySet()) {
+        TestCsv testCsv = new TestCsv();
+        testCsv.enableProcessing();
+        Map<String, Object> extension =
+            testCsv.parseExtension(singleRecord(testCsv, "", "score:" + entry.getKey(), ""), 1);
+        assertTrue(testCsv.isProcessRecord(), "Should accept number value: " + entry.getKey());
+        assertEquals(entry.getValue(), extension.get("score"));
+      }
+
+      // Exported decimal and integral number extensions round-trip back through CSV parsing.
+      for (Number original : List.<Number>of(4.5, 42)) {
+        List<String> exportedRecord = new ArrayList<>();
+        CsvUtil.addExtension(exportedRecord, Map.of("score", original));
+        TestCsv roundTripCsv = new TestCsv();
+        roundTripCsv.enableProcessing();
+        Map<String, Object> roundTripped =
+            roundTripCsv.parseExtension(
+                singleRecord(roundTripCsv, "", exportedRecord.getFirst(), ""), 1);
+        assertTrue(roundTripCsv.isProcessRecord());
+        assertEquals(original, roundTripped.get("score"));
+      }
+
+      // Reject non-JSON numeric strings (NaN, Infinity, Java suffixes, overflow, whitespace).
+      for (String invalidValue :
+          List.of(
+              "abc", "NaN", "Infinity", "-Infinity", "1.5d", "1.5f", "0x1.0p0", "1e400", " 4.5 ")) {
+        TestCsv invalidCsv = new TestCsv();
+        invalidCsv.enableProcessing();
+        invalidCsv.parseExtension(singleRecord(invalidCsv, "", "score:" + invalidValue, ""), 1);
+        assertFalse(invalidCsv.isProcessRecord(), "Should reject invalid number: " + invalidValue);
+      }
+
+      // Integer custom properties still reject decimals while accepting whole numbers.
+      TestCsv decimalForIntegerCsv = new TestCsv();
+      decimalForIntegerCsv.enableProcessing();
+      decimalForIntegerCsv.parseExtension(
+          singleRecord(decimalForIntegerCsv, "", "count:4.5", ""), 1);
+      assertFalse(decimalForIntegerCsv.isProcessRecord());
+
+      TestCsv validIntegerCsv = new TestCsv();
+      validIntegerCsv.enableProcessing();
+      Map<String, Object> intExtension =
+          validIntegerCsv.parseExtension(singleRecord(validIntegerCsv, "", "count:42", ""), 1);
+      assertTrue(validIntegerCsv.isProcessRecord());
+      assertEquals(42L, intExtension.get("count"));
+    }
   }
 
   @Test
@@ -797,6 +1054,35 @@ public class EntityCsvTest {
   }
 
   @Test
+  void test_extensionEntityReferenceStoresOnlyTheTargetIdentity() throws IOException {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    User target = user("alice").withDisplayName("Alice Smith").withDescription("Payroll owner");
+    testCsv.addEntity(Entity.USER, "alice", target);
+
+    Schema schema = mock(Schema.class);
+    Mockito.when(schema.validate(Mockito.any())).thenReturn(List.of());
+    TypeRegistry registry = mock(TypeRegistry.class);
+    Mockito.when(registry.getSchema(Entity.TABLE, "steward")).thenReturn(schema);
+
+    try (MockedStatic<TypeRegistry> typeRegistry = Mockito.mockStatic(TypeRegistry.class)) {
+      typeRegistry.when(TypeRegistry::instance).thenReturn(registry);
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "steward"))
+          .thenReturn("entityReference");
+
+      Map<String, Object> extension =
+          testCsv.parseExtension(singleRecord(testCsv, "", "steward:user:alice", ""), 1);
+
+      EntityReference stored = assertInstanceOf(EntityReference.class, extension.get("steward"));
+      assertEquals(target.getId(), stored.getId());
+      assertEquals("alice", stored.getFullyQualifiedName());
+      assertNull(stored.getDescription());
+      assertNull(stored.getDisplayName());
+    }
+  }
+
+  @Test
   void test_updateColumnsFromCsvRecursiveCreatesMissingParentHierarchyInDryRun() throws Exception {
     TestCsv testCsv = new TestCsv();
     testCsv.enableProcessing();
@@ -836,7 +1122,7 @@ public class EntityCsvTest {
     assertEquals(
         "service.db.schema.orders.address.location.street", street.getFullyQualifiedName());
     assertEquals(64, street.getDataLength());
-    assertEquals(0, street.getOrdinalPosition());
+    assertEquals(1, street.getOrdinalPosition());
   }
 
   @Test
@@ -1074,7 +1360,7 @@ public class EntityCsvTest {
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
         MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
         MockedStatic<ValidatorUtil> validatorUtil = Mockito.mockStatic(ValidatorUtil.class);
-        MockedStatic<FormatterUtil> formatterUtil = Mockito.mockStatic(FormatterUtil.class)) {
+        MockedStatic<ChangeEvents> formatterUtil = Mockito.mockStatic(ChangeEvents.class)) {
       entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
       ruleEngineStatic.when(RuleEngine::getInstance).thenReturn(ruleEngine);
       validatorUtil.when(() -> ValidatorUtil.validate(createdEntity)).thenReturn(null);
@@ -1082,24 +1368,26 @@ public class EntityCsvTest {
       formatterUtil
           .when(
               () ->
-                  FormatterUtil.createChangeEventForEntity(
+                  ChangeEvents.createChangeEventForEntity(
                       "admin", EventType.ENTITY_CREATED, createdEntity))
           .thenReturn(createdChangeEvent);
       formatterUtil
           .when(
               () ->
-                  FormatterUtil.createChangeEventForEntity(
+                  ChangeEvents.createChangeEventForEntity(
                       "admin", EventType.ENTITY_UPDATED, updatedEntity))
           .thenReturn(updatedChangeEvent);
 
       Mockito.when(repository.findMatchForImport(createdEntity)).thenReturn(null);
       Mockito.<EntityInterface<?>>when(repository.findMatchForImport(updatedEntity))
           .thenReturn(originalEntity);
-      Mockito.when(repository.createManyEntitiesForImport(List.of(createdEntity), "admin"))
+      // The batch writes name the bot importing for the user, never the importer itself.
+      ImpersonationContext.setImpersonatedBy(IMPORTING_BOT);
+      Mockito.when(repository.createManyEntitiesForImport(List.of(createdEntity), IMPORTING_BOT))
           .thenReturn(List.of(createdEntity));
       Mockito.when(
               repository.updateManyEntitiesForImport(
-                  List.of(originalEntity), List.of(updatedEntity), "admin", "admin"))
+                  List.of(originalEntity), List.of(updatedEntity), "admin", IMPORTING_BOT))
           .thenReturn(List.of(updatedEntity));
 
       testCsv.queueEntity(createRecord, createdEntity);
@@ -1111,6 +1399,8 @@ public class EntityCsvTest {
       assertEquals(2, testCsv.pendingChangeEvents.size());
       assertTrue(testCsv.pendingEntityOperations.isEmpty());
       assertTrue(testCsv.pendingEntityFQNs.isEmpty());
+    } finally {
+      ImpersonationContext.clear();
     }
   }
 
@@ -1149,7 +1439,7 @@ public class EntityCsvTest {
       Mockito.when(repository.findMatchForImport(failingEntity)).thenReturn(null);
       Mockito.when(
               repository.createManyEntitiesForImport(
-                  List.of(successfulEntity, failingEntity), "admin"))
+                  List.of(successfulEntity, failingEntity), null))
           .thenThrow(new IllegalStateException("batch insert failed"));
       Mockito.when(repository.createOrUpdate(null, successfulEntity, "admin"))
           .thenReturn(
@@ -1243,7 +1533,7 @@ public class EntityCsvTest {
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
         MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
         MockedStatic<ValidatorUtil> validatorUtil = Mockito.mockStatic(ValidatorUtil.class);
-        MockedStatic<FormatterUtil> formatterUtil = Mockito.mockStatic(FormatterUtil.class)) {
+        MockedStatic<ChangeEvents> formatterUtil = Mockito.mockStatic(ChangeEvents.class)) {
       entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
       ruleEngineStatic.when(RuleEngine::getInstance).thenReturn(ruleEngine);
       validatorUtil.when(() -> ValidatorUtil.validate(firstEntity)).thenReturn(null);
@@ -1251,12 +1541,12 @@ public class EntityCsvTest {
       formatterUtil
           .when(
               () ->
-                  FormatterUtil.createChangeEventForEntity(
+                  ChangeEvents.createChangeEventForEntity(
                       "admin", EventType.ENTITY_CREATED, firstEntity))
           .thenReturn(createdChangeEvent);
       Mockito.when(repository.findMatchForImport(firstEntity)).thenReturn(null);
       Mockito.when(repository.findMatchForImport(dependentEntity)).thenReturn(null);
-      Mockito.when(repository.createManyEntitiesForImport(Mockito.anyList(), Mockito.eq("admin")))
+      Mockito.when(repository.createManyEntitiesForImport(Mockito.anyList(), Mockito.isNull()))
           .thenReturn(List.of(firstEntity));
       Mockito.doNothing().when(repository).prepareInternal(firstEntity, false);
       Mockito.doThrow(
@@ -1407,7 +1697,7 @@ public class EntityCsvTest {
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
         MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
         MockedStatic<ValidatorUtil> validatorUtil = Mockito.mockStatic(ValidatorUtil.class);
-        MockedStatic<FormatterUtil> formatterUtil = Mockito.mockStatic(FormatterUtil.class)) {
+        MockedStatic<ChangeEvents> formatterUtil = Mockito.mockStatic(ChangeEvents.class)) {
       entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
       ruleEngineStatic.when(RuleEngine::getInstance).thenReturn(ruleEngine);
       validatorUtil.when(() -> ValidatorUtil.validate(firstEntity)).thenReturn(null);
@@ -1415,12 +1705,12 @@ public class EntityCsvTest {
       formatterUtil
           .when(
               () ->
-                  FormatterUtil.createChangeEventForEntity(
+                  ChangeEvents.createChangeEventForEntity(
                       "admin", EventType.ENTITY_CREATED, firstEntity))
           .thenReturn(createdChangeEvent);
       Mockito.when(repository.findMatchForImport(firstEntity)).thenReturn(null);
       Mockito.when(repository.findMatchForImport(dependentEntity)).thenReturn(null);
-      Mockito.when(repository.createManyEntitiesForImport(Mockito.anyList(), Mockito.eq("admin")))
+      Mockito.when(repository.createManyEntitiesForImport(Mockito.anyList(), Mockito.isNull()))
           .thenReturn(List.of(firstEntity));
       Mockito.doNothing().when(repository).prepareInternal(firstEntity, false);
       Mockito.doThrow(
@@ -1441,6 +1731,54 @@ public class EntityCsvTest {
       assertEquals(1, testCsv.pendingChangeEvents.size());
       assertFalse(testCsv.pendingEntityFQNs.contains(firstEntity.getFullyQualifiedName()));
       assertTrue(testCsv.pendingEntityFQNs.contains(dependentEntity.getFullyQualifiedName()));
+    }
+  }
+
+  @Test
+  void test_authorizeRowRefusalFailsRowsWithoutReachingRulesOrPreparation() throws Exception {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    testCsv.setDryRun(true);
+    testCsv.refuseRows();
+
+    Table originalEntity =
+        tableEntity("updated_table", "service.db.schema.updated_table", "Original");
+    originalEntity.setId(UUID.randomUUID());
+    Table updatedEntity =
+        tableEntity("updated_table", "service.db.schema.updated_table", "Updated");
+    Table createdEntity =
+        tableEntity("created_table", "service.db.schema.created_table", "Created");
+    CSVRecord updateRecord = singleRecord(testCsv, updatedEntity.getFullyQualifiedName(), "", "");
+    CSVRecord createRecord = singleRecord(testCsv, createdEntity.getFullyQualifiedName(), "", "");
+
+    @SuppressWarnings("unchecked")
+    EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+    RuleEngine ruleEngine = mock(RuleEngine.class);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
+        MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
+        MockedStatic<ValidatorUtil> validatorUtil = Mockito.mockStatic(ValidatorUtil.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      ruleEngineStatic.when(RuleEngine::getInstance).thenReturn(ruleEngine);
+      validatorUtil.when(() -> ValidatorUtil.validate(updatedEntity)).thenReturn(null);
+      validatorUtil.when(() -> ValidatorUtil.validate(createdEntity)).thenReturn(null);
+      Mockito.<EntityInterface<?>>when(repository.findMatchForImport(updatedEntity))
+          .thenReturn(originalEntity);
+      Mockito.when(repository.findMatchForImport(createdEntity)).thenReturn(null);
+
+      testCsv.queueEntity(updateRecord, updatedEntity);
+      testCsv.queueEntity(createRecord, createdEntity);
+
+      assertEquals(2, testCsv.importResult.getNumberOfRowsFailed());
+      assertEquals(0, testCsv.importResult.getNumberOfRowsPassed());
+      assertEquals(ApiStatus.FAILURE, testCsv.importResult.getStatus());
+      assertEquals("row denied by test policy", testCsv.pendingCsvResults.get(updateRecord));
+      assertEquals("row denied by test policy", testCsv.pendingCsvResults.get(createRecord));
+      assertTrue(testCsv.pendingEntityOperations.isEmpty());
+      Mockito.verify(ruleEngine, Mockito.never()).evaluateUpdate(Mockito.any(), Mockito.any());
+      Mockito.verify(ruleEngine, Mockito.never()).evaluate(Mockito.any());
+      Mockito.verify(repository, Mockito.never())
+          .prepareInternal(Mockito.any(), Mockito.anyBoolean());
     }
   }
 
@@ -1512,17 +1850,17 @@ public class EntityCsvTest {
             .withEntityType(Entity.TABLE)
             .withEntity(entity)
             .withEventType(EventType.ENTITY_UPDATED);
-    try (MockedStatic<FormatterUtil> formatterUtil = Mockito.mockStatic(FormatterUtil.class)) {
+    try (MockedStatic<ChangeEvents> formatterUtil = Mockito.mockStatic(ChangeEvents.class)) {
       formatterUtil
           .when(
               () ->
-                  FormatterUtil.createChangeEventForEntity(
+                  ChangeEvents.createChangeEventForEntity(
                       "admin", EventType.ENTITY_UPDATED, entity))
           .thenReturn(changeEvent);
       formatterUtil
           .when(
               () ->
-                  FormatterUtil.createChangeEventForEntity(
+                  ChangeEvents.createChangeEventForEntity(
                       "admin", EventType.ENTITY_CREATED, entity))
           .thenReturn(
               new ChangeEvent()
@@ -1547,9 +1885,15 @@ public class EntityCsvTest {
     testCsv.setDryRun(false);
 
     Table original =
-        new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("before")));
     Table updated =
-        new Table().withId(original.getId()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(original.getId())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("after")));
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -1563,6 +1907,14 @@ public class EntityCsvTest {
             "");
 
     TableRepository repository = mock(TableRepository.class);
+    Mockito.when(
+            repository.patch(
+                Mockito.isNull(), Mockito.eq(original.getId()), Mockito.eq("admin"), Mockito.any()))
+        .thenReturn(
+            new RestUtil.PatchResponse<>(
+                jakarta.ws.rs.core.Response.Status.OK,
+                updated,
+                org.openmetadata.schema.type.EventType.ENTITY_UPDATED));
 
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
       entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
@@ -1580,14 +1932,73 @@ public class EntityCsvTest {
   }
 
   @Test
+  void test_flushPendingTableUpdatesReportsHeldColumnRowsAsPendingApproval() {
+    TestCsv testCsv = new TestCsv();
+    testCsv.setDryRun(false);
+
+    Table original =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("before")));
+    Table updated =
+        new Table()
+            .withId(original.getId())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("after")));
+    CSVRecord record =
+        columnRecord(
+            testCsv,
+            "customer_id",
+            "",
+            "held description",
+            "service.db.schema.orders.customer_id",
+            "",
+            "INT",
+            "",
+            "");
+    UUID changeRequestId = UUID.randomUUID();
+    TableRepository repository = mock(TableRepository.class);
+    Mockito.when(
+            repository.patch(
+                Mockito.isNull(), Mockito.eq(original.getId()), Mockito.eq("admin"), Mockito.any()))
+        .thenReturn(
+            new RestUtil.PatchResponse<>(
+                jakarta.ws.rs.core.Response.Status.OK,
+                original,
+                org.openmetadata.schema.type.EventType.ENTITY_NO_CHANGE,
+                changeRequestId));
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      testCsv.queuePendingTableUpdate("service.db.schema.orders", original, updated, record);
+
+      testCsv.flushPendingTableUpdates(mock(CSVPrinter.class));
+
+      assertEquals(1, testCsv.importResult.getNumberOfRowsPendingApproval());
+      assertEquals(1, testCsv.importResult.getNumberOfRowsPassed());
+      assertEquals(0, testCsv.importResult.getNumberOfRowsFailed());
+      assertEquals(
+          "Pending approval: change request " + changeRequestId,
+          testCsv.pendingCsvResults.get(record));
+    }
+  }
+
+  @Test
   void test_flushPendingTableUpdatesMarksCsvRowsFailedWhenPatchFails() {
     TestCsv testCsv = new TestCsv();
     testCsv.setDryRun(false);
 
     Table original =
-        new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("before")));
     Table updated =
-        new Table().withId(original.getId()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(original.getId())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("after")));
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -1617,6 +2028,45 @@ public class EntityCsvTest {
       assertEquals(1, testCsv.importResult.getNumberOfRowsFailed());
       assertEquals("patch failed", testCsv.pendingCsvResults.get(record));
       assertTrue(testCsv.pendingTableUpdates.isEmpty());
+    }
+  }
+
+  @Test
+  void test_flushPendingTableUpdatesSkipsRepositoryPatchWhenNoColumnChanged() {
+    TestCsv testCsv = new TestCsv();
+    testCsv.setDryRun(false);
+
+    Table original =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("same")));
+    Table updated = JsonUtils.deepCopy(original, Table.class);
+    CSVRecord record =
+        columnRecord(
+            testCsv,
+            "customer_id",
+            "",
+            "same",
+            "service.db.schema.orders.customer_id",
+            "",
+            "INT",
+            "",
+            "");
+
+    TableRepository repository = mock(TableRepository.class);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      testCsv.queuePendingTableUpdate("service.db.schema.orders", original, updated, record);
+
+      testCsv.flushPendingTableUpdates(mock(CSVPrinter.class));
+
+      Mockito.verify(repository, Mockito.never())
+          .patch(Mockito.any(), Mockito.any(UUID.class), Mockito.any(), Mockito.any());
+      assertTrue(testCsv.pendingTableUpdates.isEmpty());
+      assertEquals(1, testCsv.importResult.getNumberOfRowsPassed());
+      assertEquals(0, testCsv.importResult.getNumberOfRowsFailed());
     }
   }
 
@@ -1680,7 +2130,7 @@ public class EntityCsvTest {
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
         MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
         MockedStatic<ValidatorUtil> validatorUtil = Mockito.mockStatic(ValidatorUtil.class);
-        MockedStatic<FormatterUtil> formatterUtil = Mockito.mockStatic(FormatterUtil.class)) {
+        MockedStatic<ChangeEvents> formatterUtil = Mockito.mockStatic(ChangeEvents.class)) {
       entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
       entity
           .when(
@@ -1698,12 +2148,12 @@ public class EntityCsvTest {
       formatterUtil
           .when(
               () ->
-                  FormatterUtil.createChangeEventForEntity(
+                  ChangeEvents.createChangeEventForEntity(
                       "admin", EventType.ENTITY_CREATED, pendingEntity))
           .thenReturn(createdChangeEvent);
 
       Mockito.when(repository.findMatchForImport(pendingEntity)).thenReturn(null);
-      Mockito.when(repository.createManyEntitiesForImport(List.of(pendingEntity), "admin"))
+      Mockito.when(repository.createManyEntitiesForImport(List.of(pendingEntity), null))
           .thenReturn(List.of(pendingEntity));
 
       testCsv.queueEntity(record, pendingEntity);
@@ -1747,10 +2197,10 @@ public class EntityCsvTest {
       entity
           .when(
               () ->
-                  Entity.getEntityByNameWithExcludedFields(
+                  Entity.getEntityByName(
                       Entity.DATABASE_SCHEMA,
                       "service.db.sales",
-                      "owners,tags,extension",
+                      "owners,tags,domains,extension,database,service",
                       org.openmetadata.schema.type.Include.NON_DELETED))
           .thenThrow(
               org.openmetadata.service.exception.EntityNotFoundException.byName(
@@ -1953,10 +2403,11 @@ public class EntityCsvTest {
     Mockito.doThrow(org.openmetadata.service.exception.EntityNotFoundException.byName(tableFqn))
         .when(testCsv)
         .getEntityWithDependencyResolution(
-            Entity.TABLE,
-            tableFqn,
-            "owners,tags,domains,extension,tableConstraints,tablePartition",
-            org.openmetadata.schema.type.Include.NON_DELETED);
+            Mockito.eq(Entity.TABLE),
+            Mockito.eq(tableFqn),
+            Mockito.anyString(),
+            Mockito.eq(org.openmetadata.schema.type.Include.NON_DELETED));
+    Mockito.doReturn(new EntityUtil.Fields(Set.of("columns"))).when(repository).getPatchFields();
 
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
         MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
@@ -2449,7 +2900,7 @@ public class EntityCsvTest {
 
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
         MockedStatic<ValidatorUtil> validatorUtil = Mockito.mockStatic(ValidatorUtil.class);
-        MockedStatic<FormatterUtil> formatterUtil = Mockito.mockStatic(FormatterUtil.class)) {
+        MockedStatic<ChangeEvents> formatterUtil = Mockito.mockStatic(ChangeEvents.class)) {
       entity.when(() -> Entity.getEntityRepository(Entity.USER)).thenReturn(repository);
       validatorUtil.when(() -> ValidatorUtil.validate(user)).thenReturn(null);
       validatorUtil
@@ -2458,7 +2909,7 @@ public class EntityCsvTest {
       formatterUtil
           .when(
               () ->
-                  FormatterUtil.createChangeEventForEntity(
+                  ChangeEvents.createChangeEventForEntity(
                       Mockito.eq("admin"),
                       Mockito.eq(EventType.ENTITY_CREATED),
                       Mockito.any(EntityInterface.class)))
@@ -2621,9 +3072,27 @@ public class EntityCsvTest {
 
   private static class TestCsv extends EntityCsv<EntityInterface<?>> {
     private final Map<String, EntityInterface<?>> entitiesByTypeAndName = new HashMap<>();
+    private boolean refuseRows;
 
     protected TestCsv() {
       super(Entity.TABLE, CSV_HEADERS, "admin");
+    }
+
+    // These tests exercise parsing and batching; row authorization is covered by the import ITs.
+    @Override
+    protected boolean checksRowWrites() {
+      return false;
+    }
+
+    @Override
+    protected void authorizeRow(EntityInterface<?> original, EntityInterface<?> entity) {
+      if (refuseRows) {
+        throw new AuthorizationException("row denied by test policy");
+      }
+    }
+
+    private void refuseRows() {
+      this.refuseRows = true;
     }
 
     private void addEntity(String entityType, String fqn, EntityInterface<?> entity) {
@@ -3052,7 +3521,10 @@ public class EntityCsvTest {
     DataProductImportScenario scenario =
         importTableUpdateWithInheritedDomain(inheritedDomain, unrelatedDomain);
 
-    assertSummary(scenario.testCsv().importResult, ApiStatus.FAILURE, 1, 0, 1);
+    final CsvImportResult result = scenario.testCsv().importResult;
+    assertEquals(ApiStatus.FAILURE, result.getStatus());
+    assertEquals(0, result.getNumberOfRowsPassed());
+    assertEquals(1, result.getNumberOfRowsFailed());
     String failureMessage = scenario.testCsv().pendingCsvResults.get(scenario.csvRecord());
     assertNotNull(failureMessage);
     assertTrue(
@@ -3110,7 +3582,13 @@ public class EntityCsvTest {
 
     try (MockedStatic<Entity> entityStatic = Mockito.mockStatic(Entity.class);
         MockedStatic<SettingsCache> settingsCache = Mockito.mockStatic(SettingsCache.class);
-        MockedStatic<ValidatorUtil> validatorUtil = Mockito.mockStatic(ValidatorUtil.class)) {
+        MockedStatic<ValidatorUtil> validatorUtil = Mockito.mockStatic(ValidatorUtil.class);
+        MockedStatic<GovernanceApprovalRegistry> approvalRegistry =
+            Mockito.mockStatic(GovernanceApprovalRegistry.class)) {
+      // No approval workflow gates the table in this scenario.
+      approvalRegistry
+          .when(() -> GovernanceApprovalRegistry.gatingRules(Entity.TABLE))
+          .thenReturn(List.of());
       entityStatic.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
       for (String ignoredType : List.of(Entity.USER, Entity.TEAM, Entity.PERSONA, Entity.BOT)) {
         EntityRepository<EntityInterface<?>> ignoredRepo = mock(EntityRepository.class);

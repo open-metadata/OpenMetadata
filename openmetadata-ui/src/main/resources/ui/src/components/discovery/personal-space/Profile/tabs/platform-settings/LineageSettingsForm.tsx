@@ -12,7 +12,12 @@
  */
 
 import type { FieldProp } from '@openmetadata/ui-core-components';
-import { FieldTypes, FormFields } from '@openmetadata/ui-core-components';
+import {
+  Box,
+  FieldTypes,
+  FormField,
+  FormFields,
+} from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -24,11 +29,20 @@ import {
 } from '../../../../../../generated/configuration/lineageSettings';
 import { SettingType } from '../../../../../../generated/settings/settings';
 import { useApplicationStore } from '../../../../../../hooks/useApplicationStore';
+import { useFormFieldDocs } from '../../../../../../hooks/useFormFieldDocs';
 import { updateSettingsConfig } from '../../../../../../rest/settingConfigAPI';
+import {
+  ArchitectureLayerDraft,
+  hasLayerDraftErrors,
+  toArchitectureLayersSetting,
+  toLayerDrafts,
+} from '../../../../../../utils/Lineage/architectureLayerEditor.utils';
 import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
+import ArchitectureLayersEditor from '../../../../../Settings/ArchitectureLayersEditor/ArchitectureLayersEditor';
 import {
   fetchLineageSettings,
   LINEAGE_LAYER_LABELS,
@@ -40,7 +54,6 @@ import SettingsFormLayout, {
   SettingsFormSection,
   SettingsSkeleton,
 } from './SettingsFormLayout';
-import { useFormFieldDocs } from './useFormFieldDocs';
 import { useSettingsFetch } from './useSettingsFetch';
 
 interface SelectOption {
@@ -53,6 +66,7 @@ interface LineageFormValues {
   downstreamDepth: string;
   lineageLayer: SelectOption | null;
   pipelineViewMode: SelectOption | null;
+  architectureLayers: ArchitectureLayerDraft[];
 }
 
 const LineageSettingsForm = ({
@@ -64,7 +78,11 @@ const LineageSettingsForm = ({
   const setAppPreferences = useApplicationStore(
     (state) => state.setAppPreferences
   );
-  const { data: config, isLoading } = useSettingsFetch(fetchLineageSettings);
+  const {
+    data: config,
+    isLoading,
+    reload,
+  } = useSettingsFetch(fetchLineageSettings);
   const [isSaving, setIsSaving] = useState(false);
   const form = useForm<LineageFormValues>({
     defaultValues: {
@@ -72,6 +90,7 @@ const LineageSettingsForm = ({
       downstreamDepth: '',
       lineageLayer: null,
       pipelineViewMode: null,
+      architectureLayers: [],
     },
   });
 
@@ -103,6 +122,7 @@ const LineageSettingsForm = ({
       pipelineViewMode: config?.pipelineViewMode
         ? { id: config.pipelineViewMode }
         : null,
+      architectureLayers: toLayerDrafts(config?.architectureLayers),
     });
   }, [config, form]);
 
@@ -161,13 +181,19 @@ const LineageSettingsForm = ({
   const handleSubmit = async (values: LineageFormValues) => {
     setIsSaving(true);
     try {
+      // The settings PUT replaces the whole value, so send back the fields
+      // this form does not edit (graphPerformanceConfig) or the save drops them.
       const { data } = await updateSettingsConfig({
         config_type: SettingType.LineageSettings,
         config_value: {
+          ...config,
           upstreamDepth: Number(values.upstreamDepth),
           downstreamDepth: Number(values.downstreamDepth),
           lineageLayer: values.lineageLayer?.id as LineageLayer,
           pipelineViewMode: values.pipelineViewMode?.id as PipelineViewMode,
+          architectureLayers: toArchitectureLayersSetting(
+            values.architectureLayers
+          ),
         },
       });
       showSuccessToast(
@@ -194,8 +220,19 @@ const LineageSettingsForm = ({
     );
   }
 
+  // The settings PUT replaces the whole value, so saving a form that never
+  // loaded the stored settings would wipe the ones it does not edit.
+  if (!config) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
+
   return (
     <SettingsFormLayout
+      centered
       form={form}
       isSaving={isSaving}
       showHint={showHint}
@@ -204,6 +241,23 @@ const LineageSettingsForm = ({
       onSubmit={handleSubmit}>
       <SettingsFormSection title={t('label.lineage')}>
         <FormFields fields={fields} />
+        <FormField
+          control={form.control}
+          name="architectureLayers"
+          rules={{
+            validate: (drafts) =>
+              !hasLayerDraftErrors(drafts) ||
+              t('message.architecture-layers-invalid'),
+          }}>
+          {({ field, fieldState }) => (
+            <ArchitectureLayersEditor
+              error={fieldState.error?.message}
+              showErrors={fieldState.invalid}
+              value={field.value}
+              onChange={field.onChange}
+            />
+          )}
+        </FormField>
       </SettingsFormSection>
     </SettingsFormLayout>
   );

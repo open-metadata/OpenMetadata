@@ -20,15 +20,17 @@ export interface OntologyAxiom {
     deleted?:           boolean;
     description:        string;
     displayName:        string;
-    entityStatus:       EntityStatus;
     /**
      * Class expressions participating in the axiom, ordered from left to right.
      */
     expressions:        OntologyExpression[];
     fullyQualifiedName: string;
-    glossary:           EntityReference;
-    href?:              string;
-    id:                 string;
+    /**
+     * One editable OWL axiom in Functional Syntax using absolute IRIs.
+     */
+    functionalSyntax?: string;
+    href?:             string;
+    id:                string;
     /**
      * Bot user that performed the action on behalf of the actual user.
      */
@@ -36,11 +38,11 @@ export interface OntologyAxiom {
     incrementalChangeDescription?: ChangeDescription;
     literal?:                      Literal;
     name:                          string;
+    ontology:                      EntityReference;
     owners?:                       EntityReference[];
     propertyIri?:                  string;
     provenance:                    Provenance;
     provider?:                     ProviderType;
-    reviewers?:                    EntityReference[];
     subjectIri:                    string;
     targetIri?:                    string;
     updatedAt?:                    number;
@@ -54,6 +56,7 @@ export enum AxiomType {
     DisjointWith = "DISJOINT_WITH",
     EquivalentClass = "EQUIVALENT_CLASS",
     ObjectPropertyAssertion = "OBJECT_PROPERTY_ASSERTION",
+    OwlAxiom = "OWL_AXIOM",
     SubclassOf = "SUBCLASS_OF",
 }
 
@@ -121,22 +124,6 @@ export interface FieldChange {
 }
 
 /**
- * General lifecycle stage for entities that reference this vocabulary. Specialized entities
- * can declare their own status schema and lifecycle policy. Entity types without an
- * entityStatus property have no lifecycle. When a create request omits the stage, the
- * server assigns the entity type's initial stage.
- */
-export enum EntityStatus {
-    Approved = "Approved",
-    Archived = "Archived",
-    Deprecated = "Deprecated",
-    Draft = "Draft",
-    InReview = "In Review",
-    Rejected = "Rejected",
-    Unprocessed = "Unprocessed",
-}
-
-/**
  * A recursive OWL class expression represented without untyped maps.
  *
  * Class expression qualifying a restriction.
@@ -169,8 +156,8 @@ export interface OntologyExpression {
      */
     literal?: Literal;
     /**
-     * Nested expressions for intersection and union expressions. Minimum operand counts are
-     * enforced per expression kind by the OWL profile guard.
+     * Nested expressions for intersection, union and unary complement expressions. Minimum
+     * operand counts are enforced per expression kind by the OWL profile guard.
      */
     operands?: OntologyExpression[];
     /**
@@ -184,6 +171,7 @@ export interface OntologyExpression {
  * Kind of recursive class expression.
  */
 export enum ExpressionKind {
+    Complement = "COMPLEMENT",
     Intersection = "INTERSECTION",
     NamedClass = "NAMED_CLASS",
     OneOf = "ONE_OF",

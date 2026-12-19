@@ -10,18 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  Box,
-  Divider,
-  Tooltip,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { Box, Divider, Typography } from '@openmetadata/ui-core-components';
 import { Icon } from '@openmetadata/ui-core-components/icon';
-import classNames from 'classnames';
-import { get, isUndefined, noop } from 'lodash';
-import { Fragment, lazy, ReactNode } from 'react';
-import { Link } from 'react-router-dom';
-import { ReactComponent as DomainIcon } from '../assets/svg/entity/domain.svg';
+import { Globe01 } from '@openmetadata/ui-core-components/icons';
+import { get, noop } from 'lodash';
+import { Fragment, lazy } from 'react';
 import { ActivityFeedLayoutType } from '../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
 import withSuspenseFallback from '../components/AppRouter/withSuspenseFallback';
 import type {
@@ -32,21 +25,19 @@ import TabsLabel from '../components/common/TabsLabel/TabsLabel.component';
 import { GenericTab } from '../components/Customization/GenericTab/GenericTab';
 import { CommonWidgets } from '../components/DataAssets/CommonWidgets/CommonWidgets';
 import { DOMAIN_TYPE_DATA } from '../constants/Domain.constants';
+import { COMMON_RESIZABLE_PANEL_CONFIG } from '../constants/ResizablePanel.constants';
 import { AssetsOfEntity } from '../enums/Assets.enum';
 import { DetailPageWidgetKeys } from '../enums/CustomizeDetailPage.enum';
 import { EntityTabs, EntityType } from '../enums/entity.enum';
 import { Operation } from '../generated/entity/policies/policy';
-import { EntityReference } from '../generated/entity/type';
 import { PageType } from '../generated/system/ui/page';
 import { WidgetConfig } from '../pages/CustomizablePage/CustomizablePage.interface';
 import { DomainDetailPageTabProps } from './Domain/DomainClassBase';
-import { getEntityName } from './EntityNameUtils';
 import { t } from './i18next/LocalUtil';
 import {
   getPrioritizedEditPermission,
   getPrioritizedViewPermission,
 } from './PermissionsUtils';
-import { getDomainPath } from './RouterUtils';
 
 const CustomPropertyTable = withSuspenseFallback(
   lazy(() =>
@@ -58,6 +49,12 @@ const CustomPropertyTable = withSuspenseFallback(
   props: CustomPropertyProps<T>
 ) => JSX.Element;
 
+const ActivityFeedTabLabel = withSuspenseFallback(
+  lazy(
+    () =>
+      import('../components/activity-feed/ActivityFeed/ActivityFeedTabLabel')
+  )
+);
 const ActivityFeedTab = withSuspenseFallback(
   lazy(() =>
     import(
@@ -150,48 +147,6 @@ export const domainTypeTooltipDataRender = () => (
   </Box>
 );
 
-export const renderDomainLink = (
-  domain: EntityReference,
-  domainDisplayName: ReactNode,
-  showDomainHeading: boolean,
-  textClassName?: string,
-  trimLink?: boolean
-) => {
-  const displayName = isUndefined(domainDisplayName)
-    ? getEntityName(domain)
-    : domainDisplayName;
-
-  return (
-    <Tooltip
-      arrow
-      excludeTriggerFromTabOrder
-      title={domainDisplayName ?? getEntityName(domain)}
-      triggerClassName="tw:inline-flex tw:min-w-0 tw:max-w-full">
-      <Link
-        className={classNames(
-          'no-underline domain-link domain-link-text font-medium',
-          {
-            'text-sm': !showDomainHeading,
-            'text-truncate truncate w-max-full': trimLink,
-          },
-          textClassName
-        )}
-        data-testid="domain-link"
-        to={getDomainPath(domain?.fullyQualifiedName)}>
-        {trimLink ? (
-          <Typography
-            className="domain-link-name"
-            ellipsis={{ tooltip: false, excludeTriggerFromTabOrder: true }}>
-            {displayName}
-          </Typography>
-        ) : (
-          <>{displayName}</>
-        )}
-      </Link>
-    </Tooltip>
-  );
-};
-
 export const getDomainDetailTabs = ({
   domain,
   isVersionsView,
@@ -212,6 +167,8 @@ export const getDomainDetailTabs = ({
   setShowAddSubDomainModal,
   feedCount,
   onFeedUpdate,
+  onUpdateEntityDetails,
+  onUpdateFeedCount,
   onDeleteSubDomain,
   labelMap,
 }: DomainDetailPageTabProps) => {
@@ -228,7 +185,7 @@ export const getDomainDetailTabs = ({
         />
       ),
       key: EntityTabs.DOCUMENTATION,
-      children: <GenericTab type={PageType.Domain} variant="flat" />,
+      children: <GenericTab type={PageType.Domain} />,
     },
     ...(isVersionsView
       ? []
@@ -282,8 +239,10 @@ export const getDomainDetailTabs = ({
           },
           {
             label: (
-              <TabsLabel
+              <ActivityFeedTabLabel
                 count={feedCount?.totalCount ?? 0}
+                entityType={EntityType.DOMAIN}
+                fqn={domain.fullyQualifiedName}
                 id={EntityTabs.ACTIVITY_FEED}
                 isActive={activeTab === EntityTabs.ACTIVITY_FEED}
                 name={get(
@@ -296,15 +255,14 @@ export const getDomainDetailTabs = ({
             key: EntityTabs.ACTIVITY_FEED,
             children: (
               <ActivityFeedTab
-                refetchFeed
-                entityFeedTotalCount={feedCount?.totalCount ?? 0}
                 entityType={EntityType.DOMAIN}
                 feedCount={feedCount}
                 layoutType={ActivityFeedLayoutType.THREE_PANEL}
                 owners={domain.owners}
                 urlFqn={domain.fullyQualifiedName}
                 onFeedUpdate={onFeedUpdate ?? noop}
-                onUpdateEntityDetails={noop}
+                onUpdateEntityDetails={onUpdateEntityDetails}
+                onUpdateFeedCount={onUpdateFeedCount}
               />
             ),
           },
@@ -351,8 +309,7 @@ export const getDomainDetailTabs = ({
                       handleClosePanel={() => setPreviewAsset(undefined)}
                     />
                   ),
-                  minWidth: 400,
-                  flex: 0.33,
+                  ...COMMON_RESIZABLE_PANEL_CONFIG.ENTITY_SUMMARY_PANEL,
                   className:
                     'entity-summary-resizable-right-panel-container domain-resizable-panel-container',
                 }}
@@ -408,7 +365,7 @@ export const getDomainWidgetsFromKey = (widgetConfig: WidgetConfig) => {
 
 export const getDomainIcon = (iconURL?: string) => (
   <Icon
-    fallback={<DomainIcon className="tw:text-quaternary" />}
+    fallback={<Globe01 className="tw:text-quaternary" size={24} />}
     iconValue={iconURL}
     imageClassName="tw:h-6 tw:w-6 tw:text-quaternary"
     size={24}

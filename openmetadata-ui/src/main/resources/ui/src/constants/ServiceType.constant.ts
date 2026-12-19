@@ -170,6 +170,7 @@ export const SERVICE_TYPES_ENUM = {
 };
 
 export const BETA_SERVICES = [
+  SearchServiceType.Solr,
   PipelineServiceType.Ssis,
   DatabaseServiceType.Ssas,
   DatabaseServiceType.Epic,
@@ -179,6 +180,7 @@ export const BETA_SERVICES = [
   DatabaseServiceType.ServiceNow,
   DatabaseServiceType.Dremio,
   MetadataServiceType.Collibra,
+  MetadataServiceType.Purview,
   PipelineServiceType.Mulesoft,
   DatabaseServiceType.BurstIQ,
   DatabaseServiceType.StarRocks,
@@ -195,9 +197,12 @@ export const BETA_SERVICES = [
   PipelineServiceType.SapBw4HanaPipeline,
   PipelineServiceType.Prefect,
   PipelineServiceType.TableauPipeline,
+  PipelineServiceType.Lobster,
   DatabaseServiceType.Iomete,
   DatabaseServiceType.Clickzetta,
   DatabaseServiceType.Databend,
+  DatabaseServiceType.Neo4J,
+  DatabaseServiceType.DuckDB,
 ];
 
 export const TEST_CONNECTION_INITIAL_MESSAGE =
@@ -219,11 +224,13 @@ export const ADVANCED_PROPERTIES = [
   'connectionOptions',
   'useAccessHistory',
   'accessHistoryChunkSize',
+  'systemMetricsBatchSize',
   'scheme',
   'computeTableMetrics',
   'computeColumnMetrics',
   'includeViews',
   'useStatistics',
+  'enableAutoPartitionDetection',
   'confidence',
   'profileSampleConfig',
   'randomizedSample',
@@ -241,6 +248,7 @@ export const ADVANCED_PROPERTIES = [
   'maxClockSkew',
   'tokenValidity',
   'maxAge',
+  'assetMappings',
 ];
 
 export const CONNECTION_AUTH_TYPE_PROPERTY = 'authType';
@@ -284,6 +292,7 @@ export const OPTIONAL_SCOPE_PROPERTIES = new Set([
 ]);
 
 export const INGESTION_BOOLEAN_CONFIG_FIELDS = [
+  'shardedTables',
   'includeTables',
   'includeViews',
   'includeTags',

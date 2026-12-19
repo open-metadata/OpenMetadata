@@ -1,5 +1,7 @@
 package org.openmetadata.mcp.tools;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,6 +12,9 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.CreateEntity;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.context.ContextMemory;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
@@ -19,16 +24,32 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
 import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
+import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
+import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
+import org.openmetadata.service.resources.context.ContextMemoryDocumentAccess;
+import org.openmetadata.service.resources.context.ContextMemoryEvidenceAccess;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
+import org.openmetadata.service.resources.feeds.AnnouncementVisibility;
+import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.util.ValidatorUtil;
 
 @Slf4j
 public class CommonUtils {
+
+  /**
+   * Types REST refuses to write for any impersonated request. Users and team patches never reach
+   * MCP, and a new team's roles and policies are refused in {@link CreateEntityTool}.
+   */
+  private static final Set<String> IMPERSONATION_REFUSED_WRITES =
+      Set.of(Entity.POLICY, Entity.ROLE, Entity.BOT);
 
   /**
    * Reads an entity for a caller and applies that entity's own visibility rule before handing it
@@ -36,7 +57,8 @@ public class CommonUtils {
    * {@code authorizer.authorize(...)} a tool makes cannot see them - binding the check to the fetch
    * is what stops a read path from holding an entity it is not allowed to answer with. The rule is
    * a no-op for entity types that have none, so callers need no per-type knowledge. Secrets the
-   * REST resource masks come back masked here too ({@link McpResponseUtils#maskSecrets}).
+   * REST resource masks come back masked here too ({@link McpResponseUtils#maskSecrets}). A tool
+   * that answers with the entity also passes it through {@link #withVisibleEvidence}.
    */
   public static EntityInterface<?> readEntityForCaller(
       String entityType,
@@ -44,11 +66,66 @@ public class CommonUtils {
       String fields,
       Include include,
       SecurityContext securityContext) {
-    EntityInterface<?> entity =
+    return McpResponseUtils.maskSecrets(
+        readVisibleEntity(entityType, fqn, fields, include, securityContext));
+  }
+
+  /** Reads details using the same resource context that authorized the request. */
+  public static EntityInterface<?> readEntityDetailsForCaller(
+      final String entityType,
+      final String fqn,
+      final Authorizer authorizer,
+      final SecurityContext securityContext,
+      final ResourceContextInterface resourceContext) {
+    final EntityInterface<?> entity =
+        readVisibleEntity(entityType, fqn, "*", null, securityContext);
+    return McpResponseUtils.maskSecretsForCaller(
+        entity, authorizer, securityContext, resourceContext);
+  }
+
+  private static EntityInterface<?> readVisibleEntity(
+      final String entityType,
+      final String fqn,
+      final String fields,
+      final Include include,
+      final SecurityContext securityContext) {
+    final EntityInterface<?> entity =
         Entity.getEntityByName(
             entityType, fqn, ContextMemoryVisibility.guardFields(entityType, fields), include);
     ContextMemoryVisibility.enforceVisibility(entity, securityContext);
-    return McpResponseUtils.maskSecrets(entity);
+    AnnouncementVisibility.enforceVisibility(entity, securityContext);
+    return entity;
+  }
+
+  /**
+   * Returns {@code entity} as the caller may read it: a context memory's references to Queries the
+   * caller cannot view keep only their id and type, as in every REST memory response ({@link
+   * ContextMemoryEvidenceAccess}); the operations of an ontology change set keep only the evidence
+   * about tables the caller may view, as in every REST change set response ({@link
+   * OntologyChangeEvidenceView}); a glossary term's property values keep only the references to
+   * entities the caller may view, as its REST responses do ({@link
+   * GlossaryTermPropertyVisibility}); a metric's or metric group's relations keep only the
+   * entities the caller may view ({@link MetricRelationVisibility}); every other entity type is
+   * returned as is. Applied where a tool answers with the entity, not on reads it only checks.
+   */
+  public static EntityInterface<?> withVisibleEvidence(
+      EntityInterface<?> entity, Authorizer authorizer, SecurityContext securityContext) {
+    final EntityInterface<?> visible;
+    if (entity instanceof ContextMemory memory) {
+      final ContextMemory copy =
+          ContextMemoryEvidenceAccess.redactedCopy(memory, authorizer, securityContext);
+      ContextMemoryDocumentAccess.redactDocuments(List.of(copy), securityContext);
+      visible = copy;
+    } else if (entity instanceof OntologyChangeSet changeSet) {
+      visible =
+          OntologyChangeEvidenceView.of(authorizer, new Access(null, securityContext))
+              .apply(JsonUtils.deepCopy(changeSet, OntologyChangeSet.class));
+    } else if (entity instanceof GlossaryTerm term) {
+      visible = GlossaryTermPropertyVisibility.viewableCopy(authorizer, securityContext, term);
+    } else {
+      visible = MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
+    }
+    return visible;
   }
 
   /**
@@ -58,7 +135,8 @@ public class CommonUtils {
    */
   public static void enforceEntityVisibility(
       String entityType, String fqn, SecurityContext securityContext) {
-    if (ContextMemoryVisibility.hasVisibilityRules(entityType)) {
+    if (ContextMemoryVisibility.hasVisibilityRules(entityType)
+        || Entity.ANNOUNCEMENT.equals(entityType)) {
       readEntityForCaller(entityType, fqn, "", Include.NON_DELETED, securityContext);
     }
   }
@@ -131,6 +209,29 @@ public class CommonUtils {
     return resolved;
   }
 
+  static List<EntityReference> readUserOrTeamReferences(Object raw, String parameter) {
+    List<?> values = listOrEmpty(JsonUtils.readOrConvertValues(raw, Object.class));
+    List<EntityReference> references = new ArrayList<>();
+    for (Object value : values) {
+      if (value instanceof String name) {
+        references.addAll(requireTeamsOrUsers(List.of(name), parameter));
+      } else {
+        EntityReference reference = JsonUtils.convertValue(value, EntityReference.class);
+        if (reference == null
+            || reference.getId() == null
+            || !(Entity.USER.equals(reference.getType())
+                || Entity.TEAM.equals(reference.getType()))) {
+          throw new IllegalArgumentException(
+              "Parameter '"
+                  + parameter
+                  + "' needs user or team names or references with 'id' and 'type'.");
+        }
+        references.add(reference);
+      }
+    }
+    return references;
+  }
+
   /**
    * The current owners whose names the caller named, for removals.
    *
@@ -199,6 +300,15 @@ public class CommonUtils {
     return result;
   }
 
+  static void rejectUnsupportedParameters(Map<String, Object> params, Set<String> supported) {
+    List<String> unsupported =
+        params.keySet().stream().filter(key -> !supported.contains(key)).sorted().toList();
+    if (!unsupported.isEmpty()) {
+      throw new IllegalArgumentException(
+          "Unsupported parameters: " + String.join(", ", unsupported));
+    }
+  }
+
   public static Boolean parseBoolean(Object raw, String name) {
     Boolean result;
     if (raw instanceof Boolean b) {
@@ -260,6 +370,19 @@ public class CommonUtils {
   }
 
   /**
+   * Refuses an impersonated write to an entity type that grants privileges or a credential, as
+   * REST refuses it through {@code @IdentityEndpoint}: the grant would outlive the request.
+   * ADR:2026-10-26-impersonated-requests-never-reach-credentials-or-grant-privileges
+   */
+  public static void refuseImpersonatedGrantWrite(
+      CatalogSecurityContext securityContext, String entityType) {
+    if (securityContext.impersonatedUser() != null
+        && IMPERSONATION_REFUSED_WRITES.contains(entityType)) {
+      throw new AuthorizationException("Impersonated requests cannot write a " + entityType);
+    }
+  }
+
+  /**
    * Returns true when an entity with the given name exists. Only an {@link EntityNotFoundException}
    * counts as "does not exist" — any other failure (DB outage, etc.) propagates so a real infra
    * error is never mislabelled as a missing entity.
@@ -315,6 +438,26 @@ public class CommonUtils {
               .withTagFQN(tagFqn)
               .withSource(TagLabel.TagSource.CLASSIFICATION)
               .withLabelType(TagLabel.LabelType.MANUAL));
+    }
+    return tags;
+  }
+
+  static List<TagLabel> readTagLabels(Object raw) {
+    List<TagLabel> tags = new ArrayList<>();
+    for (Object value : listOrEmpty(JsonUtils.readOrConvertValues(raw, Object.class))) {
+      if (value == null) {
+        throw new IllegalArgumentException(
+            "Parameter 'tags' must contain tag label objects or tag FQNs");
+      }
+      TagLabel tag =
+          value instanceof String fqn
+              ? new TagLabel().withTagFQN(fqn)
+              : JsonUtils.convertValue(value, TagLabel.class);
+      String violations = ValidatorUtil.validate(tag);
+      if (violations != null) {
+        throw new IllegalArgumentException("Invalid tag label in parameter 'tags': " + violations);
+      }
+      tags.add(tag);
     }
     return tags;
   }

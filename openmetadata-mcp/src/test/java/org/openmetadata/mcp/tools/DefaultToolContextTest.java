@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import io.modelcontextprotocol.spec.McpSchema;
+import jakarta.ws.rs.core.Response;
 import java.security.Principal;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.entity.app.mcp.McpToolCallUsage;
+import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.security.AuthorizationException;
@@ -157,6 +159,25 @@ class DefaultToolContextTest {
     assertThat(
             DefaultToolContext.resolveStatusCode(new RuntimeException("Entity not found: table x")))
         .isEqualTo(404);
+  }
+
+  /** The engine's 400 for a malformed queryFilter is the caller's mistake, not a backend fault. */
+  @Test
+  void searchExceptionCarryingA400IsTheCallersMistake() {
+    SearchException badFilter =
+        SearchException.withStatus(
+            Response.Status.BAD_REQUEST,
+            "Search failed due to Request failed: [parsing_exception] [range] query does not"
+                + " support [bad]");
+
+    assertThat(DefaultToolContext.resolveStatusCode(badFilter)).isEqualTo(400);
+    assertThat(DefaultToolContext.classifyException(badFilter))
+        .isEqualTo(McpToolCallUsage.ErrorCategory.VALIDATION);
+    // A carried 500 is a constructor default, so the keyword table still decides: a timeout is 504.
+    assertThat(
+            DefaultToolContext.resolveStatusCode(
+                new SearchException("Search failed due to request timed out")))
+        .isEqualTo(504);
   }
 
   @Test
@@ -341,6 +362,25 @@ class DefaultToolContextTest {
 
     assertThat(built.isError()).isFalse();
     assertThat(built.structuredContent()).isEqualTo(result);
+  }
+
+  @Test
+  void buildSuccessResultDropsHiddenCharactersFromTextAndStructuredContentAlike() {
+    // A right-to-left override and the Unicode tag characters spelling "Hi" hide text from a person
+    // reading the description but not from a model. The zero-width non-joiner in the Persian word
+    // and the joiner inside the emoji are ordinary text and stay.
+    String persian = "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645";
+    String emoji = "\uD83D\uDC69\u200D\uD83D\uDCBB";
+    String written = "Orders table\u202E\uDB40\uDC48\uDB40\uDC69 " + persian + " " + emoji;
+    Map<String, Object> result = Map.of("description", written, "status", "success");
+
+    McpSchema.CallToolResult built =
+        DefaultToolContext.buildSuccessResult(result, "get_entity_details");
+
+    String visible = "Orders table " + persian + " " + emoji;
+    assertThat(asMap(built.structuredContent())).containsEntry("description", visible);
+    assertThat(textOf(built)).contains(visible).doesNotContain("\u202E", "\uDB40");
+    assertThat(DefaultToolContext.serializeWithinBudget(result, "nlq_search")).contains(visible);
   }
 
   @Test

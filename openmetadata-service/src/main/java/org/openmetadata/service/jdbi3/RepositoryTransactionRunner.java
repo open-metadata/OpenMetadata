@@ -18,13 +18,26 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.Cleanable;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
+import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
 
 /** Owns the SQL transaction, whole-unit retry and post-commit effects for repository mutations. */
 final class RepositoryTransactionRunner {
   private final CollectionDAO daoCollection;
+  private final TransactionIsolationLevel isolation;
 
   RepositoryTransactionRunner(final CollectionDAO daoCollection) {
+    this(daoCollection, null);
+  }
+
+  /**
+   * @param isolation the level the unit needs, or null for the connection's own. A unit that joins
+   *     a transaction opened at another level is refused.
+   */
+  RepositoryTransactionRunner(
+      final CollectionDAO daoCollection, final TransactionIsolationLevel isolation) {
     this.daoCollection = Objects.requireNonNull(daoCollection);
+    this.isolation = isolation;
   }
 
   void run(final Runnable work) {
@@ -36,10 +49,18 @@ final class RepositoryTransactionRunner {
   }
 
   <R> R execute(final Supplier<R> work) {
+    final R result;
     // A database deadlock discards the entire transaction. Only its owner may replay the work.
     if (RepositoryTransactionContext.currentDAO() != null) {
-      return work.get();
+      RepositoryTransactionContext.requireIsolation(isolation);
+      result = work.get();
+    } else {
+      result = executeAsOwner(work);
     }
+    return result;
+  }
+
+  private <R> R executeAsOwner(final Supplier<R> work) {
     final RepositorySideEffectScope effects = new RepositorySideEffectScope();
     final AtomicBoolean callerOwnsTransaction = new AtomicBoolean();
     boolean committed = false;
@@ -69,25 +90,32 @@ final class RepositoryTransactionRunner {
       final RepositorySideEffectScope effects,
       final AtomicBoolean callerOwnsTransaction,
       final Supplier<R> work) {
-    if (!handle.isInTransaction()) {
-      return DeadlockRetry.execute(() -> executeAttempt(effects, work));
+    final R result;
+    if (handle.isInTransaction()) {
+      callerOwnsTransaction.set(true);
+      CallerTransactionEffects.register(handle, effects);
+      result = executeAttempt(effects, work);
+    } else {
+      result = DeadlockRetry.execute(() -> executeAttempt(effects, work));
     }
-    callerOwnsTransaction.set(true);
-    CallerTransactionEffects.register(handle, effects);
-    return executeAttempt(effects, work);
+    return result;
   }
 
   private <R> R executeAttempt(final RepositorySideEffectScope effects, final Supplier<R> work) {
-    return daoCollection.inTransaction(
+    final TransactionalCallback<R, CollectionDAO, RuntimeException> attempt =
         transaction ->
             RepositoryTransactionContext.callWith(
                 transaction,
+                isolation,
                 () ->
                     TransactionRollbackTracker.runAttempt(
                         () -> {
                           effects.reopenForAttempt();
                           return work.get();
-                        })));
+                        }));
+    return isolation == null
+        ? daoCollection.inTransaction(attempt)
+        : daoCollection.inTransaction(isolation, attempt);
   }
 
   /** Finishes a unit's effects when the transaction its caller opened ends. */

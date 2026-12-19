@@ -11,13 +11,21 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { useParams } from 'react-router-dom';
+import { EntityTabs } from '../../../enums/entity.enum';
 import {
   mockColumnDiffPipelineVersionMockProps,
   pipelineVersionMockProps,
 } from '../../../mocks/PipelineVersion.mock';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import PipelineVersion from './PipelineVersion.component';
+
+// Chip styles are looked up through React Query; these tests do not cover
+// chip styling and render without a QueryClientProvider.
+jest.mock('../../../hooks/governance/domain/useDomainStyles', () => ({
+  useDomainStyles: jest.fn().mockReturnValue(new Map()),
+}));
 
 const mockNavigate = jest.fn();
 
@@ -56,10 +64,6 @@ jest.mock('../../common/EntityDescription/Description', () =>
   jest.fn().mockImplementation(() => <div>Description</div>)
 );
 
-jest.mock('../../common/ErrorWithPlaceholder/ErrorPlaceHolder', () =>
-  jest.fn().mockImplementation(() => <div>ErrorPlaceHolder</div>)
-);
-
 jest.mock('../../Entity/EntityVersionTimeLine/EntityVersionTimeLine', () =>
   jest.fn().mockImplementation(() => <div>EntityVersionTimeLine</div>)
 );
@@ -90,12 +94,16 @@ jest.mock(
 
 JSON.parse = jest.fn().mockReturnValue([]);
 
+afterEach(() => {
+  (useParams as jest.Mock).mockReturnValue({ tab: 'pipeline' });
+});
+
 describe('PipelineVersion tests', () => {
   it('Should render component properly if not loading', async () => {
     await act(async () => {
-      render(<PipelineVersion {...mockColumnDiffPipelineVersionMockProps} />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <PipelineVersion {...mockColumnDiffPipelineVersionMockProps} />
+      );
     });
 
     const dataAssetsVersionHeader = screen.getByText('DataAssetsVersionHeader');
@@ -117,11 +125,8 @@ describe('PipelineVersion tests', () => {
 
   it('Should display Loader if isVersionLoading is true', async () => {
     await act(async () => {
-      render(
-        <PipelineVersion {...pipelineVersionMockProps} isVersionLoading />,
-        {
-          wrapper: MemoryRouter,
-        }
+      renderWithQueryClient(
+        <PipelineVersion {...pipelineVersionMockProps} isVersionLoading />
       );
     });
 
@@ -146,9 +151,7 @@ describe('PipelineVersion tests', () => {
 
   it('Should update url on click of tab', async () => {
     await act(async () => {
-      render(<PipelineVersion {...pipelineVersionMockProps} />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(<PipelineVersion {...pipelineVersionMockProps} />);
     });
 
     const customPropertyTabLabel = screen.getByText(
@@ -166,35 +169,58 @@ describe('PipelineVersion tests', () => {
 
   it('Should show task name if no displayName is present', async () => {
     await act(async () => {
-      render(<PipelineVersion {...pipelineVersionMockProps} />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(<PipelineVersion {...pipelineVersionMockProps} />);
     });
 
     const taskWithoutDisplayName = screen.getByText('snowflake_task');
 
     expect(taskWithoutDisplayName).toBeInTheDocument();
   });
+
+  it('Should follow the tab route param when it changes without a remount', () => {
+    (useParams as jest.Mock).mockReturnValue({
+      tab: EntityTabs.CUSTOM_PROPERTIES,
+    });
+    const { rerender } = renderWithQueryClient(
+      <PipelineVersion {...pipelineVersionMockProps} />
+    );
+
+    expect(
+      screen.getByRole('tab', { name: 'label.custom-property-plural' })
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('CustomPropertyTable')).toBeInTheDocument();
+
+    (useParams as jest.Mock).mockReturnValue({ tab: 'pipeline' });
+    rerender(<PipelineVersion {...pipelineVersionMockProps} />);
+
+    expect(
+      screen.getByRole('tab', { name: 'label.task-plural' })
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByText('CustomPropertyTable')).not.toBeInTheDocument();
+  });
 });
 
 describe('PipelineVersion ViewCustomFields permission', () => {
+  beforeEach(() => {
+    (useParams as jest.Mock).mockReturnValue({
+      tab: EntityTabs.CUSTOM_PROPERTIES,
+    });
+  });
+
   const mockCustomPropertyTable = jest.requireMock(
     '../../common/CustomPropertyTable/CustomPropertyTable'
   ).CustomPropertyTable;
 
   const renderWithViewCustomFields = (viewCustomFields: boolean) => {
-    render(
+    renderWithQueryClient(
       <PipelineVersion
         {...pipelineVersionMockProps}
         entityPermissions={{
           ...pipelineVersionMockProps.entityPermissions,
           ViewCustomFields: viewCustomFields,
         }}
-      />,
-      { wrapper: MemoryRouter }
+      />
     );
-
-    fireEvent.click(screen.getByText('label.custom-property-plural'));
   };
 
   beforeEach(() => {

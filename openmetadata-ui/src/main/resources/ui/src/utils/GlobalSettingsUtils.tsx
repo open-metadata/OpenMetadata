@@ -24,6 +24,8 @@ import { getSettingPath } from './RouterUtils';
 export interface SettingMenuItem {
   key: string;
   icon: SvgComponent;
+  // Tile colour classes for `icon`; without it the card picks one by grid position.
+  iconClassName?: string;
   description: string;
   category?: string;
   label?: string;
@@ -65,6 +67,7 @@ const SETTING_OPTION_BY_ENTITY_TYPE: Partial<
   [EntityType.FILE]: GlobalSettingOptions.FILES,
   [EntityType.SPREADSHEET]: GlobalSettingOptions.SPREADSHEETS,
   [EntityType.WORKSHEET]: GlobalSettingOptions.WORKSHEETS,
+  [EntityType.KNOWLEDGE_PAGE]: GlobalSettingOptions.ARTICLES,
 };
 
 export const getSettingOptionByEntityType = (entityType: EntityType) =>

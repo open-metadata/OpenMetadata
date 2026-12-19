@@ -85,12 +85,13 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TableRepository;
-import org.openmetadata.service.jdbi3.TableRepository.ColumnTagFilter;
+import org.openmetadata.service.jdbi3.TableRepository.ColumnFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ColumnFieldAccess;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -107,7 +108,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
   private final TableMapper mapper = new TableMapper();
   public static final String COLLECTION_PATH = "/v1/tables/";
   public static final String FIELDS =
-      "tableConstraints,tablePartition,usageSummary,owners,customMetrics,columns,sampleData,"
+      "tableConstraints,tablePartition,tableSharding,usageSummary,owners,customMetrics,columns,sampleData,"
           + "tags,followers,joins,schemaDefinition,dataModel,extension,testSuite,domains,dataProducts,lifeCycle,sourceHash";
 
   @Override
@@ -1465,6 +1466,9 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           @NotNull
           @QueryParam("endTs")
           Long endTs) {
+    OperationContext operationContext =
+        new OperationContext(entityType, MetadataOperation.VIEW_DATA_PROFILE);
+    authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
     return repository.getSystemProfiles(fqn, startTs, endTs);
   }
 
@@ -1559,7 +1563,8 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
-    Table table = repository.addDataModel(id, dataModel);
+    Table table =
+        repository.addDataModel(id, dataModel, securityContext.getUserPrincipal().getName());
     return addHref(uriInfo, table);
   }
 
@@ -1616,9 +1621,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
       @Parameter(description = "Id of the Entity", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       @Valid VoteRequest request) {
-    return repository
-        .updateVote(securityContext.getUserPrincipal().getName(), id, request)
-        .toResponse();
+    return updateVoteInternal(securityContext, id, request);
   }
 
   @DELETE
@@ -1757,11 +1760,21 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition',"
+                      + " 'dataType', and the latest profile's 'nullProportion',"
+                      + " 'uniqueProportion', 'distinctProportion' or 'valuesCount'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {
+                        "name",
+                        "ordinalPosition",
+                        "dataType",
+                        "nullProportion",
+                        "uniqueProportion",
+                        "distinctProportion",
+                        "valuesCount"
+                      }))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -1784,9 +1797,9 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             id,
             limitParam,
             offsetParam,
-            fieldsParam,
+            readableColumnFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
             resourceContext.getOwners(),
             authorizer,
@@ -1845,11 +1858,21 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition',"
+                      + " 'dataType', and the latest profile's 'nullProportion',"
+                      + " 'uniqueProportion', 'distinctProportion' or 'valuesCount'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {
+                        "name",
+                        "ordinalPosition",
+                        "dataType",
+                        "nullProportion",
+                        "uniqueProportion",
+                        "distinctProportion",
+                        "valuesCount"
+                      }))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -1873,9 +1896,9 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             fqn,
             limitParam,
             offsetParam,
-            fieldsParam,
+            readableColumnFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
             resourceContext.getOwners(),
             authorizer,
@@ -1932,6 +1955,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     if (fqn == null || fqn.trim().isEmpty()) {
       throw new IllegalArgumentException("FQN parameter is required and cannot be empty");
     }
+    authorizeEntityRelationshipRoot(securityContext, fqn, deleted);
 
     return Entity.getSearchRepository()
         .searchEntityRelationship(
@@ -1997,6 +2021,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     if (fqn == null || fqn.trim().isEmpty()) {
       throw new IllegalArgumentException("FQN parameter is required and cannot be empty");
     }
+    authorizeEntityRelationshipRoot(securityContext, fqn, deleted);
 
     return Entity.getSearchRepository()
         .searchEntityRelationshipWithDirection(
@@ -2010,6 +2035,15 @@ public class TableResource extends EntityResource<Table, TableRepository> {
                 .withLayerFrom(from)
                 .withLayerSize(size)
                 .withIncludeSourceFields(getRequiredEntityRelationshipFields(includeSourceFields)));
+  }
+
+  private void authorizeEntityRelationshipRoot(
+      SecurityContext securityContext, String fqn, boolean includeDeleted) {
+    Include include = includeDeleted ? Include.ALL : Include.NON_DELETED;
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
+        getResourceContextByName(fqn, include));
   }
 
   @GET
@@ -2061,11 +2095,21 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition',"
+                      + " 'dataType', and the latest profile's 'nullProportion',"
+                      + " 'uniqueProportion', 'distinctProportion' or 'valuesCount'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {
+                        "name",
+                        "ordinalPosition",
+                        "dataType",
+                        "nullProportion",
+                        "uniqueProportion",
+                        "distinctProportion",
+                        "valuesCount"
+                      }))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -2089,21 +2133,31 @@ public class TableResource extends EntityResource<Table, TableRepository> {
                   "Filter by glossary terms at column level (comma-separated glossary term FQNs)",
               example = "Business.CustomerData,Business.Revenue")
           @QueryParam("glossaryTerms")
-          String glossaryTerms) {
+          String glossaryTerms,
+      @Parameter(
+              description =
+                  "Filter by whether the column has a description: true returns described"
+                      + " columns, false returns columns whose description is null or blank, and"
+                      + " leaving it out does not filter. Combines with the other filters with AND;"
+                      + " a nested match is returned under its ancestors.",
+              schema = @Schema(type = "boolean"))
+          @QueryParam("hasDescription")
+          Boolean hasDescription) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
-    authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
+    ResourceContext<Table> resourceContext = getResourceContextById(id);
+    authorizer.authorize(securityContext, operationContext, resourceContext);
     ResultList<Column> result =
         repository.searchTableColumnsById(
             id,
             query,
             limitParam,
             offsetParam,
-            fieldsParam,
+            readableColumnSearchFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
-            parseColumnTagFilters(tags, glossaryTerms),
+            parseColumnFilters(tags, glossaryTerms, hasDescription),
             authorizer,
             securityContext);
     TableColumnList tableColumnList = new TableColumnList();
@@ -2163,11 +2217,21 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition',"
+                      + " 'dataType', and the latest profile's 'nullProportion',"
+                      + " 'uniqueProportion', 'distinctProportion' or 'valuesCount'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {
+                        "name",
+                        "ordinalPosition",
+                        "dataType",
+                        "nullProportion",
+                        "uniqueProportion",
+                        "distinctProportion",
+                        "valuesCount"
+                      }))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -2191,21 +2255,31 @@ public class TableResource extends EntityResource<Table, TableRepository> {
                   "Filter by glossary terms at column level (comma-separated glossary term FQNs)",
               example = "Business.CustomerData,Business.Revenue")
           @QueryParam("glossaryTerms")
-          String glossaryTerms) {
+          String glossaryTerms,
+      @Parameter(
+              description =
+                  "Filter by whether the column has a description: true returns described"
+                      + " columns, false returns columns whose description is null or blank, and"
+                      + " leaving it out does not filter. Combines with the other filters with AND;"
+                      + " a nested match is returned under its ancestors.",
+              schema = @Schema(type = "boolean"))
+          @QueryParam("hasDescription")
+          Boolean hasDescription) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
-    authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
+    ResourceContext<Table> resourceContext = getResourceContextByName(fqn);
+    authorizer.authorize(securityContext, operationContext, resourceContext);
     ResultList<org.openmetadata.schema.type.Column> result =
         repository.searchTableColumnsByFQN(
             fqn,
             query,
             limitParam,
             offsetParam,
-            fieldsParam,
+            readableColumnSearchFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
-            parseColumnTagFilters(tags, glossaryTerms),
+            parseColumnFilters(tags, glossaryTerms, hasDescription),
             authorizer,
             securityContext);
     TableColumnList tableColumnList = new TableColumnList();
@@ -2214,8 +2288,26 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     return tableColumnList;
   }
 
-  private ColumnTagFilter parseColumnTagFilters(String tags, String glossaryTerms) {
-    return new ColumnTagFilter(parseFqnCsv(tags), parseFqnCsv(glossaryTerms));
+  private String readableColumnFields(
+      SecurityContext securityContext, ResourceContext<Table> table, String fieldsParam) {
+    return ColumnFieldAccess.readableFields(
+        viewPermissionFilter, securityContext, table, fieldsParam);
+  }
+
+  private String readableColumnSortBy(
+      SecurityContext securityContext, ResourceContext<Table> table, String sortBy) {
+    return ColumnFieldAccess.readableSortBy(viewPermissionFilter, securityContext, table, sortBy);
+  }
+
+  private String readableColumnSearchFields(
+      SecurityContext securityContext, ResourceContext<Table> table, String fieldsParam) {
+    return ColumnFieldAccess.readableSearchFields(
+        viewPermissionFilter, securityContext, table, fieldsParam);
+  }
+
+  private ColumnFilter parseColumnFilters(
+      String tags, String glossaryTerms, Boolean hasDescription) {
+    return new ColumnFilter(parseFqnCsv(tags), parseFqnCsv(glossaryTerms), hasDescription);
   }
 
   private Set<String> parseFqnCsv(String csv) {

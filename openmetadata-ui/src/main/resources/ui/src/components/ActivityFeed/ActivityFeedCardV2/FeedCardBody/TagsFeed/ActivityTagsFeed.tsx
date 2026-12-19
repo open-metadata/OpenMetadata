@@ -12,12 +12,12 @@
  */
 
 import { Box } from '@openmetadata/ui-core-components';
+import { Minus, Plus } from '@openmetadata/ui-core-components/icons';
 import { isEmpty } from 'lodash';
 import { useMemo } from 'react';
-import { ReactComponent as AddIcon } from '../../../../../assets/svg/added-icon.svg';
-import { ReactComponent as DeletedIcon } from '../../../../../assets/svg/deleted-icon.svg';
 import { ActivityEvent } from '../../../../../generated/entity/activity/activityEvent';
 import { TagLabel } from '../../../../../generated/type/tagLabel';
+import { parseActivityValues } from '../../../../discovery/personal-space/InboxPage/inbox.utils';
 import TagsViewer from '../../../../Tag/TagsViewer/TagsViewer';
 
 interface ActivityTagsFeedProps {
@@ -26,26 +26,8 @@ interface ActivityTagsFeedProps {
 
 function ActivityTagsFeed({ activity }: Readonly<ActivityTagsFeedProps>) {
   const { previousTags, updatedTags } = useMemo(() => {
-    let oldTags: TagLabel[] = [];
-    let newTags: TagLabel[] = [];
-
-    try {
-      if (activity.oldValue) {
-        const parsed = JSON.parse(activity.oldValue);
-        oldTags = Array.isArray(parsed) ? parsed : [];
-      }
-    } catch {
-      oldTags = [];
-    }
-
-    try {
-      if (activity.newValue) {
-        const parsed = JSON.parse(activity.newValue);
-        newTags = Array.isArray(parsed) ? parsed : [];
-      }
-    } catch {
-      newTags = [];
-    }
+    const oldTags = parseActivityValues<TagLabel>(activity.oldValue) ?? [];
+    const newTags = parseActivityValues<TagLabel>(activity.newValue) ?? [];
 
     const oldTagFQNs = new Set(oldTags.map((t) => t.tagFQN));
     const newTagFQNs = new Set(newTags.map((t) => t.tagFQN));
@@ -64,7 +46,7 @@ function ActivityTagsFeed({ activity }: Readonly<ActivityTagsFeedProps>) {
       {!isEmpty(updatedTags) && (
         <Box align="center" gap={3}>
           <div className="h-4">
-            <AddIcon height={16} width={16} />
+            <Plus className="tw:text-fg-success-secondary" size={16} />
           </div>
           <div>
             <TagsViewer tags={updatedTags} />
@@ -74,7 +56,7 @@ function ActivityTagsFeed({ activity }: Readonly<ActivityTagsFeedProps>) {
       {!isEmpty(previousTags) && (
         <Box align="center" gap={3}>
           <div className="h-4">
-            <DeletedIcon height={14} width={14} />
+            <Minus className="tw:text-utility-orange-dark-600" size={14} />
           </div>
           <div>
             <TagsViewer tags={previousTags} />

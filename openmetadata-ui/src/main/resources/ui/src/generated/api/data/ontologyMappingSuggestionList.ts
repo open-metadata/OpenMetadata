@@ -34,29 +34,58 @@ export interface OntologyMappingSuggestion {
  * A typed, reversible operation in an ontology authoring session.
  */
 export interface OntologyChangeOperation {
-    attribute?: OntologyAttribute;
-    axiom?:     OntologyAxiom;
+    axiom?: OntologyAxiom;
     /**
-     * Version used for optimistic concurrency. Omitted for create operations.
+     * Version used for optimistic concurrency. Omitted for create operations. On a binding
+     * operation it is the binding revision of the class that the operation was built against,
+     * required when the table is already bound to the class.
      */
     baseVersion?: number;
+    /**
+     * Only on an UPSERT_SHAPE operation.
+     */
+    basis?: Basis;
+    /**
+     * The payload of an UPSERT_BINDING operation.
+     */
+    binding?: OntologyBindingChange;
+    concept?: OntologyConcept;
     /**
      * Model confidence in this AI suggestion, from 0 to 1.
      */
     confidence?: number;
-    glossary?:   Glossary;
-    id:          string;
-    mapping?:    ConceptMapping;
+    /**
+     * The tables and columns that support the operation. A save stores the entries about tables
+     * its writer may view and keeps the stored entries its writer was not shown. A read returns
+     * only the entries whose table the reader may view. A change event has no single reader, so
+     * no change event and no recorded change carries an entry.
+     */
+    evidence?: OntologyChangeEvidence[];
+    glossary?: Glossary;
+    id:        string;
+    mapping?:  ConceptMapping;
     /**
      * Identifier of the model that produced this AI suggestion.
      */
     modelId?:      string;
     operationType: OperationType;
+    property?:     OntologyProperty;
     /**
      * Model explanation of the evidence behind this AI suggestion.
      */
     rationale?:    string;
     relationship?: OntologyRelationship;
+    /**
+     * IRIs of concepts that the operation needs in the ontology. Applying the operation is
+     * refused unless each of them is declared by the ontology or created by an UPSERT_CONCEPT
+     * operation of the same change set. A binding or a shape operation always needs its own
+     * class, listed here or not.
+     */
+    requiresConceptIris?: string[];
+    /**
+     * The payload of an UPSERT_SHAPE operation. Its `targetConcept` names the class by IRI.
+     */
+    shape?: OntologyShape;
     /**
      * Published context memories that support this AI suggestion.
      */
@@ -64,136 +93,16 @@ export interface OntologyChangeOperation {
     state:            OperationState;
     targetId?:        string;
     term?:            GlossaryTerm;
-}
-
-/**
- * A typed attribute governed by an ontology concept.
- */
-export interface OntologyAttribute {
-    dataType: DataType;
     /**
-     * Exact RDF datatype IRI preserved for ontology round trips.
+     * How many evidence entries a read left out of this operation because the reader may not
+     * view the table they name, or because that table no longer exists. The server sets it on
+     * every operation it returns that stores evidence. It is never stored. It is read-only in
+     * effect: a client sends it back unchanged on a save, and when it is present and differs
+     * from the number the server withholds from that writer now for the stored operation, the
+     * save is refused with a 412 and the writer reads the change set again. A save that sends
+     * none is not checked.
      */
-    datatypeIri?: string;
-    /**
-     * Ancestor concept that declares this attribute. Only set when `inherited` is true.
-     */
-    declaringTerm?: EntityReference;
-    /**
-     * Human-readable meaning of the attribute.
-     */
-    description?: string;
-    /**
-     * Allowed values when dataType is ENUM.
-     */
-    enumValues?: string[];
-    /**
-     * Stable identifier used by drafts and version diffs.
-     */
-    id: string;
-    /**
-     * True when the attribute is contributed by an ancestor concept rather than declared on the
-     * concept itself. Only set on computed `effectiveAttributes`; never valid inside a
-     * concept's own `attributes`.
-     */
-    inherited?: boolean;
-    /**
-     * Canonical IRI of the OWL datatype property.
-     */
-    iri?: string;
-    /**
-     * Whether the attribute identifies instances of the concept.
-     */
-    isIdentifier: boolean;
-    /**
-     * Name of the attribute within its concept.
-     */
-    name: string;
-    /**
-     * Optional unit IRI or display symbol.
-     */
-    unit?: string;
-}
-
-/**
- * Supported value type for an ontology attribute.
- */
-export enum DataType {
-    Boolean = "BOOLEAN",
-    Date = "DATE",
-    Decimal = "DECIMAL",
-    Enum = "ENUM",
-    Integer = "INTEGER",
-    String = "STRING",
-}
-
-/**
- * Ancestor concept that declares this attribute. Only set when `inherited` is true.
- *
- * This schema defines the EntityReference type used for referencing an entity.
- * EntityReference is used for capturing relationships from one entity to another. For
- * example, a table has an attribute called database of type EntityReference that captures
- * the relationship of a table `belongs to a` database.
- *
- * This schema defines the EntityReferenceList type used for referencing an entity.
- * EntityReference is used for capturing relationships from one entity to another. For
- * example, a table has an attribute called database of type EntityReference that captures
- * the relationship of a table `belongs to a` database.
- *
- * Reference to the data contract for this entity.
- *
- * Glossary that this term belongs to.
- *
- * Parent glossary term that this term is child of. When `null` this term is the root term
- * of the glossary.
- *
- * Data asset realizing the concept.
- *
- * Resolved first-class relationship type.
- *
- * Reference to the related glossary term.
- */
-export interface EntityReference {
-    /**
-     * If true the entity referred to has been soft-deleted.
-     */
-    deleted?: boolean;
-    /**
-     * Optional description of entity.
-     */
-    description?: string;
-    /**
-     * Display Name that identifies this entity.
-     */
-    displayName?: string;
-    /**
-     * Fully qualified name of the entity instance. For entities such as tables, databases
-     * fullyQualifiedName is returned in this field. For entities that don't have name hierarchy
-     * such as `user` and `team` this will be same as the `name` field.
-     */
-    fullyQualifiedName?: string;
-    /**
-     * Link to the entity resource.
-     */
-    href?: string;
-    /**
-     * Unique identifier that identifies an entity instance.
-     */
-    id: string;
-    /**
-     * If true the relationship indicated by this entity reference is inherited from the parent
-     * entity.
-     */
-    inherited?: boolean;
-    /**
-     * Name of the entity instance.
-     */
-    name?: string;
-    /**
-     * Entity type/class name - Examples: `database`, `table`, `metrics`, `databaseService`,
-     * `dashboardService`...
-     */
-    type: string;
+    withheldEvidenceCount?: number;
 }
 
 /**
@@ -206,15 +115,17 @@ export interface OntologyAxiom {
     deleted?:           boolean;
     description:        string;
     displayName:        string;
-    entityStatus:       EntityStatus;
     /**
      * Class expressions participating in the axiom, ordered from left to right.
      */
     expressions:        OntologyExpression[];
     fullyQualifiedName: string;
-    glossary:           EntityReference;
-    href?:              string;
-    id:                 string;
+    /**
+     * One editable OWL axiom in Functional Syntax using absolute IRIs.
+     */
+    functionalSyntax?: string;
+    href?:             string;
+    id:                string;
     /**
      * Bot user that performed the action on behalf of the actual user.
      */
@@ -222,11 +133,11 @@ export interface OntologyAxiom {
     incrementalChangeDescription?: ChangeDescription;
     literal?:                      Literal;
     name:                          string;
+    ontology:                      EntityReference;
     owners?:                       EntityReference[];
     propertyIri?:                  string;
     provenance:                    Provenance;
     provider?:                     ProviderType;
-    reviewers?:                    EntityReference[];
     subjectIri:                    string;
     targetIri?:                    string;
     updatedAt?:                    number;
@@ -240,6 +151,7 @@ export enum AxiomType {
     DisjointWith = "DISJOINT_WITH",
     EquivalentClass = "EQUIVALENT_CLASS",
     ObjectPropertyAssertion = "OBJECT_PROPERTY_ASSERTION",
+    OwlAxiom = "OWL_AXIOM",
     SubclassOf = "SUBCLASS_OF",
 }
 
@@ -309,28 +221,6 @@ export interface FieldChange {
 }
 
 /**
- * General lifecycle stage for entities that reference this vocabulary. Specialized entities
- * can declare their own status schema and lifecycle policy. Entity types without an
- * entityStatus property have no lifecycle. When a create request omits the stage, the
- * server assigns the entity type's initial stage.
- *
- * Status of the Glossary.
- *
- * Approval status of the glossary term.
- *
- * Approval status of this relation edge.
- */
-export enum EntityStatus {
-    Approved = "Approved",
-    Archived = "Archived",
-    Deprecated = "Deprecated",
-    Draft = "Draft",
-    InReview = "In Review",
-    Rejected = "Rejected",
-    Unprocessed = "Unprocessed",
-}
-
-/**
  * A recursive OWL class expression represented without untyped maps.
  *
  * Class expression qualifying a restriction.
@@ -363,8 +253,8 @@ export interface OntologyExpression {
      */
     literal?: Literal;
     /**
-     * Nested expressions for intersection and union expressions. Minimum operand counts are
-     * enforced per expression kind by the OWL profile guard.
+     * Nested expressions for intersection, union and unary complement expressions. Minimum
+     * operand counts are enforced per expression kind by the OWL profile guard.
      */
     operands?: OntologyExpression[];
     /**
@@ -378,6 +268,7 @@ export interface OntologyExpression {
  * Kind of recursive class expression.
  */
 export enum ExpressionKind {
+    Complement = "COMPLEMENT",
     Intersection = "INTERSECTION",
     NamedClass = "NAMED_CLASS",
     OneOf = "ONE_OF",
@@ -408,9 +299,76 @@ export enum RestrictionKind {
 }
 
 /**
- * How this relation edge originated.
+ * This schema defines the EntityReference type used for referencing an entity.
+ * EntityReference is used for capturing relationships from one entity to another. For
+ * example, a table has an attribute called database of type EntityReference that captures
+ * the relationship of a table `belongs to a` database.
  *
- * How this realization edge originated. Defaults to 'Manual'.
+ * This schema defines the EntityReferenceList type used for referencing an entity.
+ * EntityReference is used for capturing relationships from one entity to another. For
+ * example, a table has an attribute called database of type EntityReference that captures
+ * the relationship of a table `belongs to a` database.
+ *
+ * Owning ontology entity. Glossaries do not own ontology definitions.
+ *
+ * Reference to the data contract for this entity.
+ *
+ * The glossary or glossary term that declares the property.
+ *
+ * Glossary that this term belongs to.
+ *
+ * Parent glossary term that this term is child of. When `null` this term is the root term
+ * of the glossary.
+ *
+ * Resolved first-class relationship type.
+ *
+ * Reference to the related glossary term.
+ */
+export interface EntityReference {
+    /**
+     * If true the entity referred to has been soft-deleted.
+     */
+    deleted?: boolean;
+    /**
+     * Optional description of entity.
+     */
+    description?: string;
+    /**
+     * Display Name that identifies this entity.
+     */
+    displayName?: string;
+    /**
+     * Fully qualified name of the entity instance. For entities such as tables, databases
+     * fullyQualifiedName is returned in this field. For entities that don't have name hierarchy
+     * such as `user` and `team` this will be same as the `name` field.
+     */
+    fullyQualifiedName?: string;
+    /**
+     * Link to the entity resource.
+     */
+    href?: string;
+    /**
+     * Unique identifier that identifies an entity instance.
+     */
+    id: string;
+    /**
+     * If true the relationship indicated by this entity reference is inherited from the parent
+     * entity.
+     */
+    inherited?: boolean;
+    /**
+     * Name of the entity instance.
+     */
+    name?: string;
+    /**
+     * Entity type/class name - Examples: `database`, `table`, `metrics`, `databaseService`,
+     * `dashboardService`...
+     */
+    type: string;
+}
+
+/**
+ * How this relation edge originated.
  *
  * How this relation edge originated. Defaults to 'Manual'.
  */
@@ -431,6 +389,321 @@ export enum ProviderType {
     Automation = "automation",
     System = "system",
     User = "user",
+}
+
+/**
+ * Only on an UPSERT_SHAPE operation.
+ *
+ * Where a proposed shape comes from. `declared` restates what the catalog already declares,
+ * such as a column constraint. `observed` generalizes from what the stored metadata shows,
+ * such as a profile.
+ */
+export enum Basis {
+    Declared = "declared",
+    Observed = "observed",
+}
+
+/**
+ * The payload of an UPSERT_BINDING operation.
+ *
+ * One table binding of one class, as a change set operation carries it. The class and each
+ * property are named by IRI, so the operation can refer to definitions that the same change
+ * set creates. Applying it adds or replaces the binding of this table and keeps the other
+ * bindings of the class.
+ */
+export interface OntologyBindingChange {
+    /**
+     * Full IRI of the class the table is bound to.
+     */
+    classIri: string;
+    columns?: ColumnBinding[];
+    role?:    Role;
+    /**
+     * Applying an operation that sets or changes it also requires ViewSampleData on the table.
+     */
+    rowFilter?: RowFilter;
+    /**
+     * Present exactly when the binding has a role.
+     */
+    subjectKey?: Array<string[]>;
+    /**
+     * The table that holds records of the class.
+     */
+    tableId: string;
+}
+
+/**
+ * One property bound to one column of the table.
+ */
+export interface ColumnBinding {
+    columnPath: string[];
+    /**
+     * Required when the property is an OBJECT property, and not allowed otherwise.
+     */
+    join?: Join;
+    /**
+     * Full IRI of a DATA or OBJECT property of the ontology.
+     */
+    propertyIri: string;
+}
+
+/**
+ * Required when the property is an OBJECT property, and not allowed otherwise.
+ *
+ * How a column bound to an OBJECT property reaches the table that holds the related
+ * records. It carries no status. A join that a change set writes is stored as `confirmed`
+ * when the bound table declares a foreign key onto the target table on exactly these column
+ * pairs, in any order, and as `inferred` otherwise. The change set cannot ask for either.
+ */
+export interface Join {
+    on: JoinColumnPair[];
+    /**
+     * The table that holds the related records. It sits in the same database as the bound table.
+     */
+    targetAssetId: string;
+}
+
+/**
+ * One equality of a join. `child` is a column of the bound table and `parent` is a column
+ * of the target table.
+ */
+export interface JoinColumnPair {
+    child:  string[];
+    parent: string[];
+}
+
+/**
+ * How a bound table takes part in the records of its class. An `identity` table defines the
+ * records, and a class has at most one. A `contributing` table adds columns or relations to
+ * records the identity table defines. A binding without a role is unassigned.
+ */
+export enum Role {
+    Contributing = "contributing",
+    Identity = "identity",
+}
+
+/**
+ * Applying an operation that sets or changes it also requires ViewSampleData on the table.
+ *
+ * One comparison on one column of the bound table that says which rows belong to the class.
+ * A write that sets or changes it parses each value as the data type of the column and
+ * refuses a value that does not parse. The value is stored as written.
+ */
+export interface RowFilter {
+    column:   string[];
+    operator: RowFilterOperator;
+    /**
+     * The value the column is compared with. A string of at most 1024 characters, a number or a
+     * boolean for the comparison operators, an array of 1 to 100 of those for `in`, and absent
+     * for `isNull` and `isNotNull`.
+     */
+    value?: any;
+}
+
+/**
+ * The closed set of row filter comparisons. `equals`, `notEquals`, `lessThan`,
+ * `lessThanOrEquals`, `greaterThan` and `greaterThanOrEquals` compare the column with one
+ * value. `in` matches any of a list of values. `isNull` and `isNotNull` take no value.
+ */
+export enum RowFilterOperator {
+    Equals = "equals",
+    GreaterThan = "greaterThan",
+    GreaterThanOrEquals = "greaterThanOrEquals",
+    In = "in",
+    IsNotNull = "isNotNull",
+    IsNull = "isNull",
+    LessThan = "lessThan",
+    LessThanOrEquals = "lessThanOrEquals",
+    NotEquals = "notEquals",
+}
+
+/**
+ * A formal class, SKOS concept, or both, owned by an ontology independently of glossary
+ * terms.
+ */
+export interface OntologyConcept {
+    /**
+     * An abstract class has no direct instances; data is classified by its subclasses.
+     */
+    abstract?:          boolean;
+    changeDescription?: ChangeDescription;
+    conceptMappings?:   ConceptMapping[];
+    conceptType:        OntologyConceptType;
+    /**
+     * IRI of the document or standard this definition is taken from.
+     */
+    definitionSource?: string;
+    deleted?:          boolean;
+    /**
+     * A deprecated definition stays resolvable for existing references but should not be used
+     * for new ones.
+     */
+    deprecated?:        boolean;
+    description?:       string;
+    displayName?:       string;
+    fullyQualifiedName: string;
+    href?:              string;
+    id:                 string;
+    /**
+     * Bot user that performed the action on behalf of the actual user.
+     */
+    impersonatedBy?:               string;
+    incrementalChangeDescription?: ChangeDescription;
+    /**
+     * Persisted semantic IRI. Renaming the catalog entity must preserve this identity.
+     */
+    iri: string;
+    /**
+     * Release review state of this concept, derived by the server from ontology releases. Not
+     * stored or independently editable.
+     */
+    lifecycleStatus?: OntologyDefinitionStatus;
+    name:             string;
+    /**
+     * Owning ontology entity. Glossaries do not own ontology definitions.
+     */
+    ontology:  EntityReference;
+    owners?:   EntityReference[];
+    provider?: ProviderType;
+    /**
+     * IRI of the concept in the same ontology that replaces this one.
+     */
+    replacedBy?: string;
+    /**
+     * Direct named subclasses, derived from non-deleted ontology-owned SUBCLASS_OF axioms. Not
+     * stored or independently editable.
+     */
+    subClasses?: string[];
+    /**
+     * Direct named superclasses, derived from non-deleted ontology-owned SUBCLASS_OF axioms.
+     * Not stored or independently editable.
+     */
+    superClasses?: string[];
+    synonyms?:     string[];
+    /**
+     * Text annotations for multilingual RDF labels and descriptions.
+     */
+    textAnnotations?: OntologyTextAnnotation[];
+    updatedAt?:       number;
+    updatedBy?:       string;
+    version?:         number;
+}
+
+/**
+ * Mapping from an ontology term to an external concept.
+ */
+export interface ConceptMapping {
+    /**
+     * External concept IRI to map this ontology term to.
+     */
+    conceptIri: string;
+    /**
+     * Type of mapping used for the external concept alignment.
+     */
+    mappingType: ConceptMappingType;
+    /**
+     * Optional external concept scheme IRI for the mapped concept.
+     */
+    schemeIri?: string;
+    /**
+     * Optional source label or catalog for the external concept.
+     */
+    source?: string;
+}
+
+/**
+ * Type of mapping used for the external concept alignment.
+ *
+ * Type of mapping used to align this term with an external concept.
+ */
+export enum ConceptMappingType {
+    BroadMatch = "BROAD_MATCH",
+    CloseMatch = "CLOSE_MATCH",
+    ExactMatch = "EXACT_MATCH",
+    NarrowMatch = "NARROW_MATCH",
+    RelatedMatch = "RELATED_MATCH",
+    SameAs = "SAME_AS",
+}
+
+/**
+ * Vocabulary a source ontology used to assert a concept. Preserved so imported ontologies
+ * round-trip with the typing they were authored with.
+ */
+export enum OntologyConceptType {
+    Both = "BOTH",
+    OwlClass = "OWL_CLASS",
+    SkosConcept = "SKOS_CONCEPT",
+}
+
+/**
+ * Release review state of this concept, derived by the server from ontology releases. Not
+ * stored or independently editable.
+ *
+ * Release review state of an ontology definition. The server derives it from ontology
+ * releases, and clients cannot set it.
+ */
+export enum OntologyDefinitionStatus {
+    Approved = "Approved",
+    Draft = "Draft",
+    InReview = "InReview",
+}
+
+/**
+ * An RDF text annotation in its source language. An absent language represents a plain
+ * string.
+ */
+export interface OntologyTextAnnotation {
+    language?: string;
+    predicate: Predicate;
+    value:     string;
+}
+
+export enum Predicate {
+    HTTPWWWW3Org200001RDFSchemaComment = "http://www.w3.org/2000/01/rdf-schema#comment",
+    HTTPWWWW3Org200001RDFSchemaLabel = "http://www.w3.org/2000/01/rdf-schema#label",
+    HTTPWWWW3Org200402SkosCoreAltLabel = "http://www.w3.org/2004/02/skos/core#altLabel",
+    HTTPWWWW3Org200402SkosCoreDefinition = "http://www.w3.org/2004/02/skos/core#definition",
+    HTTPWWWW3Org200402SkosCorePrefLabel = "http://www.w3.org/2004/02/skos/core#prefLabel",
+}
+
+/**
+ * One piece of catalog metadata that supports a change set operation: a table and, when the
+ * support is narrower, some of its columns. A caller of the change set API reads and writes
+ * only the entries whose table that caller may view.
+ */
+export interface OntologyChangeEvidence {
+    /**
+     * The columns of that table the evidence is about. Absent when it is about the table as a
+     * whole.
+     */
+    columns?: Array<string[]>;
+    kind:     EvidenceKind;
+    /**
+     * The table the evidence is about.
+     */
+    tableId: string;
+}
+
+/**
+ * The closed set of metadata that can support an operation. `declaredKey` is a key
+ * constraint declared on the table. `storedJoinCount` is a join count that the catalog
+ * stores for the columns. `testCase` is a data quality test on the table or its columns.
+ * `lineage` is lineage that reaches the table or its columns. `profile` is a stored profile
+ * of the table or its columns. `name` is the name of the table or of its columns.
+ * `sampleData` is values seen in the sample rows that the catalog stores for the table.
+ * `measured` is a count or a rate computed by running a query against the source table,
+ * such as the distinct and null counts of a key column, or the share of the values of a
+ * join column that find a match in the target column.
+ */
+export enum EvidenceKind {
+    DeclaredKey = "declaredKey",
+    Lineage = "lineage",
+    Measured = "measured",
+    Name = "name",
+    Profile = "profile",
+    SampleData = "sampleData",
+    StoredJoinCount = "storedJoinCount",
+    TestCase = "testCase",
 }
 
 /**
@@ -514,14 +787,15 @@ export interface Glossary {
      */
     namespaces?: Namespace[];
     /**
-     * Ontology modeling, layering, import, and IRI settings inherited by glossary terms.
-     */
-    ontologyConfiguration?: OntologyConfiguration;
-    /**
      * Owners of this glossary.
      */
-    owners?:   EntityReference[];
-    provider?: ProviderType;
+    owners?: EntityReference[];
+    /**
+     * Typed properties this glossary declares. They apply to every term in the glossary, at any
+     * depth.
+     */
+    propertyDefinitions?: GlossaryTermProperty[];
+    provider?:            ProviderType;
     /**
      * User references of the reviewers for this glossary.
      */
@@ -557,6 +831,28 @@ export interface Glossary {
     votes?: Votes;
 }
 
+/**
+ * Status of the Glossary.
+ *
+ * General lifecycle stage for entities that reference this vocabulary. Specialized entities
+ * can declare their own status schema and lifecycle policy. Entity types without an
+ * entityStatus property have no lifecycle. When a create request omits the stage, the
+ * server assigns the entity type's initial stage.
+ *
+ * Approval status of the glossary term.
+ *
+ * Approval status of this relation edge.
+ */
+export enum EntityStatus {
+    Approved = "Approved",
+    Archived = "Archived",
+    Deprecated = "Deprecated",
+    Draft = "Draft",
+    InReview = "In Review",
+    Rejected = "Rejected",
+    Unprocessed = "Unprocessed",
+}
+
 export interface Namespace {
     /**
      * Full namespace IRI the prefix expands to (e.g., `http://example.com/ontology/hcp#`).
@@ -569,76 +865,77 @@ export interface Namespace {
 }
 
 /**
- * Ontology modeling, layering, import, and IRI settings inherited by glossary terms.
+ * A typed property that a glossary declares for every term in it, or that a glossary term
+ * declares for itself and, when inheritable, for every term below it. See
+ * ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values.
  *
- * Ontology modeling and namespace settings inherited by every term in a glossary.
+ * The property definition.
  */
-export interface OntologyConfiguration {
+export interface GlossaryTermProperty {
     /**
-     * Absolute base IRI used when minting governed concepts.
+     * Datatype of the property's values. It never changes after the property is declared.
      */
-    baseIri?: string;
+    datatype: GlossaryTermPropertyDatatype;
     /**
-     * Ontology models this model depends on. Dependencies must point to the same or a more
-     * foundational layer.
+     * What the property captures.
      */
-    imports?: EntityReference[];
+    description?: string;
     /**
-     * Verified ontology library packs installed into this model, keyed by stable pack ID.
+     * Label shown for the property. It can change at any time.
      */
-    installedPacks: OntologyPackInstallation[];
+    displayName?: string;
     /**
-     * IRI suffix pattern. Supported placeholders are {glossary}, {term}, and {uuid}.
+     * Entity types an `entityReference` property may name, such as `user`, `team` or `table`.
+     * Required for `entityReference` and rejected otherwise.
      */
-    iriMintingPattern: string;
-    layer:             Layer;
+    entityTypes?: string[];
     /**
-     * Prefix registry used for display, authoring, import, and export.
+     * Allowed values of an `enum` property. Required for `enum` and rejected otherwise.
      */
-    prefixes: Prefix[];
+    enumValues?: string[];
     /**
-     * Whether the model is an installed reference model that cannot be edited directly.
+     * Term definitions only. When true, which is also the meaning of an absent flag, every term
+     * below the declaring term has the property. A glossary definition that carries it is
+     * rejected.
      */
-    readOnly: boolean;
+    inheritable?: boolean;
+    /**
+     * When true the property holds up to 100 values. Allowed for `string`, `enum` and
+     * `entityReference` only.
+     */
+    multiValued?: boolean;
+    /**
+     * Name of the property. Values are keyed by it, so it never changes.
+     */
+    name: string;
+    /**
+     * When true every term the property applies to must hold a value, and the server refuses a
+     * write of a term that lacks one.
+     */
+    required?: boolean;
+    /**
+     * Display unit for the values. Nothing converts between units.
+     */
+    unit?: string;
 }
 
 /**
- * Durable provenance and version state for an installed ontology library pack.
+ * Datatype of the property's values. It never changes after the property is declared.
+ *
+ * Datatype of a glossary term property. Values are stored as lexical strings and checked
+ * against the matching XSD datatype.
  */
-export interface OntologyPackInstallation {
-    installedAt: number;
-    installedBy: string;
-    license:     string;
-    licenseUrl:  string;
-    modules:     OntologyPackModuleInstallation[];
-    packId:      string;
-    sourceUrl:   string;
-    version:     string;
-}
-
-/**
- * Verified ontology pack module recorded as installation provenance.
- */
-export interface OntologyPackModuleInstallation {
-    moduleId: string;
-    sha256:   string;
-}
-
-/**
- * Governance layer of an ontology model.
- */
-export enum Layer {
-    L1 = "L1",
-    L2 = "L2",
-    L3 = "L3",
-}
-
-/**
- * A compact IRI prefix and its absolute namespace.
- */
-export interface Prefix {
-    namespace: string;
-    prefix:    string;
+export enum GlossaryTermPropertyDatatype {
+    Boolean = "boolean",
+    Date = "date",
+    DateTime = "dateTime",
+    Decimal = "decimal",
+    EntityReference = "entityReference",
+    Enum = "enum",
+    Integer = "integer",
+    Markdown = "markdown",
+    String = "string",
+    URL = "url",
 }
 
 /**
@@ -865,56 +1162,136 @@ export interface Votes {
     upVotes?: number;
 }
 
-/**
- * Mapping from an ontology term to an external concept.
- */
-export interface ConceptMapping {
-    /**
-     * External concept IRI to map this ontology term to.
-     */
-    conceptIri: string;
-    /**
-     * Type of mapping used for the external concept alignment.
-     */
-    mappingType: ConceptMappingType;
-    /**
-     * Optional external concept scheme IRI for the mapped concept.
-     */
-    schemeIri?: string;
-    /**
-     * Optional source label or catalog for the external concept.
-     */
-    source?: string;
-}
-
-/**
- * Type of mapping used for the external concept alignment.
- *
- * Type of mapping used to align this term with an external concept.
- */
-export enum ConceptMappingType {
-    BroadMatch = "BROAD_MATCH",
-    CloseMatch = "CLOSE_MATCH",
-    ExactMatch = "EXACT_MATCH",
-    NarrowMatch = "NARROW_MATCH",
-    RelatedMatch = "RELATED_MATCH",
-    SameAs = "SAME_AS",
-}
-
 export enum OperationType {
     AddRelationship = "ADD_RELATIONSHIP",
     CreateGlossary = "CREATE_GLOSSARY",
     CreateTerm = "CREATE_TERM",
-    DeleteAttribute = "DELETE_ATTRIBUTE",
     DeleteAxiom = "DELETE_AXIOM",
+    DeleteConcept = "DELETE_CONCEPT",
     DeleteMapping = "DELETE_MAPPING",
+    DeleteProperty = "DELETE_PROPERTY",
     DeleteRelationship = "DELETE_RELATIONSHIP",
     DeleteTerm = "DELETE_TERM",
     UpdateRelationship = "UPDATE_RELATIONSHIP",
     UpdateTerm = "UPDATE_TERM",
-    UpsertAttribute = "UPSERT_ATTRIBUTE",
     UpsertAxiom = "UPSERT_AXIOM",
+    UpsertBinding = "UPSERT_BINDING",
+    UpsertConcept = "UPSERT_CONCEPT",
     UpsertMapping = "UPSERT_MAPPING",
+    UpsertProperty = "UPSERT_PROPERTY",
+    UpsertShape = "UPSERT_SHAPE",
+}
+
+/**
+ * A formal object, data, or annotation property owned by an ontology, independent of
+ * glossary relation types.
+ */
+export interface OntologyProperty {
+    changeDescription?: ChangeDescription;
+    characteristics?:   Characteristic[];
+    deleted?:           boolean;
+    /**
+     * A deprecated definition stays resolvable for existing references but should not be used
+     * for new ones.
+     */
+    deprecated?:  boolean;
+    description?: string;
+    /**
+     * Semantic IRIs of properties disjoint with this property.
+     */
+    disjointWith?: string[];
+    displayName?:  string;
+    /**
+     * Semantic IRIs of the classes in the property domain.
+     */
+    domain?: string[];
+    /**
+     * Allowed typed values for a DATA property, projected as an OWL data enumeration. An absent
+     * datatype denotes xsd:string. Empty means no enumeration constraint; an enumeration needs
+     * at least two allowed values.
+     */
+    enumValues?:        Literal[];
+    fullyQualifiedName: string;
+    href?:              string;
+    id:                 string;
+    /**
+     * Bot user that performed the action on behalf of the actual user.
+     */
+    impersonatedBy?:               string;
+    incrementalChangeDescription?: ChangeDescription;
+    /**
+     * Semantic IRI of the inverse object property.
+     */
+    inverse?: string;
+    /**
+     * Persisted semantic IRI. Renaming the catalog entity must preserve this identity.
+     */
+    iri: string;
+    /**
+     * Marks a DATA property as the one whose value names its class's instances. This annotation
+     * does not assert functionality or uniqueness. A class has at most one such property, and
+     * the field is absent when unset.
+     */
+    isDisplayName?: boolean;
+    /**
+     * Identifier intent for a DATA property. This annotation does not assert functionality, an
+     * OWL key, or uniqueness in source data.
+     */
+    isIdentifier?: boolean;
+    kind:          Kind;
+    name:          string;
+    /**
+     * Owning ontology entity. Glossaries do not own ontology definitions.
+     */
+    ontology: EntityReference;
+    owners?:  EntityReference[];
+    /**
+     * Ordered object-property IRIs whose composition implies this property.
+     */
+    propertyChain?: string[];
+    provider?:      ProviderType;
+    /**
+     * Semantic IRIs of range classes or datatypes.
+     */
+    range?: string[];
+    /**
+     * IRI of the property in the same ontology that replaces this one.
+     */
+    replacedBy?: string;
+    /**
+     * Semantic IRIs of the named properties this property specializes (rdfs:subPropertyOf).
+     * Each must be a declared property of the same kind; a property cannot name itself, and the
+     * links cannot form a cycle.
+     */
+    superProperties?: string[];
+    /**
+     * Text annotations for multilingual RDF labels and descriptions.
+     */
+    textAnnotations?: OntologyTextAnnotation[];
+    /**
+     * Unit IRI or display symbol for a DATA property, retained as an annotation without
+     * implying conversion.
+     */
+    unit?:      string;
+    updatedAt?: number;
+    updatedBy?: string;
+    version?:   number;
+}
+
+export enum Characteristic {
+    Asymmetric = "ASYMMETRIC",
+    Functional = "FUNCTIONAL",
+    InverseFunctional = "INVERSE_FUNCTIONAL",
+    Irreflexive = "IRREFLEXIVE",
+    Reflexive = "REFLEXIVE",
+    Symmetric = "SYMMETRIC",
+    Transitive = "TRANSITIVE",
+}
+
+export enum Kind {
+    Annotation = "ANNOTATION",
+    Data = "DATA",
+    Object = "OBJECT",
 }
 
 /**
@@ -934,6 +1311,96 @@ export interface OntologyRelationship {
     toTerm:           EntityReference;
 }
 
+/**
+ * The payload of an UPSERT_SHAPE operation. Its `targetConcept` names the class by IRI.
+ *
+ * A SHACL node shape that targets one class of an ontology and lists constraints on the
+ * properties of its instances.
+ */
+export interface OntologyShape {
+    changeDescription?: ChangeDescription;
+    /**
+     * Constraints on the properties of the target class, in authored order.
+     */
+    constraints:        OntologyShapeConstraint[];
+    deleted?:           boolean;
+    description:        string;
+    displayName:        string;
+    fullyQualifiedName: string;
+    href?:              string;
+    id:                 string;
+    /**
+     * Bot user that performed the action on behalf of the actual user.
+     */
+    impersonatedBy?:               string;
+    incrementalChangeDescription?: ChangeDescription;
+    name:                          string;
+    ontology:                      EntityReference;
+    owners?:                       EntityReference[];
+    provider?:                     ProviderType;
+    severity:                      Severity;
+    /**
+     * Full IRI of the class the shape applies to.
+     */
+    targetConcept: string;
+    updatedAt?:    number;
+    updatedBy?:    string;
+    version?:      number;
+}
+
+/**
+ * One constraint of an ontology shape: the values a property may take on instances of the
+ * shape's target class.
+ */
+export interface OntologyShapeConstraint {
+    /**
+     * Every value must be an instance of this class.
+     */
+    classIri?: string;
+    /**
+     * Every value must be a literal of this datatype.
+     */
+    datatypeIri?: string;
+    /**
+     * Identity of the constraint inside its shape. It stays the same when the constraint is
+     * edited.
+     */
+    id: string;
+    /**
+     * Every value must be one of these nodes.
+     */
+    in?:           Value[];
+    maxCount?:     number;
+    maxInclusive?: Literal;
+    minCount?:     number;
+    minInclusive?: Literal;
+    /**
+     * Full IRI of the ontology property the constraint applies to.
+     */
+    path: string;
+    /**
+     * Every value's lexical form must match this regular expression.
+     */
+    pattern?: string;
+}
+
+/**
+ * A node a constraint accepts: an IRI or a literal, never both.
+ */
+export interface Value {
+    iri?:     string;
+    literal?: Literal;
+}
+
+/**
+ * How serious a failed constraint is, as SHACL defines the severities.
+ */
+export enum Severity {
+    Info = "Info",
+    Violation = "Violation",
+    Warning = "Warning",
+}
+
 export enum OperationState {
     Active = "ACTIVE",
     Undone = "UNDONE",
@@ -943,10 +1410,6 @@ export enum OperationState {
  * This schema defines te Glossary term entities.
  */
 export interface GlossaryTerm {
-    /**
-     * Typed properties governed by this ontology concept.
-     */
-    attributes?: OntologyAttribute[];
     /**
      * Change that lead to this version of the entity.
      */
@@ -963,11 +1426,6 @@ export interface GlossaryTerm {
      * Optional mappings to external concepts (e.g., SKOS alignments).
      */
     conceptMappings?: ConceptMapping[];
-    /**
-     * Vocabulary the source ontology used to assert this concept. Defaults to `BOTH`, which
-     * emits the term as an `owl:Class` and a `skos:Concept`.
-     */
-    conceptType?: OntologyConceptType;
     /**
      * Reference to the data contract for this entity.
      */
@@ -998,11 +1456,10 @@ export interface GlossaryTerm {
      */
     domains?: EntityReference[];
     /**
-     * Attributes declared by this concept together with those inherited from its ancestors
-     * through subsumption. Computed by the server on read and never stored; inherited entries
-     * carry `inherited` and `declaringTerm`.
+     * Read-only. Every property the term has, declared by the glossary, an ancestor or the term
+     * itself, with the values the term stores. Computed on read when `fields` asks for it.
      */
-    effectiveAttributes?: OntologyAttribute[];
+    effectiveProperties?: EffectiveGlossaryTermProperty[];
     /**
      * Approval status of the glossary term.
      */
@@ -1055,10 +1512,6 @@ export interface GlossaryTerm {
      */
     name: string;
     /**
-     * Pinned source provenance when this term belongs to an application ontology subset.
-     */
-    ontologySource?: OntologySourceProvenance;
-    /**
      * Owners of this glossary term.
      */
     owners?: EntityReference[];
@@ -1066,13 +1519,18 @@ export interface GlossaryTerm {
      * Parent glossary term that this term is child of. When `null` this term is the root term
      * of the glossary.
      */
-    parent?:   EntityReference;
-    provider?: ProviderType;
+    parent?: EntityReference;
     /**
-     * Data assets that physically realize this concept. Distinct from tag labels, which only
-     * record that an asset references the concept.
+     * Typed properties this term declares. Inheritable ones apply to every term below it.
      */
-    realizedIn?: AssetRealization[];
+    propertyDefinitions?: GlossaryTermProperty[];
+    /**
+     * Values this term stores, keyed by the name of a property the term has. A term stores only
+     * its own values; none are inherited. An empty list means no value and is removed before
+     * the term is stored.
+     */
+    propertyValues?: { [key: string]: string[] };
+    provider?:       ProviderType;
     /**
      * Link to a reference from an external glossary.
      */
@@ -1085,11 +1543,7 @@ export interface GlossaryTerm {
      * User names of the reviewers for this glossary.
      */
     reviewers?: EntityReference[];
-    /**
-     * Context memories that supported the derivation of this glossary term.
-     */
-    sourceMemoryIds?: string[];
-    style?:           Style;
+    style?:     Style;
     /**
      * Alternate names that are synonyms or near-synonyms for the glossary term.
      */
@@ -1126,99 +1580,31 @@ export interface GlossaryTerm {
 }
 
 /**
- * Vocabulary the source ontology used to assert this concept. Defaults to `BOTH`, which
- * emits the term as an `owl:Class` and a `skos:Concept`.
- *
- * Vocabulary a source ontology used to assert a concept. Preserved so imported ontologies
- * round-trip with the typing they were authored with.
+ * A property a glossary term has, declared by the glossary, by the term itself or by an
+ * ancestor, with the values the term stores for it.
  */
-export enum OntologyConceptType {
-    Both = "BOTH",
-    OwlClass = "OWL_CLASS",
-    SkosConcept = "SKOS_CONCEPT",
-}
-
-/**
- * Pinned source provenance when this term belongs to an application ontology subset.
- *
- * Pinned source identity and versions for a concept materialized into an application
- * ontology subset.
- */
-export interface OntologySourceProvenance {
-    capturedAt: number;
-    capturedBy: string;
+export interface EffectiveGlossaryTermProperty {
     /**
-     * Whether the modeler selected this term or it was included as a descendant.
+     * The glossary or glossary term that declares the property.
      */
-    selectedDirectly:      boolean;
-    sourceGlossary:        EntityReference;
-    sourceGlossaryVersion: number;
+    declaredBy: EntityReference;
     /**
-     * Canonical source concept IRI used for exact-match traceability.
+     * True when the glossary or another term declares the property.
      */
-    sourceIri?: string;
+    inherited: boolean;
     /**
-     * Structural merge base captured at sourceTermVersion.
+     * The property definition.
      */
-    sourceSnapshot:    OntologyTermStructure;
-    sourceTerm:        EntityReference;
-    sourceTermVersion: number;
-}
-
-/**
- * Structural merge base captured at sourceTermVersion.
- *
- * Typed structural state used for application ontology three-way comparison.
- */
-export interface OntologyTermStructure {
-    attributes:          OntologyAttribute[];
-    conceptMappings:     ConceptMapping[];
-    description:         string;
-    displayName?:        string;
-    entityStatus?:       EntityStatus;
-    name:                string;
-    parentSourceTermId?: string;
-    relationships:       Relationship[];
-}
-
-export interface Relationship {
-    relationshipType:   EntityReference;
-    targetSourceTermId: string;
-}
-
-/**
- * A data asset that physically realizes an ontology concept. Unlike a tag label, which
- * records that an asset merely references a concept, a realization records that the asset
- * stores the instances of the concept.
- */
-export interface AssetRealization {
+    property: GlossaryTermProperty;
     /**
-     * Data asset realizing the concept.
+     * For an `entityReference` property, the entities `values` name, in the same order.
+     * Entities that were hard deleted, or that the caller may not view, are left out.
      */
-    asset: EntityReference;
+    references?: EntityReference[];
     /**
-     * Human-readable note about how the asset realizes the concept.
+     * The values this term stores. Empty when the term stores none.
      */
-    description?: string;
-    /**
-     * Stable identifier used by drafts and version diffs.
-     */
-    id?: string;
-    /**
-     * How this realization edge originated. Defaults to 'Manual'.
-     */
-    provenance?: Provenance;
-    role?:       RealizationRole;
-}
-
-/**
- * Role the asset plays in realizing the concept. At most one asset may be the primary store
- * of a concept.
- */
-export enum RealizationRole {
-    Derived = "DERIVED",
-    PrimaryStore = "PRIMARY_STORE",
-    Replica = "REPLICA",
+    values: string[];
 }
 
 export interface TermReference {

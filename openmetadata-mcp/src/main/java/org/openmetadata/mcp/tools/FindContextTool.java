@@ -1,10 +1,12 @@
 package org.openmetadata.mcp.tools;
 
+import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.mcp.util.McpParams;
+import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.aicontext.AIContextFinder;
@@ -23,10 +25,11 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  * returns the relevant definitions together with the candidate data assets each concept routes to.
  * The agent then hands those candidate FQNs to {@code get_asset_context} to pull full asset context.
  *
- * <p>Authorization: the caller must hold VIEW_ALL on the knowledge types this tool surfaces
- * (glossary terms, metrics, pages); glossary-routed candidates are RBAC-filtered by threading the
- * caller's subject into the search, and relationship-routed candidates are permission-checked
- * per asset before being returned.
+ * <p>Authorization: the entry check turns away a caller with an unconditional deny, or with no allow
+ * at all, for VIEW_ALL on the knowledge types this tool surfaces (glossary terms, metrics, pages);
+ * an allow under a condition, such as an ownership rule, passes it. What is returned is decided on
+ * each entity: a knowledge item or candidate asset is returned only if the caller may VIEW_BASIC
+ * it, and a metric's parent and variant count answer to the same check.
  */
 @Slf4j
 public class FindContextTool implements McpTool {
@@ -42,7 +45,12 @@ public class FindContextTool implements McpTool {
     String query = (String) params.get("query");
     Map<String, Object> result;
     if (query == null || query.isBlank()) {
-      result = Map.of("error", "'query' parameter is required");
+      result =
+          Map.of(
+              McpResponseTrim.ERROR_KEY,
+              "'query' parameter is required",
+              McpResponseTrim.STATUS_CODE_KEY,
+              Response.Status.BAD_REQUEST.getStatusCode());
     } else if (!Entity.getSearchRepository().isVectorEmbeddingEnabled()) {
       result =
           Map.of(
@@ -54,7 +62,14 @@ public class FindContextTool implements McpTool {
       int size = Math.min(Math.max(McpParams.getInt(params, "size", DEFAULT_SIZE), 1), MAX_SIZE);
       LOG.info("Finding company context for query: {}, format: {}", query, format);
       SubjectContext subjectContext = DefaultAuthorizer.getSubjectContext(securityContext);
-      FoundContext found = new AIContextFinder(subjectContext).find(query, size);
+      FoundContext found =
+          new AIContextFinder(
+                  subjectContext,
+                  AIContextFinderAccess.knowledgeViewer(authorizer, securityContext))
+              .find(query, size);
+      AIContextFinder.attachMetricHierarchy(
+          found.items(),
+          metrics -> MetricRelationVisibility.visibleTo(metrics, authorizer, securityContext));
       result =
           render(
               AIContextFinderAccess.filterCandidates(found, authorizer, securityContext), format);

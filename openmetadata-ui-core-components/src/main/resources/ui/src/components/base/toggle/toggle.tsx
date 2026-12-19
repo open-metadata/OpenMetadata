@@ -54,7 +54,7 @@ export const ToggleBase = ({
         // `tw:relative` anchors the slim variant's ::after border — the element's own
         // outline is reserved for the focus ring below. The knob uses translate-x, not
         // absolute positioning, so this does not affect it.
-        'tw:relative tw:cursor-pointer tw:rounded-full tw:bg-tertiary tw:outline-focus-ring tw:transition tw:duration-150 tw:ease-linear',
+        'tw:relative tw:shrink-0 tw:cursor-pointer tw:rounded-full tw:bg-tertiary tw:outline-focus-ring tw:transition tw:duration-150 tw:ease-linear',
         // Dark bg-tertiary equals bg-surface, so the off track would vanish on cards.
         !isSelected && !isDisabled && 'tw:dark:bg-quaternary',
         isSelected && 'tw:bg-brand-solid',
@@ -99,6 +99,15 @@ export interface ToggleProps extends AriaSwitchProps {
   slim?: boolean;
 }
 
+/**
+ * **What it is:** an on/off switch that applies immediately.
+ *
+ * **Use for** enabling a feature or agent, settings rows. **Don't use** inside a form that is saved
+ * with a button — use `Checkbox` there.
+ *
+ * **In AI mode:** `size="sm"` with `label` and `hint` (the description). Label
+ * 14/500, hint 14/400.
+ */
 export const Toggle = ({
   label,
   hint,
@@ -127,7 +136,9 @@ export const Toggle = ({
       {...ariaSwitchProps}
       className={(renderProps) =>
         cx(
-          'tw:flex tw:w-max tw:items-start',
+          // max-w-full lets a long hint wrap inside its container instead of overflowing it.
+          // relative contains react-aria's absolutely positioned hidden input.
+          'tw:relative tw:flex tw:w-max tw:max-w-full tw:items-start',
           renderProps.isDisabled && 'tw:cursor-not-allowed',
           sizes[size].root,
           typeof className === 'function' ? className(renderProps) : className

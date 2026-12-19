@@ -16,7 +16,7 @@ import traceback
 from collections.abc import Iterable
 
 from sqlalchemy import text
-from sqlalchemy.dialects.mysql.base import ischema_names
+from sqlalchemy.dialects.mysql.base import MySQLDialect, ischema_names
 from sqlalchemy.dialects.mysql.reflection import MySQLTableDefinitionParser
 
 from metadata.generated.schema.api.data.createStoredProcedure import (
@@ -46,7 +46,7 @@ from metadata.ingestion.source.database.mariadb.queries import (
     MARIADB_GET_FUNCTIONS,
     MARIADB_GET_STORED_PROCEDURES,
 )
-from metadata.ingestion.source.database.mysql.utils import col_type_map, parse_column
+from metadata.ingestion.source.database.mysql.utils import col_type_map, describe_or_read_view_columns, parse_column
 from metadata.utils import fqn
 from metadata.utils.logger import ingestion_logger
 
@@ -57,6 +57,9 @@ ischema_names.update(col_type_map)
 
 MySQLTableDefinitionParser._parse_column = (  # pylint: disable=protected-access
     parse_column
+)
+MySQLDialect._describe_table = (  # pylint: disable=protected-access
+    describe_or_read_view_columns
 )
 
 
@@ -76,7 +79,8 @@ class MariadbSource(CommonDbSourceService):
 
     def _get_stored_procedures_internal(self, query: str) -> Iterable[MariaDBStoredProcedure]:
         with self.engine.connect() as conn:
-            results = conn.execute(text(query)).all()
+            schema_name = self.context.get().database_schema  # pyright: ignore[reportAttributeAccessIssue]
+            results = conn.execute(text(query), {"schema_name": schema_name}).all()
         for row in results:
             try:
                 stored_procedure = MariaDBStoredProcedure.model_validate(dict(row._mapping))
@@ -98,9 +102,7 @@ class MariadbSource(CommonDbSourceService):
         """List stored procedures"""
         if self.source_config.includeStoredProcedures:
             for query in (MARIADB_GET_STORED_PROCEDURES, MARIADB_GET_FUNCTIONS):
-                yield from self._get_stored_procedures_internal(
-                    query.format(schema_name=self.context.get().database_schema)
-                )
+                yield from self._get_stored_procedures_internal(query)
 
     def yield_stored_procedure(self, stored_procedure) -> Iterable[Either[CreateStoredProcedureRequest]]:
         """Prepare the stored procedure payload"""

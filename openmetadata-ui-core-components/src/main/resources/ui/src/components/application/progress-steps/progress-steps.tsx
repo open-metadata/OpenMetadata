@@ -144,7 +144,9 @@ const titleStatusStyles = sortCx({
 const attachCircleStatusStyles = sortCx({
   complete: 'tw:bg-success-solid tw:text-fg-white',
   current: 'tw:bg-brand-solid tw:text-fg-white',
-  incomplete: 'tw:bg-disabled tw:text-disabled',
+  // Incomplete is a state, not a disabled control: dark text-disabled is ~2.9:1
+  // on the gray-700 disabled fill, so the step number takes quaternary there.
+  incomplete: 'tw:bg-disabled tw:text-disabled tw:dark:text-quaternary',
 });
 
 const attachTitleStatusStyles = sortCx({
@@ -541,6 +543,11 @@ const LineSteps = ({ steps, statuses, size }: RenderArgs) =>
  *
  * Status can be driven declaratively per step (`step.status`) or derived from
  * the `currentStep` index.
+ *
+ * **What it is:** the steps of a multi-step flow.
+ *
+ * **Use for** wizards (create agent, set up a connection). **In AI mode:** inside a `Dialog`, steps
+ * of `Card` grids.
  *
  * @example
  * <ProgressSteps

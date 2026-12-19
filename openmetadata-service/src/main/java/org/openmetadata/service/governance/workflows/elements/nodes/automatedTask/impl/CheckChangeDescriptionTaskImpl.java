@@ -1,7 +1,12 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
+import static org.openmetadata.service.governance.workflows.Workflow.INHERITED_CHANGE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_EVENT_TYPE_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_VERSION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
@@ -20,6 +25,9 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.approval.ChangeRequestRun;
+import org.openmetadata.service.governance.approval.ChangeRequestService;
+import org.openmetadata.service.governance.workflows.TriggeringChange;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.util.FieldChangeValueExtractor;
@@ -38,12 +46,12 @@ public class CheckChangeDescriptionTaskImpl implements JavaDelegate {
     WorkflowVariableHandler varHandler = new WorkflowVariableHandler(execution);
     try {
       InputNamespaces inputNamespaces = InputNamespaces.from(inputNamespaceMapExpr, execution);
-      ChangeRules changeRules = changeRules(execution);
+      ChangeRules changeRules = changeRules(execution, varHandler);
       BatchEntities.evaluateCondition(
           new BatchEntities.NodeExecution(
               batchExecutionExpr, execution, varHandler, inputNamespaces),
           batchContinuingOutcomeExpr,
-          entityLink -> checkChangeDescription(changeRules, entityLink),
+          entityLink -> checkChangeDescription(changeRules, entityLink, TriggeringEvent.NONE),
           () -> checkRelatedEntity(varHandler, inputNamespaces, changeRules));
     } catch (Exception exc) {
       LOG.error(
@@ -61,13 +69,29 @@ public class CheckChangeDescriptionTaskImpl implements JavaDelegate {
         (String)
             varHandler.getNamespacedVariable(
                 inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE), RELATED_ENTITY_VARIABLE);
-    return checkChangeDescription(changeRules, entityLinkStr);
+    return checkChangeDescription(changeRules, entityLinkStr, TriggeringEvent.from(varHandler));
   }
 
-  /** The node's condition and rules, read from the execution on the job thread. */
-  private record ChangeRules(String condition, Map<String, List<String>> rules) {}
+  /** The version the triggering event produced and the event's type, as the trigger passed them. */
+  private record TriggeringEvent(Object version, Object type, Object inheritedChange) {
+    static final TriggeringEvent NONE = new TriggeringEvent(null, null, null);
 
-  private ChangeRules changeRules(DelegateExecution execution) {
+    static TriggeringEvent from(WorkflowVariableHandler varHandler) {
+      return new TriggeringEvent(
+          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE),
+          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_EVENT_TYPE_VARIABLE),
+          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, INHERITED_CHANGE_VARIABLE));
+    }
+  }
+
+  /**
+   * The node's condition and rules, and the change request the run reviews if any, read from the
+   * execution on the job thread.
+   */
+  private record ChangeRules(
+      String condition, Map<String, List<String>> rules, ChangeRequestRun changeRequest) {}
+
+  private ChangeRules changeRules(DelegateExecution execution, WorkflowVariableHandler varHandler) {
     String condition = "OR"; // default
     if (conditionExpr != null && conditionExpr.getValue(execution) != null) {
       condition = (String) conditionExpr.getValue(execution);
@@ -76,19 +100,29 @@ public class CheckChangeDescriptionTaskImpl implements JavaDelegate {
     if (rulesExpr != null && rulesExpr.getValue(execution) != null) {
       rules = JsonUtils.readOrConvertValue(rulesExpr.getValue(execution), Map.class);
     }
-    return new ChangeRules(condition, rules);
+    return new ChangeRules(condition, rules, ChangeRequestRun.from(varHandler).orElse(null));
   }
 
-  private boolean checkChangeDescription(ChangeRules changeRules, String entityLinkStr) {
+  private boolean checkChangeDescription(
+      ChangeRules changeRules, String entityLinkStr, TriggeringEvent triggeringEvent) {
     // Parse entity
     MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkStr);
     EntityInterface<?> entity = Entity.getEntity(entityLink, "", Include.ALL);
 
-    // No changeDescription means it's a create event - return true
-    ChangeDescription changeDescription = entity.getChangeDescription();
+    // A change-request run evaluates the pending revision it reviews; any other run evaluates the
+    // change of the version its event produced. No change description means a create event -> true.
+    ChangeDescription changeDescription =
+        changeRules.changeRequest() == null
+            ? TriggeringChange.of(
+                entity, triggeringEvent.version(), triggeringEvent.inheritedChange())
+            : ChangeRequestService.proposedChangeDescription(
+                changeRules.changeRequest().changeRequestId());
     if (changeDescription == null) {
-      LOG.debug("No changeDescription found (likely a create event), returning true");
-      return true;
+      // A change-request run with no pending revision, or a create, has nothing narrower to judge.
+      // An update whose edit was undone within its session reverts the entity to a version without
+      // a change before this node reads it; that is not a create.
+      return changeRules.changeRequest() != null
+          || TriggeringChange.mayCarryNoChange(triggeringEvent.type());
     }
 
     String condition = changeRules.condition();
@@ -100,11 +134,12 @@ public class CheckChangeDescriptionTaskImpl implements JavaDelegate {
       return true;
     }
 
-    // Collect all changed fields
+    // Collect all changed fields. A held-only change (the pending hold) carries just fieldsUpdated,
+    // leaving fieldsAdded/fieldsDeleted null, so guard each list.
     List<FieldChange> allChanges = new ArrayList<>();
-    allChanges.addAll(changeDescription.getFieldsAdded());
-    allChanges.addAll(changeDescription.getFieldsUpdated());
-    allChanges.addAll(changeDescription.getFieldsDeleted());
+    allChanges.addAll(listOrEmpty(changeDescription.getFieldsAdded()));
+    allChanges.addAll(listOrEmpty(changeDescription.getFieldsUpdated()));
+    allChanges.addAll(listOrEmpty(changeDescription.getFieldsDeleted()));
 
     // Check fields based on condition (AND/OR)
     boolean result;

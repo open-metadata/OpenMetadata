@@ -11,16 +11,14 @@
  *  limitations under the License.
  */
 
-import { Box, Tabs } from '@openmetadata/ui-core-components';
+import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
+import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import type { AxiosError } from 'axios';
 import type { EntityTags } from 'Models';
-import type { ComponentType } from 'react';
-import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
-import { ERROR_PLACEHOLDER_TYPE } from '../../../enums/common.enum';
 import { EntityTabs, EntityType, FqnPart } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import type { Tag } from '../../../generated/entity/classification/tag';
@@ -31,8 +29,8 @@ import type { TagLabel } from '../../../generated/type/schema';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../hooks/useFqn';
-import type { FeedCounts } from '../../../interface/feed.interface';
 import { restoreTopic } from '../../../rest/topicsAPI';
 import connectionsRouterClassBase from '../../../utils/ConnectionsRouterClassBase';
 import {
@@ -43,14 +41,10 @@ import {
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
+import { getJSONEditorValue } from '../../../utils/SchemaEditor.utils';
 import { getTagsWithoutTier, getTierTags } from '../../../utils/TablePureUtils';
 import {
   createTagObject,
@@ -67,7 +61,7 @@ import type {
   CustomPropertyProps,
   ExtentionEntitiesKeys,
 } from '../../common/CustomPropertyTable/CustomPropertyTable.interface';
-import type { IconButtonProps } from '../../common/IconButtons/EditIconButton';
+import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import type { GenericProviderProps } from '../../Customization/GenericProvider/GenericProvider.interface';
 import type { EntityName } from '../../Modals/EntityNameModal/EntityNameModal.interface';
@@ -98,10 +92,6 @@ const CustomPropertyTable = withSuspenseFallback(
     )
   )
 ) as CustomPropertyTableComponent;
-
-const ErrorPlaceHolder = withSuspenseFallback(
-  lazy(() => import('../../common/ErrorWithPlaceholder/ErrorPlaceHolder'))
-);
 
 const GenericProvider = withSuspenseFallback(
   lazy(() =>
@@ -139,14 +129,6 @@ const QueryViewer = withSuspenseFallback(
   lazy(() => import('../../common/QueryViewer/QueryViewer.component'))
 );
 
-const AlignRightIconButton = withSuspenseFallback(
-  lazy(() =>
-    import('../../common/IconButtons/EditIconButton').then((module) => ({
-      default: module.AlignRightIconButton,
-    }))
-  )
-) as ComponentType<IconButtonProps>;
-
 const TopicDetails: React.FC<TopicDetailsProps> = ({
   updateTopicDetailsState,
   topicDetails,
@@ -169,9 +151,8 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
   const [isTabExpanded, setIsTabExpanded] = useState(false);
 
   const { entityFqn: decodedTopicFQN } = useFqn({ type: EntityType.TOPIC });
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.TOPIC, decodedTopicFQN);
 
   const {
     owners,
@@ -321,29 +302,6 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
     await onTopicUpdate(updatedTopicDetails, 'dataProducts');
   };
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () =>
-    getFeedCounts(EntityType.TOPIC, decodedTopicFQN, handleFeedCount);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedTopicFQN) {
-      fetchEntityTaskCountsInto(decodedTopicFQN, setFeedCount);
-    }
-  }, [decodedTopicFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedTopicFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.TOPIC,
-        decodedTopicFQN,
-        setFeedCount
-      );
-    }
-  }, [decodedTopicFQN]);
-
   const afterDeleteAction = useCallback(
     (isSoftDelete?: boolean) =>
       !isSoftDelete &&
@@ -393,11 +351,6 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
     };
   }, [topicPermissions, deleted]);
 
-  useEffect(() => {
-    fetchTaskCounts();
-    fetchActivityCount();
-  }, [topicPermissions, decodedTopicFQN]);
-
   const tabs = useMemo(() => {
     const tabLabelMap = getTabLabelMapFromTabs(customizedPage?.tabs);
 
@@ -405,8 +358,6 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
       schemaCount: topicDetails.messageSchema?.schemaFields?.length ?? 0,
       activityFeedTab: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.TOPIC}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -416,14 +367,15 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
         />
       ),
       sampleDataTab: !viewSampleDataPermission ? (
-        <div className="border-default border-radius-sm p-y-lg">
-          <ErrorPlaceHolder
-            className="border-none"
-            permissionValue={t('label.view-entity', {
-              entity: t('label.sample-data'),
-            })}
-            type={ERROR_PLACEHOLDER_TYPE.PERMISSION}
-          />
+        <div className="border-default border-radius-sm p-y-lg tw:relative tw:min-h-60 tw:bg-surface">
+          <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+            <PermissionPlaceholder
+              data-testid="permission-error-placeholder"
+              permissionValue={t('label.view-entity', {
+                entity: t('label.sample-data'),
+              })}
+            />
+          </div>
         </div>
       ) : (
         <SampleDataWithMessages
@@ -434,8 +386,7 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
       queryViewerTab: (
         <QueryViewer
           isActive={activeTab === EntityTabs.CONFIG}
-          sqlQuery={JSON.stringify(topicDetails.topicConfig)}
-          title={t('label.config')}
+          sqlQuery={getJSONEditorValue(topicDetails.topicConfig)}
         />
       ),
       lineageTab: (
@@ -465,6 +416,7 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
       EntityTabs.SCHEMA
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
     topicTags,
@@ -518,14 +470,14 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
   }
 
   return (
-    <PageLayoutV1 pageTitle={entityName}>
+    <PageLayoutV1 fillEntityTabs pageTitle={entityName}>
       <Box direction="col" gap={3}>
         <div>
           <DataAssetsHeader
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateTopicDetailsState}
+            afterEntityUpdateAction={updateTopicDetailsState}
             dataAsset={topicDetails}
             entityType={EntityType.TOPIC}
             openTaskCount={feedCount.openTaskCount}
@@ -546,6 +498,7 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
           isTabExpanded={isTabExpanded}
           permissions={topicPermissions}
           type={EntityType.TOPIC}
+          onEntitySync={updateTopicDetailsState}
           onUpdate={onTopicUpdate}>
           <div className="entity-details-page-tabs">
             <Tabs
@@ -556,9 +509,11 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
               <Tabs.List
                 actions={
                   isExpandViewSupported && (
-                    <AlignRightIconButton
-                      className={isTabExpanded ? 'rotate-180' : ''}
-                      title={
+                    <ButtonUtility
+                      data-testid="tab-expand-button"
+                      icon={isTabExpanded ? Collapse : Expand}
+                      size="lg"
+                      tooltip={
                         isTabExpanded ? t('label.collapse') : t('label.expand')
                       }
                       onClick={toggleTabExpanded}

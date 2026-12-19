@@ -24,7 +24,11 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 
-/** Both sides of a relationship must survive until commit. Hard deletes lock before edge cleanup. */
+/**
+ * Both sides of a relationship must survive until commit, so a writer share-locks them. A hard delete
+ * locks its rows exclusively before it sweeps their edges, and an update locks its own row
+ * exclusively before it writes any edge.
+ */
 final class EntityRelationshipLocks {
   private final Map<String, Set<String>> idsByType = new TreeMap<>();
 
@@ -38,23 +42,22 @@ final class EntityRelationshipLocks {
 
   private static void lockExisting(String type, Set<String> ids) {
     // Time-series and synthetic endpoints have no row in an entity table.
-    if (!CustomPropertyReferences.hasEntityTable(type)) {
-      return;
-    }
-    final EntityDAO<?> dao = Entity.getEntityRepository(type).getDao();
-    final Set<String> present =
-        new HashSet<>(
-            EntityDAO.queryInChunks(
-                List.copyOf(ids), chunk -> dao.lockExistingIds(dao.getTableName(), chunk)));
-    for (String id : ids) {
-      if (!present.contains(id)) {
-        throw EntityNotFoundException.byMessage(CatalogExceptionMessage.entityNotFound(type, id));
+    if (CustomPropertyReferences.hasEntityTable(type)) {
+      final EntityDAO<?> dao = Entity.getEntityRepository(type).getDao();
+      final Set<String> present =
+          new HashSet<>(
+              EntityDAO.queryInChunks(
+                  List.copyOf(ids), chunk -> dao.lockExistingIds(dao.getTableName(), chunk)));
+      for (String id : ids) {
+        if (!present.contains(id)) {
+          throw EntityNotFoundException.byMessage(CatalogExceptionMessage.entityNotFound(type, id));
+        }
       }
     }
   }
 
-  static void lockForDeletion(EntityDAO<?> dao, List<UUID> ids) {
+  static void lockExclusively(EntityDAO<?> dao, List<UUID> ids) {
     final List<String> ordered = ids.stream().map(UUID::toString).distinct().sorted().toList();
-    EntityDAO.updateInChunks(ordered, chunk -> dao.lockIdsForDeletion(dao.getTableName(), chunk));
+    EntityDAO.queryInChunks(ordered, chunk -> dao.lockIdsForUpdate(dao.getTableName(), chunk));
   }
 }

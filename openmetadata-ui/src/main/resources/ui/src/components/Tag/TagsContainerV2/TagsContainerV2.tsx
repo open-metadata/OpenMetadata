@@ -11,17 +11,18 @@
  *  limitations under the License.
  */
 
-import { Box } from '@openmetadata/ui-core-components';
-import { isEmpty, isEqual } from 'lodash';
+import { Box, ButtonUtility } from '@openmetadata/ui-core-components';
+import {
+  Edit01,
+  MessageChatSquare,
+  MessagePlusSquare,
+  Plus,
+} from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
+import { difference, isEmpty, isEqual } from 'lodash';
 import { ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import {
-  WidgetCommentButton,
-  WidgetEditButton,
-  WidgetPlusButton,
-  WidgetRequestButton,
-} from '../../../components/common/WidgetActionButton/WidgetActionButton';
 import { LIST_SIZE } from '../../../constants/constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { LabelType } from '../../../generated/entity/data/table';
@@ -37,7 +38,6 @@ import {
 } from '../../../utils/TaskNavigationUtils';
 import ClassificationTagPicker from '../../common/ClassificationTagPicker/ClassificationTagPicker';
 import GlossaryTermPicker from '../../common/GlossaryTermPicker/GlossaryTermPicker';
-import { EditIconButton } from '../../common/IconButtons/EditIconButton';
 import WidgetCard from '../../common/WidgetCard/WidgetCard';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import SuggestionsAlert from '../../Suggestions/SuggestionsAlert/SuggestionsAlert';
@@ -47,9 +47,18 @@ import { LayoutType } from '../TagsViewer/TagsViewer.interface';
 import './tags-container.style.less';
 import { TagsContainerV2Props } from './TagsContainerV2.interface';
 
+// A caller that sets showTaskHandler decides on the task buttons by itself, so a
+// user who can create tasks but not edit tags can still request tags, as on the
+// Description section. Without it, the task buttons follow the edit permission,
+// which keeps read-only views (version pages) unchanged.
+const shouldShowTaskButtons = (
+  showTaskHandler: boolean | undefined,
+  permission: boolean
+) => showTaskHandler ?? permission;
+
 const TagsContainerV2 = ({
   permission,
-  showTaskHandler = true,
+  showTaskHandler,
   selectedTags,
   entityType,
   entityFqn,
@@ -133,6 +142,14 @@ const TagsContainerV2 = ({
     [tagType, permission, tags?.[tagType], tags, layoutType]
   );
 
+  // Callers replace the whole tag list with what we emit, so every tag this picker does not edit
+  // must go back out: the other source's tags and the Tier/Certification tags getFilterTags hides.
+  // Removed by reference, not FQN: a classification tag and a glossary term may share an FQN.
+  const untouchedTags = useMemo(
+    () => difference(selectedTags, tags[tagType] ?? []),
+    [selectedTags, tags, tagType]
+  );
+
   const showNoDataPlaceholder = useMemo(
     () => !showAddTagButton && isEmpty(tags?.[tagType]),
     [showAddTagButton, tags?.[tagType]]
@@ -158,10 +175,7 @@ const TagsContainerV2 = ({
           updatedTags.map(({ tagFQN }) => tagFQN)
         )
       ) {
-        await onSelectionChange([
-          ...updatedTags,
-          ...(tags?.[TagSource.Classification] ?? []),
-        ]);
+        await onSelectionChange([...updatedTags, ...untouchedTags]);
       }
 
       handleExternalControl(false);
@@ -169,7 +183,7 @@ const TagsContainerV2 = ({
     [
       onSelectionChange,
       selectedTagsInternal,
-      tags,
+      untouchedTags,
       defaultLabelType,
       defaultState,
       handleExternalControl,
@@ -192,10 +206,7 @@ const TagsContainerV2 = ({
           updatedTags.map(({ tagFQN }) => tagFQN)
         )
       ) {
-        await onSelectionChange([
-          ...updatedTags,
-          ...(tags?.[TagSource.Glossary] ?? []),
-        ]);
+        await onSelectionChange([...updatedTags, ...untouchedTags]);
       }
 
       handleExternalControl(false);
@@ -203,7 +214,7 @@ const TagsContainerV2 = ({
     [
       onSelectionChange,
       selectedTagsInternal,
-      tags,
+      untouchedTags,
       defaultLabelType,
       defaultState,
       handleExternalControl,
@@ -263,9 +274,11 @@ const TagsContainerV2 = ({
   const addTagButton = useMemo(
     () =>
       showAddTagButton ? (
-        <WidgetPlusButton
+        <ButtonUtility
           data-testid="add-tag"
-          title={t('label.add-entity', {
+          icon={Plus}
+          size={showBottomEditButton ? 'xs' : 'sm'}
+          tooltip={t('label.add-entity', {
             entity: isGlossaryType
               ? t('label.glossary-term')
               : t('label.tag-plural'),
@@ -273,7 +286,7 @@ const TagsContainerV2 = ({
           onClick={handleAddClick}
         />
       ) : null,
-    [showAddTagButton, handleAddClick, t, isGlossaryType]
+    [showAddTagButton, handleAddClick, t, isGlossaryType, showBottomEditButton]
   );
 
   const renderTags = useMemo(
@@ -311,9 +324,10 @@ const TagsContainerV2 = ({
     const hasTags = !isEmpty(tags?.[tagType]);
 
     return (
-      <WidgetRequestButton
+      <ButtonUtility
         data-testid="request-entity-tags"
-        title={
+        icon={MessagePlusSquare}
+        tooltip={
           hasTags
             ? t('label.update-request-tag-plural')
             : t('label.request-tag-plural')
@@ -325,9 +339,10 @@ const TagsContainerV2 = ({
 
   const conversationThreadElement = useMemo(
     () => (
-      <WidgetCommentButton
+      <ButtonUtility
         data-testid="tag-thread"
-        title={t('label.list-entity', {
+        icon={MessageChatSquare}
+        tooltip={t('label.list-entity', {
           entity: t('label.conversation'),
         })}
         onClick={() =>
@@ -338,29 +353,33 @@ const TagsContainerV2 = ({
     [entityType, entityFqn, onThreadLinkSelect]
   );
 
+  const showTaskButtons = shouldShowTaskButtons(showTaskHandler, permission);
+
   const headerExtra = useMemo(() => {
-    if (!permission) {
+    if (!permission && !showTaskButtons) {
       return null;
     }
 
     return (
       <Box align="center" gap={2}>
-        {withSelectorPopover(
-          addTagButton ?? (
-            <WidgetEditButton
-              data-testid="edit-button"
-              title={t('label.edit-entity', {
-                entity:
-                  tagType === TagSource.Classification
-                    ? t('label.tag-plural')
-                    : t('label.glossary-term'),
-              })}
-              onClick={handleAddClick}
-            />
-          ),
-          'header'
-        )}
-        {showTaskHandler && (
+        {permission &&
+          withSelectorPopover(
+            addTagButton ?? (
+              <ButtonUtility
+                data-testid="edit-button"
+                icon={Edit01}
+                tooltip={t('label.edit-entity', {
+                  entity:
+                    tagType === TagSource.Classification
+                      ? t('label.tag-plural')
+                      : t('label.glossary-term'),
+                })}
+                onClick={handleAddClick}
+              />
+            ),
+            'header'
+          )}
+        {showTaskButtons && (
           <>
             {tagType === TagSource.Classification && requestTagElement}
             {conversationThreadElement}
@@ -373,7 +392,7 @@ const TagsContainerV2 = ({
     tagType,
     isEditTags,
     permission,
-    showTaskHandler,
+    showTaskButtons,
     requestTagElement,
     conversationThreadElement,
     withSelectorPopover,
@@ -383,12 +402,12 @@ const TagsContainerV2 = ({
   const editTagButton = useMemo(
     () =>
       permission && !isEmpty(tags?.[tagType]) ? (
-        <EditIconButton
+        <ButtonUtility
           className="hover-cell-icon"
           data-testid="edit-button"
-          newLook={newLook}
-          size="small"
-          title={t('label.edit-entity', {
+          icon={Edit01}
+          size={showBottomEditButton ? 'xs' : 'sm'}
+          tooltip={t('label.edit-entity', {
             entity:
               tagType === TagSource.Classification
                 ? t('label.tag-plural')
@@ -397,7 +416,7 @@ const TagsContainerV2 = ({
           onClick={handleAddClick}
         />
       ) : null,
-    [permission, tags, tagType, handleAddClick, newLook]
+    [permission, tags, tagType, handleAddClick, showBottomEditButton]
   );
 
   const horizontalLayout = useMemo(() => {
@@ -429,13 +448,18 @@ const TagsContainerV2 = ({
     entityFqn,
   ]);
 
+  // The table cell keeps its add/edit button in the same row as the task icons.
+  const showActionRow = showBottomEditButton && !showInlineEditButton;
+
   const tagBody = useMemo(() => {
     if (isHoriZontalLayout) {
       return horizontalLayout;
     }
 
     const shouldShowVerticalLayout =
-      showInlineEditButton || !isEmpty(renderTags) || !newLook;
+      showInlineEditButton ||
+      !isEmpty(renderTags) ||
+      (!newLook && !showActionRow);
 
     if (!shouldShowVerticalLayout) {
       return null;
@@ -443,7 +467,7 @@ const TagsContainerV2 = ({
 
     return (
       <Box align="center" data-testid="entity-tags" gap={2} wrap="wrap">
-        {addTagButton && (
+        {addTagButton && !showActionRow && (
           <div className="m-t-xss">
             {withSelectorPopover(addTagButton, 'body')}
           </div>
@@ -462,6 +486,7 @@ const TagsContainerV2 = ({
     editTagButton,
     withSelectorPopover,
     showInlineEditButton,
+    showActionRow,
   ]);
 
   const suggestionDataRender = useMemo(() => {
@@ -527,11 +552,14 @@ const TagsContainerV2 = ({
         <>
           {tagBody}
           {(children || showBottomEditButton) && (
-            <div className="m-t-xs w-full d-flex items-baseline">
-              {showBottomEditButton && !showInlineEditButton && (
-                <p className="d-flex m-r-md">
-                  {withSelectorPopover(editTagButton, 'body')}
-                </p>
+            <div
+              className={classNames('w-full d-flex items-center', {
+                'm-t-xs': tagBody,
+              })}>
+              {showActionRow && (
+                <div className="d-flex m-r-xs">
+                  {withSelectorPopover(addTagButton ?? editTagButton, 'body')}
+                </div>
               )}
               {children}
             </div>

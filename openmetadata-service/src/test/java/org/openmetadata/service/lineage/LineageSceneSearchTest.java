@@ -47,6 +47,7 @@ class LineageSceneSearchTest {
         new LineageSceneRequest(
             "service",
             Entity.DATABASE_SERVICE,
+            null,
             LineageLens.SERVICE,
             LineageBand.FIELD,
             1,

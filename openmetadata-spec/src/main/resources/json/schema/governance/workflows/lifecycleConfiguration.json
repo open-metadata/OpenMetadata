@@ -1,0 +1,190 @@
+{
+  "$id": "https://open-metadata.org/schema/governance/workflows/lifecycleConfiguration.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LifecycleConfiguration",
+  "description": "Optional presentation metadata for guided lifecycle workflows. Executable nodes and edges remain authoritative; editors must verify that the metadata compiles to the saved graph before editing it as stages.",
+  "javaType": "org.openmetadata.schema.governance.workflows.LifecycleConfiguration",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "entityType": {
+      "type": "string",
+      "enum": [
+        "dataProduct",
+        "domain",
+        "glossary",
+        "glossaryTerm",
+        "metric"
+      ]
+    },
+    "gates": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/lifecycleGate"
+      }
+    },
+    "transitions": {
+      "description": "Moves besides the onboarding path, from the stages each one lists or from any stage, to any stage, made when a user requests them and their approvers approve.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/lifecycleTransition"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "entityType",
+    "gates"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "lifecycleTransition": {
+      "description": "A move the lifecycle makes between two of its stages: a step of its onboarding path made on request, or a move besides that path such as In Review to Rejected, Rejected back to Draft, or any stage to Deprecated.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.governance.workflows.LifecycleTransition",
+      "properties": {
+        "from": {
+          "description": "Stages the move is made from. Empty or absent means any stage other than the one it moves to.",
+          "type": "array",
+          "items": {
+            "$ref": "../../type/status.json"
+          },
+          "uniqueItems": true
+        },
+        "to": {
+          "description": "The stage the asset moves to.",
+          "$ref": "../../type/status.json"
+        },
+        "trigger": {
+          "description": "onRequest waits until a user requests the move, which its conditions must allow and its approvers approve. Moves made once conditions are met are steps of the onboarding path.",
+          "type": "string",
+          "javaType": "org.openmetadata.schema.governance.workflows.LifecycleTransitionTrigger",
+          "enum": [
+            "onRequest"
+          ]
+        },
+        "conditions": {
+          "description": "JSON Logic condition the asset must meet: a request for the move is refused until it holds.",
+          "type": "string",
+          "minLength": 1
+        },
+        "approval": {
+          "description": "Who approves the move. A transition always names approvers, and its request is a status update task assigned to them.",
+          "type": "object",
+          "javaType": "org.openmetadata.schema.governance.workflows.LifecycleTransitionApproval",
+          "properties": {
+            "assignees": {
+              "description": "Groups of the asset asked to approve.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "owners",
+                  "reviewers"
+                ],
+                "javaType": "org.openmetadata.schema.governance.workflows.LifecycleApproverGroup"
+              },
+              "uniqueItems": true
+            },
+            "candidates": {
+              "description": "Specific users and teams asked in addition to the groups.",
+              "type": "array",
+              "items": {
+                "$ref": "../../type/entityReference.json"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "onPath": {
+          "description": "This transition is a step of the onboarding path that the lifecycle makes on request instead of automatically. The path's own stage holds the asset until the request is approved.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "to",
+        "trigger"
+      ],
+      "additionalProperties": false
+    },
+    "lifecycleGate": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "$ref": "../../type/status.json"
+        },
+        "checks": {
+          "description": "Fields the asset must fill in before it can leave the stage.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/lifecycleFieldCheck"
+          }
+        },
+        "conditions": {
+          "description": "JSON Logic condition the asset must also meet before it can leave the stage.",
+          "type": "string",
+          "minLength": 1
+        },
+        "task": {
+          "description": "Who is asked to fill in the missing fields or get the conditions met. Without it the stage holds the asset and asks no one (ADR:2026-10-15-a-lifecycle-stage-asks-for-its-missing-metadata-in-one-task).",
+          "type": "object",
+          "javaType": "org.openmetadata.schema.governance.workflows.LifecycleTask",
+          "properties": {
+            "assignees": {
+              "type": "string",
+              "enum": [
+                "owners",
+                "reviewers",
+                "candidates"
+              ]
+            },
+            "candidates": {
+              "type": "array",
+              "items": {
+                "$ref": "../../type/entityReference.json"
+              }
+            }
+          },
+          "required": [
+            "assignees"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "stage",
+        "checks"
+      ],
+      "additionalProperties": false,
+      "description": "A stage of the guided lifecycle: the fields and conditions an asset needs before it can leave the stage, and who is asked to complete them."
+    },
+    "lifecycleFieldCheck": {
+      "description": "A field the asset must fill in before it can leave the gate's stage.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "minLength": 1
+        },
+        "valueType": {
+          "description": "Number and boolean fields accept zero and false as filled-in values.",
+          "type": "string",
+          "enum": [
+            "number",
+            "boolean"
+          ]
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

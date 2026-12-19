@@ -57,13 +57,20 @@ import {
 import { APISchema } from '../../../generated/type/apiSchema';
 import { TagLabel } from '../../../generated/type/tagLabel';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { useColumnSearch } from '../../../hooks/useColumnSearch';
 import { useFqn } from '../../../hooks/useFqn';
 import { useFqnDeepLink } from '../../../hooks/useFqnDeepLink';
 import { useScrollToElement } from '../../../hooks/useScrollToElement';
 import { useTreeTagFilter } from '../../../hooks/useTreeTagFilter';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  highlightSearchArrayElement,
+  highlightSearchText,
+  renderHighlightedText,
+} from '../../../utils/EntitySearchUtils';
 import { getColumnSorter } from '../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
+import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { getVersionedSchema } from '../../../utils/SchemaVersionUtils';
 import { columnFilterIcon } from '../../../utils/TableColumn.util';
 import {
@@ -76,7 +83,8 @@ import {
 import { getAllTags } from '../../../utils/TableTags/TableTags.utils';
 import { getTableExpandableConfig } from '../../../utils/TableUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
-import CopyLinkButton from '../../common/CopyLinkButton/CopyLinkButton';
+import CopyButton from '../../common/CopyButton/CopyButton';
+import NoSearchResultsPlaceholder from '../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { EntityAttachmentProvider } from '../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import RichTextEditorPreviewerV1 from '../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import Table from '../../common/Table/TableV2';
@@ -239,6 +247,14 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
     return activeSchemaDiff?.schemaFields ?? [];
   }, [activeSchema, apiEndpointDetails]);
 
+  const { tagFilterState, filteredData, handleTableChange } = useTreeTagFilter(
+    isVersionView ? activeSchemaFieldsDiff : activeSchemaFields
+  );
+  const { searchText, searchedData, searchProps } = useColumnSearch(
+    filteredData,
+    setExpandedRowKeys
+  );
+
   // Detect if URL contains a field FQN and switch view type
   useEffect(() => {
     if (fqn) {
@@ -264,8 +280,8 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
 
   // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
   useEffect(() => {
-    setDisplayedColumns(activeSchemaFields);
-  }, [activeSchemaFields, setDisplayedColumns]);
+    setDisplayedColumns(searchedData);
+  }, [searchedData, setDisplayedColumns]);
 
   useScrollToElement(
     HIGHLIGHTED_ROW_SELECTOR,
@@ -316,19 +332,29 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
             {isVersionView ? (
               <RichTextEditorPreviewerV1 markdown={getEntityName(record)} />
             ) : (
-              <span className="text-link-color">{getEntityName(record)}</span>
+              <span className="text-link-color">
+                {renderHighlightedText(
+                  highlightSearchText(getEntityName(record), searchText)
+                )}
+              </span>
             )}
           </span>
         </Tooltip>
         {!isVersionView && record.fullyQualifiedName && (
-          <CopyLinkButton
-            entityType={EntityType.API_ENDPOINT}
-            fieldFqn={record.fullyQualifiedName}
+          <CopyButton
+            className="hover-cell-icon"
+            isDisabled={!record.fullyQualifiedName}
+            size="xs"
+            testId="copy-field-link-button"
+            value={getEntityDetailsUrl(
+              EntityType.API_ENDPOINT,
+              record.fullyQualifiedName ?? ''
+            )}
           />
         )}
       </div>
     ),
-    [isVersionView]
+    [isVersionView, searchText]
   );
 
   const renderDataType = useCallback(
@@ -339,11 +365,14 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
             markdown={record.dataTypeDisplay ?? dataType}
           />
         ) : (
-          record.dataTypeDisplay ?? dataType
+          highlightSearchArrayElement(
+            record.dataTypeDisplay ?? dataType,
+            searchText
+          )
         )}
       </Typography>
     ),
-    [isVersionView]
+    [isVersionView, searchText]
   );
 
   const handleFieldTagsChange = async (
@@ -394,10 +423,6 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
     }
   };
 
-  const { tagFilterState, filteredData, handleTableChange } = useTreeTagFilter(
-    isVersionView ? activeSchemaFieldsDiff : activeSchemaFields
-  );
-
   const columns: ColumnsType<Field> = useMemo(
     () => [
       {
@@ -431,7 +456,7 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
           <TableDescription
             columnData={{
               fqn: record.fullyQualifiedName ?? '',
-              field: record.description,
+              field: highlightSearchText(record.description, searchText),
             }}
             entityFqn={apiEndpointDetails.fullyQualifiedName ?? ''}
             entityType={EntityType.API_ENDPOINT}
@@ -502,6 +527,7 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
       canEditTags,
       canEditGlossaryTerms,
       isVersionView,
+      searchText,
       tagFilterState,
     ]
   );
@@ -515,7 +541,7 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
           className={classNames('align-table-filter-left')}
           columns={columns}
           data-testid="schema-fields-table"
-          dataSource={filteredData}
+          dataSource={searchedData}
           defaultVisibleColumns={DEFAULT_API_ENDPOINT_SCHEMA_VISIBLE_COLUMNS}
           expandable={{
             ...getTableExpandableConfig<Field>(false, 'text-link-color'),
@@ -554,10 +580,22 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
             </div>
           }
           key={viewType}
+          locale={
+            searchText
+              ? {
+                  emptyText: (
+                    <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+                      <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+                    </div>
+                  ),
+                }
+              : undefined
+          }
           pagination={false}
           rowClassName={getRowClassName}
           rowKey="fullyQualifiedName"
           scroll={TABLE_SCROLL_VALUE}
+          searchProps={isVersionView ? undefined : searchProps}
           size="small"
           staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
           onChange={handleTableChange}

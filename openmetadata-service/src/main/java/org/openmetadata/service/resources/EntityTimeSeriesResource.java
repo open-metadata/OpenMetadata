@@ -1,5 +1,7 @@
 package org.openmetadata.service.resources;
 
+import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
+
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import java.io.IOException;
@@ -62,7 +64,14 @@ public abstract class EntityTimeSeriesResource<
       throws IOException {
     authorizer.authorize(securityContext, operationContext, resourceContext);
     return repository.listFromSearchWithOffset(
-        fields, searchListFilter, limit, offset, searchSortFilter, q, queryString);
+        fields,
+        searchListFilter,
+        limit,
+        offset,
+        searchSortFilter,
+        q,
+        queryString,
+        getSubjectContext(securityContext));
   }
 
   protected ResultList<T> listInternalFromSearch(
@@ -79,7 +88,14 @@ public abstract class EntityTimeSeriesResource<
       throws IOException {
     authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
     return repository.listFromSearchWithOffset(
-        fields, searchListFilter, limit, offset, searchSortFilter, q, queryString);
+        fields,
+        searchListFilter,
+        limit,
+        offset,
+        searchSortFilter,
+        q,
+        queryString,
+        getSubjectContext(securityContext));
   }
 
   public ResultList<T> listLatestFromSearch(
@@ -97,7 +113,15 @@ public abstract class EntityTimeSeriesResource<
       throws IOException {
     authorizer.authorize(securityContext, operationContext, resourceContext);
     return repository.listLatestFromSearch(
-        fields, searchListFilter, groupBy, q, limit, offset, sortField, sortType);
+        fields,
+        searchListFilter,
+        groupBy,
+        q,
+        limit,
+        offset,
+        sortField,
+        sortType,
+        getSubjectContext(securityContext));
   }
 
   public ResultList<T> listLatestFromSearch(
@@ -115,7 +139,15 @@ public abstract class EntityTimeSeriesResource<
       throws IOException {
     authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
     return repository.listLatestFromSearch(
-        fields, searchListFilter, groupBy, q, limit, offset, sortField, sortType);
+        fields,
+        searchListFilter,
+        groupBy,
+        q,
+        limit,
+        offset,
+        sortField,
+        sortType,
+        getSubjectContext(securityContext));
   }
 
   protected T latestInternalFromSearch(

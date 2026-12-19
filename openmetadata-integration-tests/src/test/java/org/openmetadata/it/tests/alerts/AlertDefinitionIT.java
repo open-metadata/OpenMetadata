@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests.alerts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -20,12 +21,14 @@ import org.openmetadata.schema.api.events.AlertCapabilities;
 import org.openmetadata.schema.api.events.AlertCapabilitiesRequest;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
-import org.openmetadata.schema.api.events.CreateEventSubscription.AlertType;
+import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.events.Argument;
 import org.openmetadata.schema.entity.events.ArgumentsInput;
+import org.openmetadata.schema.entity.events.Effect;
 import org.openmetadata.schema.entity.events.EventFilterRule;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
+import org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionCategory;
 import org.openmetadata.schema.type.Webhook;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
@@ -50,7 +53,7 @@ class AlertDefinitionIT {
   private static final EventFilterRule WRITTEN =
       new EventFilterRule()
           .withName("writtenByHand")
-          .withEffect(ArgumentsInput.Effect.INCLUDE)
+          .withEffect(Effect.INCLUDE)
           .withCondition("matchAnyEventType({'entityCreated'})");
 
   @Test
@@ -88,7 +91,7 @@ class AlertDefinitionIT {
     EventFilterRule written =
         new EventFilterRule()
             .withName("writtenByHand")
-            .withEffect(ArgumentsInput.Effect.INCLUDE)
+            .withEffect(Effect.INCLUDE)
             .withCondition("matchAnyEventType({'entityCreated'})");
     alert.getFilteringRules().setRules(new ArrayList<>(List.of(written)));
     AlertFixtures.writeBehindTheServer(alert);
@@ -112,7 +115,7 @@ class AlertDefinitionIT {
     EventFilterRule replacement =
         new EventFilterRule()
             .withName("replacement")
-            .withEffect(ArgumentsInput.Effect.INCLUDE)
+            .withEffect(Effect.INCLUDE)
             .withCondition("matchAnyEventType({'entityUpdated'})");
     EventSubscription whole = AlertFixtures.stored(alert.getId());
     whole.getFilteringRules().setRules(new ArrayList<>(List.of(replacement)));
@@ -379,6 +382,38 @@ class AlertDefinitionIT {
     assertEquals("saved from the form", AlertFixtures.stored(alert.getId()).getDescription());
   }
 
+  // Recipients are offered by what the sources reach, never enforced on save: a task alert whose
+  // destination is its followers, which tasks do not have, still saves from the form.
+  @Test
+  void recipientTheSourcesNoLongerReachIsKeptOnSave(TestNamespace ns) {
+    EventSubscription alert =
+        create(
+            tableAlert(ns, "unreached_recipient")
+                .withResources(List.of("task"))
+                .withDestinations(
+                    List.of(
+                        new SubscriptionDestination()
+                            .withType(SubscriptionDestination.SubscriptionType.EMAIL)
+                            .withCategory(SubscriptionCategory.FOLLOWERS))));
+    AlertCapabilities offered =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                ALERTS_PATH + "/capabilities",
+                new AlertCapabilitiesRequest()
+                    .withAlertType(AlertType.NOTIFICATION)
+                    .withSources(List.of("task")),
+                AlertCapabilities.class);
+
+    patch(alert, "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"saved from the form\"}]");
+
+    EventSubscription stored = AlertFixtures.stored(alert.getId());
+    assertFalse(offered.getRecipientCategories().contains(SubscriptionCategory.FOLLOWERS));
+    assertEquals("saved from the form", stored.getDescription());
+    assertEquals(SubscriptionCategory.FOLLOWERS, stored.getDestinations().getFirst().getCategory());
+  }
+
   @Test
   void unchangedDestinationIsNotRevalidated(TestNamespace ns) {
     EventSubscription alert = withADestinationTodaysRulesReject(ns, "stale_destination_put");
@@ -565,7 +600,7 @@ class AlertDefinitionIT {
         };
     return new ArgumentsInput()
         .withName(filter)
-        .withEffect(ArgumentsInput.Effect.INCLUDE)
+        .withEffect(Effect.INCLUDE)
         .withArguments(List.of(new Argument().withName(argument).withInput(List.of(value))));
   }
 }

@@ -13,6 +13,6 @@
 
 package org.openmetadata.operator.model;
 
-import io.fabric8.kubernetes.client.CustomResourceList;
+import io.fabric8.kubernetes.api.model.DefaultKubernetesResourceList;
 
-public class OMJobResourceList extends CustomResourceList<OMJobResource> {}
+public class OMJobResourceList extends DefaultKubernetesResourceList<OMJobResource> {}

@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.apache.commons.lang3.tuple.Pair;
 import org.openmetadata.schema.api.entityRelationship.SearchSchemaEntityRelationshipResult;
@@ -93,6 +94,10 @@ public interface EntityManagementClient {
   /**
    * Soft deletes or restores child entities using a script update.
    *
+   * <p>The script must give the same result when it runs twice on a document: documents a
+   * concurrent write held are retried by running the query again ({@link
+   * UpdateByQueryReconciler}).
+   *
    * @param indexNames the list of index names
    * @param scriptTxt the script text for the update operation
    * @param fieldAndValue list of field-value pairs to match for the update
@@ -137,9 +142,83 @@ public interface EntityManagementClient {
       throws IOException;
 
   /**
+   * What a background child update reported, read without waiting for it to finish. A failure is
+   * not {@code replayable} when replaying the same script on the same documents would fail the same
+   * way: a script the engine could not compile or run (ADR:2026-11-03-a-failed-background-propagation-is-replayed).
+   */
+  record ChildUpdateStatus(boolean finished, String failure, boolean replayable) {
+    private static final String SCRIPT_ERROR = "script_exception";
+    // A compile the engine refused because its compile-rate limit was spent succeeds once the limit
+    // refills: circuit_breaking_exception on OpenSearch, general_script_exception caused by it on
+    // Elasticsearch.
+    private static final String COMPILE_LIMIT_REACHED = "circuit_breaking_exception";
+
+    public ChildUpdateStatus(boolean finished, String failure) {
+      this(finished, failure, true);
+    }
+
+    public static ChildUpdateStatus running() {
+      return new ChildUpdateStatus(false, null);
+    }
+
+    public static ChildUpdateStatus succeeded() {
+      return new ChildUpdateStatus(true, null);
+    }
+
+    /** A finished task's failure, given every error type in its error's cause chain. */
+    public static ChildUpdateStatus failedWith(String failure, Set<String> errorTypes) {
+      boolean scriptError =
+          errorTypes.contains(SCRIPT_ERROR) && !errorTypes.contains(COMPILE_LIMIT_REACHED);
+      return new ChildUpdateStatus(true, failure, !scriptError);
+    }
+
+    public boolean failed() {
+      return finished && failure != null;
+    }
+
+    /**
+     * Why a finished task is incomplete when it proceeded past version conflicts: each conflict is
+     * a document a concurrent write changed after the task read it, which the task left as it was.
+     */
+    public static String skippedOnVersionConflicts(long versionConflicts) {
+      return "%d version conflict(s)".formatted(versionConflicts);
+    }
+
+    /**
+     * Why a finished task is incomplete when it was cancelled, by an operator or because its node
+     * shut down: it stopped part of the way through, and the engine still reports it completed.
+     */
+    public static String cancelled(String reason) {
+      return "cancelled: %s".formatted(reason);
+    }
+  }
+
+  /**
+   * Same as {@link #updateChildren(List, Pair, Pair)}, returning the id of the background task the
+   * engine runs the update as, or null when it is not tracked.
+   */
+  default String updateChildrenInBackground(
+      List<String> indexNames,
+      Pair<String, String> fieldAndValue,
+      Pair<String, Map<String, Object>> updates)
+      throws IOException {
+    updateChildren(indexNames, fieldAndValue, updates);
+    return null;
+  }
+
+  /** The status of a task started by {@link #updateChildrenInBackground}. */
+  default ChildUpdateStatus childUpdateStatus(String taskId) throws IOException {
+    return ChildUpdateStatus.succeeded();
+  }
+
+  /**
    * Updates child entities whose {@code field} matches ANY of {@code values} with a script across
    * multiple indices, in a single update-by-query. Lets a caller fan a change out to the children of
    * many parents at once instead of issuing one update-by-query per parent.
+   *
+   * <p>The script must give the same result when it runs twice on a document: documents a
+   * concurrent write held are retried by running the query again ({@link
+   * UpdateByQueryReconciler}).
    *
    * @param indexNames list of index names
    * @param field field to match documents on
@@ -167,6 +246,23 @@ public interface EntityManagementClient {
       Pair<String, Map<String, Object>> updates)
       throws IOException {
     throw new UnsupportedOperationException("Nested-field child updates are not supported");
+  }
+
+  /**
+   * Runs {@code updates} on every document where {@code field} under one of {@code nestedPaths}
+   * (nested fields, such as owners) or {@code objectPaths} (object fields, such as domains) equals
+   * any of {@code values}: the documents holding a copy of a reference. Asynchronous, like {@link
+   * #updateChildrenByNestedField}, because a widely used reference fans out to many documents.
+   */
+  default void updateReferenceCopies(
+      List<String> indexNames,
+      List<String> nestedPaths,
+      List<String> objectPaths,
+      String field,
+      List<String> values,
+      Pair<String, Map<String, Object>> updates)
+      throws IOException {
+    throw new UnsupportedOperationException("Reference-copy updates are not supported");
   }
 
   /**
