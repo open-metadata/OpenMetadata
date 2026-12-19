@@ -61,6 +61,8 @@ import org.openmetadata.service.search.vector.client.EmbeddingClient;
  * another domain (its assets and the tables of a schema among them). Every child has several
  * chunks, and every chunk must carry what its header records.
  *
+ * <p>A folder is a parent too: its domain reaches the documents in its sub-folders.
+ *
  * <p>The server has no embedding provider here, so each test builds the vector service over the
  * server's cluster with a provider that hashes words into a small vector, puts it and its handler
  * in place of the server's, and keeps its chunks in an index of its own. It changes server-wide
@@ -74,6 +76,7 @@ class VectorChunkParentChangeIT {
   private static final String CHUNK_INDEX_PREFIX = "vector_chunk_parent_change_it_";
   private static final String QUERY = "orders ledger";
   private static final String LONG_TEXT = " orders ledger entry".repeat(400);
+  private static final String DRIVE = "contextCenter/drive/";
   private static final int PAGE = 50;
   private static final int DIMENSION = 32;
   private static final RequestOptions JSON_PATCH =
@@ -279,6 +282,32 @@ class VectorChunkParentChangeIT {
   }
 
   /**
+   * A top folder's domain reaches the documents in its sub-folders, two levels below the change; a
+   * document with a domain of its own keeps it.
+   */
+  @Test
+  void aTopFoldersDomainChangeReachesTheChunksOfDocumentsInItsSubFolders(TestNamespace ns)
+      throws Exception {
+    String from = domain(ns, "folder_from");
+    String to = domain(ns, "folder_to");
+    String caller = user(ns, "folder_caller", "!hasDomain()", List.of(fqnOf("/v1/domains/", to)));
+    JsonNode top = folder(ns, "top", null, refs(from, Entity.DOMAIN));
+    JsonNode sub = folder(ns, "sub", top.path("fullyQualifiedName").asText(), null);
+    String inTop = document(ns, "in_top", top, null);
+    String inSub = document(ns, "in_sub", sub, null);
+    String ownDomain = document(ns, "own_domain", sub, refs(from, Entity.DOMAIN));
+    List<String> documents = List.of(inTop, inSub, ownDomain);
+    awaitChunks(documents);
+    Audience audience =
+        new Audience(client(caller), DRIVE + "files", Entity.CONTEXT_FILE, documents);
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of());
+
+    patch(DRIVE + "folders", top.path("id").asText(), Inherited.DOMAINS, refs(to, Entity.DOMAIN));
+
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(inTop, inSub));
+  }
+
+  /**
    * The entities the caller may view by the permission check are {@code expected}, and vector
    * search returns exactly those, with a total that counts only their chunks, also on a page of
    * one. Every chunk of every entity carries the access fields its header records, so no chunk of a
@@ -456,6 +485,42 @@ class VectorChunkParentChangeIT {
       body.set(fieldName(field), createValue(field, value));
     }
     return post("/v1/tables", body).path("id").asText();
+  }
+
+  private static JsonNode folder(
+      TestNamespace ns, String name, String parentFqn, JsonNode domainRefs) throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", ns.shortPrefix(name));
+    if (parentFqn != null) {
+      body.put("parent", parentFqn);
+    }
+    if (domainRefs != null) {
+      body.set("domains", createValue(Inherited.DOMAINS, domainRefs));
+    }
+    return post("/v1/" + DRIVE + "folders", body);
+  }
+
+  /** A document's chunks come from its file's text, so the text is set as extraction would. */
+  private static String document(
+      TestNamespace ns, String name, JsonNode folder, JsonNode domainRefs) throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", ns.shortPrefix(name));
+    body.put("folder", folder.path("fullyQualifiedName").asText());
+    body.put("processingStatus", "Uploaded");
+    if (domainRefs != null) {
+      body.set("domains", createValue(Inherited.DOMAINS, domainRefs));
+    }
+    String id = post("/v1/" + DRIVE + "files", body).path("id").asText();
+    ArrayNode text = MAPPER.createArrayNode();
+    text.addObject()
+        .put("op", "add")
+        .put("path", "/extractedText")
+        .put("value", "orders ledger document " + name + LONG_TEXT);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH, "/v1/" + DRIVE + "files/" + id, text.toString(), JSON_PATCH);
+    return id;
   }
 
   /** Create requests take domains by FQN; patches take references. */

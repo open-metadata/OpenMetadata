@@ -1219,6 +1219,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return null;
   }
 
+  /**
+   * Descendants of this entity's own type that take its domain through each other, such as nested
+   * folders; search sends a domain change on to them past the direct children. None by default.
+   */
+  public List<EntityReference> getDomainInheritingDescendants(UUID id) {
+    return List.of();
+  }
+
   /** Fields to load on parent entities for inheritance. Override for repos that inherit more than domains. */
   protected String getInheritableFields() {
     return "domains";

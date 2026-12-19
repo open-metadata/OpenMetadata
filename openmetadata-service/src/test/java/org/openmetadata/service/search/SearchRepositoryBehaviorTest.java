@@ -1199,6 +1199,59 @@ class SearchRepositoryBehaviorTest {
   }
 
   /**
+   * A folder's domain reaches the documents of the sub-folders that inherit it through the
+   * descendant walk, so their chunks follow too, as the folder's own documents' do.
+   */
+  @Test
+  void aFolderDomainChangeRefreshesTheChunksOfDocumentsInInheritingSubFolders() throws Exception {
+    IndexMapping folderMapping =
+        IndexMapping.builder()
+            .indexName("folder_search_index")
+            .alias(Entity.FOLDER)
+            .childAliases(List.of(Entity.CONTEXT_FILE))
+            .indexMappingFile("/elasticsearch/%s/folder_index_mapping.json")
+            .build();
+    SearchRepository folders = spy(newRepository(Map.of(Entity.FOLDER, folderMapping), "cluster"));
+    ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(folders, "childChunkAccess", chunkAccess);
+    doNothing().when(folders).updateEntitiesByReference(anyList(), any());
+    UUID topId = UUID.randomUUID();
+    EntityInterface<?> top = mockEntity(Entity.FOLDER, topId, "top");
+    EntityReference sub = new EntityReference().withId(UUID.randomUUID()).withType(Entity.FOLDER);
+    EntityRepository<?> folderRepository = mock(EntityRepository.class);
+    doReturn(List.of(sub)).when(folderRepository).getDomainInheritingDescendants(topId);
+    EntityReference finance =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN);
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.FOLDER)).thenReturn(folderRepository);
+      entity
+          .when(() -> Entity.getEntity(Entity.FOLDER, topId, Entity.FIELD_DOMAINS, Include.ALL))
+          .thenReturn(top);
+      folders.propagateInheritedFieldsToChildren(
+          Entity.FOLDER,
+          topId.toString(),
+          changeDescription(
+              List.of(
+                  new FieldChange().withName(Entity.FIELD_DOMAINS).withNewValue(List.of(finance))),
+              List.of(),
+              List.of()),
+          folderMapping,
+          top);
+    }
+
+    ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess, times(2)).schedule(scheduled.capture());
+    assertEquals(
+        List.of(topId.toString(), sub.getId().toString()),
+        scheduled.getAllValues().stream()
+            .flatMap(refresh -> refresh.children().stream())
+            .map(ChildChunkAccessRefresh.Children::parentId)
+            .toList());
+  }
+
+  /**
    * The move runs inside the data product's update transaction. The moved assets' chunks must be
    * rewritten from what the move committed, not from what the database answered before it did.
    */
