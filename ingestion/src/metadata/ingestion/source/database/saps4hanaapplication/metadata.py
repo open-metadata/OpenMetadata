@@ -38,6 +38,7 @@ from metadata.ingestion.source.database.saps4hanaapplication.client import Rejec
 from metadata.ingestion.source.database.saps4hanaapplication.parser import EntitySet
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_table
+from metadata.utils.logger import ingestion_logger
 
 if TYPE_CHECKING:
     from metadata.ingestion.models.topology import TopologyContext
@@ -47,6 +48,9 @@ if TYPE_CHECKING:
         database_service: str
         database: str
         database_schema: str
+
+
+logger = ingestion_logger()
 
 
 class SapS4HanaApplicationSource(DatabaseServiceSource):
@@ -104,6 +108,7 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
         candidates: dict[str, set[Service]] = {}
         for service in self._client.services():
             if isinstance(service, RejectedService):
+                logger.warning("Skipped SAP Gateway entry %s: %s", service.entry, service.reason)
                 self.status.warning(service.entry, f"Skipped SAP Gateway entry: {service.reason}")
             else:
                 candidates.setdefault(service.name, set()).add(service)

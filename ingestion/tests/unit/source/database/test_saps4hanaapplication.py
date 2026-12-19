@@ -505,3 +505,32 @@ def test_deferred_foreign_keys_are_patched_once(http, association_document):
         assert not list(source.yield_table_constraints())
     finally:
         source.close()
+
+
+def test_server_stored_empty_service_list_means_discovery(http):
+    # The server stores an omitted list as an empty one; this is the connection it returned in a local E2E run.
+    from metadata.generated.schema.entity.services.databaseService import DatabaseService
+
+    stored = DatabaseService.model_validate(
+        {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "name": "SAP_S4_discovery",
+            "serviceType": "SapS4HanaApplication",
+            "connection": {
+                "config": {
+                    "type": "SapS4HanaApplication",
+                    "hostPort": HOST + "/",
+                    "authType": {"authType": "basic", "username": "reader", "password": "secret"},
+                    "clientNumber": "100",
+                    "supportsMetadataExtraction": True,
+                    "services": [],
+                }
+            },
+        }
+    )
+    connection = stored.connection.config
+    assert isinstance(connection, SapS4HanaApplicationConnection)
+    replies, transport = http
+    replies.append(catalog({"TechnicalServiceName": "API_ORDER"}))
+    assert [s.name for s in SapClient(connection).services()] == ["API_ORDER"]
+    assert transport.call_args.args[0].url.startswith(CATALOG + "?")

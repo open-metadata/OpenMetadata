@@ -7803,8 +7803,7 @@
                             "type": "string",
                             "minLength": 1
                           },
-                          "uniqueItems": true,
-                          "minItems": 1
+                          "uniqueItems": true
                         }
                       },
                       "additionalProperties": false,

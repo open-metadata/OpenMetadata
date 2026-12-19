@@ -31,7 +31,7 @@ $$
 $$section
 ### OData Services $(id="services")
 
-Enter approved service names such as `API_BUSINESS_PARTNER` or paths such as `/sap/opu/odata/sap/API_SALES_ORDER_SRV/`. Omit the list to discover services through Gateway. Discovery reads the OData V2 catalog, so list OData V4 services explicitly. Discovered services are always read from the configured host, even when Gateway reports a different internal host name. Entries outside `/sap/opu/odata/` are skipped with a warning. Two services whose names would collide are skipped and reported as a failure. The connection test checks every explicit service or checks catalog access in discovery mode. Schema and table filters apply during ingestion.
+Enter approved service names such as `API_BUSINESS_PARTNER` or paths such as `/sap/opu/odata/sap/API_SALES_ORDER_SRV/`. Leave the list empty to discover services through Gateway. Discovery reads the OData V2 catalog, so list OData V4 services explicitly. Discovered services are always read from the configured host, even when Gateway reports a different internal host name. Entries outside `/sap/opu/odata/` are skipped with a warning. Two services whose names would collide are skipped and reported as a failure. The connection test checks every explicit service or checks catalog access in discovery mode. Schema and table filters apply during ingestion.
 
 Keep deletion detection disabled until you have verified that discovery covers the intended assets.
 $$

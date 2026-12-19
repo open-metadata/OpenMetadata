@@ -118,7 +118,8 @@ class SapClient:
         return self._service(urlsplit(url).path if url else entry["TechnicalServiceName"])
 
     def services(self) -> Iterator[Service | RejectedService]:
-        if self.config.services is not None:
+        # The server stores an omitted list as an empty one, so empty means discovery, like an absent list.
+        if self.config.services:
             for entry in self.config.services:
                 yield self._service(model_str(entry))
             return
@@ -144,7 +145,7 @@ class SapClient:
         return parse_metadata(self._get(service.path + "/$metadata").content)
 
     def check_access(self) -> None:
-        if self.config.services is not None:
+        if self.config.services:
             for service in self.services():
                 self.tables(cast("Service", service))
         elif not any(isinstance(service, Service) for service in self.services()):
