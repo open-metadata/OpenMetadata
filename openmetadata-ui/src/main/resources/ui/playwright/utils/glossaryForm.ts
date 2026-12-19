@@ -18,6 +18,7 @@ import { INVALID_NAMES, NAME_VALIDATION_ERROR } from '../constant/common';
 import {
   dismissToasts,
   fillDescriptionBox,
+  getDescriptionBox,
   scrollIntoViewAndSettle,
 } from './common';
 import { GlossaryTermRef, pickGlossaryTermInField } from './glossaryPicker';
@@ -105,10 +106,10 @@ export const getReferenceNameInput = (form: Locator, index: number) =>
 export const getReferenceUrlInput = (form: Locator, index: number) =>
   form.locator(`#url-${index}`);
 
-const getMutuallyExclusiveAlert = (form: Locator) =>
+export const getMutuallyExclusiveAlert = (form: Locator) =>
   form.getByTestId('form-item-alert');
 
-const getMutuallyExclusiveToggle = (form: Locator) =>
+export const getMutuallyExclusiveToggle = (form: Locator) =>
   form.getByTestId('mutually-exclusive-button');
 
 // Open
@@ -267,6 +268,20 @@ export const addReferencesInGlossaryTermForm = async (
   }
 };
 
+/** Overwrites the given fields of an existing reference row. */
+export const updateReferenceInGlossaryTermForm = async (
+  form: Locator,
+  index: number,
+  reference: Partial<GlossaryFormReference>
+) => {
+  if (!isUndefined(reference.name)) {
+    await getReferenceNameInput(form, index).fill(reference.name);
+  }
+  if (!isUndefined(reference.endpoint)) {
+    await getReferenceUrlInput(form, index).fill(reference.endpoint);
+  }
+};
+
 export const removeReferenceInGlossaryTermForm = async (
   form: Locator,
   index: number
@@ -329,6 +344,17 @@ export const setMutuallyExclusive = async (form: Locator, enabled: boolean) => {
   }
 
   await expect(alert).toBeVisible({ visible: enabled });
+};
+
+export const replaceFormDescription = async (
+  form: Locator,
+  description: string
+) => {
+  const editor = getDescriptionBox(form);
+
+  await expect(editor).toHaveCount(1);
+  await editor.clear();
+  await editor.fill(description);
 };
 
 // Fill
@@ -511,6 +537,17 @@ export const validateGlossaryFormRequiredFields = async (form: Locator) => {
   await expect(
     form.getByText(NAME_VALIDATION_ERROR, { exact: true })
   ).toBeVisible();
+};
+
+/** Opens, fills and saves the Add Glossary drawer; resolves the create response. */
+export const createGlossaryFromForm = async (
+  page: Page,
+  fields: AddGlossaryFormFields
+) => {
+  const form = await openAddGlossaryForm(page);
+  await fillGlossaryForm(page, form, fields);
+
+  return saveGlossaryForm(page);
 };
 
 /** Opens, fills and saves the Add Glossary Term drawer; resolves the create response. */
