@@ -141,6 +141,20 @@ describe('FieldCard', () => {
     );
   });
 
+  it('shows fieldLabel as the name and keeps fieldName as the identifier', () => {
+    render(
+      <FieldCard
+        {...baseProps}
+        fieldLabel="Order Total USD"
+        fieldName="Order Total__reserved__x0b__USD"
+      />
+    );
+
+    expect(
+      screen.getByTestId('field-name-Order Total__reserved__x0b__USD')
+    ).toHaveTextContent('Order Total USD');
+  });
+
   it('renders data type badge using utility', () => {
     render(<FieldCard {...baseProps} />);
 
