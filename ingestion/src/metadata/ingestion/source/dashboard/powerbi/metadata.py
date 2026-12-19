@@ -81,7 +81,9 @@ from metadata.ingestion.source.dashboard.powerbi.constants import (
     DEFAULT_REPORTS_PREFIX,
     M_TEXT_LITERAL_OR_COMMENT_PATTERN,
     MAX_PROJECT_FILTER_SIZE,
+    MYSQL_DATABASE_EXPRESSION_KW,
     OWNER_ACCESS_RIGHTS_KEYWORDS,
+    POSTGRESQL_DATABASE_EXPRESSION_KW,
     RDL_REPORT_FORMAT,
     RDL_REPORTS_PREFIX,
     SNOWFLAKE_QUERY_EXPRESSION_KW,
@@ -1763,7 +1765,8 @@ class PowerbiSource(DashboardServiceSource):
                 lambda: self._parse_redshift_source(source_expression),
                 lambda: self._parse_bigquery_source(source_expression, datamodel_entity, table),
                 lambda: self._parse_databricks_source(source_expression, datamodel_entity),
-                # generic Sql.Database source (inline query, native query, catalog access)
+                # generic Sql.Database / PostgreSQL.Database / MySql.Database source
+                # (inline query, native query, catalog access)
                 lambda: self._parse_sql_source(source_expression),
             )
             for parse in parsers:
@@ -2254,75 +2257,138 @@ class PowerbiSource(DashboardServiceSource):
 
     def _parse_sql_source(self, m_expression: str) -> list[dict] | None:
         """
-        Parse a Power Query M expression block from a dataflow document to extract
-        database table references. Handles:
-        1. Sql.Database("server", "db", [Query="SQL"]) - inline SQL query
+        Parse a Power Query M expression block to extract database table
+        references. Handles Sql.Database (SQL Server / Azure SQL),
+        PostgreSQL.Database and MySql.Database sources:
+        1. <Connector>.Database("server", "db", [Query="SQL"]) - inline SQL query
         2. Value.NativeQuery(Source, "SQL") - NativeQuery pattern
-        3. Sql.Database("server", "db") then Source{[Schema="x", Item="y"]}[Data] - catalog access
+        3. <Connector>.Database("server", "db") then
+           Source{[Schema="x", Item="y"]}[Data] - catalog access
+
+        Server and database may be parameters instead of literals; the
+        table is then returned without a database.
         """
         try:
-            if SQL_DATABASE_EXPRESSION_KW not in m_expression:
+            # The earliest connector call owns the block, so its dialect is
+            # the one its SQL is written in. The lookbehind keeps
+            # MySql.Database from being read as Sql.Database.
+            connector_matches = []
+            for expression_kw, connector_pattern, dialect in (
+                (SQL_DATABASE_EXPRESSION_KW, r"Sql\.Database", Dialect.TSQL),
+                (POSTGRESQL_DATABASE_EXPRESSION_KW, r"PostgreSQL\.Database", Dialect.POSTGRES),
+                (MYSQL_DATABASE_EXPRESSION_KW, r"MySql\.Database", Dialect.MYSQL),
+            ):
+                if expression_kw not in m_expression:
+                    continue
+                connector_match = re.search(rf"(?<![\w.]){connector_pattern}\(", m_expression)
+                if connector_match:
+                    connector_matches.append((connector_match.start(), connector_pattern, dialect))
+            if not connector_matches:
                 return None
+            _, connector_pattern, dialect = min(connector_matches, key=lambda match: match[0])
 
-            # Pattern 1: Sql.Database with inline Query parameter
+            db_match = re.search(
+                rf"(?<![\w.]){connector_pattern}\("
+                rf'\s*(?:"([^"]+)"|#?"[^"]+"|\w+)\s*,\s*(?:"([^"]+)"|#?"[^"]+"|\w+)',
+                m_expression,
+            )
+            server = db_match.group(1) if db_match else None
+            database = db_match.group(2) if db_match else None
+            default_schema = None
+            if dialect == Dialect.MYSQL:
+                # A MySQL database is an OpenMetadata schema under a
+                # synthetic database, so matching on it as the database
+                # would never resolve. Keep it as the default schema
+                # for unqualified tables and match on schema.table.
+                default_schema = database
+                database = None
+
+            # Pattern 1: connector with inline Query parameter
             # e.g. Sql.Database("dwsql", "dw_integration", [Query = "SELECT ..."])
             inline_query_match = re.search(
-                r'Sql\.Database\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*\[Query\s*=\s*"((?:[^"]|"")*)"',
+                rf"(?<![\w.]){connector_pattern}\("
+                rf'\s*(?:"([^"]+)"|#?"[^"]+"|\w+)\s*,\s*(?:"([^"]+)"|#?"[^"]+"|\w+)\s*,\s*'
+                rf'\[Query\s*=\s*"((?:[^"]|"")*)"',
                 m_expression,
                 re.DOTALL,
             )
             if inline_query_match:
-                server = inline_query_match.group(1)
-                database = inline_query_match.group(2)
-                sql_query = inline_query_match.group(3)
-                return self._extract_tables_from_sql(sql_query, database, server)
+                # The query runs against its own connector call, which
+                # is not necessarily the first one in the block
+                inline_server = inline_query_match.group(1)
+                inline_database = inline_query_match.group(2)
+                inline_default_schema = None
+                if dialect == Dialect.MYSQL:
+                    inline_default_schema = inline_database
+                    inline_database = None
+                return self._extract_tables_from_sql(
+                    inline_query_match.group(3),
+                    inline_database,
+                    inline_server,
+                    dialect=dialect,
+                    default_schema=inline_default_schema,
+                )
 
-            # Pattern 2: Value.NativeQuery with Sql.Database Source
-            # e.g. Value.NativeQuery(Source, "SELECT ... FROM schema.table")
+            # Pattern 2: Value.NativeQuery over the connector source, either
+            # through the Source step or with the connector call inline
             native_query_match = re.search(
-                r'Value\.NativeQuery\(\s*\w+\s*,\s*"((?:[^"]|"")*)"',
+                rf'Value\.NativeQuery\(\s*(?:\w+|#"(?:[^"]|"")*"'
+                rf"|(?P<native_call>(?<![\w.]){connector_pattern}\("
+                # Resolvable server/database literals or parameters,
+                # then any options record...
+                rf'(?:\s*(?:"(?P<native_server>[^"]+)"|#?"[^"]+"|\w+)'
+                rf'\s*,\s*(?:"(?P<native_database>[^"]+)"|#?"[^"]+"|\w+)'
+                rf"(?:\s*,(?:[^()]|\([^()]*\))*)?\s*"
+                # ...or a computed argument, e.g. "pg-" & Environment:
+                # match the whole call and leave the connection
+                # unknown rather than losing the SQL's lineage
+                rf"|(?:[^()]|\([^()]*\))*)"
+                rf"\)))"
+                rf'\s*,\s*"(?P<native_sql>(?:[^"]|"")*)"',
                 m_expression,
                 re.DOTALL,
             )
             if native_query_match:
-                sql_query = native_query_match.group(1)
-                # Extract database info from Sql.Database call in the same block
-                db_match = re.search(
-                    r'Sql\.Database\(\s*"([^"]+)"\s*,\s*"([^"]+)"',
-                    m_expression,
+                native_server, native_database, native_default_schema = server, database, default_schema
+                if native_query_match.group("native_call"):
+                    # The query runs against the connector call inside
+                    # NativeQuery, not the first one in the block
+                    native_server = native_query_match.group("native_server")
+                    native_database = native_query_match.group("native_database")
+                    native_default_schema = None
+                    if dialect == Dialect.MYSQL:
+                        native_default_schema = native_database
+                        native_database = None
+                return self._extract_tables_from_sql(
+                    native_query_match.group("native_sql"),
+                    native_database,
+                    native_server,
+                    dialect=dialect,
+                    default_schema=native_default_schema,
                 )
-                database = db_match.group(2) if db_match else None
-                server = db_match.group(1) if db_match else None
-                return self._extract_tables_from_sql(sql_query, database, server)
 
-            # Pattern 3: Catalog access - Sql.Database("server", "db") then
+            # Pattern 3: Catalog access - connector call then
             # Source{[Schema="dbo", Item="TableName"]}[Data]
-            db_match = re.search(
-                r'Sql\.Database\(\s*"([^"]+)"\s*,\s*"([^"]+)"',
+            schema_match = re.search(
+                r'\{?\[Schema\s*=\s*"([^"]+)"\s*,\s*Item\s*=\s*"([^"]+)"\]',
                 m_expression,
             )
-            if db_match:
-                server = db_match.group(1)
-                database = db_match.group(2)
-
-                schema_match = re.search(
-                    r'\{?\[Schema\s*=\s*"([^"]+)"\s*,\s*Item\s*=\s*"([^"]+)"\]',
-                    m_expression,
-                )
-                if schema_match:
-                    schema = schema_match.group(1)
-                    table = schema_match.group(2)
-                    return [
-                        {
-                            "database": database,
-                            "schema": schema,
-                            "table": table,
-                        }
-                    ]
+            if schema_match:
+                table_info = {
+                    "database": database,
+                    "schema": schema_match.group(1),
+                    "table": schema_match.group(2),
+                }
+                if database is None:
+                    # No database to match on (parameterised, or a
+                    # MySQL database held as the schema): only link
+                    # when the schema.table match is unique
+                    table_info["unique_match"] = True
+                return [table_info]
 
             return None  # noqa: TRY300
         except Exception as exc:
-            logger.debug(f"Error parsing dataflow SQL source: {exc}")
+            logger.debug(f"Error parsing SQL source: {exc}")
             logger.debug(traceback.format_exc())
         return None
 
@@ -2331,12 +2397,15 @@ class PowerbiSource(DashboardServiceSource):
         sql_query: str,
         database: str | None,
         server: str | None,
+        dialect: Dialect = Dialect.TSQL,
+        default_schema: str | None = None,
     ) -> list[dict] | None:
         """
-        Extract table references from a T-SQL query found in a dataflow M expression
-        sourced from the Power Query Sql.Database / Value.NativeQuery connector
-        (SQL Server / Azure SQL). Uses LineageParser with the TSQL dialect so
-        bracket-quoted identifiers like [Column Name] parse correctly.
+        Extract table references from a SQL query found in an M expression
+        sourced from a Power Query database connector (Sql.Database for
+        SQL Server / Azure SQL, PostgreSQL.Database, MySql.Database). The
+        dialect follows the connector so T-SQL bracket-quoted identifiers
+        like [Column Name] and PostgreSQL syntax each parse correctly.
         """
         try:
             # Clean PowerBI special characters
@@ -2352,7 +2421,7 @@ class PowerbiSource(DashboardServiceSource):
             try:
                 parser = LineageParser(
                     cleaned_sql,
-                    dialect=Dialect.TSQL,
+                    dialect=dialect,
                     timeout_seconds=30,
                     parser_type=self.get_query_parser_type(),
                 )
@@ -2379,22 +2448,27 @@ class PowerbiSource(DashboardServiceSource):
                     if "." in schema_str:
                         parts = schema_str.split(".")
                         if len(parts) == 2:
-                            database_name = parts[0] if parts[0] else database
+                            if dialect != Dialect.MYSQL:
+                                database_name = parts[0] if parts[0] else database
                             schema_name = parts[1]
                         else:
                             schema_name = schema_str
                     else:
                         schema_name = schema_str
 
+                if not schema_name or schema_name == "<default>":
+                    schema_name = default_schema
+
                 if table_name:
-                    lineage_tables.append(
-                        {
-                            "database": database_name,
-                            "schema": schema_name,
-                            "table": table_name,
-                            "sql": cleaned_sql,
-                        }
-                    )
+                    table_info = {
+                        "database": database_name,
+                        "schema": schema_name,
+                        "table": table_name,
+                        "sql": cleaned_sql,
+                    }
+                    if database_name is None:
+                        table_info["unique_match"] = True
+                    lineage_tables.append(table_info)
             return lineage_tables if lineage_tables else None  # noqa: TRY300
         except Exception as exc:
             logger.debug(f"Error extracting tables from dataflow SQL: {exc}")
@@ -2474,7 +2548,15 @@ class PowerbiSource(DashboardServiceSource):
                     table_entity = self.metadata.search_in_any_service(
                         entity_type=Table,
                         fqn_search_string=fqn_search_string,
+                        fetch_multiple_entities=table_info.get("unique_match") is True,
                     )
+                    if isinstance(table_entity, list):
+                        if len(table_entity) > 1:
+                            logger.debug(
+                                "Skipping lineage for %s: %d tables match", fqn_search_string, len(table_entity)
+                            )
+                            continue
+                        table_entity = table_entity[0]
                     if table_entity and datamodel_entity:
                         column_lineage = self._get_dataflow_column_lineage(
                             table_entity=table_entity,
