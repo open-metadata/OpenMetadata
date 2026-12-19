@@ -123,6 +123,37 @@ describe('searchAlertAiArgumentOptions', () => {
     );
   });
 
+  it('searches only data products and saves their stable IDs', async () => {
+    (searchQuery as jest.Mock).mockResolvedValue({
+      hits: {
+        hits: [
+          {
+            _source: {
+              id: 'product-id',
+              fullyQualifiedName: 'customer-360',
+              displayName: 'Customer 360',
+            },
+          },
+          { _source: { fullyQualifiedName: 'missing-id' } },
+        ],
+      },
+    });
+
+    await expect(
+      searchAlertAiArgumentOptions({
+        argument: 'dataProductIdList',
+        searchText: 'customer',
+        sourceSearch: sourceSearchOf(),
+      })
+    ).resolves.toEqual([{ id: 'product-id', label: 'Customer 360' }]);
+    expect(searchQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: 'customer',
+        searchIndex: SearchIndex.DATA_PRODUCT,
+      })
+    );
+  });
+
   it('offers nothing for an argument it does not search, and nothing when a search fails', async () => {
     const byName = jest.fn().mockRejectedValue(new Error('down'));
 
@@ -183,6 +214,39 @@ describe('resolveAlertAiArgumentLabels', () => {
         },
       },
     });
+  });
+
+  it('resolves saved product IDs even after the product is renamed', async () => {
+    (searchQuery as jest.Mock).mockResolvedValue({
+      hits: {
+        hits: [
+          {
+            _source: {
+              id: 'product-id',
+              fullyQualifiedName: 'new-name',
+              displayName: 'Renamed Product',
+            },
+          },
+        ],
+      },
+    });
+
+    await expect(
+      resolveAlertAiArgumentLabels('dataProductIdList', ['product-id'])
+    ).resolves.toEqual([{ id: 'product-id', label: 'Renamed Product' }]);
+    expect(searchQuery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        searchIndex: SearchIndex.DATA_PRODUCT,
+        queryFilter: {
+          query: {
+            bool: {
+              should: [{ term: { id: 'product-id' } }],
+              minimum_should_match: 1,
+            },
+          },
+        },
+      })
+    );
   });
 
   it('skips the lookup when the value already is its label, or there is nothing to resolve', async () => {

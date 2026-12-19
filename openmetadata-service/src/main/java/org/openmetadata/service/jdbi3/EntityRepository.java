@@ -4883,7 +4883,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       updated.setId(original.getId());
       carryCreationAudit(original, updated);
       updated.setVersion(nextVersion(original.getVersion()));
-      updated.setChangeDescription(importChangeDescription(original));
+      updated.setChangeDescription(importChangeDescription(original, updated));
       updated.setIncrementalChangeDescription(null);
       updated.setUpdatedBy(updatedBy);
       updated.setUpdatedAt(System.currentTimeMillis());
@@ -4973,14 +4973,39 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * The change description of an imported entity. It follows the stored version, so an edit in the
    * same session consolidates against that version, and it keeps the per-field change summary.
    */
-  private ChangeDescription importChangeDescription(T original) {
+  private ChangeDescription importChangeDescription(T original, T updated) {
     ChangeSummaryMap changeSummary =
         Optional.ofNullable(original.getChangeDescription())
             .map(ChangeDescription::getChangeSummary)
             .orElse(null);
-    return new ChangeDescription()
-        .withPreviousVersion(original.getVersion())
-        .withChangeSummary(changeSummary);
+    ChangeDescription change =
+        new ChangeDescription()
+            .withPreviousVersion(original.getVersion())
+            .withChangeSummary(changeSummary);
+    if (supportsDataProducts) {
+      // The import replaces relationship rows without running the field updater.
+      recordImportedDataProductChanges(
+          change,
+          EntityUpdater.getEntityReferences(original.getDataProducts()),
+          EntityUpdater.getEntityReferences(updated.getDataProducts()));
+    }
+    return change;
+  }
+
+  private static void recordImportedDataProductChanges(
+      ChangeDescription change, List<EntityReference> before, List<EntityReference> after) {
+    List<EntityReference> added =
+        diffLists(
+            after, before, EntityReference::getId, EntityReference::getId, Function.identity());
+    List<EntityReference> removed =
+        diffLists(
+            before, after, EntityReference::getId, EntityReference::getId, Function.identity());
+    if (!added.isEmpty()) {
+      fieldAdded(change, FIELD_DATA_PRODUCTS, JsonUtils.pojoToJson(added));
+    }
+    if (!removed.isEmpty()) {
+      fieldDeleted(change, FIELD_DATA_PRODUCTS, JsonUtils.pojoToJson(removed));
+    }
   }
 
   /**

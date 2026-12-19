@@ -64,6 +64,11 @@ class AlertCatalogTest {
             Map.entry("filterByEventType", "matchAnyEventType(${eventTypeList})"),
             Map.entry("filterByUpdaterName", "matchUpdatedBy(${updateByUserList})"),
             Map.entry("filterByFieldChange", "matchAnyFieldChange(${fieldChangeList})"),
+            Map.entry(
+                "filterByAnyDataProductMembershipChange", "matchDataProductMembershipChange()"),
+            Map.entry(
+                "filterBySelectedDataProductMembershipChange",
+                "matchDataProductMembershipChangeFor(${dataProductIdList})"),
             Map.entry("filterByDomain", "matchAnyDomain(${domainList})"),
             Map.entry("filterByMentionedName", "matchConversationUser(${userList})"),
             Map.entry(

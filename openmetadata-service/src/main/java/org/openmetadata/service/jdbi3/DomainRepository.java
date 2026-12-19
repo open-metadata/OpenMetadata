@@ -68,7 +68,9 @@ import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedField
 import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedFieldResult;
 import org.openmetadata.service.search.PropagationDescriptor;
 import org.openmetadata.service.search.QueryFilterBuilder;
+import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
@@ -716,6 +718,7 @@ public class DomainRepository extends EntityRepository<Domain> {
   // otherwise grant a former member its assets.
   @Override
   protected DeleteLifecycle beginDeleteLifecycle(Domain domain, String deletedBy) {
+    ChangeActor actor = ChangeActor.recorded(deletedBy, ImpersonationContext.getImpersonatedBy());
     DeleteLifecycle usersLifecycle = evictingUsersLifecycle(domain, deletedBy);
     // Closes after the domain's edges are deleted (or the delete failed and will roll back), so
     // the assets captured in entitySpecificCleanup are reconciled against what they now inherit,
@@ -725,7 +728,7 @@ public class DomainRepository extends EntityRepository<Domain> {
         List<EntityReference> assets =
             assetsToReconcileByDeletedDomain.get().remove(domain.getId());
         if (assets != null) {
-          dataProductRepository().reconcileAssetsOfDeletedDomain(assets);
+          dataProductRepository().reconcileAssetsOfDeletedDomain(assets, actor);
         }
       }
     };
