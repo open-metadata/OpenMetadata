@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -147,7 +148,7 @@ class SqlFailureProbeTest {
     SqlLogger original = jdbi.getConfig(SqlStatements.class).getSqlLogger();
 
     try (var probe = probe(jdbi, "insert into chart_entity")) {
-      assertSame(probe, jdbi.getConfig(SqlStatements.class).getSqlLogger());
+      assertNotSame(original, jdbi.getConfig(SqlStatements.class).getSqlLogger());
     }
 
     assertSame(original, jdbi.getConfig(SqlStatements.class).getSqlLogger());

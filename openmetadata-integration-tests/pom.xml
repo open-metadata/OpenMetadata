@@ -629,7 +629,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -840,7 +840,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1053,7 +1053,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1265,7 +1265,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1476,7 +1476,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -1687,7 +1687,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -1916,7 +1916,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -2135,7 +2135,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>true</enableRdf>
                     <databaseType>postgres</databaseType>

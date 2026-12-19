@@ -17,9 +17,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
-import org.junit.jupiter.api.parallel.Resources;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
@@ -1501,7 +1499,6 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
    * non-root descendants when no service prefix narrows the candidate set.
    */
   @Test
-  @ResourceLock(value = Resources.GLOBAL, mode = ResourceAccessMode.READ_WRITE)
   void test_rootListing_withoutServiceFilter_returnsRootsAcrossAllServices(TestNamespace ns) {
     // Two distinct services. Each gets a root container and a child container so we can
     // assert the listing covers both services and excludes children regardless of which
@@ -1521,20 +1518,26 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
     Container rootB = createEntity(rootBRequest);
     Container childB = createChild(ns, serviceB, rootB, "noservice_childB");
 
-    // ListParams with root=true but no service filter. Pagination: ask for a large page
-    // so both roots fit even if the tenant has unrelated rows from earlier tests.
-    ListParams params = new ListParams();
-    params.addFilter("root", "true");
-    params.setLimit(1000);
-
-    ListResponse<Container> rootContainers = SdkClients.adminClient().containers().list(params);
-    assertNotNull(rootContainers);
-    assertNotNull(rootContainers.getData());
-
-    Set<UUID> ids =
-        rootContainers.getData().stream()
-            .map(Container::getId)
-            .collect(java.util.stream.Collectors.toSet());
+    // Walk all pages of ?root=true (no service filter) so concurrent tests adding unrelated
+    // containers cannot push rootA/rootB past the first page.
+    Set<UUID> ids = new HashSet<>();
+    String after = null;
+    for (int page = 0; page < 50; page++) {
+      ListParams params = new ListParams();
+      params.addFilter("root", "true");
+      params.setLimit(1000);
+      if (after != null) {
+        params.setAfter(after);
+      }
+      ListResponse<Container> rootContainers = SdkClients.adminClient().containers().list(params);
+      assertNotNull(rootContainers);
+      assertNotNull(rootContainers.getData());
+      rootContainers.getData().forEach(container -> ids.add(container.getId()));
+      after = rootContainers.getPaging() == null ? null : rootContainers.getPaging().getAfter();
+      if (after == null) {
+        break;
+      }
+    }
 
     assertTrue(
         ids.contains(rootA.getId()),
