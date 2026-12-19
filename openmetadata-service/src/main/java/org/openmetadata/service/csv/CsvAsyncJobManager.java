@@ -18,6 +18,9 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -66,6 +69,7 @@ public final class CsvAsyncJobManager {
           BackgroundJob.JobType.AUDIT_EXPORT.name());
   private static volatile BackgroundJobLimitsConfiguration jobLimits =
       new BackgroundJobLimitsConfiguration();
+  private static final int IMPORT_RESULT_COMPRESS_THRESHOLD_CHARS = 64 * 1024;
   private static final int DEFAULT_LOG_LIMIT = 100;
 
   // Retention. The per-user cap is the hard bound on how much export payload the
@@ -202,12 +206,29 @@ public final class CsvAsyncJobManager {
    * fetched once by the client, not pushed through the websocket relay on every pod.
    */
   public CsvImportResult getImportResult(String jobId) {
-    Long id = lookupIdOrNull(jobId);
+    final Long id = lookupIdOrNull(jobId);
+    final CsvImportResult parsed;
     if (id == null) {
-      return null;
+      parsed = null;
+    } else {
+      final String result = dao.findCsvJobResultById(id);
+      parsed = nullOrEmpty(result) ? null : decodeImportResult(result);
     }
-    String result = dao.findCsvJobResultById(id);
-    return nullOrEmpty(result) ? null : JsonUtils.readValue(result, CsvImportResult.class);
+    return parsed;
+  }
+
+  private static CsvImportResult decodeImportResult(final String stored) {
+    final String json;
+    if (CsvExportPayload.isCompressed(stored)) {
+      try (InputStream stream = CsvExportPayload.decompress(stored)) {
+        json = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+      } catch (IOException e) {
+        throw new UncheckedIOException("Failed to decompress CSV import result", e);
+      }
+    } else {
+      json = stored;
+    }
+    return JsonUtils.readValue(json, CsvImportResult.class);
   }
 
   private CsvAsyncJob insertExportJob(
@@ -277,7 +298,12 @@ public final class CsvAsyncJobManager {
     int progress =
         result.getNumberOfRowsProcessed() == null ? 0 : result.getNumberOfRowsProcessed();
     int total = progress;
-    completeJob(jobId, JsonUtils.pojoToJson(result), message, progress, total);
+    final String json = JsonUtils.pojoToJson(result);
+    final String payload =
+        json.length() >= IMPORT_RESULT_COMPRESS_THRESHOLD_CHARS
+            ? CsvExportPayload.compress(json)
+            : json;
+    completeJob(jobId, payload, message, progress, total);
   }
 
   // The compressed CSV lives in the job row so any server can serve the download —
