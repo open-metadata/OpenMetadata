@@ -43,6 +43,7 @@ import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.csv.CsvExportPayload;
 import org.openmetadata.service.csv.CsvExportSpool;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
 import org.openmetadata.service.ontology.OntologyChangeSetReadAccess;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.AuthorizationException;
@@ -143,21 +144,31 @@ public class AuditLogResource {
     // Authorization: service-level, entity-level, or global based on filters provided
     UUID changeSetId = authorizeAuditLogAccess(securityContext, serviceName, entityType, entityFqn);
 
-    return repository.list(
-        userName,
-        actorType,
-        serviceName,
-        entityType,
-        entityFqn,
-        eventType,
-        startTs,
-        endTs,
-        searchTerm,
-        limit,
-        before,
-        after,
-        readsUserEmails(securityContext),
-        changeSetId);
+    ResultList<AuditLogEntry> entries =
+        repository.list(
+            userName,
+            actorType,
+            serviceName,
+            entityType,
+            entityFqn,
+            eventType,
+            startTs,
+            endTs,
+            searchTerm,
+            limit,
+            before,
+            after,
+            readsUserEmails(securityContext),
+            changeSetId);
+    // View access to a term opens its entries, not the entities its property values name. Whoever
+    // holds the audit-log permission reads every event as it was recorded.
+    if (!holdsAuditLogPermission(securityContext)) {
+      GlossaryTermPropertyVisibility.eventRedaction(authorizer, securityContext)
+          .ifPresent(
+              redaction ->
+                  entries.getData().forEach(entry -> repository.showThrough(entry, redaction)));
+    }
+    return entries;
   }
 
   private static boolean readsUserEmails(SecurityContext securityContext) {

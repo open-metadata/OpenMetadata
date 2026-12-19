@@ -19,6 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Answers.CALLS_REAL_METHODS;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
@@ -39,14 +41,20 @@ import static org.openmetadata.service.search.SearchIndexRetryQueue.STATUS_PENDI
 import es.co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
@@ -58,6 +66,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.BulkSink;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
+import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 
@@ -208,6 +217,40 @@ class SearchIndexRetryWorkerTest {
     verify(searchClient).deleteEntity("topic_search_index_staged", entityId);
   }
 
+  @Test
+  void aWorkerKeepsPollingAfterAnOutOfMemoryError() throws InterruptedException {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO retryQueueDAO = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(retryQueueDAO);
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    final SearchClient searchClient = mock(SearchClient.class);
+    when(searchRepository.getSearchClient()).thenReturn(searchClient);
+    when(searchClient.isClientAvailable()).thenReturn(true);
+    final AtomicReference<Thread> failedThread = new AtomicReference<>();
+    final CountDownLatch polledAgain = new CountDownLatch(1);
+    when(retryQueueDAO.claimPending(anyInt(), anyInt(), anyInt()))
+        .thenAnswer(
+            ignored -> {
+              if (failedThread.compareAndSet(null, Thread.currentThread())) {
+                throw new OutOfMemoryError("Java heap space");
+              }
+              if (failedThread.get() == Thread.currentThread()) {
+                polledAgain.countDown();
+              }
+              return List.of();
+            });
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, searchRepository);
+
+    retryWorker.start();
+    try {
+      assertTrue(
+          polledAgain.await(20, TimeUnit.SECONDS), "the worker that hit the error must poll again");
+    } finally {
+      retryWorker.stop();
+    }
+  }
+
   /** A live chunk delete the cluster refused reaches the queue, and the retry replays it. */
   @Test
   void aRetryOfAnEntityThatIsGoneRemovesItsChunks() throws Exception {
@@ -302,6 +345,68 @@ class SearchIndexRetryWorkerTest {
         0,
         null,
         "claim");
+  }
+
+  /** A retried entity's chunks get its current access fields, read with its inherited values. */
+  @Test
+  void aRetryRewritesTheChunkAccessFieldsOfAnEmbeddedEntityOnly() {
+    SearchRepository searchRepository = mock(SearchRepository.class);
+    VectorIndexService vectorService = mock(VectorIndexService.class);
+    when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
+    when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
+    SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(mock(CollectionDAO.class), searchRepository);
+    EntityInterface<?> embedded = table(false);
+    EntityInterface<?> softDeleted = table(true);
+    Table loaded = new Table().withId(embedded.getId()).withName("orders");
+
+    List<Object> rewritten = new ArrayList<>();
+    when(vectorService.refreshChunkAccess(anyList(), any(Function.class)))
+        .thenAnswer(
+            call -> {
+              Function<List<UUID>, List<?>> read = call.getArgument(1);
+              rewritten.addAll(read.apply(call.getArgument(0)));
+              return VectorIndexService.ChunkAccessRefresh.NONE;
+            });
+    try (MockedStatic<ChildChunkAccessRefresh> loads =
+            mockStatic(ChildChunkAccessRefresh.class, CALLS_REAL_METHODS);
+        MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entities.when(() -> Entity.isVectorEmbeddable(any())).thenReturn(true);
+      loads
+          .when(
+              () ->
+                  ChildChunkAccessRefresh.loadWithInheritedFields(
+                      Entity.TABLE, List.of(embedded.getId())))
+          .thenAnswer(call -> List.of(loaded));
+
+      retryWorker.refreshChunkAccess(embedded);
+      retryWorker.refreshChunkAccess(softDeleted);
+      retryWorker.refreshChunkAccess(null);
+    }
+
+    assertEquals(List.of(loaded), rewritten);
+    verify(vectorService, times(1)).refreshChunkAccess(anyList(), any(Function.class));
+  }
+
+  @Test
+  void aRetryLeavesChunksAloneWhileVectorSearchIsOff() {
+    SearchRepository searchRepository = mock(SearchRepository.class);
+    VectorIndexService vectorService = mock(VectorIndexService.class);
+    when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
+    when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(false);
+    SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(mock(CollectionDAO.class), searchRepository);
+
+    retryWorker.refreshChunkAccess(table(false));
+
+    verify(vectorService, never()).refreshChunkAccess(anyList(), any(Function.class));
+  }
+
+  private static EntityInterface<?> table(boolean deleted) {
+    EntityInterface<?> table = entity(deleted);
+    EntityReference reference = new EntityReference().withId(table.getId()).withType(Entity.TABLE);
+    when(table.getEntityReference()).thenReturn(reference);
+    return table;
   }
 
   private static EntityInterface<?> entity(boolean deleted) {

@@ -271,6 +271,7 @@ class OntologyChangeApplicationServiceTest {
             new BindingWrite(caller, ontologyId, binding, true)),
         bindingWrites);
     assertEquals(1, applied.getApplicationResult().getResults().size());
+    assertEquals(ontologyId, transaction.getLastChangeSet().getOntology().getId());
   }
 
   @Test
@@ -363,11 +364,13 @@ class OntologyChangeApplicationServiceTest {
     private boolean active;
     private int executionCount;
     private int runs = 1;
+    private OntologyChangeSet lastChangeSet;
 
     @Override
     public PutResponse<OntologyChangeSet> execute(
-        final Supplier<PutResponse<OntologyChangeSet>> work) {
+        final OntologyChangeSet changeSet, final Supplier<PutResponse<OntologyChangeSet>> work) {
       PutResponse<OntologyChangeSet> result = null;
+      lastChangeSet = changeSet;
       active = true;
       executionCount++;
       try {
@@ -391,6 +394,10 @@ class OntologyChangeApplicationServiceTest {
 
     private int getExecutionCount() {
       return executionCount;
+    }
+
+    private OntologyChangeSet getLastChangeSet() {
+      return lastChangeSet;
     }
   }
 }

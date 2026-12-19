@@ -40,6 +40,7 @@ import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.Entity.EntityList;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
 import org.openmetadata.service.jdbi3.ChangeEventRepository;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.Authorizer;
@@ -183,6 +184,9 @@ public class EventResource {
       page.setData(visible);
       page.getPaging().setTotal(visible.size());
     }
+    // An event records what its write stored; a bot reads it as it would read the entity.
+    GlossaryTermPropertyVisibility.eventRedaction(authorizer, securityContext)
+        .ifPresent(redaction -> page.setData(page.getData().stream().map(redaction).toList()));
     return page;
   }
 }

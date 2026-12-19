@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+/* eslint-disable openmetadata-imports/no-lower-layer-page-imports -- a type that still lives in its page module */
 import { AssetsOfEntity } from '../../../enums/Assets.enum';
 import { EntityType } from '../../../enums/entity.enum';
 import { Classification } from '../../../generated/entity/classification/classification';
@@ -18,6 +19,7 @@ import { APICollection } from '../../../generated/entity/data/apiCollection';
 import { APIEndpoint } from '../../../generated/entity/data/apiEndpoint';
 import { Chart } from '../../../generated/entity/data/chart';
 import { Container } from '../../../generated/entity/data/container';
+import { ContextFile } from '../../../generated/entity/data/contextFile';
 import { Dashboard } from '../../../generated/entity/data/dashboard';
 import { DashboardDataModel } from '../../../generated/entity/data/dashboardDataModel';
 import { Database } from '../../../generated/entity/data/database';
@@ -50,6 +52,7 @@ import { StorageService } from '../../../generated/entity/services/storageServic
 import { Team } from '../../../generated/entity/teams/team';
 import { User } from '../../../generated/entity/teams/user';
 import { KnowledgePage } from '../../../interface/knowledge-center.interface';
+
 import { QueryFilterInterface } from '../../../pages/ExplorePage/ExplorePage.interface';
 
 export interface AssetSelectionModalProps {
@@ -137,4 +140,5 @@ export type MapPatchAPIResponse = {
   [EntityType.SPREADSHEET]: Spreadsheet;
   [EntityType.WORKSHEET]: Worksheet;
   [EntityType.KNOWLEDGE_PAGE]: KnowledgePage;
+  [EntityType.CONTEXT_FILE]: ContextFile;
 };

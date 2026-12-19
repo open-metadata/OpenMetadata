@@ -41,7 +41,7 @@ class ELKLayout {
     'elk.spacing.edgeNode': '48',
     'elk.spacing.nodeNode': '110',
     'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
-    'elk.layered.crossingMinimization.semiInteractive': 'true',
+    'elk.layered.considerModelOrder.strategy': 'PREFER_NODES',
     'elk.layered.mergeEdges': 'false',
     'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
     'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',

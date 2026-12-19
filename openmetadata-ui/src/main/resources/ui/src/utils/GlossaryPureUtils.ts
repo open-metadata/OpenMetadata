@@ -283,6 +283,7 @@ export const glossaryTermTableColumnsWidth = () => {
     descriptionMax: 480,
     reviewers: 200,
     synonyms: 200,
+    properties: 160,
     owners: 220,
     // Wide enough for the one-line proposal status: badge, proposer, confidence and time.
     status: 432,
@@ -381,3 +382,7 @@ export const isAiGeneratedDraft = (
 ): boolean =>
   term.provider === ProviderType.Automation &&
   AWAITING_DECISION.has(term.entityStatus ?? EntityStatus.Approved);
+
+/** The entity type a glossary header shows: the glossary itself or one of its terms. */
+export const getGlossaryEntityType = (isGlossary: boolean) =>
+  isGlossary ? EntityType.GLOSSARY : EntityType.GLOSSARY_TERM;

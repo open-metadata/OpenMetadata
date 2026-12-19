@@ -90,6 +90,7 @@ import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.rdf.translator.JsonLdTranslator;
 import org.openmetadata.service.rdf.translator.ReferenceScope;
 import org.openmetadata.service.security.Authorizer;
@@ -277,7 +278,10 @@ class SparqlQueryToolPolicyPushdownTest {
                         Map.of(
                             "query",
                             "SELECT ?s WHERE { ?s a <https://open-metadata.org/ontology/DataAsset> }")));
-        assertTrue(rejected.getMessage() != null && !rejected.getMessage().isBlank());
+        assertTrue(
+            rejected.getMessage().contains(RdfPolicyFilterUnavailableException.CALLER_MESSAGE),
+            rejected.getMessage());
+        assertFalse(rejected.getMessage().contains(POLICY_AST_HEADER), rejected.getMessage());
       } finally {
         SubjectCache.invalidateUser(aliceUser.getName());
       }
@@ -408,7 +412,8 @@ class SparqlQueryToolPolicyPushdownTest {
   private static String queryFixtures(Model fixtures, String sparql, AccessScope scope)
       throws IOException {
     String policy =
-        ListAccess.forFuseki(scope.subjectOrNull(), List.of(MetadataOperation.VIEW_BASIC)).query();
+        ListAccess.forFuseki(scope.subjectOrNull(), List.of(MetadataOperation.VIEW_BASIC), false)
+            .query();
     Model visible = filterGraphByPolicyAst(fixtures, policy);
     Dataset dataset = DatasetFactory.create(visible);
     dataset.addNamedModel(BASE_URI + "graph/knowledge", visible);

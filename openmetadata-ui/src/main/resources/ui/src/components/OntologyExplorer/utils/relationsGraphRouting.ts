@@ -101,8 +101,90 @@ const segmentHitsRect = (a: Point, b: Point, rect: Rect): boolean => {
   return true;
 };
 
-const curveHitsRect = (curve: Point[], rect: Rect): boolean =>
-  curve.some((point, i) => i > 0 && segmentHitsRect(curve[i - 1], point, rect));
+interface Curve {
+  points: Point[];
+  bounds: Rect;
+}
+
+function boundsOf(rects: Rect[]): Rect {
+  const bounds = {
+    left: Infinity,
+    top: Infinity,
+    right: -Infinity,
+    bottom: -Infinity,
+  };
+  for (const rect of rects) {
+    bounds.left = Math.min(bounds.left, rect.left);
+    bounds.top = Math.min(bounds.top, rect.top);
+    bounds.right = Math.max(bounds.right, rect.right);
+    bounds.bottom = Math.max(bounds.bottom, rect.bottom);
+  }
+
+  return bounds;
+}
+
+// Keep touching boxes: even a tangent counts as a collision in the segment test.
+function disjoint(a: Rect, b: Rect) {
+  return (
+    a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom
+  );
+}
+
+function spatialIndex<T extends { bounds: Rect }>(
+  items: T[]
+): (area: Rect, hit: (item: T) => boolean) => number {
+  const bounds = boundsOf(items.map((item) => item.bounds));
+  if (items.length <= 8) {
+    return (area, hit) =>
+      disjoint(area, bounds)
+        ? 0
+        : items.reduce(
+            (count, item) =>
+              count + Number(!disjoint(area, item.bounds) && hit(item)),
+            0
+          );
+  }
+  const axis =
+    bounds.right - bounds.left > bounds.bottom - bounds.top ? 'left' : 'top';
+  items.sort((a, b) => a.bounds[axis] - b.bounds[axis]);
+  const mid = Math.floor(items.length / 2);
+  const left = spatialIndex(items.slice(0, mid));
+  const right = spatialIndex(items.slice(mid));
+
+  return (area, hit) =>
+    disjoint(area, bounds) ? 0 : left(area, hit) + right(area, hit);
+}
+
+// Reject segments whose endpoints are both outside the same side of the box.
+// Long diagonal curves can have overlapping bounds even when most segments are far away.
+function sameSide(a: Point, b: Point, rect: Rect) {
+  const outsideX =
+    (a[0] < rect.left && b[0] < rect.left) ||
+    (a[0] > rect.right && b[0] > rect.right);
+  const outsideY =
+    (a[1] < rect.top && b[1] < rect.top) ||
+    (a[1] > rect.bottom && b[1] > rect.bottom);
+
+  return outsideX || outsideY;
+}
+
+function curveHitsRect({ points }: Curve, rect: Rect) {
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    if (!sameSide(a, b, rect) && segmentHitsRect(a, b, rect)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function curveBounds(points: Point[]) {
+  return boundsOf(
+    points.map(([x, y]) => ({ left: x, right: x, top: y, bottom: y }))
+  );
+}
 
 // Where G6 attaches an edge to a rect node: the border point facing `toward`.
 const borderPoint = (node: RoutingNode, toward: Point): Point => {
@@ -125,7 +207,7 @@ const sampleCurve = (
   source: RoutingNode,
   target: RoutingNode,
   curveOffset: number
-): Point[] => {
+): Curve => {
   const start = borderPoint(source, [target.x, target.y]);
   const end = borderPoint(target, [source.x, source.y]);
   const dx = end[0] - start[0];
@@ -136,7 +218,7 @@ const sampleCurve = (
     start[1] + dy / 2 - (curveOffset * dx) / length,
   ];
 
-  return Array.from({ length: CURVE_SAMPLES + 1 }, (_, i) => {
+  const points = Array.from({ length: CURVE_SAMPLES + 1 }, (_, i): Point => {
     const t = i / CURVE_SAMPLES;
     const u = 1 - t;
 
@@ -145,6 +227,8 @@ const sampleCurve = (
       u * u * start[1] + 2 * u * t * control[1] + t * t * end[1],
     ];
   });
+
+  return { points, bounds: curveBounds(points) };
 };
 
 // G6 places a label at a fraction of the path's length, not of the curve
@@ -189,15 +273,16 @@ export function routeRelationsGraphEdges(
       nodeById.has(edge.target)
   );
 
+  const obstacles = spatialIndex(
+    nodes.map((node) => ({
+      id: node.id,
+      bounds: toRect(node.x, node.y, node.width, node.height, NODE_CLEARANCE),
+    }))
+  );
   const curveOffsets = new Map<string, number>();
   routable.forEach((edge) => {
     const source = nodeById.get(edge.source) as RoutingNode;
     const target = nodeById.get(edge.target) as RoutingNode;
-    const obstacles = nodes
-      .filter((node) => node.id !== edge.source && node.id !== edge.target)
-      .map((node) =>
-        toRect(node.x, node.y, node.width, node.height, NODE_CLEARANCE)
-      );
     // Segments, not sample points: a long edge can cross a term between two
     // samples, so a point-only test would wrongly keep it straight.
     // When no bend clears every term (a long edge across a busy grid), keep
@@ -205,9 +290,13 @@ export function routeRelationsGraphEdges(
     let best = { offset: 0, hits: Infinity };
     for (const candidate of CURVE_OFFSETS) {
       const curve = sampleCurve(source, target, candidate);
-      const hits = obstacles.filter((rect) =>
-        curveHitsRect(curve, rect)
-      ).length;
+      const hits = obstacles(
+        curve.bounds,
+        (item) =>
+          item.id !== edge.source &&
+          item.id !== edge.target &&
+          curveHitsRect(curve, item.bounds)
+      );
       if (hits < best.hits) {
         best = { offset: candidate, hits };
       }
@@ -228,6 +317,18 @@ export function routeRelationsGraphEdges(
       ),
     ])
   );
+  // Short spans give a tighter bound for diagonal edges without indexing every sample.
+  const spans = spatialIndex(
+    Array.from(curves, ([id, { points }]) => {
+      const parts = [];
+      for (let start = 0; start < points.length - 1; start += 4) {
+        const part = points.slice(start, start + 5);
+        parts.push({ id, points: part, bounds: curveBounds(part) });
+      }
+
+      return parts;
+    }).flat()
+  );
   const nodeRects = nodes.map((node) =>
     toRect(node.x, node.y, node.width, node.height, LABEL_GAP)
   );
@@ -240,17 +341,25 @@ export function routeRelationsGraphEdges(
     return Math.hypot(target.x - source.x, target.y - source.y);
   };
 
-  // ponytail: every candidate is tested against every other curve, O(E² × 9 × 32);
-  // fine for a glossary's few hundred edges, use a spatial index beyond that.
-  const placementCost = (edgeId: string, rect: Rect): number => {
+  const placementCost = (
+    edgeId: string,
+    rect: Rect,
+    bestCost: number
+  ): number => {
     const hardOverlaps =
       nodeRects.filter((nodeRect) => overlaps(rect, nodeRect)).length +
       placedLabels.filter((label) => overlaps(rect, label)).length;
-    let crossings = 0;
-    curves.forEach((curve, otherId) => {
-      if (otherId !== edgeId && curveHitsRect(curve, rect)) {
-        crossings++;
+    if (hardOverlaps * LABEL_OVERLAP_COST >= bestCost) {
+      return bestCost;
+    }
+    const seen = new Set([edgeId]);
+    const crossings = spans(rect, (span) => {
+      if (seen.has(span.id) || !curveHitsRect(span, rect)) {
+        return false;
       }
+      seen.add(span.id);
+
+      return true;
     });
 
     return hardOverlaps * LABEL_OVERLAP_COST + crossings;
@@ -266,9 +375,9 @@ export function routeRelationsGraphEdges(
 
         return;
       }
-      const curve = curves.get(edge.id) as Point[];
+      const curve = curves.get(edge.id) as Curve;
       const labelRectAt = (ratio: number): Rect => {
-        const [x, y] = pointAtLengthRatio(curve, ratio);
+        const [x, y] = pointAtLengthRatio(curve.points, ratio);
 
         return toRect(
           x + (edge.labelOffsetX ?? 0),
@@ -280,7 +389,7 @@ export function routeRelationsGraphEdges(
       };
       let best = { ratio: 0.5, cost: Infinity };
       for (const ratio of LABEL_RATIOS) {
-        const cost = placementCost(edge.id, labelRectAt(ratio));
+        const cost = placementCost(edge.id, labelRectAt(ratio), best.cost);
         if (cost < best.cost) {
           best = { ratio, cost };
         }

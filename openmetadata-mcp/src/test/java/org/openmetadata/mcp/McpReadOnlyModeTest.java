@@ -21,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -111,6 +112,50 @@ class McpReadOnlyModeTest {
   @Test
   void aReadToolStillRunsInReadOnlyMode() {
     assertSame(SUCCESS, callInReadOnlyMode(succeedingToolContext(), "search_metadata"));
+  }
+
+  @Test
+  void aCallOverTheUsersToolCallLimitIsRefusedWithARetryHint() {
+    DefaultToolContext toolContext = succeedingToolContext();
+    McpServer server = new McpServer(toolContext, new DefaultPromptsContext());
+    MCPConfiguration oneCallAMinute = new MCPConfiguration().withToolCallsPerMinute(1);
+
+    McpSchema.CallToolResult first = call(server, SEARCH_METADATA, oneCallAMinute);
+    McpSchema.CallToolResult second = call(server, SEARCH_METADATA, oneCallAMinute);
+
+    assertSame(SUCCESS, first);
+    assertTrue(second.isError(), "the second call in the minute is over the limit");
+    assertEquals(429, ((Map<?, ?>) second.structuredContent()).get("statusCode"));
+    assertTrue(second.content().toString().contains("Try again in a minute"));
+    verify(toolContext, times(1)).callToolWithMetadata(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void aTextBlockADistributionWritesItselfLosesItsHiddenCharacters() {
+    DefaultToolContext toolContext = mock(DefaultToolContext.class);
+    McpSchema.CallToolResult written =
+        McpSchema.CallToolResult.builder()
+            .content(
+                List.of(McpSchema.TextContent.builder("Orders\u202E\uDB40\uDC48 table").build()))
+            .isError(false)
+            .build();
+    when(toolContext.callToolWithMetadata(any(), any(), any(), any(), any()))
+        .thenReturn(new DefaultToolContext.CallToolOutcome(written, 1L, null));
+
+    McpSchema.CallToolResult result =
+        call(new McpServer(toolContext, new DefaultPromptsContext()), SEARCH_METADATA, null);
+
+    assertEquals("Orders table", ((McpSchema.TextContent) result.content().getFirst()).text());
+  }
+
+  @Test
+  void aZeroToolCallLimitNeverRefuses() {
+    McpServer server = new McpServer(succeedingToolContext(), new DefaultPromptsContext());
+    MCPConfiguration unlimited = new MCPConfiguration().withToolCallsPerMinute(0);
+
+    for (int call = 0; call < 3; call++) {
+      assertSame(SUCCESS, call(server, SEARCH_METADATA, unlimited));
+    }
   }
 
   @Test
