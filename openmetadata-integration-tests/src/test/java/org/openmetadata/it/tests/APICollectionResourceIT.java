@@ -10,10 +10,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.APIServiceTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateAPICollection;
@@ -52,31 +55,40 @@ public class APICollectionResourceIT extends BaseEntityIT<APICollection, CreateA
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("APICollectionResourceIT");
+  private static ApiService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = APIServiceTestFactory.createRest(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
 
   @Override
   protected CreateAPICollection createMinimalRequest(TestNamespace ns) {
-    ApiService service = APIServiceTestFactory.createRest(ns);
-
     return new CreateAPICollection()
         .withName(ns.prefix("apicollection"))
         .withDescription("Test API collection created by integration test")
-        .withService(service.getFullyQualifiedName())
+        .withService(sharedService.getFullyQualifiedName())
         .withEndpointURL(URI.create("https://localhost:8585/api/v1/users"));
   }
 
   @Override
   protected CreateAPICollection createRequest(String name, TestNamespace ns) {
-    ApiService service = APIServiceTestFactory.createRest(ns);
-
     // Use a safe URL - don't embed the name in the URL as it may contain invalid characters
     String safeId = UUID.randomUUID().toString().substring(0, 8);
     return new CreateAPICollection()
         .withName(name)
         .withDescription("Test API collection")
-        .withService(service.getFullyQualifiedName())
+        .withService(sharedService.getFullyQualifiedName())
         .withEndpointURL(URI.create("https://localhost:8585/api/v1/endpoint-" + safeId));
   }
 

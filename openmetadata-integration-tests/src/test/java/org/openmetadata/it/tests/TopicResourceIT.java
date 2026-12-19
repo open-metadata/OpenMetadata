@@ -15,11 +15,14 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateTopic;
@@ -69,17 +72,28 @@ public class TopicResourceIT extends BaseEntityIT<Topic, CreateTopic> {
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TopicResourceIT");
+  private static MessagingService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = MessagingServiceTestFactory.createKafka(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
 
   @Override
   protected CreateTopic createMinimalRequest(TestNamespace ns) {
-    MessagingService service = MessagingServiceTestFactory.createKafka(ns);
-
     CreateTopic request = new CreateTopic();
     request.setName(ns.prefix("topic"));
-    request.setService(service.getFullyQualifiedName());
+    request.setService(sharedService.getFullyQualifiedName());
     request.setPartitions(1);
     request.setDescription("Test topic created by integration test");
 
@@ -88,11 +102,9 @@ public class TopicResourceIT extends BaseEntityIT<Topic, CreateTopic> {
 
   @Override
   protected CreateTopic createRequest(String name, TestNamespace ns) {
-    MessagingService service = MessagingServiceTestFactory.createKafka(ns);
-
     CreateTopic request = new CreateTopic();
     request.setName(name);
-    request.setService(service.getFullyQualifiedName());
+    request.setService(sharedService.getFullyQualifiedName());
     request.setPartitions(1);
 
     return request;

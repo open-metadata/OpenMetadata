@@ -88,11 +88,12 @@ const GlossaryTermsV1 = ({
   const isAiMode = useIsAiMode();
   const assetTabRef = useRef<AssetsTabRef>(null);
   const [assetModalVisible, setAssetModalVisible] = useState(false);
-  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
-    EntityType.GLOSSARY_TERM,
-    glossaryTerm.fullyQualifiedName,
-    { enabled: !isVersionView }
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(
+      EntityType.GLOSSARY_TERM,
+      glossaryTerm.fullyQualifiedName,
+      { enabled: !isVersionView }
+    );
   const [assetCount, setAssetCount] = useState<number>(0);
   const [previewAsset, setPreviewAsset] =
     useState<EntityDetailsObjectInterface>();
@@ -187,6 +188,7 @@ const GlossaryTermsV1 = ({
       handleAssetClick,
       handleAssetSave,
       getEntityFeedCount,
+      handleFeedCount,
       refreshActiveGlossaryTerm,
       setAssetModalVisible,
       setPreviewAsset,
@@ -206,6 +208,7 @@ const GlossaryTermsV1 = ({
     assetCount,
     feedCount.conversationCount,
     feedCount.totalTasksCount,
+    handleFeedCount,
     isSummaryPanelOpen,
     isVersionView,
     assetPermissions,

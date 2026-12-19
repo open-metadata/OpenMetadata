@@ -21,6 +21,7 @@
   prerequisite and **not** provided here).
 - **Baseline:** source rechecked on this branch 2026-09-16 (main tip; Java 21, Maven 3.9,
   Docker available). File/line references below are against that tree.
+- **See also:** ADR:2026-12-17-a-fuseki-without-the-policy-filter-is-reported-and-graph-reads-fail-closed (additional configuration error code).
 
 ## Context
 

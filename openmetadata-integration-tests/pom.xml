@@ -300,15 +300,14 @@
   </dependencies>
   <build>
     <plugins>
-      <!-- The parent's surefire includes cover org.openmetadata.service.* packages, where ITs that
-           need package-private access live; they run only in the failsafe lanes. -->
+      <!-- All tests in this module (*IT.java and *Test.java) execute under maven-failsafe-plugin.
+           Skip surefire so mvn verify does not launch a zero-test JUnit session that boots and
+           tears down TestSuiteBootstrap containers before failsafe starts. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
-          <excludes>
-            <exclude>**/*IT.java</exclude>
-          </excludes>
+          <skip>true</skip>
         </configuration>
       </plugin>
       <plugin>
@@ -629,7 +628,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -840,7 +839,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1053,7 +1052,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1265,7 +1264,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1476,7 +1475,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -1687,7 +1686,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -1916,7 +1915,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -2135,7 +2134,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>true</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -2246,6 +2245,8 @@
                     <include>**/tests/security/scale/*IT.java</include>
                     <include>**/tests/dataquality/scale/*IT.java</include>
                     <include>**/tests/csv/scale/*IT.java</include>
+                    <include>**/tests/LineageCountVisibilityIT.java</include>
+                    <include>**/tests/OntologyCheckReconcileCostIT.java</include>
                   </includes>
                   <includedGroups>scale</includedGroups>
                   <systemPropertyVariables>

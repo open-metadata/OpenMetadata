@@ -21,11 +21,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.classification.CreateClassification;
@@ -76,14 +79,26 @@ public class DashboardDataModelResourceIT
     return DashboardDataModelResource.COLLECTION_PATH;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE =
+      new TestNamespace("DashboardDataModelResourceIT");
+  private static DashboardService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = DashboardServiceTestFactory.createLooker(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
 
   @Override
   protected CreateDashboardDataModel createMinimalRequest(TestNamespace ns) {
-    DashboardService service = DashboardServiceTestFactory.createLooker(ns);
-
     List<Column> columns =
         Arrays.asList(
             new Column().withName("id").withDataType(ColumnDataType.INT),
@@ -92,15 +107,13 @@ public class DashboardDataModelResourceIT
     return new CreateDashboardDataModel()
         .withName(ns.prefix("datamodel"))
         .withDescription("Test dashboard data model created by integration test")
-        .withService(service.getFullyQualifiedName())
+        .withService(sharedService.getFullyQualifiedName())
         .withDataModelType(DataModelType.LookMlView)
         .withColumns(columns);
   }
 
   @Override
   protected CreateDashboardDataModel createRequest(String name, TestNamespace ns) {
-    DashboardService service = DashboardServiceTestFactory.createLooker(ns);
-
     List<Column> columns =
         Arrays.asList(
             new Column().withName("id").withDataType(ColumnDataType.INT),
@@ -112,7 +125,7 @@ public class DashboardDataModelResourceIT
     return new CreateDashboardDataModel()
         .withName(name)
         .withDescription("Test dashboard data model")
-        .withService(service.getFullyQualifiedName())
+        .withService(sharedService.getFullyQualifiedName())
         .withDataModelType(DataModelType.LookMlView)
         .withColumns(columns);
   }

@@ -2,6 +2,7 @@ package org.openmetadata.it.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -12,7 +13,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.SqlStatements;
+import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 
 /**
@@ -118,24 +121,36 @@ class SqlQueryCounterTest {
     SqlLogger original = jdbi.getConfig(SqlStatements.class).getSqlLogger();
 
     try (var counter = new SqlQueryCounter(jdbi, "entity_relationship")) {
-      assertSame(counter, jdbi.getConfig(SqlStatements.class).getSqlLogger());
+      assertNotSame(original, jdbi.getConfig(SqlStatements.class).getSqlLogger());
     }
 
     assertSame(original, jdbi.getConfig(SqlStatements.class).getSqlLogger());
   }
 
   @Test
-  void nestedCountersUnwindInOrder() {
+  void interleavedCloseRestoresOriginalOnlyAfterLastCounterCloses() {
     Jdbi jdbi = unconnectedJdbi();
     SqlLogger original = jdbi.getConfig(SqlStatements.class).getSqlLogger();
 
-    try (var outer = new SqlQueryCounter(jdbi, "outer")) {
-      try (var inner = new SqlQueryCounter(jdbi, "inner")) {
-        assertSame(inner, jdbi.getConfig(SqlStatements.class).getSqlLogger());
-      }
-      assertSame(outer, jdbi.getConfig(SqlStatements.class).getSqlLogger());
-    }
+    var first = new SqlQueryCounter(jdbi, "first");
+    var second = new SqlQueryCounter(jdbi, "second");
+    SqlLogger installed = jdbi.getConfig(SqlStatements.class).getSqlLogger();
+    assertNotSame(original, installed);
 
+    first.close();
+    first.close();
+    assertSame(
+        installed,
+        jdbi.getConfig(SqlStatements.class).getSqlLogger(),
+        "closing the first counter twice must not disrupt the second active counter");
+
+    final StatementContext matchingBoth = Mockito.mock(StatementContext.class);
+    Mockito.when(matchingBoth.getRenderedSql()).thenReturn("select * from first join second");
+    installed.logBeforeExecution(matchingBoth);
+    assertEquals(0, first.count(), "closed counter must stop receiving callbacks");
+    assertEquals(1, second.count(), "remaining counter must continue receiving callbacks");
+
+    second.close();
     assertSame(original, jdbi.getConfig(SqlStatements.class).getSqlLogger());
   }
 

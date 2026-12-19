@@ -154,7 +154,7 @@ export const useColumnGridFilters = (
                 <Dropdown.Item
                   id={filter.key}
                   key={filter.key}
-                  label={filter.label}
+                  label={t(filter.label)}
                 />
               ))}
             </Dropdown.Menu>

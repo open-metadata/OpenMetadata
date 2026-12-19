@@ -37,6 +37,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.openmetadata.sdk.exception.WebServiceException;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.resources.rdf.AgentSparqlTransport;
 import org.openmetadata.service.rules.RuleValidationException;
 import org.openmetadata.service.security.AuthenticationException;
@@ -56,6 +57,9 @@ public class CatalogGenericExceptionMapper implements ExceptionMapper<Throwable>
     // endpoint ever needs this, introduce a mapper extension point instead of a second branch.
     if (AgentSparqlTransport.isAgentSparqlRequest(uriInfo)) {
       return AgentSparqlTransport.errorResponse(ex);
+    }
+    if (ex instanceof RdfPolicyFilterUnavailableException missingFilter) {
+      return getResponse(Response.Status.SERVICE_UNAVAILABLE, missingFilter.getMessage());
     }
     if (ex instanceof OntologyValidationException validation) {
       return Response.status(BAD_REQUEST)

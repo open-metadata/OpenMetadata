@@ -433,7 +433,7 @@ const AuditLogsPage = () => {
 
   const renderExportProgress = () =>
     exportJob?.status === 'IN_PROGRESS' ? (
-      <div className="export-progress-container tw:rounded-md tw:bg-utility-gray-100 tw:p-3">
+      <div className="tw:rounded-md tw:bg-utility-gray-100 tw:p-3">
         <ProgressBar
           className="tw:h-1.5"
           value={
