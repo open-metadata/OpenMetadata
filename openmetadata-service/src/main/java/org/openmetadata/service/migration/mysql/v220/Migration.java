@@ -59,5 +59,10 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         McpServerConnectionMaskMigration.STEP_NAME,
         () -> McpServerConnectionMaskMigration.migrate(handle, MYSQL));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        PersonalDateRecognizerMigration.EMPTY_ENTITIES_STEP_NAME,
+        () -> PersonalDateRecognizerMigration.migrateEmptyEntities(handle, MYSQL));
   }
 }
