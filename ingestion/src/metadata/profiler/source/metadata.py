@@ -12,9 +12,10 @@
 OpenMetadata source for the profiler
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import ClassVar
 
+from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
     DatabaseServiceAutoClassificationPipeline,  # noqa: TC001
 )
@@ -57,6 +58,9 @@ class OpenMetadataSource(Source):
     to test the connection against the Database Service Source.
     We do this here as well.
     """
+
+    table_batch_filter: Callable[[list[Table]], list[Table]] | None = None
+    track_progress_on_yield: bool = True
 
     progress_mode: ClassVar[ProgressMode] = ProgressMode.MANUAL
 
@@ -118,7 +122,7 @@ class OpenMetadataSource(Source):
         """
         self.metadata.health_check()
 
-    def _iter(self, *_, **__) -> Iterable[Either[ProfilerSourceAndEntity]]:
+    def _iter(self) -> Iterable[Either[ProfilerSourceAndEntity]]:
         global_profiler_config = self.metadata.get_profiler_config_settings()
         entity_fetcher = EntityFetcher(
             self.config,
@@ -126,8 +130,15 @@ class OpenMetadataSource(Source):
             global_profiler_config,
             self.status,
             self.progress_tracking.manual,
+            table_batch_filter=self.table_batch_filter,
+            track_progress_on_yield=self.track_progress_on_yield,
         )
-        yield from entity_fetcher.fetch()
+        try:
+            yield from entity_fetcher.fetch()
+        except Exception:
+            if not self.track_progress_on_yield:
+                self.progress_tracking.manual.mark_inventory_incomplete(Table.__name__)
+            raise
 
     @classmethod
     def create(

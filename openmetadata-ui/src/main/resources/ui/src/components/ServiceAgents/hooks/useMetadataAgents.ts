@@ -16,7 +16,10 @@ import { SERVICE_INGESTION_PIPELINE_TYPES } from '../../../constants/Services.co
 import { TabSpecificField } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { IngestionPipeline } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
-import { ServiceProgressEvent } from '../../../generated/entity/services/ingestionPipelines/serviceProgressEvent';
+import {
+  ProgressUpdateType,
+  ServiceProgressEvent,
+} from '../../../generated/entity/services/ingestionPipelines/serviceProgressEvent';
 import { getIngestionPipelineByFqn } from '../../../rest/ingestionPipelineAPI';
 import {
   applyProgressToAgent,
@@ -30,7 +33,65 @@ import { useServiceProgressStream } from './useServiceProgressStream';
 interface LastRunEvent {
   runId: string;
   timestamp: number;
+  updateType: ProgressUpdateType;
 }
+
+const isCurrentStatusReply = (
+  current: Agent,
+  lastEvent: LastRunEvent | undefined,
+  event: ServiceProgressEvent
+): boolean =>
+  current.currentRunId === event.runId &&
+  lastEvent?.runId === event.runId &&
+  lastEvent.timestamp === event.event.timestamp;
+
+const shouldIgnoreProgressEvent = (
+  agent: Agent,
+  lastEvent: LastRunEvent | undefined,
+  event: ServiceProgressEvent
+): boolean => {
+  if (!lastEvent) {
+    return false;
+  }
+  const sameRun = lastEvent.runId === event.runId;
+  const isOlderEvent =
+    (agent.isDatabaseAutoClassification || sameRun) &&
+    event.event.timestamp <= lastEvent.timestamp;
+  if (isOlderEvent) {
+    return true;
+  }
+  const isCompletedRun =
+    sameRun && isTerminalProgressUpdate(lastEvent.updateType);
+  const isProgressUpdate =
+    !isTerminalProgressUpdate(event.event.updateType) &&
+    event.event.updateType !== ProgressUpdateType.Discovery;
+
+  return (
+    agent.isDatabaseAutoClassification && isCompletedRun && isProgressUpdate
+  );
+};
+
+const reconcileStatusReply = (
+  mapped: Agent | undefined,
+  current: Agent,
+  event: ServiceProgressEvent
+): Agent | undefined => {
+  const sameRun =
+    mapped?.fqn === event.pipelineFqn && mapped?.currentRunId === event.runId;
+  const terminalStatus =
+    mapped &&
+    ['success', 'partial', 'failed', 'stopped'].includes(mapped.status);
+
+  return sameRun && terminalStatus
+    ? mapped
+    : {
+        ...current,
+        status:
+          event.event.updateType === ProgressUpdateType.Error
+            ? 'failed'
+            : 'none',
+      };
+};
 
 /**
  * Derives the Agent view-model from the ingestion pipelines and keeps running
@@ -39,10 +100,9 @@ interface LastRunEvent {
  * The backend replays active-run snapshots on connect and pushes every
  * subsequent ProgressUpdate, so no polling is needed.
  *
- * Progress events carry no error/warning counts, so once the LAST running
- * agent reaches a terminal event, every agent that completed during the
- * session is refetched once to reconcile errors/warnings/finishedAt from
- * pipelineStatuses.
+ * Database Auto Classification reconciles terminal verdicts from pipeline status.
+ * Other agents reconcile once all
+ * running agents have finished.
  */
 export const useMetadataAgents = (
   pipelines: IngestionPipeline[],
@@ -50,7 +110,7 @@ export const useMetadataAgents = (
   serviceFqn?: string
 ): { agents: Agent[]; discoveredCount: number } => {
   const [agents, setAgents] = useState<Agent[]>(() =>
-    pipelines.map(mapPipelineToAgent)
+    pipelines.map((pipeline) => mapPipelineToAgent(pipeline, serviceCategory))
   );
   const [discoveredCount, setDiscoveredCount] = useState(0);
   const agentsRef = useRef(agents);
@@ -87,12 +147,13 @@ export const useMetadataAgents = (
     ];
     setAgents(
       merged.map((pipeline) => {
-        const base = mapPipelineToAgent(pipeline);
+        const base = mapPipelineToAgent(pipeline, serviceCategory);
         const live = liveOverridesRef.current.get(base.fqn);
 
         return live?.status === 'running'
           ? {
               ...base,
+              ...(live.isDatabaseAutoClassification ? live : {}),
               status: live.status,
               pct: live.pct,
               assets: live.assets,
@@ -102,25 +163,49 @@ export const useMetadataAgents = (
           : base;
       })
     );
-  }, [pipelines]);
+  }, [pipelines, serviceCategory]);
 
-  const refetchAgent = useCallback(async (fqn: string) => {
-    try {
-      const fresh = await getIngestionPipelineByFqn(fqn, {
-        fields: TabSpecificField.PIPELINE_STATUSES,
-      });
-      const mapped = mapPipelineToAgent(fresh);
-      if (isMountedRef.current) {
-        setAgents((prev) =>
-          prev.map((a) => (a.fqn === mapped.fqn ? mapped : a))
-        );
+  const refetchAgent = useCallback(
+    async (fqn: string, event?: ServiceProgressEvent) => {
+      let mapped: Agent | undefined;
+      try {
+        const fresh = await getIngestionPipelineByFqn(fqn, {
+          fields: TabSpecificField.PIPELINE_STATUSES,
+        });
+        mapped = mapPipelineToAgent(fresh, serviceCategory);
+      } catch {
+        // A terminal stream event can precede the persisted status or its availability.
       }
-    } catch {
-      // A transient status fetch failure must not disrupt the list.
-    }
-  }, []);
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (event) {
+        const lastEvent = lastRunEventRef.current.get(fqn);
+        const current = agentsRef.current.find((agent) => agent.fqn === fqn);
+        if (!current || !isCurrentStatusReply(current, lastEvent, event)) {
+          return;
+        }
+        mapped = reconcileStatusReply(mapped, current, event);
+      }
+      if (mapped) {
+        const updated = mapped;
+        const nextAgents = agentsRef.current.map((agent) =>
+          agent.fqn === fqn ? updated : agent
+        );
+        agentsRef.current = nextAgents;
+        setAgents(nextAgents);
+      }
+    },
+    [serviceCategory]
+  );
 
   const syncCompletedAgents = useCallback(() => {
+    if (
+      !isMountedRef.current ||
+      agentsRef.current.some((agent) => agent.status === 'running')
+    ) {
+      return;
+    }
     const completedFqns = Array.from(completedThisSessionRef.current);
     completedThisSessionRef.current.clear();
     completedFqns.forEach((fqn) => {
@@ -128,21 +213,12 @@ export const useMetadataAgents = (
     });
   }, [refetchAgent]);
 
-  const isStaleEvent = useCallback((event: ServiceProgressEvent): boolean => {
-    const lastEvent = lastRunEventRef.current.get(event.pipelineFqn);
-
-    return Boolean(
-      lastEvent?.runId === event.runId &&
-        event.event.timestamp <= lastEvent.timestamp
-    );
-  }, []);
-
   const handleProgressEvent = useCallback(
     (event: ServiceProgressEvent) => {
-      const known = agentsRef.current.some(
+      let currentAgent = agentsRef.current.find(
         (agent) => agent.fqn === event.pipelineFqn
       );
-      if (!known) {
+      if (!currentAgent) {
         // A DISCOVERY event carries the pipeline entity so a newly created
         // agent (e.g. autopilot) becomes visible straight from the stream.
         // Only surface the pipeline types this view fetches over
@@ -160,29 +236,37 @@ export const useMetadataAgents = (
           event.pipelineFqn,
           event.ingestionPipeline
         );
-        agentsRef.current = [
-          ...agentsRef.current,
-          mapPipelineToAgent(event.ingestionPipeline),
-        ];
+        currentAgent = mapPipelineToAgent(
+          event.ingestionPipeline,
+          serviceCategory
+        );
+        agentsRef.current = [...agentsRef.current, currentAgent];
         setDiscoveredCount(discoveredPipelinesRef.current.size);
       }
-      if (isStaleEvent(event)) {
+      const lastEvent = lastRunEventRef.current.get(event.pipelineFqn);
+      const isClassification = currentAgent.isDatabaseAutoClassification;
+      if (shouldIgnoreProgressEvent(currentAgent, lastEvent, event)) {
         return;
       }
-
-      const lastEvent = lastRunEventRef.current.get(event.pipelineFqn);
-      const isNewRun = lastEvent?.runId !== event.runId;
-      lastRunEventRef.current.set(event.pipelineFqn, {
+      const nextRunEvent: LastRunEvent = {
         runId: event.runId,
         timestamp: event.event.timestamp,
-      });
+        updateType: event.event.updateType,
+      };
+      lastRunEventRef.current.set(event.pipelineFqn, nextRunEvent);
 
       const isTerminal = isTerminalProgressUpdate(event.event.updateType);
       const nextAgents = agentsRef.current.map((agent) => {
         if (agent.fqn !== event.pipelineFqn) {
           return agent;
         }
-        const base = isNewRun ? resetAgentProgress(agent) : agent;
+        const isNewRun =
+          (isClassification ? agent.currentRunId : lastEvent?.runId) !==
+          event.runId;
+        const isRestart =
+          isClassification &&
+          event.event.updateType === ProgressUpdateType.Discovery;
+        const base = isNewRun || isRestart ? resetAgentProgress(agent) : agent;
         const next = applyProgressToAgent(base, event.event);
         if (isTerminal) {
           liveOverridesRef.current.delete(agent.fqn);
@@ -196,17 +280,14 @@ export const useMetadataAgents = (
       agentsRef.current = nextAgents;
       setAgents(nextAgents);
 
-      if (isTerminal) {
+      if (isClassification && isTerminal) {
+        void refetchAgent(event.pipelineFqn, event).then(syncCompletedAgents);
+      } else if (isTerminal) {
         completedThisSessionRef.current.add(event.pipelineFqn);
-        const anyRunning = nextAgents.some(
-          (agent) => agent.status === 'running'
-        );
-        if (!anyRunning) {
-          syncCompletedAgents();
-        }
+        syncCompletedAgents();
       }
     },
-    [isStaleEvent, syncCompletedAgents]
+    [syncCompletedAgents, refetchAgent, serviceCategory]
   );
 
   useServiceProgressStream({

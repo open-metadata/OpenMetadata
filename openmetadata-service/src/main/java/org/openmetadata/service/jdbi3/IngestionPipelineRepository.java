@@ -19,6 +19,7 @@ import static org.openmetadata.schema.type.EventType.ENTITY_UPDATED;
 import static org.openmetadata.schema.type.Include.ALL;
 import static org.openmetadata.service.Entity.INGESTION_PIPELINE;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.annotations.VisibleForTesting;
 import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.Response;
@@ -57,8 +58,10 @@ import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.api.configuration.LogStorageConfiguration;
 import org.openmetadata.schema.api.configuration.pipelineServiceClient.PipelineServiceClientConfiguration;
 import org.openmetadata.schema.entity.applications.configuration.ApplicationConfig;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
+import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint;
 import org.openmetadata.schema.entity.services.ingestionPipelines.OperationMetricsBatch;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
@@ -68,6 +71,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.ProgressUpdate
 import org.openmetadata.schema.entity.services.ingestionPipelines.ProgressUpdateType;
 import org.openmetadata.schema.entity.services.ingestionPipelines.ServiceProgressEvent;
 import org.openmetadata.schema.metadataIngestion.ApplicationPipeline;
+import org.openmetadata.schema.metadataIngestion.DatabaseServiceAutoClassificationPipeline;
 import org.openmetadata.schema.metadataIngestion.LogLevels;
 import org.openmetadata.schema.security.secrets.SecretsManagerProvider;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
@@ -92,6 +96,7 @@ import org.openmetadata.service.cache.ListCountCache;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.ExtensionRecord;
 import org.openmetadata.service.logstorage.DefaultLogStorage;
 import org.openmetadata.service.logstorage.LogStorageInterface;
 import org.openmetadata.service.monitoring.IngestionProgressTracker;
@@ -1385,6 +1390,141 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     ChangeDescription change = new ChangeDescription().withPreviousVersion(version);
     change.getFieldsUpdated().add(fieldChange);
     return change;
+  }
+
+  private static final String CHECKPOINT_PREFIX = "ingestionPipeline.checkpoint.table";
+  private static final String CHECKPOINT_SCHEMA = "ingestionPipelineCheckpoint";
+
+  public IngestionPipeline getCheckpointPipeline(String fqn, String entityType) {
+    IngestionPipeline pipeline = getByName(null, fqn, getFields("service"));
+    if (!Entity.TABLE.equals(entityType)
+        || pipeline.getPipelineType() != PipelineType.AUTO_CLASSIFICATION
+        || !Entity.DATABASE_SERVICE.equals(pipeline.getService().getType())) {
+      throw new BadRequestException(
+          "Checkpoints require a database Auto Classification pipeline and table target");
+    }
+    return pipeline;
+  }
+
+  private void validateCheckpointTable(IngestionPipeline pipeline, UUID entityId) {
+    Table table = Entity.getEntity(Entity.TABLE, entityId, "service", Include.NON_DELETED);
+    if (!pipeline.getService().getId().equals(table.getService().getId())) {
+      throw new BadRequestException("Checkpoint table must belong to the pipeline service");
+    }
+  }
+
+  private void validateCheckpointTables(IngestionPipeline pipeline, List<UUID> entityIds) {
+    List<EntityReference> refs =
+        entityIds.stream()
+            .distinct()
+            .map(id -> new EntityReference().withId(id).withType(Entity.TABLE))
+            .toList();
+    List<Table> tables = Entity.getEntities(refs, "service", Include.NON_DELETED);
+    if (tables.size() != refs.size()) {
+      throw new BadRequestException("Checkpoint batch contains missing tables");
+    }
+    for (Table table : tables) {
+      if (!pipeline.getService().getId().equals(table.getService().getId())) {
+        throw new BadRequestException("Checkpoint table must belong to the pipeline service");
+      }
+    }
+  }
+
+  private String checkpointKey(UUID entityId) {
+    return CHECKPOINT_PREFIX + "." + entityId;
+  }
+
+  public static IngestionPipelineCheckpoint parseCheckpoint(JsonNode body) {
+    if (body == null || !body.isObject()) {
+      throw new BadRequestException("Checkpoint must be an object");
+    }
+    body.fieldNames()
+        .forEachRemaining(
+            name -> {
+              if (!Set.of("runId", "warnings").contains(name)) {
+                throw new BadRequestException("Unknown checkpoint field: " + name);
+              }
+            });
+    if (!body.hasNonNull("runId")
+        || !body.get("runId").isTextual()
+        || !body.hasNonNull("warnings")
+        || !body.get("warnings").isObject()) {
+      throw new BadRequestException("Checkpoint requires runId and warnings");
+    }
+    body.get("warnings")
+        .elements()
+        .forEachRemaining(
+            value -> {
+              if (!value.isIntegralNumber() || !value.canConvertToLong() || value.longValue() < 0) {
+                throw new BadRequestException(
+                    "Checkpoint warnings must be nonnegative 64-bit integers");
+              }
+            });
+    return JsonUtils.convertValue(body, IngestionPipelineCheckpoint.class);
+  }
+
+  private void validateCheckpointWarnings(
+      IngestionPipeline pipeline, IngestionPipelineCheckpoint checkpoint) {
+    if (!checkpoint.getWarnings().isEmpty()) {
+      DatabaseServiceAutoClassificationPipeline config =
+          JsonUtils.convertValue(
+              pipeline.getSourceConfig().getConfig(),
+              DatabaseServiceAutoClassificationPipeline.class);
+      Set<String> allowed =
+          Boolean.TRUE.equals(config.getEnableAutoClassification())
+              ? Set.of("source", "sampler", "classifier", "sink")
+              : Set.of("source", "sampler", "sink");
+      if (!allowed.containsAll(checkpoint.getWarnings().keySet())) {
+        throw new BadRequestException("Unsupported checkpoint step");
+      }
+    }
+  }
+
+  public IngestionPipelineCheckpoint putCheckpoint(
+      IngestionPipeline pipeline,
+      UUID runId,
+      UUID entityId,
+      IngestionPipelineCheckpoint checkpoint) {
+    validateCheckpointTable(pipeline, entityId);
+    if (!runId.equals(checkpoint.getRunId())) {
+      throw new BadRequestException("Checkpoint runId must match the request path");
+    }
+    validateCheckpointWarnings(pipeline, checkpoint);
+    daoCollection
+        .entityExtensionDAO()
+        .insert(
+            pipeline.getId(),
+            checkpointKey(entityId),
+            CHECKPOINT_SCHEMA,
+            JsonUtils.pojoToJson(checkpoint));
+    return checkpoint;
+  }
+
+  public Map<UUID, IngestionPipelineCheckpoint> lookupCheckpoints(
+      IngestionPipeline pipeline, UUID runId, List<UUID> entityIds) {
+    validateCheckpointTables(pipeline, entityIds);
+    Map<UUID, IngestionPipelineCheckpoint> result = new HashMap<>();
+    if (!entityIds.isEmpty()) {
+      List<String> keys = entityIds.stream().map(this::checkpointKey).toList();
+      for (ExtensionRecord row :
+          daoCollection.entityExtensionDAO().getExtensionsByKeys(pipeline.getId(), keys)) {
+        IngestionPipelineCheckpoint checkpoint =
+            parseCheckpoint(JsonUtils.readTree(row.extensionJson()));
+        if (runId.equals(checkpoint.getRunId())) {
+          validateCheckpointWarnings(pipeline, checkpoint);
+          result.put(checkpointEntityId(row), checkpoint);
+        }
+      }
+    }
+    return result;
+  }
+
+  private UUID checkpointEntityId(ExtensionRecord row) {
+    UUID id = UUID.fromString(row.extensionName().substring(CHECKPOINT_PREFIX.length() + 1));
+    if (!checkpointKey(id).equals(row.extensionName())) {
+      throw new BadRequestException("Invalid stored checkpoint key");
+    }
+    return id;
   }
 
   public RestUtil.PutResponse<?> addPipelineStatus(

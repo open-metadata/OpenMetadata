@@ -120,8 +120,15 @@ export const shouldShowLastRunMetric = (
   agent: Agent,
   isSuccess: boolean,
   isNone: boolean
-): boolean =>
-  isSuccess || (isNone && (agent.assets > 0 || Boolean(agent.finishedAt)));
+): boolean => {
+  const showTerminalClassification =
+    Boolean(agent.isDatabaseAutoClassification) &&
+    ['partial', 'failed'].includes(agent.status);
+  const hasPreviousRun =
+    isNone && (agent.assets > 0 || Boolean(agent.finishedAt));
+
+  return isSuccess || showTerminalClassification || hasPreviousRun;
+};
 
 export const getFinishedSuffix = (agent: Agent, t: TFunction): string =>
   agent.finishedAt
@@ -195,6 +202,7 @@ export interface PillMeta {
 export const STATUS_PILL_META: Record<AgentStatus, PillMeta> = {
   running: { color: 'brand', pulse: true },
   success: { color: 'success' },
+  partial: { color: 'warning' },
   failed: { color: 'error' },
   stopped: { color: 'warning' },
   queued: { color: 'gray' },
@@ -254,6 +262,7 @@ export const AGENT_ICON_CLASS: Record<AgentStatus, string> = {
   running: 'tw:text-fg-brand-primary',
   failed: 'tw:text-fg-error-primary',
   success: 'tw:text-fg-success-primary',
+  partial: 'tw:text-fg-warning-primary',
   stopped: IDLE_ICON_CLASS,
   queued: IDLE_ICON_CLASS,
   none: IDLE_ICON_CLASS,

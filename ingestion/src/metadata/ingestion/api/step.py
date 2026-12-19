@@ -125,11 +125,11 @@ class Summary(StepSummary):
 
         return Summary(
             name=step.name,
-            records=step.status.record_count if step.status.record_count > 0 else len(step.status.records),
-            updated_records=len(step.status.updated_records),
-            warnings=len(step.status.warnings),
-            errors=len(step.status.failures),
-            filtered=len(step.status.filtered),
+            records=step.status.total_records,
+            updated_records=step.status.total_updated_records,
+            errors=step.status.total_errors,
+            warnings=step.status.total_warnings,
+            filtered=step.status.total_filtered,
             # Status stores TruncatedStackTraceError; StepSummary.failures is typed as
             # StackTraceError (pre-existing invariance) — safe, the truncated form is a display drop-in.
             failures=display_failures,  # pyright: ignore[reportArgumentType]

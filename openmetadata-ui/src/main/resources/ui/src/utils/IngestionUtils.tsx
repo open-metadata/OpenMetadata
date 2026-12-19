@@ -199,6 +199,7 @@ const agentStatusToneMap: Record<AgentStatus, LogViewerStatusTone> = {
   failed: 'error',
   success: 'success',
   stopped: 'warning',
+  partial: 'warning',
   queued: 'muted',
   none: 'muted',
 };

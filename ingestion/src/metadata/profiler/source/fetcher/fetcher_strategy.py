@@ -14,7 +14,7 @@ Entity Fetcher Strategy
 
 import traceback
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timezone
 from typing import Any, cast
 
@@ -145,6 +145,9 @@ class FetcherStrategy(ABC):
 
 class DatabaseFetcherStrategy(FetcherStrategy):
     """Database fetcher strategy"""
+
+    table_batch_filter: Callable[[list[Table]], list[Table]] | None = None
+    track_progress_on_yield: bool = True
 
     def __init__(
         self,
@@ -348,12 +351,29 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         if batch:
             yield batch
 
+    def _single_database_inventory(self) -> bool:
+        try:
+            return (
+                self.metadata.list_entities(
+                    entity=Database, params=self._build_database_params(), limit=1, retry_safe_get=False
+                ).total
+                == 1
+            )
+        except Exception as exc:
+            logger.debug("Could not establish database inventory: %s", exc)
+            return False
+
     def fetch(self) -> Iterator[Either[ProfilerSourceAndEntity]]:
         """Fetch database entity"""
+        table_batch_filter = self.table_batch_filter
+        seed_scope_totals = self.track_progress_on_yield or self._single_database_inventory()
         run_started_at = datetime.now(timezone.utc)
         for database in self._get_database_entities():
             db_fqn = getattr(database.fullyQualifiedName, "root", None) or str(database.name.root)
-            self._seed_table_total(database, db_fqn)
+            if seed_scope_totals:
+                self._seed_table_total(database, db_fqn)
+            else:
+                self.progress.mark_reconcilable(Table.__name__)
             observed = 0
             listing_started = False
             try:
@@ -367,14 +387,16 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                 profiler_source.run_started_at = run_started_at
 
                 listing_started = True
-                for batch in self._batched(self._get_table_entities(database)):
+                for discovered_batch in self._batched(self._get_table_entities(database)):
+                    batch = table_batch_filter(discovered_batch) if table_batch_filter is not None else discovered_batch
                     registered_batch = TABLE_BATCH_WINDOW.register(
                         [table.fullyQualifiedName.root for table in batch if table.fullyQualifiedName]
                     )
                     try:
                         for table in batch:
                             observed += 1
-                            self.progress.track_asset(Table.__name__)
+                            if self.track_progress_on_yield:
+                                self.progress.track_asset(Table.__name__)
                             yield Either(
                                 left=None,
                                 right=ProfilerSourceAndEntity(
@@ -401,7 +423,8 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     right=None,
                 )
             finally:
-                self.progress.reconcile_scope_total(Table.__name__, db_fqn, observed)
+                if self.track_progress_on_yield:
+                    self.progress.reconcile_scope_total(Table.__name__, db_fqn, observed)
 
 
 class StorageFetcherStrategy(FetcherStrategy):

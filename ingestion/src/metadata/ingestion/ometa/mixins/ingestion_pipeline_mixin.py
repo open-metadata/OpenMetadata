@@ -14,9 +14,19 @@ Mixin class containing ingestion pipeline specific methods
 To be used by OpenMetadata class
 """
 
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID
+
+from metadata.generated.schema.api.services.ingestionPipelines.lookupIngestionPipelineCheckpoints import (
+    LookupIngestionPipelineCheckpoints,
+)
 from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import (
     IngestionPipeline,
     PipelineStatus,
+)
+from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipelineCheckpoint import (
+    IngestionPipelineCheckpoint,
 )
 from metadata.generated.schema.entity.services.ingestionPipelines.pipelineServiceClientResponse import (
     PipelineServiceClientResponse,
@@ -37,6 +47,7 @@ class OMetaIngestionPipelineMixin:
     """
 
     client: REST
+    get_suffix: Callable[..., str]
 
     def create_or_update_pipeline_status(
         self, ingestion_pipeline_fqn: str, pipeline_status: PipelineStatus, *, retries: int | None = None
@@ -154,3 +165,47 @@ class OMetaIngestionPipelineMixin:
         except Exception as e:
             logger.error(f"Failed to extract pipeline ID from FQN {ingestion_pipeline_fqn}: {e}")
         return None
+
+    def _checkpoint_request(
+        self,
+        method: str,
+        fqn: str,
+        run_id: str,
+        suffix: str,
+        data: dict[str, Any] | None = None,
+        timeout: tuple[int, int] = (3, 5),
+    ) -> dict[str, Any]:
+        path = f"{self.get_suffix(IngestionPipeline)}/{quote(fqn)}/checkpoints/{UUID(str(run_id))}/{suffix}"
+        response = self.client._request(method, path, json=data, timeout=timeout, retries=0)
+        if not isinstance(response, dict):
+            raise TypeError("Checkpoint response must be an object")
+        return response
+
+    def lookup_checkpoints(
+        self, fqn: str, run_id: str, entity_type: str, entity_ids: list[str]
+    ) -> dict[UUID, IngestionPipelineCheckpoint]:
+        requested = {UUID(str(entity_id)) for entity_id in entity_ids}
+        if len(entity_ids) > 100:
+            raise ValueError("Checkpoint lookup is limited to 100 entities")
+        request = LookupIngestionPipelineCheckpoints.model_validate(
+            {"entityType": entity_type, "entityIds": [str(entity_id) for entity_id in requested]}
+        )
+        response = self._checkpoint_request("POST", fqn, run_id, "lookup", request.model_dump(mode="json"))
+        result = {UUID(key): IngestionPipelineCheckpoint.model_validate(value) for key, value in response.items()}
+        if not result.keys() <= requested or any(str(value.runId.root) != str(run_id) for value in result.values()):
+            raise ValueError("Checkpoint response does not match the requested entities and run")
+        return result
+
+    def put_checkpoint(
+        self, fqn: str, run_id: str, entity_type: str, entity_id: str, checkpoint: IngestionPipelineCheckpoint
+    ) -> IngestionPipelineCheckpoint:
+        if str(checkpoint.runId.root) != str(run_id):
+            raise ValueError("Checkpoint run does not match request")
+        result = IngestionPipelineCheckpoint.model_validate(
+            self._checkpoint_request(
+                "PUT", fqn, run_id, f"{entity_type}/{UUID(str(entity_id))}", checkpoint.model_dump(mode="json")
+            )
+        )
+        if result != checkpoint:
+            raise ValueError("Checkpoint acknowledgment does not match the saved snapshot")
+        return result

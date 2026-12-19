@@ -12,6 +12,7 @@
  */
 
 import { DEFAULT_PIPELINE_TIMEZONE } from '../../../constants/Schedular.constants';
+import { ServiceCategory } from '../../../enums/service.enum';
 import { AgentStatus } from '../../../enums/ServiceInsights.enum';
 import {
   IngestionPipeline,
@@ -170,7 +171,20 @@ const sumProgress = (
   return { assets, target, eta };
 };
 
-const aggregateProgress = (steps: StepSummary[]): ProgressAggregate => {
+const aggregateProgress = (
+  steps: StepSummary[],
+  isDatabaseAutoClassification: boolean
+): ProgressAggregate => {
+  const table = isDatabaseAutoClassification
+    ? steps[0]?.progress?.Table
+    : undefined;
+  if (table?.processed !== undefined) {
+    return {
+      assets: table.processed,
+      target: table.total ?? 0,
+      eta: table.estimatedRemainingSeconds ?? null,
+    };
+  }
   const progressByEntity = collapseProgressByEntity(steps);
   const { assets, target, eta } = sumProgress(progressByEntity);
 
@@ -211,9 +225,13 @@ const aggregateStepTotals = (steps: StepSummary[]): StepTotalsAggregate => {
 };
 
 const buildRunningAgentFields = (
-  steps: StepSummary[]
+  steps: StepSummary[],
+  isDatabaseAutoClassification: boolean
 ): Pick<Agent, 'pct' | 'assets' | 'target' | 'eta'> => {
-  const { assets, target, eta } = aggregateProgress(steps);
+  const { assets, target, eta } = aggregateProgress(
+    steps,
+    isDatabaseAutoClassification
+  );
   const pct = target > 0 ? Math.round((assets / target) * 100) : 0;
 
   return { pct, assets, target, eta };
@@ -221,14 +239,22 @@ const buildRunningAgentFields = (
 
 const buildFinishedAgentFields = (
   steps: StepSummary[],
+  isDatabaseAutoClassification: boolean,
   endDate?: number
 ): Pick<Agent, 'pct' | 'assets' | 'target' | 'eta' | 'finishedAt'> => {
-  const { assets } = aggregateStepTotals(steps);
+  const tableProgress = isDatabaseAutoClassification
+    ? steps[0]?.progress?.Table
+    : undefined;
+  const assets = tableProgress?.processed ?? aggregateStepTotals(steps).assets;
+  const target =
+    tableProgress?.processed !== undefined
+      ? tableProgress.total ?? 0
+      : Math.max(assets, 1);
 
   return {
     pct: 100,
     assets,
-    target: Math.max(assets, 1),
+    target,
     eta: 0,
     finishedAt: endDate ? getShortRelativeTime(endDate) : undefined,
   };
@@ -275,7 +301,8 @@ interface AgentProgressAndCounts {
 const computeAgentProgressAndCounts = (
   latestStatus: PipelineStatus | undefined,
   uiStatus: UiAgentStatus,
-  steps: StepSummary[]
+  steps: StepSummary[],
+  isDatabaseAutoClassification: boolean
 ): AgentProgressAndCounts => {
   let progressFields: AgentProgressAndCounts['progressFields'];
 
@@ -285,9 +312,16 @@ const computeAgentProgressAndCounts = (
     // pulled the deployment card's "% complete across all agents" up with it.
     progressFields = emptyAgentProgressFields();
   } else if (uiStatus === 'running') {
-    progressFields = buildRunningAgentFields(steps);
+    progressFields = buildRunningAgentFields(
+      steps,
+      isDatabaseAutoClassification
+    );
   } else {
-    progressFields = buildFinishedAgentFields(steps, latestStatus.endDate);
+    progressFields = buildFinishedAgentFields(
+      steps,
+      isDatabaseAutoClassification,
+      latestStatus.endDate
+    );
   }
 
   const { errors, warnings } = latestStatus
@@ -297,28 +331,64 @@ const computeAgentProgressAndCounts = (
   return { progressFields, errors, warnings };
 };
 
-export const mapPipelineToAgent = (pipeline: IngestionPipeline): Agent => {
-  const agentType = getAgentTypeFromPipelineType(pipeline.pipelineType);
-  const { unit, verb } = getAgentUnitVerb(pipeline.pipelineType);
-  const latestStatus = pipeline.pipelineStatuses?.[0];
+const isDatabaseClassification = (
+  pipeline: IngestionPipeline,
+  serviceCategory?: ServiceCategory
+): boolean =>
+  pipeline.pipelineType === PipelineType.AutoClassification &&
+  (pipeline.service?.type
+    ? pipeline.service.type === 'databaseService'
+    : serviceCategory === ServiceCategory.DATABASE_SERVICES);
+
+const getPipelineUiStatus = (
+  latestStatus: PipelineStatus | undefined,
+  isDatabaseAutoClassification: boolean
+): UiAgentStatus => {
   const agentStatus = getAgentStatusLabelFromStatus(
     latestStatus?.pipelineState
   );
-  const uiStatus: UiAgentStatus = latestStatus?.pipelineState
+  let uiStatus: UiAgentStatus = latestStatus?.pipelineState
     ? toUiAgentStatus(agentStatus)
     : 'none';
+  if (
+    isDatabaseAutoClassification &&
+    latestStatus?.pipelineState === PipelineState.PartialSuccess
+  ) {
+    uiStatus = 'partial';
+  }
+
+  return uiStatus;
+};
+
+export const mapPipelineToAgent = (
+  pipeline: IngestionPipeline,
+  serviceCategory?: ServiceCategory
+): Agent => {
+  const isDatabaseAutoClassification = isDatabaseClassification(
+    pipeline,
+    serviceCategory
+  );
+  const agentType = getAgentTypeFromPipelineType(pipeline.pipelineType);
+  const { unit, verb } = getAgentUnitVerb(pipeline.pipelineType);
+  const latestStatus = pipeline.pipelineStatuses?.[0];
+  const uiStatus = getPipelineUiStatus(
+    latestStatus,
+    isDatabaseAutoClassification
+  );
   const steps = latestStatus?.status ?? [];
 
   const { progressFields, errors, warnings } = computeAgentProgressAndCounts(
     latestStatus,
     uiStatus,
-    steps
+    steps,
+    isDatabaseAutoClassification
   );
 
   return {
     id: pipeline.id ?? pipeline.fullyQualifiedName ?? pipeline.name,
     fqn: pipeline.fullyQualifiedName ?? pipeline.name,
     pipelineType: pipeline.pipelineType,
+    isDatabaseAutoClassification,
     name: pipeline.displayName ?? pipeline.name,
     type: agentType,
     unit,
@@ -341,8 +411,14 @@ const sumStepField = (steps: StepSummary[], field: keyof StepSummary): number =>
   steps.reduce((sum, step) => sum + ((step[field] as number) ?? 0), 0);
 
 // Row counts are the same rows seen by each step, failures are per step — see `maxStepField`.
-const buildRunTotals = (steps: StepSummary[]): RunTotals => ({
-  records: maxStepField(steps, 'records'),
+const buildRunTotals = (
+  steps: StepSummary[],
+  isDatabaseAutoClassification: boolean
+): RunTotals => ({
+  records:
+    (isDatabaseAutoClassification
+      ? steps[0]?.progress?.Table?.processed
+      : undefined) ?? maxStepField(steps, 'records'),
   filtered: maxStepField(steps, 'filtered'),
   updated: maxStepField(steps, 'updated_records'),
   warnings: sumStepField(steps, 'warnings'),
@@ -407,7 +483,10 @@ export const mapStepSummaryToRunStep = (step: StepSummary): RunStep => {
   };
 };
 
-export const mapPipelineStatusToRun = (status: PipelineStatus): AgentRun => {
+export const mapPipelineStatusToRun = (
+  status: PipelineStatus,
+  isDatabaseAutoClassification = false
+): AgentRun => {
   const steps = status.status ?? [];
   const startedAtMillis = status.startDate ?? status.timestamp;
   const durationMs =
@@ -423,7 +502,7 @@ export const mapPipelineStatusToRun = (status: PipelineStatus): AgentRun => {
       ? customFormatDateTime(startedAtMillis, RUN_STARTED_AT_FORMAT)
       : '',
     durationMs,
-    totals: buildRunTotals(steps),
+    totals: buildRunTotals(steps, isDatabaseAutoClassification),
     steps: steps.map(mapStepSummaryToRunStep),
   };
 };
