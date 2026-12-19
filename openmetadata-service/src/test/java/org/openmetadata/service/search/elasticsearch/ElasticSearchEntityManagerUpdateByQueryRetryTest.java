@@ -5,9 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -39,7 +37,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.UpdateByQueryReconciler;
 
@@ -131,25 +128,21 @@ class ElasticSearchEntityManagerUpdateByQueryRetryTest {
         List.of("table_search_index", "dashboard_search_index"), request.getValue().index());
   }
 
+  // A retry of the renamed term finds none of the assets tagged with it, so giving the request up
+  // here left them under the old name for good.
   @Test
-  void aGlossaryPrefixRenameWhoseSearchMissedAShardGoesToTheRetryQueue() throws Exception {
+  void aGlossaryPrefixRenameWhoseSearchMissedAShardRewritesTheWholeAlias() throws Exception {
     matchingIndicesSearch(1);
+    UpdateByQueryResponse rewritten = response(1, 0);
+    when(client.updateByQuery(any(UpdateByQueryRequest.class))).thenReturn(rewritten);
 
-    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class)) {
-      retryQueue
-          .when(() -> SearchIndexRetryQueue.failureReason(anyString(), any()))
-          .thenAnswer(call -> call.<Throwable>getArgument(1).getMessage());
-      new ElasticSearchEntityManager(client)
-          .updateGlossaryTermByFqnPrefix("all", "glossary.term", "glossary.moved", "tags.tagFQN");
+    new ElasticSearchEntityManager(client)
+        .updateGlossaryTermByFqnPrefix("all", "glossary.term", "glossary.moved", "tags.tagFQN");
 
-      retryQueue.verify(
-          () ->
-              SearchIndexRetryQueue.enqueue(
-                  isNull(String.class),
-                  eq("glossary.moved"),
-                  argThat(reason -> reason.contains("failed on 1 shards"))));
-    }
-    verify(client, never()).updateByQuery(any(UpdateByQueryRequest.class));
+    ArgumentCaptor<UpdateByQueryRequest> request =
+        ArgumentCaptor.forClass(UpdateByQueryRequest.class);
+    verify(client).updateByQuery(request.capture());
+    assertEquals(List.of("all"), request.getValue().index());
   }
 
   @Test
@@ -229,33 +222,41 @@ class ElasticSearchEntityManagerUpdateByQueryRetryTest {
   }
 
   @Test
-  void removingLineageDoesNotSilentlyIgnoreAnUnreachableShard() throws Exception {
+  void removingLineageWhoseSearchMissedAShardRewritesTheWholeAlias() throws Exception {
     matchingIndicesSearch(1);
-    assertThrows(
-        IOException.class,
-        () ->
-            new ElasticSearchEntityManager(client)
-                .updateChildren(
-                    List.of("all"),
-                    "upstreamLineage.docUniqueId",
-                    List.of("from--->to"),
-                    Pair.of("ctx._source.remove('upstreamLineage')", Map.of())));
-    verify(client, never()).updateByQuery(any(UpdateByQueryRequest.class));
+    UpdateByQueryResponse rewritten = response(1, 0);
+    when(client.updateByQuery(any(UpdateByQueryRequest.class))).thenReturn(rewritten);
+
+    new ElasticSearchEntityManager(client)
+        .updateChildren(
+            List.of("all"),
+            "upstreamLineage.docUniqueId",
+            List.of("from--->to"),
+            Pair.of("ctx._source.remove('upstreamLineage')", Map.of()));
+
+    ArgumentCaptor<UpdateByQueryRequest> request =
+        ArgumentCaptor.forClass(UpdateByQueryRequest.class);
+    verify(client).updateByQuery(request.capture());
+    assertEquals(List.of("all"), request.getValue().index());
   }
 
   @Test
-  void removingLineageRejectsTimedOutMatchingIndexSearch() throws Exception {
+  void removingLineageWhoseSearchTimedOutRewritesTheWholeAlias() throws Exception {
     matchingIndicesSearch(true, 0);
-    assertThrows(
-        IOException.class,
-        () ->
-            new ElasticSearchEntityManager(client)
-                .updateChildren(
-                    List.of("all"),
-                    "upstreamLineage.docUniqueId",
-                    List.of("from--->to"),
-                    Pair.of("ctx._source.remove('upstreamLineage')", Map.of())));
-    verify(client, never()).updateByQuery(any(UpdateByQueryRequest.class));
+    UpdateByQueryResponse rewritten = response(1, 0);
+    when(client.updateByQuery(any(UpdateByQueryRequest.class))).thenReturn(rewritten);
+
+    new ElasticSearchEntityManager(client)
+        .updateChildren(
+            List.of("all"),
+            "upstreamLineage.docUniqueId",
+            List.of("from--->to"),
+            Pair.of("ctx._source.remove('upstreamLineage')", Map.of()));
+
+    ArgumentCaptor<UpdateByQueryRequest> request =
+        ArgumentCaptor.forClass(UpdateByQueryRequest.class);
+    verify(client).updateByQuery(request.capture());
+    assertEquals(List.of("all"), request.getValue().index());
   }
 
   @Test

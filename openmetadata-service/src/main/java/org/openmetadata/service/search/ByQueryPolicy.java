@@ -29,8 +29,8 @@ import org.openmetadata.service.search.SearchRetryUtil.IOOperation;
  *       only sees refreshed documents, so without this it would miss documents written moments
  *       before it, such as a child created just before its parent's change is propagated.
  *   <li>A request sent as a background task is awaited, so its result is known.
- *   <li>Documents skipped because a write changed them during the scan are retried against a fresh
- *       refresh. The retry also runs the script again on documents the first attempt rewrote, so a
+ *   <li>Documents skipped because a write changed them during the scan, or because a rebuild deleted
+ *       the index it had just replaced, are retried against a fresh refresh. The retry also runs the script again on documents the first attempt rewrote, so a
  *       request whose script is not safe to run twice is sent through {@link #withoutReplay}: what
  *       it skipped is repaired instead.
  *   <li>Whatever is still undone, or a request that fails outright, is recorded as a {@link
@@ -107,10 +107,28 @@ public final class ByQueryPolicy {
 
   private static ByQueryOutcome runUntilSettled(final IOOperation refresh, final Attempt attempt)
       throws IOException {
-    ByQueryOutcome outcome = runAfterRefresh(refresh, attempt);
     final int maxAttempts = REPLAY_UNSAFE.get() ? 1 : MAX_ATTEMPTS;
-    for (int attempts = 1; outcome.hasOnlyConflicts() && attempts < maxAttempts; attempts++) {
+    ByQueryOutcome outcome = ByQueryOutcome.COMPLETE;
+    boolean settled = false;
+    for (int attempts = 1; !settled; attempts++) {
+      outcome = runAttempt(refresh, attempt, attempts < maxAttempts);
+      settled = attempts == maxAttempts || !outcome.canFinishOnAnotherAttempt();
+    }
+    return outcome;
+  }
+
+  /** A request refused because a shard was gone is an outcome to retry while attempts are left. */
+  private static ByQueryOutcome runAttempt(
+      final IOOperation refresh, final Attempt attempt, final boolean attemptsLeft)
+      throws IOException {
+    ByQueryOutcome outcome;
+    try {
       outcome = runAfterRefresh(refresh, attempt);
+    } catch (IOException | RuntimeException refused) {
+      if (!attemptsLeft || !ByQueryOutcome.isFromAnUnavailableShard(refused.getMessage())) {
+        throw refused;
+      }
+      outcome = ByQueryOutcome.failed(refused.getMessage());
     }
     return outcome;
   }
