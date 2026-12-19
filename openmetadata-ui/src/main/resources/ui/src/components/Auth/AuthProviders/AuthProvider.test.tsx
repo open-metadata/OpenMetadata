@@ -564,17 +564,17 @@ describe('Test AuthCoordinator wiring (auth-coordinator-refactor Task 12)', () =
   });
 
   describe('cached settings and profiles from the previous user', () => {
-    const SETTING_KEY = 'system:settings:searchSettings';
+    const PROFILE_KEY = 'users:name:admin:profile';
 
-    // Caches an admin-only setting as the signed-in user would, and returns a
-    // reader for the next user in this tab.
-    const cacheAdminSetting = async () => {
-      await getCachedBootstrapRequest(SETTING_KEY, () =>
-        Promise.resolve('admin-only')
+    // Caches a profile in memory and sessionStorage as the signed-in user would,
+    // and returns a reader for the next user in this tab.
+    const cachePreviousUserRead = async () => {
+      await getCachedBootstrapRequest(PROFILE_KEY, () =>
+        Promise.resolve('previous-user')
       );
       const nextUserFetcher = jest.fn(() => Promise.resolve('next-user'));
 
-      return () => getCachedBootstrapRequest(SETTING_KEY, nextUserFetcher);
+      return () => getCachedBootstrapRequest(PROFILE_KEY, nextUserFetcher);
     };
 
     beforeEach(() => {
@@ -582,7 +582,7 @@ describe('Test AuthCoordinator wiring (auth-coordinator-refactor Task 12)', () =
     });
 
     it('are not served to the next user after sign-out', async () => {
-      const readAsNextUser = await cacheAdminSetting();
+      const readAsNextUser = await cachePreviousUserRead();
       const logout = await renderForLogout();
 
       await act(async () => {
@@ -604,7 +604,7 @@ describe('Test AuthCoordinator wiring (auth-coordinator-refactor Task 12)', () =
       await act(async () => {
         render(<WrapperComponent />);
       });
-      const readAsNextUser = await cacheAdminSetting();
+      const readAsNextUser = await cachePreviousUserRead();
 
       await act(async () => {
         getOnHandler('refresh-failed')?.(BREAKER_TRIPPED);

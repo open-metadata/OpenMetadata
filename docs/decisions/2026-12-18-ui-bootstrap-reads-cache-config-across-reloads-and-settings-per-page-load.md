@@ -28,7 +28,9 @@ starts from a stale copy reverts someone else's change.
 4. **Invalidation:** any non-GET request through `axiosClient` to `/system/*` drops cached `system:`
    reads, and one to `/users*` drops cached `users:` reads, whether the write succeeds or fails.
    Sign-out and session expiry clear the whole cache.
-5. **Limits:** 150 entries in memory and in sessionStorage (LRU), and a 30-second timeout per
+5. **Limits:** 150 entries in memory (least recently used evicted first) and in sessionStorage
+   (expired items first, then the least recently loaded or published; a cache hit does not rewrite
+   storage), and a 30-second timeout per
    request that rejects its callers and releases the key. A response that arrives after its key was
    invalidated or refetched is delivered to its callers but never cached.
 

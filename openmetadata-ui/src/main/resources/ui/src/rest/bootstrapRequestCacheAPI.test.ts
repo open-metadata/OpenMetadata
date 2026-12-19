@@ -106,6 +106,19 @@ describe('bootstrap API request caching', () => {
     expect(Object.keys(window.sessionStorage)).toEqual([]);
   });
 
+  it('never serves bootstrap settings past their TTL, even while refreshing', async () => {
+    respond = () => ({ data: { config_value: { upstreamDepth: 1 } } });
+    await getBootstrapSettingsByType(SettingType.LineageSettings);
+
+    jest.setSystemTime(Date.now() + 6 * 60 * 1000);
+    respond = () => ({ data: { config_value: { upstreamDepth: 5 } } });
+
+    await expect(
+      getBootstrapSettingsByType(SettingType.LineageSettings)
+    ).resolves.toEqual({ upstreamDepth: 5 });
+    expect(reads('/system/settings/lineageSettings')).toHaveLength(2);
+  });
+
   it('refetches settings after a settings update', async () => {
     let depth = 1;
     respond = (config) => ({

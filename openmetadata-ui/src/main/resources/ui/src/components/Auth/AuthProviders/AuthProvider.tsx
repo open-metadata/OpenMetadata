@@ -432,8 +432,9 @@ export const AuthProvider = ({
       //   * queryClient.clear() — React Query cache. Entries are keyed without the principal
       //     in the key (auth comes from the Authorization header), so without an explicit
       //     clear the next user would see the previous user's bodies until staleTime + gcTime.
-      //   * invalidateBootstrapRequest() — settings, config and profile reads, kept in memory
-      //     and in sessionStorage; some settings are readable by admins only.
+      //   * invalidateBootstrapRequest() — config and profile reads kept in sessionStorage and
+      //     app-load settings kept in memory; what the previous principal could read is not
+      //     necessarily readable by the next one.
       useExploreCache.getState().clearCache();
       clearEtagCache();
       queryClient.clear();
