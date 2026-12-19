@@ -68,7 +68,7 @@ def _(_, conn, cursor, statement, parameters, context, executemany):
     return statement_with_header, parameters
 
 
-def _past_block_comment(statement: str, index: int) -> int | None:
+def past_block_comment(statement: str, index: int) -> int | None:
     """Index just past the block comment opening at ``index``, or None if unclosed.
 
     T-SQL nests block comments, so stopping at the first ``*/`` would leave the
@@ -85,7 +85,7 @@ def _past_block_comment(statement: str, index: int) -> int | None:
     return None if depth else index
 
 
-def _executable_start(statement: str) -> int | None:
+def executable_start(statement: str) -> int | None:
     """Index of the first character outside any leading comment.
 
     Returns None when there is nothing executable to anchor on: a statement that is
@@ -100,7 +100,7 @@ def _executable_start(statement: str) -> int | None:
             line_end = statement.find("\n", index)
             index = length if line_end == -1 else line_end + 1
         elif statement.startswith("/*", index):
-            past_comment = _past_block_comment(statement, index)
+            past_comment = past_block_comment(statement, index)
             if past_comment is None:
                 return None
             index = past_comment
@@ -124,7 +124,7 @@ def inject_inline_query_header(statement: str) -> str:
       splitting on whitespace lands the header inside the string literal and changes
       the value the statement returns.
     """
-    start = _executable_start(statement)
+    start = executable_start(statement)
     if start is None:
         return statement
     first_word = FIRST_WORD.search(statement, start)
