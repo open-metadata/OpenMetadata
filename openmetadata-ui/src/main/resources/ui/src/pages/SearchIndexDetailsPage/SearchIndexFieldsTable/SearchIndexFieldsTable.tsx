@@ -66,7 +66,10 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../../utils/EntitySortUtils';
+import {
+  dataTypeSorter,
+  getColumnSorter,
+} from '../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { makeData } from '../../../utils/SearchIndexUtils';
@@ -335,6 +338,7 @@ const SearchIndexFieldsTable = ({
       {
         title: t('label.type'),
         dataIndex: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
+        sorter: dataTypeSorter,
         key: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
         ellipsis: true,
         width: 180,

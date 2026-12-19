@@ -31,9 +31,6 @@ jest.mock('../../../utils/EntityNameUtils', () => ({
 jest.mock('../../../utils/TableTags/TableTags.utils', () => ({
   getAllTags: jest.fn(() => []),
 }));
-jest.mock('../../../utils/EntitySortUtils', () => ({
-  getColumnSorter: jest.fn(() => undefined),
-}));
 jest.mock('../../../utils/TableColumn.util', () => ({
   columnFilterIcon: jest.fn(() => null),
   ownerTableObject: jest.fn(() => []),
@@ -409,5 +406,89 @@ describe('PipelineTaskTab task search', () => {
     render(lastTableProps().locale.emptyText);
 
     expect(screen.getByTestId('search-error-placeholder')).toBeInTheDocument();
+  });
+});
+
+describe('PipelineTaskTab sorting', () => {
+  const MockedTable = jest.requireMock('../../common/Table/TableV2');
+  const lastTableProps = () => MockedTable.mock.calls.at(-1)[0];
+  const rowNames = () =>
+    lastTableProps().dataSource.map((task: Task) => task.name);
+  const columnSortOrder = (key: string) =>
+    lastTableProps().columns.find(
+      (column: { key: string }) => column.key === key
+    ).sortOrder;
+  const reportSort = (columnKey: string, order: 'ascend' | 'descend') =>
+    act(() =>
+      lastTableProps().onChange(
+        {},
+        {},
+        { columnKey, order },
+        { action: 'sort', currentDataSource: [] }
+      )
+    );
+
+  // Twelve tasks over two pages of ten; the page-2 tasks sort to the top.
+  const TASK_TYPES = ['sql', 'python', 'bash'];
+  const manyTasks: Task[] = Array.from({ length: 12 }, (_, i) => ({
+    name: `task_${String(i + 1).padStart(2, '0')}`,
+    fullyQualifiedName: `svc.pipeline.task_${i + 1}`,
+    taskType: i >= 10 ? 'airflow' : TASK_TYPES[i % TASK_TYPES.length],
+    tags: [],
+  }));
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('sorts every task by name before paging, not just the first page', () => {
+    renderPipelineTaskTab({ tasks: manyTasks });
+
+    expect(rowNames()).toEqual(manyTasks.slice(0, 10).map((t) => t.name));
+
+    const [lastPaging] = (usePaging as jest.Mock).mock.results.slice(-1);
+    reportSort('name', 'descend');
+
+    expect(rowNames()).toEqual([
+      'task_12',
+      'task_11',
+      'task_10',
+      'task_09',
+      'task_08',
+      'task_07',
+      'task_06',
+      'task_05',
+      'task_04',
+      'task_03',
+    ]);
+    expect(columnSortOrder('name')).toBe('descend');
+    expect(columnSortOrder('taskType')).toBeNull();
+    expect(lastPaging.value.handlePageChange).toHaveBeenCalledWith(1, {
+      cursorType: null,
+      cursorValue: undefined,
+    });
+  });
+
+  it('sorts every task by type before paging', () => {
+    renderPipelineTaskTab({ tasks: manyTasks });
+
+    reportSort('taskType', 'ascend');
+
+    expect(rowNames().slice(0, 2)).toEqual(['task_11', 'task_12']);
+    expect(columnSortOrder('taskType')).toBe('ascend');
+  });
+
+  it('keeps the panel navigation in the sorted order', () => {
+    renderPipelineTaskTab({ tasks: manyTasks });
+
+    reportSort('name', 'descend');
+
+    const navigation = (
+      mockUseGenericContextResult.setDisplayedColumns as jest.Mock
+    ).mock.calls.at(-1)[0];
+
+    expect(navigation.map((task: Task) => task.name)).toEqual(
+      manyTasks.map((task) => task.name).reverse()
+    );
   });
 });

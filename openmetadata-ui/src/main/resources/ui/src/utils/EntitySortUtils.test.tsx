@@ -10,7 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { columnSorter, getColumnSorter } from './EntitySortUtils';
+import {
+  columnSorter,
+  dataTypeSorter,
+  getColumnSorter,
+} from './EntitySortUtils';
 
 describe('EntitySortUtils unit tests', () => {
   describe('columnSorter method', () => {
@@ -60,6 +64,40 @@ describe('EntitySortUtils unit tests', () => {
       const item2 = { name: 'abc20' };
 
       expect(sorter(item2, item1)).toBe(1);
+    });
+
+    it('orders a missing value before every string', () => {
+      const sorter = getColumnSorter<{ type?: string }, 'type'>('type');
+      const rows = [{ type: 'Line' }, {}, { type: 'Bar' }];
+
+      expect([...rows].sort(sorter)).toEqual([
+        {},
+        { type: 'Bar' },
+        { type: 'Line' },
+      ]);
+    });
+  });
+
+  describe('dataTypeSorter', () => {
+    it('orders by the shown type, falling back to dataType without a display type', () => {
+      const fields = [
+        { dataType: 'VARCHAR', dataTypeDisplay: 'varchar(255)' },
+        { dataType: 'INT' },
+        { dataType: 'BOOLEAN', dataTypeDisplay: '' },
+        { dataType: 'DATE', dataTypeDisplay: 'date' },
+      ];
+
+      expect([...fields].sort(dataTypeSorter).map((f) => f.dataType)).toEqual([
+        'BOOLEAN',
+        'DATE',
+        'INT',
+        'VARCHAR',
+      ]);
+    });
+
+    it('treats a field with no type as the lowest value', () => {
+      expect(dataTypeSorter({}, { dataType: 'INT' })).toBeLessThan(0);
+      expect(dataTypeSorter({}, {})).toBe(0);
     });
   });
 });

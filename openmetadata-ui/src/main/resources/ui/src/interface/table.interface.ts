@@ -13,6 +13,8 @@
 
 import { Key } from 'react';
 
+export type SortOrder = 'descend' | 'ascend' | null;
+
 /**
  * Structural mirror of antd's `FilterValue` (`(Key | boolean)[]`).
  *

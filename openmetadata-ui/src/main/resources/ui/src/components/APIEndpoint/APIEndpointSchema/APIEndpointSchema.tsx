@@ -68,7 +68,10 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../../utils/EntitySortUtils';
+import {
+  dataTypeSorter,
+  getColumnSorter,
+} from '../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { getVersionedSchema } from '../../../utils/SchemaVersionUtils';
@@ -442,6 +445,7 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
       {
         title: t('label.type'),
         dataIndex: TABLE_COLUMNS_KEYS.DATA_TYPE,
+        sorter: dataTypeSorter,
         key: TABLE_COLUMNS_KEYS.DATA_TYPE,
         ellipsis: true,
         width: 220,

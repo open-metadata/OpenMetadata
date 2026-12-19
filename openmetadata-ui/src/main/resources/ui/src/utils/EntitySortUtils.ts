@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { isEmpty } from 'lodash';
 import { getEntityName } from './EntityNameUtils';
 
 export const columnSorter = (
@@ -23,14 +24,23 @@ export const columnSorter = (
   return name1.localeCompare(name2);
 };
 
-export const getColumnSorter = <T, K extends keyof T>(field: K) => {
-  return (a: T, b: T) => {
-    const aValue = a[field];
-    const bValue = b[field];
-    if (typeof aValue === 'string' && typeof bValue === 'string') {
-      return aValue.localeCompare(bValue);
-    }
+const toSortText = (value: unknown) => (typeof value === 'string' ? value : '');
 
-    return 0;
-  };
-};
+export const getColumnSorter =
+  <T, K extends keyof T>(field: K) =>
+  (a: T, b: T) =>
+    toSortText(a[field]).localeCompare(toSortText(b[field]));
+
+interface TypedField {
+  dataType?: string;
+  dataTypeDisplay?: string;
+}
+
+const shownDataType = ({ dataType, dataTypeDisplay }: TypedField) =>
+  (isEmpty(dataTypeDisplay)
+    ? dataType ?? ''
+    : dataTypeDisplay ?? ''
+  ).toLowerCase();
+
+export const dataTypeSorter = (a: TypedField, b: TypedField) =>
+  shownDataType(a).localeCompare(shownDataType(b));
