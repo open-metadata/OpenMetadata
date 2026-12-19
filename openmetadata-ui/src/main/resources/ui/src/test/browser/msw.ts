@@ -79,16 +79,22 @@ export const defaultHandlers = [
         (await request.json()) as ResourcePermissionsByNameRequest;
       const data = await Promise.all(
         names.map(async (name) => {
-          const response = await fetch(
-            `/api/v1/permissions/${params.resource}/name/${getEncodedFqn(
-              name
-            )}`,
-            { headers: request.headers }
-          );
+          try {
+            const response = await fetch(
+              `/api/v1/permissions/${params.resource}/name/${getEncodedFqn(
+                name
+              )}`,
+              { headers: request.headers }
+            );
 
-          return response.ok
-            ? { name, permission: await response.json() }
-            : { name, error: `HTTP ${response.status}` };
+            return response.ok
+              ? { name, permission: await response.json() }
+              : { name, error: `HTTP ${response.status}` };
+          } catch (error) {
+            // The real endpoint answers per name; one failed lookup must not
+            // fail the other rows.
+            return { name, error: String(error) };
+          }
         })
       );
 
