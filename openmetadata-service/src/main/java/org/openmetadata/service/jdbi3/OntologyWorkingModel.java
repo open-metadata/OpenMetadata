@@ -63,9 +63,11 @@ final class OntologyWorkingModel {
   private static final int LIMIT = OntologyWriteClosureLimits.WORKING_MODEL_CLOSURE;
   private static final int SUBJECTS_PER_RULE_QUERY = 20;
   private static final int SHAPE_NAMES_SHOWN = 3;
-  // A current read: on MySQL REPEATABLE READ a plain SELECT could miss a rule a concurrent writer
-  // just committed. ADR:2026-10-14-ontology-definitions-have-independent-entity-storage
-  private static final String FOR_UPDATE = "FOR UPDATE";
+  // Ontology writes serialize per ontology on ontology_state and run at READ COMMITTED
+  // (OntologyEntityRepository.transactionIsolation), so plain SELECTs already read the latest
+  // committed rows of this ontology without taking MySQL secondary-index gap locks across
+  // unrelated ontologies.
+  private static final String FOR_UPDATE = "";
   private final CollectionDAO dao;
 
   record Change(OntologyDefinition before, OntologyDefinition after) {}

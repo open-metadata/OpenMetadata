@@ -104,6 +104,29 @@ class OntologyReferenceDAOIT {
         });
   }
 
+  @Test
+  void lockingReferenceJoinsExecuteInsideTransaction() {
+    ConnectionType dialect = ScratchDatabase.dialect();
+    withDatabase(
+        handle -> {
+          migrate(handle, dialect);
+          var dao = handle.attach(CollectionDAO.class).ontologyReferenceDAO();
+          UUID ontology = UUID.randomUUID();
+          String hash = DigestUtils.sha256Hex("urn:example:Locked");
+          handle.useTransaction(
+              ignored -> {
+                assertEquals(List.of(), dao.shapesNaming(ontology, hash, 10, "FOR UPDATE"));
+                assertEquals(List.of(), dao.ancestors(ontology, List.of(hash), 10, "FOR UPDATE"));
+                assertEquals(
+                    List.of(), dao.disjointAxioms(ontology, List.of(hash), 10, "FOR UPDATE"));
+                assertEquals(
+                    List.of(), dao.axiomsOfSubjects(ontology, List.of(hash), 10, "FOR UPDATE"));
+                assertEquals(
+                    List.of(), dao.incomingInverses(ontology, List.of(hash), 10, "FOR UPDATE"));
+              });
+        });
+  }
+
   private static OntologyReference reference(UUID ontology, UUID source, String iri) {
     return new OntologyReference()
         .withOntologyId(ontology)

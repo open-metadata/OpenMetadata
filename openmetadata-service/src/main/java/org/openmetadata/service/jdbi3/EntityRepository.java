@@ -179,6 +179,7 @@ import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.csv.CsvEntityDiff;
@@ -7108,16 +7109,29 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
+  protected TransactionIsolationLevel transactionIsolation() {
+    return null;
+  }
+
   private <R> R retryingInTransaction(final DeferralScope scope, final Supplier<R> work) {
-    return DeadlockRetry.execute(
+    final TransactionIsolationLevel isolation = transactionIsolation();
+    return DeadlockRetry.execute(() -> runAttemptInTransaction(isolation, scope, work));
+  }
+
+  private <R> R runAttemptInTransaction(
+      final TransactionIsolationLevel isolation,
+      final DeferralScope scope,
+      final Supplier<R> work) {
+    final Supplier<R> attempt =
         () ->
-            daoCollection.inTransaction(
-                ignored ->
-                    TransactionRollbackTracker.runAttempt(
-                        () -> {
-                          scope.reopenForAttempt();
-                          return work.get();
-                        })));
+            TransactionRollbackTracker.runAttempt(
+                () -> {
+                  scope.reopenForAttempt();
+                  return work.get();
+                });
+    return isolation == null
+        ? daoCollection.inTransaction(ignored -> attempt.get())
+        : daoCollection.inTransaction(isolation, ignored -> attempt.get());
   }
 
   /** Nested boundary: the outermost one owns the retry, so this only joins its transaction. */

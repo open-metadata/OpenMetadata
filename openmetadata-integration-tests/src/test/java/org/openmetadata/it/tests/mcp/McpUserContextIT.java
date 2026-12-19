@@ -6,8 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import es.co.elastic.clients.transport.rest5_client.low_level.Request;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.io.IOException;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
+import java.io.InputStream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -279,16 +278,25 @@ public class McpUserContextIT extends McpTestBase {
     }
   }
 
-  private static int followedColumnHits() throws Exception {
-    String queryFilter =
+  // Query the search index directly instead of /api/v1/search/query so the Redis search cache
+  // populated at the end of @Order(5) does not mask the direct _update_by_query mutation in
+  // @Order(6).
+  private static int followedColumnHits() throws IOException {
+    String body =
         """
         {"query":{"bool":{"must":[{"term":{"followers":"%s"}},{"term":{"table.id":"%s"}}]}}}"""
             .formatted(adminUser.getId(), ownedTable.getId());
-    JsonNode hits =
-        get(
-            "search/query?q=*&index=column_search_index&size=10&query_filter="
-                + URLEncoder.encode(queryFilter, StandardCharsets.UTF_8),
-            JsonNode.class);
-    return hits.path("hits").path("hits").size();
+    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      Request request =
+          new Request(
+              "POST",
+              "/"
+                  + Entity.getSearchRepository().getIndexOrAliasName("column_search_index")
+                  + "/_count");
+      request.setJsonEntity(body);
+      try (InputStream content = searchClient.performRequest(request).getEntity().getContent()) {
+        return OBJECT_MAPPER.readTree(content).path("count").asInt();
+      }
+    }
   }
 }

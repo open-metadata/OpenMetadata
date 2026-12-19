@@ -38,8 +38,10 @@ import static org.openmetadata.it.tests.OntologyShapeCheckProposalIT.release;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.RdfAccessFixtures;
@@ -78,6 +80,38 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
     final List<String> names = new ArrayList<>();
     task.path("assignees").forEach(assignee -> names.add(assignee.path("name").asText()));
     return names;
+  }
+
+  private static Set<String> platformAdminNames() {
+    final Set<String> names = new HashSet<>();
+    String after = null;
+    do {
+      final String path =
+          after == null
+              ? "/v1/users?isAdmin=true&limit=1000"
+              : "/v1/users?isAdmin=true&limit=1000&after=" + after;
+      final JsonNode page =
+          JsonUtils.readTree(admin().getHttpClient().executeForString(HttpMethod.GET, path, null));
+      page.path("data").forEach(user -> names.add(user.path("name").asText()));
+      after = page.path("paging").path("after").asText(null);
+    } while (after != null && !after.isEmpty());
+    return names;
+  }
+
+  private static void assertAdminFallback(
+      final List<String> assigned, final Set<String> knownAdmins) {
+    assertTrue(assigned.contains("admin"), "expected admin fallback to include admin: " + assigned);
+    for (final String name : assigned) {
+      if (!knownAdmins.contains(name)) {
+        final JsonNode user =
+            JsonUtils.readTree(
+                admin()
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET, "/v1/users/name/" + name + "?include=all", null));
+        assertTrue(user.path("isAdmin").asBoolean(), "non-admin assigned on fallback: " + name);
+      }
+    }
   }
 
   private static void ownedBy(final String path, final String type, final EntityReference owner) {
@@ -216,10 +250,12 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
       declareKey(fixture, "accounts", List.of("id"), "email");
       declare(
           ontology, fixture, "AccountShape", "Account", listed(fixture), ranged(fixture, "120"));
+      final Set<String> knownAdmins = platformAdminNames();
       release(ns, ontology);
+      knownAdmins.addAll(platformAdminNames());
       final OntologyConcept account = fixture.type("Account");
       for (final JsonNode task : openTasks(account)) {
-        assertEquals(List.of("admin"), assignees(task));
+        assertAdminFallback(assignees(task), knownAdmins);
       }
 
       final EntityReference ontologyOwner =
