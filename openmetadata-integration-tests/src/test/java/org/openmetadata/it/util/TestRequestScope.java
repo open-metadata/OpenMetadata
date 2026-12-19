@@ -12,10 +12,11 @@ import org.openmetadata.service.monitoring.RequestLatencyContext;
  *
  * <p>Opening a scope binds an {@code X-OM-Test-Id} value to the calling test thread so outbound SDK
  * and raw HTTP requests carry it to the embedded server, where {@code MetricsRequestFilter} stores
- * it on {@link RequestLatencyContext.RequestContext}. Nested scopes on the same thread reuse the
- * same ID so multiple counters/probes inside one {@code try}-with-resources block observe the same
- * requests, while concurrent test threads get distinct IDs and never cross-count or steal each
- * other's failure injections.
+ * it on {@link RequestLatencyContext.RequestContext}
+ * (ADR:2026-12-19-x-om-test-id-scopes-test-sql-instrumentation-only). Nested scopes on the same
+ * thread reuse the same ID so multiple counters/probes inside one {@code try}-with-resources block
+ * observe the same requests, while concurrent test threads get distinct IDs and never cross-count
+ * or steal each other's failure injections.
  */
 public final class TestRequestScope {
   public static final String HEADER_NAME = RequestLatencyContext.CORRELATION_ID_HEADER;

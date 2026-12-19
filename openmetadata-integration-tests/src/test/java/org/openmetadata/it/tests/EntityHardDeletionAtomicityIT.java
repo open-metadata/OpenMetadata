@@ -45,6 +45,7 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.ChartRepository;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.TestCaseResultRepository;
+import org.openmetadata.service.util.AsyncService;
 
 @ExtendWith(TestNamespaceExtension.class)
 class EntityHardDeletionAtomicityIT {
@@ -187,7 +188,7 @@ class EntityHardDeletionAtomicityIT {
     final String before = stored(original.getId());
     try (var transactions = new TransactionCounter(Entity.getJdbi());
         var failure =
-            new SqlFailureProbe(
+            SqlFailureProbe.forCallingThread(
                 Entity.getJdbi(),
                 "delete from chart_entity",
                 () -> new IllegalStateException("Injected row deletion failure"))) {
@@ -261,14 +262,14 @@ class EntityHardDeletionAtomicityIT {
         };
     if ("retry".equals(outcome)) {
       try (var failure =
-          new SqlFailureProbe(
+          SqlFailureProbe.forCallingThread(
               Entity.getJdbi(), "delete from test_case", SqlFailureProbe.deadlock())) {
         delete.run();
         assertTrue(failure.injected());
       }
     } else if ("failure".equals(outcome)) {
       try (var failure =
-          new SqlFailureProbe(
+          SqlFailureProbe.forCallingThread(
               Entity.getJdbi(),
               "delete from test_case",
               () -> new IllegalStateException("Injected test-case delete failure"))) {
@@ -297,14 +298,16 @@ class EntityHardDeletionAtomicityIT {
                       && rowCount("test_case_resolution_status_time_series", status.getId()) == 0
                       && rowCount("data_quality_data_time_series", resultId) == 0);
     } else {
-      Awaitility.await("rolled-back or failed deletion leaves incident and result rows intact")
-          .during(Duration.ofMillis(200))
-          .atMost(Duration.ofSeconds(5))
+      final var async = AsyncService.getInstance();
+      Awaitility.await("any queued or active test-case cleanup finishes")
+          .atMost(Duration.ofSeconds(30))
           .until(
               () ->
-                  rowCount("test_case", testCase.getId()) == 1
-                      && rowCount("test_case_resolution_status_time_series", status.getId()) == 1
-                      && rowCount("data_quality_data_time_series", resultId) == 1);
+                  async.getOperationQueuedCount(AsyncService.DatabaseOperation.TEST_CASE_CLEANUP)
+                          == 0
+                      && async.getOperationActiveCount(
+                              AsyncService.DatabaseOperation.TEST_CASE_CLEANUP)
+                          == 0);
     }
     assertAll(
         () -> assertEquals(expected, rowCount("test_case", testCase.getId())),

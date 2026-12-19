@@ -16,27 +16,76 @@ import org.junit.jupiter.api.Test;
 /** Verifies request correlation ID capture in {@link MetricsRequestFilter} and context propagation. */
 class MetricsRequestFilterTest {
 
+  private static final String TEST_PATH = "v1/tables";
+  private static final String HTTP_GET = "GET";
+  private static final String CORRELATION_ID = "corr-test-42";
+
   @AfterEach
   void clearContext() {
     RequestLatencyContext.clearContext();
   }
 
   @Test
-  void capturesCorrelationIdHeaderAndPropagatesAcrossWrappedTasks() throws Exception {
-    final MetricsRequestFilter filter = new MetricsRequestFilter(mock(OpenMetadataMetrics.class));
-    final ContainerRequestContext requestContext = mock(ContainerRequestContext.class);
-    final ContainerResponseContext responseContext = mock(ContainerResponseContext.class);
-    final UriInfo uriInfo = mock(UriInfo.class);
-    when(requestContext.getUriInfo()).thenReturn(uriInfo);
-    when(uriInfo.getPath()).thenReturn("v1/tables");
-    when(requestContext.getMethod()).thenReturn("GET");
-    when(requestContext.getHeaderString(RequestLatencyContext.CORRELATION_ID_HEADER))
-        .thenReturn("corr-test-42");
+  void capturesCorrelationIdHeaderIntoRequestContext() {
+    final MetricsRequestFilter filter = createFilter();
+    filter.filter(requestWithCorrelationId(CORRELATION_ID));
+
+    assertNotNull(RequestLatencyContext.getContext());
+    assertEquals(CORRELATION_ID, RequestLatencyContext.getContext().getCorrelationId());
+  }
+
+  @Test
+  void propagatesCorrelationIdToWrappedWorkerAndClearsOnExit() throws Exception {
+    final MetricsRequestFilter filter = createFilter();
+    filter.filter(requestWithCorrelationId(CORRELATION_ID));
+
+    final WorkerObservation observation = runWrappedOnWorker();
+    assertEquals(CORRELATION_ID, observation.correlationId());
+    assertNull(
+        observation.contextAfterExit(), "wrapped worker must clear RequestLatencyContext on exit");
+  }
+
+  @Test
+  void clearsRequestContextOnResponse() {
+    final MetricsRequestFilter filter = createFilter();
+    final ContainerRequestContext requestContext = requestWithCorrelationId(CORRELATION_ID);
+    filter.filter(requestContext);
+
+    filter.filter(requestContext, mock(ContainerResponseContext.class));
+    assertNull(RequestLatencyContext.getContext());
+  }
+
+  @Test
+  void recordsNullCorrelationIdWhenHeaderIsAbsent() {
+    final MetricsRequestFilter filter = createFilter();
+    final ContainerRequestContext requestContext = requestWithCorrelationId(null);
 
     filter.filter(requestContext);
     assertNotNull(RequestLatencyContext.getContext());
-    assertEquals("corr-test-42", RequestLatencyContext.getContext().getCorrelationId());
+    assertNull(RequestLatencyContext.getContext().getCorrelationId());
 
+    filter.filter(requestContext, mock(ContainerResponseContext.class));
+    assertNull(RequestLatencyContext.getContext());
+  }
+
+  private static MetricsRequestFilter createFilter() {
+    return new MetricsRequestFilter(mock(OpenMetadataMetrics.class));
+  }
+
+  private static ContainerRequestContext requestWithCorrelationId(final String correlationId) {
+    final ContainerRequestContext requestContext = mock(ContainerRequestContext.class);
+    final UriInfo uriInfo = mock(UriInfo.class);
+    when(requestContext.getUriInfo()).thenReturn(uriInfo);
+    when(uriInfo.getPath()).thenReturn(TEST_PATH);
+    when(requestContext.getMethod()).thenReturn(HTTP_GET);
+    if (correlationId != null) {
+      when(requestContext.getHeaderString(RequestLatencyContext.CORRELATION_ID_HEADER))
+          .thenReturn(correlationId);
+    }
+    return requestContext;
+  }
+
+  private static WorkerObservation runWrappedOnWorker() throws InterruptedException {
     final AtomicReference<String> workerCorrelationId = new AtomicReference<>();
     final AtomicReference<RequestLatencyContext.RequestContext> afterWorker =
         new AtomicReference<>();
@@ -51,28 +100,9 @@ class MetricsRequestFilterTest {
             });
     worker.start();
     worker.join();
-    assertEquals("corr-test-42", workerCorrelationId.get());
-    assertNull(afterWorker.get(), "wrapped worker must clear RequestLatencyContext on exit");
-
-    filter.filter(requestContext, responseContext);
-    assertNull(RequestLatencyContext.getContext());
+    return new WorkerObservation(workerCorrelationId.get(), afterWorker.get());
   }
 
-  @Test
-  void recordsNullCorrelationIdWhenHeaderIsAbsent() {
-    final MetricsRequestFilter filter = new MetricsRequestFilter(mock(OpenMetadataMetrics.class));
-    final ContainerRequestContext requestContext = mock(ContainerRequestContext.class);
-    final ContainerResponseContext responseContext = mock(ContainerResponseContext.class);
-    final UriInfo uriInfo = mock(UriInfo.class);
-    when(requestContext.getUriInfo()).thenReturn(uriInfo);
-    when(uriInfo.getPath()).thenReturn("v1/tables");
-    when(requestContext.getMethod()).thenReturn("GET");
-
-    filter.filter(requestContext);
-    assertNotNull(RequestLatencyContext.getContext());
-    assertNull(RequestLatencyContext.getContext().getCorrelationId());
-
-    filter.filter(requestContext, responseContext);
-    assertNull(RequestLatencyContext.getContext());
-  }
+  private record WorkerObservation(
+      String correlationId, RequestLatencyContext.RequestContext contextAfterExit) {}
 }

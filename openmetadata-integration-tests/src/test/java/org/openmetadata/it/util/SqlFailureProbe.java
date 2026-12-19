@@ -43,6 +43,15 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
   }
 
   /**
+   * Fails the first matching statement issued on the calling thread so concurrent tests and worker
+   * threads cannot trigger or consume the injection.
+   */
+  public static SqlFailureProbe forCallingThread(
+      final Jdbi jdbi, final String fragment, final Supplier<RuntimeException> failure) {
+    return new SqlFailureProbe(jdbi, fragment, failure);
+  }
+
+  /**
    * Fails the first matching statement issued while serving an HTTP request sent by the calling
    * test thread. Opens a re-entrant {@link TestRequestScope} so concurrent sibling requests cannot
    * consume this test's failure injection.

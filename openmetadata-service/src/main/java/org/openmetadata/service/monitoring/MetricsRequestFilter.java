@@ -14,6 +14,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.glassfish.jersey.server.ExtendedUriInfo;
 import org.glassfish.jersey.uri.UriTemplate;
 
+/**
+ * Captures per-request latency context and optional test correlation ID before {@code JwtFilter}
+ * and clears both on response (ADR:2026-12-19-x-om-test-id-scopes-test-sql-instrumentation-only).
+ */
 @Slf4j
 @Provider
 @Priority(Priorities.AUTHENTICATION - 1)

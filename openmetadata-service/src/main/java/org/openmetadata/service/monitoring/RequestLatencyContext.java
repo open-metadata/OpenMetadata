@@ -22,7 +22,12 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j(topic = "org.openmetadata.slowrequest")
 public class RequestLatencyContext {
 
+  /**
+   * Optional request correlation header used solely to scope test SQL instrumentation
+   * (ADR:2026-12-19-x-om-test-id-scopes-test-sql-instrumentation-only).
+   */
   public static final String CORRELATION_ID_HEADER = "X-OM-Test-Id";
+
   private static final String ENDPOINT = "endpoint";
   private static final String METHOD = "method";
   private static final String SLOW_REQUEST_THRESHOLD_PROPERTY = "requestLatencyThresholdMs";

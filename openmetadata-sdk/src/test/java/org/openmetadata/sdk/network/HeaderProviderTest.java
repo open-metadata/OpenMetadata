@@ -22,17 +22,25 @@ import org.openmetadata.sdk.config.OpenMetadataConfig;
 class HeaderProviderTest {
 
   private static final String HEADER = "X-OM-Test-Id";
+  private static final String LOCALHOST = "127.0.0.1";
+  private static final String API_PREFIX = "/api";
+  private static final String PING_PATH = "/v1/ping";
+  private static final String OK_BODY = "{\"ok\":true}";
+  private static final String FIRST_CORRELATION_ID = "corr-1";
+  private static final String SECOND_CORRELATION_ID = "corr-2";
+  private static final String IGNORED_VALUE = "ignored";
+
   private HttpServer server;
   private final AtomicReference<String> observedHeader = new AtomicReference<>();
 
   @BeforeEach
   void startServer() throws IOException {
-    server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server = HttpServer.create(new InetSocketAddress(LOCALHOST, 0), 0);
     server.createContext(
-        "/api/v1/ping",
+        API_PREFIX + PING_PATH,
         exchange -> {
           observedHeader.set(exchange.getRequestHeaders().getFirst(HEADER));
-          respond(exchange, 200, "{\"ok\":true}");
+          respond(exchange, 200, OK_BODY);
         });
     server.start();
   }
@@ -43,36 +51,43 @@ class HeaderProviderTest {
   }
 
   @Test
-  void evaluatesHeaderProviderPerRequest() {
-    final AtomicReference<String> currentId = new AtomicReference<>();
-    final OpenMetadataHttpClient client =
-        new OpenMetadataHttpClient(
-            OpenMetadataConfig.builder()
-                .serverUrl(baseUrl())
-                .headerProvider(
-                    () -> currentId.get() == null ? Map.of() : Map.of(HEADER, currentId.get()))
-                .build());
+  void omitsHeaderWhenProviderReturnsEmptyMap() {
+    final OpenMetadataHttpClient client = clientWithDynamicHeader(new AtomicReference<>());
 
-    client.executeForString(HttpMethod.GET, "/v1/ping", null);
+    client.executeForString(HttpMethod.GET, PING_PATH, null);
     assertNull(observedHeader.get(), "omits header when provider returns empty map");
+  }
 
-    currentId.set("corr-1");
-    client.executeForString(HttpMethod.GET, "/v1/ping", null);
-    assertEquals("corr-1", observedHeader.get());
+  @Test
+  void evaluatesHeaderProviderFreshlyForEachRequest() {
+    final AtomicReference<String> currentId = new AtomicReference<>(FIRST_CORRELATION_ID);
+    final OpenMetadataHttpClient client = clientWithDynamicHeader(currentId);
 
-    currentId.set("corr-2");
-    client.executeForString(HttpMethod.GET, "/v1/ping", null);
-    assertEquals("corr-2", observedHeader.get());
+    client.executeForString(HttpMethod.GET, PING_PATH, null);
+    assertEquals(FIRST_CORRELATION_ID, observedHeader.get());
+
+    currentId.set(SECOND_CORRELATION_ID);
+    client.executeForString(HttpMethod.GET, PING_PATH, null);
+    assertEquals(SECOND_CORRELATION_ID, observedHeader.get());
+  }
+
+  @Test
+  void doesNotRetainPreviousHeaderOnceProviderOmitsIt() {
+    final AtomicReference<String> currentId = new AtomicReference<>(FIRST_CORRELATION_ID);
+    final OpenMetadataHttpClient client = clientWithDynamicHeader(currentId);
+
+    client.executeForString(HttpMethod.GET, PING_PATH, null);
+    assertEquals(FIRST_CORRELATION_ID, observedHeader.get());
 
     currentId.set(null);
-    client.executeForString(HttpMethod.GET, "/v1/ping", null);
+    client.executeForString(HttpMethod.GET, PING_PATH, null);
     assertNull(observedHeader.get(), "dynamic header must not stick once provider omits it");
   }
 
   @Test
   void ignoresNullMapsAndNullEntriesFromHeaderProvider() {
     final Map<String, String> withNulls = new HashMap<>();
-    withNulls.put(null, "ignored");
+    withNulls.put(null, IGNORED_VALUE);
     withNulls.put(HEADER, null);
     final OpenMetadataHttpClient client =
         new OpenMetadataHttpClient(
@@ -82,7 +97,7 @@ class HeaderProviderTest {
                 .headerProvider(() -> withNulls)
                 .build());
 
-    client.executeForString(HttpMethod.GET, "/v1/ping", null);
+    client.executeForString(HttpMethod.GET, PING_PATH, null);
     assertNull(observedHeader.get());
   }
 
@@ -93,8 +108,17 @@ class HeaderProviderTest {
         () -> OpenMetadataConfig.builder().serverUrl(baseUrl()).headerProvider(null));
   }
 
+  private OpenMetadataHttpClient clientWithDynamicHeader(final AtomicReference<String> currentId) {
+    return new OpenMetadataHttpClient(
+        OpenMetadataConfig.builder()
+            .serverUrl(baseUrl())
+            .headerProvider(
+                () -> currentId.get() == null ? Map.of() : Map.of(HEADER, currentId.get()))
+            .build());
+  }
+
   private String baseUrl() {
-    return "http://127.0.0.1:" + server.getAddress().getPort() + "/api";
+    return "http://" + LOCALHOST + ":" + server.getAddress().getPort() + API_PREFIX;
   }
 
   private static void respond(final HttpExchange exchange, final int status, final String body)

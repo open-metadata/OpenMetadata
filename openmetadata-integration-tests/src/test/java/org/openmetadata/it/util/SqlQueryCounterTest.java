@@ -27,11 +27,34 @@ import org.openmetadata.service.monitoring.RequestLatencyContext;
  */
 class SqlQueryCounterTest {
 
+  private static final String TEST_PATH = "/v1/test";
+  private static final String HTTP_GET = "GET";
+  private static final String OTHER_TEST_ID = "other-test-id";
+  private static final String ENTITY_RELATIONSHIP = "entity_relationship";
+  private static final String SELECT_ENTITY_RELATIONSHIP = "select * from entity_relationship";
+  private static final String SELECT_FRAGMENT = "select";
+
   private static Jdbi unconnectedJdbi() {
     return Jdbi.create(
         () -> {
           throw new UnsupportedOperationException("unit test: no database");
         });
+  }
+
+  private static Jdbi failingRegistrationJdbi() {
+    final Jdbi jdbi = Mockito.mock(Jdbi.class);
+    Mockito.when(jdbi.getConfig(SqlStatements.class))
+        .thenThrow(new IllegalStateException("logger registration failed"));
+    return jdbi;
+  }
+
+  private static void runWithRequestCorrelation(final String correlationId, final Runnable action) {
+    RequestLatencyContext.startRequest(TEST_PATH, HTTP_GET, TEST_PATH, correlationId);
+    try {
+      action.run();
+    } finally {
+      RequestLatencyContext.clearContext();
+    }
   }
 
   @Test
@@ -186,43 +209,37 @@ class SqlQueryCounterTest {
   }
 
   @Test
-  void forRequestsCountsOnlyStatementsMatchingItsCorrelationId() {
+  void forRequestsIgnoresStatementsOutsideItsCorrelationId() {
     final Jdbi jdbi = unconnectedJdbi();
-    try (var counter = SqlQueryCounter.forRequests(jdbi, "entity_relationship")) {
-      final String scopeId = TestRequestScope.currentId();
+    try (var counter = SqlQueryCounter.forRequests(jdbi, ENTITY_RELATIONSHIP)) {
       assertFalse(
-          counter.record(null, "select * from entity_relationship"),
+          counter.record(null, SELECT_ENTITY_RELATIONSHIP),
           "no request in flight, so there is nothing to attribute the statement to");
+      runWithRequestCorrelation(
+          null,
+          () ->
+              assertFalse(
+                  counter.record(null, SELECT_ENTITY_RELATIONSHIP),
+                  "an uncorrelated concurrent request must not be counted"));
+      runWithRequestCorrelation(
+          OTHER_TEST_ID,
+          () ->
+              assertFalse(
+                  counter.record(null, SELECT_ENTITY_RELATIONSHIP),
+                  "another test's correlated request must not be counted"));
       assertEquals(0, counter.count());
+    }
+  }
 
-      RequestLatencyContext.startRequest("/v1/test", "GET", "/v1/test", null);
-      try {
-        assertFalse(
-            counter.record(null, "select * from entity_relationship"),
-            "an uncorrelated concurrent request must not be counted");
-      } finally {
-        RequestLatencyContext.clearContext();
-      }
-
-      RequestLatencyContext.startRequest("/v1/test", "GET", "/v1/test", "other-test-id");
-      try {
-        assertFalse(
-            counter.record(null, "select * from entity_relationship"),
-            "another test's correlated request must not be counted");
-      } finally {
-        RequestLatencyContext.clearContext();
-      }
-
-      RequestLatencyContext.startRequest("/v1/test", "GET", "/v1/test", scopeId);
-      try {
-        assertTrue(counter.record(null, "select * from entity_relationship"));
-      } finally {
-        RequestLatencyContext.clearContext();
-      }
-      assertEquals(1, counter.count());
-
+  @Test
+  void forRequestsCountsMatchingCorrelationIdAndClearsScopeOnClose() {
+    final Jdbi jdbi = unconnectedJdbi();
+    try (var counter = SqlQueryCounter.forRequests(jdbi, ENTITY_RELATIONSHIP)) {
+      runWithRequestCorrelation(
+          TestRequestScope.currentId(),
+          () -> assertTrue(counter.record(null, SELECT_ENTITY_RELATIONSHIP)));
       assertFalse(
-          counter.record(null, "select * from entity_relationship"),
+          counter.record(null, SELECT_ENTITY_RELATIONSHIP),
           "the request ended, so later statements fall back out of scope");
       assertEquals(1, counter.count());
     }
@@ -230,26 +247,51 @@ class SqlQueryCounterTest {
   }
 
   @Test
-  void forRequestsReleasesScopeWhenConstructionFails() {
-    assertThrows(NullPointerException.class, () -> SqlQueryCounter.forRequests(null, "select"));
+  void forRequestsRejectsNullJdbiWithoutOpeningScope() {
+    assertThrows(
+        NullPointerException.class, () -> SqlQueryCounter.forRequests(null, SELECT_FRAGMENT));
     assertNull(
         TestRequestScope.currentId(),
-        "failed counter construction must not leak TestRequestScope on the thread");
+        "failed argument validation must not leave TestRequestScope open on the thread");
+  }
+
+  @Test
+  void forRequestsReleasesScopeWhenRegistrationFails() {
+    assertThrows(
+        IllegalStateException.class,
+        () -> SqlQueryCounter.forRequests(failingRegistrationJdbi(), SELECT_FRAGMENT));
+    assertNull(
+        TestRequestScope.currentId(),
+        "registration failure after TestRequestScope.open() must close the opened scope");
+  }
+
+  @Test
+  void forRequestsPreservesOuterScopeWhenRegistrationFails() {
+    try (var outer = TestRequestScope.open()) {
+      assertThrows(
+          IllegalStateException.class,
+          () -> SqlQueryCounter.forRequests(failingRegistrationJdbi(), SELECT_FRAGMENT));
+      assertEquals(
+          outer.id(),
+          TestRequestScope.currentId(),
+          "failed inner counter must leave outer scope intact");
+    }
+    assertNull(
+        TestRequestScope.currentId(),
+        "closing outer scope must clear thread state once failed inner scope released its ref");
   }
 
   @Test
   void nestedForRequestsCountersShareCorrelationId() {
     final Jdbi jdbi = unconnectedJdbi();
-    try (var outer = SqlQueryCounter.forRequests(jdbi, "entity_relationship");
-        var inner = SqlQueryCounter.forRequests(jdbi, "select")) {
-      final String scopeId = TestRequestScope.currentId();
-      RequestLatencyContext.startRequest("/v1/test", "GET", "/v1/test", scopeId);
-      try {
-        assertTrue(outer.record(null, "select * from entity_relationship"));
-        assertTrue(inner.record(null, "select * from entity_relationship"));
-      } finally {
-        RequestLatencyContext.clearContext();
-      }
+    try (var outer = SqlQueryCounter.forRequests(jdbi, ENTITY_RELATIONSHIP);
+        var inner = SqlQueryCounter.forRequests(jdbi, SELECT_FRAGMENT)) {
+      runWithRequestCorrelation(
+          TestRequestScope.currentId(),
+          () -> {
+            assertTrue(outer.record(null, SELECT_ENTITY_RELATIONSHIP));
+            assertTrue(inner.record(null, SELECT_ENTITY_RELATIONSHIP));
+          });
       assertEquals(1, outer.count());
       assertEquals(1, inner.count());
     }
@@ -259,16 +301,13 @@ class SqlQueryCounterTest {
   @Test
   void forRequestsStillHonoursTheCallerPredicate() {
     final Jdbi jdbi = unconnectedJdbi();
-    try (var counter = SqlQueryCounter.forRequests(jdbi, "entity_relationship", ignored -> false)) {
-      RequestLatencyContext.startRequest(
-          "/v1/test", "GET", "/v1/test", TestRequestScope.currentId());
-      try {
-        assertFalse(
-            counter.record(null, "select * from entity_relationship"),
-            "a request is in flight with matching correlation ID but the predicate rejects it");
-      } finally {
-        RequestLatencyContext.clearContext();
-      }
+    try (var counter = SqlQueryCounter.forRequests(jdbi, ENTITY_RELATIONSHIP, ignored -> false)) {
+      runWithRequestCorrelation(
+          TestRequestScope.currentId(),
+          () ->
+              assertFalse(
+                  counter.record(null, SELECT_ENTITY_RELATIONSHIP),
+                  "a matching correlation ID must still respect the caller predicate"));
       assertEquals(0, counter.count());
     }
   }
