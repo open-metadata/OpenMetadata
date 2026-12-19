@@ -120,8 +120,14 @@ def test_expected_warnings_must_match_exactly(runner, warnings):
         runner.run(WorkflowInvocation("ingest", {"probe": {"warnings": warnings}}), expected_warnings=0)
 
 
-def test_warnings_are_unchecked_unless_expected(runner):
-    assert runner.run(WorkflowInvocation("ingest", {"probe": {"warnings": 2}})).status.total_warnings == 2
+def test_a_warning_fails_the_run_by_default(runner):
+    with pytest.raises(CliExecutionError, match=r"warnings=1;.*expected.*warnings=0"):
+        runner.run(WorkflowInvocation("ingest", {"probe": {"warnings": 1}}))
+
+
+def test_a_suite_can_opt_out_of_the_warning_check(runner):
+    result = runner.run(WorkflowInvocation("ingest", {"probe": {"warnings": 2}}), expected_warnings=None)
+    assert result.status.total_warnings == 2
 
 
 @pytest.mark.parametrize(

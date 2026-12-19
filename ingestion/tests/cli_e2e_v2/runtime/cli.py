@@ -84,7 +84,7 @@ class CliRunner:
         expected_exit: int = 0,
         expected_success: bool = True,
         expected_errors: int = 0,
-        expected_warnings: int | None = None,
+        expected_warnings: int | None = 0,
         timeout: float = 600,
     ) -> RunResult:
         run_dir = self.work_dir / uuid.uuid4().hex
