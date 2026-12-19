@@ -51,7 +51,6 @@ from metadata.generated.schema.type.entityReferenceList import EntityReferenceLi
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.models.barrier import Barrier
-from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.dashboard.dashboard_service import DashboardServiceSource
@@ -171,24 +170,9 @@ class OmniSource(DashboardServiceSource):
                     self._topic_name_index[key].append(topic)
                 for key in self._topic_alias_keys(topic):
                     self._topic_alias_index[key].append(topic)
-        # The stale data-model deletion guard (``mark_datamodels_as_deleted``)
-        # is kept in this PR; the listing-state confirmation that would drive it
-        # (marking the listing failed/complete) is handled in a separate follow-up
-        # per review feedback. Until then an empty seen-set stays unconfirmed and
-        # the base class's ``allow_empty_seen=False`` guard keeps it safe.
-        self._propagate_listing_failure()
         logger.info("Fetched %d Omni topics across models", len(self.topics))
         if self.source_config.includeOwners:
             self._load_owner_emails()
-
-    def _propagate_listing_failure(self) -> None:
-        """Surface a client listing failure to ``datamodel_listing``.
-
-        Currently a no-op: the stale-delete guard is kept (see
-        ``mark_datamodels_as_deleted``) but wiring the failure flag into
-        ``datamodel_listing`` is deferred to a follow-up. Kept as the hook the
-        follow-up fills in, mirroring Looker/SSRS.
-        """
 
     @classmethod
     def _topic_name_keys(cls, topic: OmniTopic) -> set[str]:
@@ -231,20 +215,6 @@ class OmniSource(DashboardServiceSource):
         # the instance has no dashboards).
         yield from self.topics
         yield _DATAMODEL_LINEAGE_SENTINEL
-
-    def mark_datamodels_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
-        """Skip stale data-model deletion when the semantic-model listing was incomplete.
-
-        A failed per-kind ``modelKind`` request (e.g. ``SHARED_EXTENSION``) yields a
-        partial seen-set. With ``markDeletedDataModels`` on, the server would
-        soft-delete every extension model not in the seen-set, even though they
-        still exist -- so we skip the delete step entirely in that case (mirroring
-        Looker and SSRS). The successful models already fetched are still ingested.
-        """
-        if self.source_config.markDeletedDataModels and self.datamodel_listing.has_failed:
-            logger.warning("Omni semantic-model listing was incomplete; not marking stale data models deleted.")
-            return
-        yield from super().mark_datamodels_as_deleted()
 
     @staticmethod
     def _datamodel_name(topic: OmniTopic) -> str:
@@ -355,9 +325,6 @@ class OmniSource(DashboardServiceSource):
         Runs in the bulk data-model stage (before any dashboard is processed), so
         table lineage is emitted even for models/topics that no dashboard uses.
         """
-        # Listing confirmation (mark_complete) is deferred to a follow-up per
-        # review feedback; until then an empty seen-set stays unconfirmed and the
-        # base class's ``allow_empty_seen=False`` guard keeps it safe.
         # Persist the data models buffered by this stage before resolving them.
         yield Either(right=Barrier(reason="omni_datamodel_lineage_flush"))
         for db_service_prefix in self.get_db_service_prefixes() or [None]:

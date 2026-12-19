@@ -1747,15 +1747,17 @@ def test_tile_with_workbook_model_id_resolves_to_base_model(omni_source):
 
 
 # ---------------------------------------------------------------------------
-# Stale data-model deletion is skipped when the model listing was incomplete
+# Stale data-model deletion and listing-state handling
 # ---------------------------------------------------------------------------
 
 
 def test_prepare_ingests_topics_when_client_signals_failure(omni_source):
     """When ``OmniApiClient.models_listing_failed`` is set (a per-kind request
-    failed), ``prepare()`` still ingests the models already fetched. Surfacing
-    the failure flag into ``datamodel_listing`` is deferred to a follow-up per
-    review feedback; the stale-delete guard is kept but not driven until then."""
+    failed), ``prepare()`` still ingests the models already fetched. The
+    ``models_listing_failed`` flag is tracked on the client for a follow-up that
+    wires it into ``datamodel_listing``; in this PR the listing stays
+    unconfirmed and the base class's ``allow_empty_seen=False`` guard keeps
+    an empty seen-set safe."""
     shared_model = OmniModel(id="m-shared", name="sales", modelKind="SHARED")
     shared_topic = OmniTopic(
         model_id="m-shared",
@@ -1775,9 +1777,6 @@ def test_prepare_ingests_topics_when_client_signals_failure(omni_source):
 
     # The SHARED model's topic is still ingested.
     assert [t.name for t in omni_source.topics] == ["orders"]
-    # Listing-state propagation is deferred to a follow-up; the listing stays
-    # unmarked so the base class's ``allow_empty_seen=False`` guard keeps it safe.
-    assert omni_source.datamodel_listing.has_failed is False
 
 
 def test_prepare_leaves_datamodel_listing_clean_when_client_listing_succeeded(omni_source):
@@ -1786,26 +1785,9 @@ def test_prepare_leaves_datamodel_listing_clean_when_client_listing_succeeded(om
     not mark the listing failed -- stale deletion proceeds normally."""
     omni_source.client.get_models = lambda *_: [OmniModel(id="m1", name="sales")]
     omni_source.client.get_model_topics = lambda *_: [MOCK_TOPIC]
-    # Stub client does not expose ``models_listing_failed``; ``getattr`` defaults
-    # it to False.
     omni_source.prepare()
 
     assert omni_source.datamodel_listing.has_failed is False
-
-
-def test_mark_datamodels_as_deleted_skipped_when_listing_failed(omni_source):
-    """A partial listing must not soft-delete data models that still exist on
-    the server: when ``datamodel_listing.has_failed`` is True and
-    ``markDeletedDataModels`` is on, ``mark_datamodels_as_deleted`` yields nothing
-    -- even though this run produced data models (a non-empty seen-set that the
-    server would otherwise diff against)."""
-    omni_source.source_config.markDeletedDataModels = True
-    # Pretend the run produced a data model FQN (a non-empty seen-set).
-    omni_source.datamodel_source_state.add("mock_omni.sales.orders")
-    omni_source.datamodel_listing.mark_failed()
-
-    # Yields nothing -- the override short-circuits before reaching the server.
-    assert list(omni_source.mark_datamodels_as_deleted()) == []
 
 
 def test_mark_datamodels_as_deleted_runs_when_listing_succeeded(omni_source):
