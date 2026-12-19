@@ -3,7 +3,9 @@ package org.openmetadata.it.util;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.CountDownLatch;
@@ -184,19 +186,34 @@ class SqlQueryCounterTest {
   }
 
   @Test
-  void forRequestsCountsNothingOutsideARequest() {
-    // The composed scope is `a request is in flight AND the caller's predicate accepts`. Tested
-    // through forRequests rather than by injecting a predicate, because the composition itself is
-    // the part that can regress: get it wrong and every REST-driven statement is rejected, or
-    // every one is accepted, and no test that supplies its own predicate would notice.
-    Jdbi jdbi = unconnectedJdbi();
+  void forRequestsCountsOnlyStatementsMatchingItsCorrelationId() {
+    final Jdbi jdbi = unconnectedJdbi();
     try (var counter = SqlQueryCounter.forRequests(jdbi, "entity_relationship")) {
+      final String scopeId = TestRequestScope.currentId();
       assertFalse(
           counter.record(null, "select * from entity_relationship"),
           "no request in flight, so there is nothing to attribute the statement to");
       assertEquals(0, counter.count());
 
-      RequestLatencyContext.startRequest("/v1/test", "GET");
+      RequestLatencyContext.startRequest("/v1/test", "GET", "/v1/test", null);
+      try {
+        assertFalse(
+            counter.record(null, "select * from entity_relationship"),
+            "an uncorrelated concurrent request must not be counted");
+      } finally {
+        RequestLatencyContext.clearContext();
+      }
+
+      RequestLatencyContext.startRequest("/v1/test", "GET", "/v1/test", "other-test-id");
+      try {
+        assertFalse(
+            counter.record(null, "select * from entity_relationship"),
+            "another test's correlated request must not be counted");
+      } finally {
+        RequestLatencyContext.clearContext();
+      }
+
+      RequestLatencyContext.startRequest("/v1/test", "GET", "/v1/test", scopeId);
       try {
         assertTrue(counter.record(null, "select * from entity_relationship"));
       } finally {
@@ -209,17 +226,46 @@ class SqlQueryCounterTest {
           "the request ended, so later statements fall back out of scope");
       assertEquals(1, counter.count());
     }
+    assertNull(TestRequestScope.currentId(), "closing counter clears thread scope");
+  }
+
+  @Test
+  void forRequestsReleasesScopeWhenConstructionFails() {
+    assertThrows(NullPointerException.class, () -> SqlQueryCounter.forRequests(null, "select"));
+    assertNull(
+        TestRequestScope.currentId(),
+        "failed counter construction must not leak TestRequestScope on the thread");
+  }
+
+  @Test
+  void nestedForRequestsCountersShareCorrelationId() {
+    final Jdbi jdbi = unconnectedJdbi();
+    try (var outer = SqlQueryCounter.forRequests(jdbi, "entity_relationship");
+        var inner = SqlQueryCounter.forRequests(jdbi, "select")) {
+      final String scopeId = TestRequestScope.currentId();
+      RequestLatencyContext.startRequest("/v1/test", "GET", "/v1/test", scopeId);
+      try {
+        assertTrue(outer.record(null, "select * from entity_relationship"));
+        assertTrue(inner.record(null, "select * from entity_relationship"));
+      } finally {
+        RequestLatencyContext.clearContext();
+      }
+      assertEquals(1, outer.count());
+      assertEquals(1, inner.count());
+    }
+    assertNull(TestRequestScope.currentId());
   }
 
   @Test
   void forRequestsStillHonoursTheCallerPredicate() {
-    Jdbi jdbi = unconnectedJdbi();
+    final Jdbi jdbi = unconnectedJdbi();
     try (var counter = SqlQueryCounter.forRequests(jdbi, "entity_relationship", ignored -> false)) {
-      RequestLatencyContext.startRequest("/v1/test", "GET");
+      RequestLatencyContext.startRequest(
+          "/v1/test", "GET", "/v1/test", TestRequestScope.currentId());
       try {
         assertFalse(
             counter.record(null, "select * from entity_relationship"),
-            "a request is in flight but the caller's predicate rejects this statement");
+            "a request is in flight with matching correlation ID but the predicate rejects it");
       } finally {
         RequestLatencyContext.clearContext();
       }

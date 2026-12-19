@@ -19,7 +19,6 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -46,10 +45,8 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.ChartRepository;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.TestCaseResultRepository;
-import org.openmetadata.service.util.AsyncService;
 
 @ExtendWith(TestNamespaceExtension.class)
-@Isolated("Counts hard-delete commits and checks publication around an enclosing transaction")
 class EntityHardDeletionAtomicityIT {
   private static final String EXTENSION = "delete.atomicity.probe";
 
@@ -290,17 +287,25 @@ class EntityHardDeletionAtomicityIT {
     } else {
       delete.run();
     }
-    final var async = AsyncService.getInstance();
-    Awaitility.await()
-        .during(Duration.ofMillis(200))
-        .atMost(Duration.ofSeconds(30))
-        .until(
-            () ->
-                async.getOperationQueuedCount(AsyncService.DatabaseOperation.TEST_CASE_CLEANUP) == 0
-                    && async.getOperationActiveCount(
-                            AsyncService.DatabaseOperation.TEST_CASE_CLEANUP)
-                        == 0);
     final int expected = "commit".equals(outcome) || "retry".equals(outcome) ? 0 : 1;
+    if (expected == 0) {
+      Awaitility.await("async test-case cleanup removes incident and result rows")
+          .atMost(Duration.ofSeconds(30))
+          .until(
+              () ->
+                  rowCount("test_case", testCase.getId()) == 0
+                      && rowCount("test_case_resolution_status_time_series", status.getId()) == 0
+                      && rowCount("data_quality_data_time_series", resultId) == 0);
+    } else {
+      Awaitility.await("rolled-back or failed deletion leaves incident and result rows intact")
+          .during(Duration.ofMillis(200))
+          .atMost(Duration.ofSeconds(5))
+          .until(
+              () ->
+                  rowCount("test_case", testCase.getId()) == 1
+                      && rowCount("test_case_resolution_status_time_series", status.getId()) == 1
+                      && rowCount("data_quality_data_time_series", resultId) == 1);
+    }
     assertAll(
         () -> assertEquals(expected, rowCount("test_case", testCase.getId())),
         () ->

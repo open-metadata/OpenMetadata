@@ -27,11 +27,13 @@ public class MetricsRequestFilter implements ContainerRequestFilter, ContainerRe
 
   @Override
   public void filter(ContainerRequestContext requestContext) {
-    String pathTemplate = extractPathTemplate(requestContext.getUriInfo());
-    String endpoint = MetricUtils.classifyEndpoint(pathTemplate);
-    String method = requestContext.getMethod();
-    String uriPath = requestContext.getUriInfo().getPath();
-    RequestLatencyContext.startRequest(endpoint, method, uriPath);
+    final String pathTemplate = extractPathTemplate(requestContext.getUriInfo());
+    final String endpoint = MetricUtils.classifyEndpoint(pathTemplate);
+    final String method = requestContext.getMethod();
+    final String uriPath = requestContext.getUriInfo().getPath();
+    final String correlationId =
+        requestContext.getHeaderString(RequestLatencyContext.CORRELATION_ID_HEADER);
+    RequestLatencyContext.startRequest(endpoint, method, uriPath, correlationId);
   }
 
   @Override
