@@ -181,13 +181,13 @@ class OmniSource(DashboardServiceSource):
         # would skip the base-class call entirely. When every kind succeeded, mark
         # the listing complete so an empty seen-set is sent as authoritative (the
         # server soft-deletes what earlier runs ingested) rather than left
-        # ambiguous. Both gates use ``is`` so a truthy ``MagicMock`` client (which
-        # attributes every access) neither marks the listing failed nor confirms
-        # an empty run as authoritative.
-        listing_failed = getattr(self.client, "models_listing_failed", False)
-        if listing_failed is True and self.topics:
+        # ambiguous. ``is True`` collapses a truthy ``MagicMock`` client (which
+        # attributes every access) to False, so it neither marks the listing
+        # failed nor confirms an empty run as authoritative on a mock.
+        listing_failed = getattr(self.client, "models_listing_failed", False) is True
+        if listing_failed and self.topics:
             self.datamodel_listing.mark_failed()
-        elif listing_failed is False:
+        elif not listing_failed:
             self.datamodel_listing.mark_complete()
         logger.info("Fetched %d Omni topics across models", len(self.topics))
         if self.source_config.includeOwners:

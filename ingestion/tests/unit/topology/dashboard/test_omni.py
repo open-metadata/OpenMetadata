@@ -1848,6 +1848,23 @@ def test_prepare_leaves_listing_unconfirmed_when_client_failed_and_no_topics(omn
     assert omni_source.datamodel_listing.has_failed is False
 
 
+def test_prepare_marks_listing_complete_even_when_client_is_a_mock(omni_source):
+    """A test that stubs the client with a ``MagicMock`` (which auto-attributes
+    every access, including ``models_listing_failed``) must still mark the listing
+    complete after a successful prepare: the ``is True`` guard collapses the
+    truthy ``MagicMock`` to False so the else branch fires."""
+    from unittest.mock import MagicMock
+
+    omni_source.client = MagicMock()
+    omni_source.client.get_models = lambda *_: [OmniModel(id="m1", name="sales")]
+    omni_source.client.get_model_topics = lambda *_: [MOCK_TOPIC]
+    omni_source.prepare()
+    # The truthy MagicMock models_listing_failed is not ``True`` -- mark_failed
+    # must not fire, and mark_complete must fire so the listing is confirmed.
+    assert omni_source.datamodel_listing.has_failed is False
+    assert omni_source.datamodel_listing.is_complete is True
+
+
 def test_mark_datamodels_as_deleted_marks_empty_run_authoritative_when_listing_complete(omni_source):
     """A confirmed-empty listing (listing complete, nothing indexed) is passed
     through to the server as authoritative so it soft-deletes what earlier runs
