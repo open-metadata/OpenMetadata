@@ -16,7 +16,7 @@ import json
 import re
 import traceback
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import closing
 from typing import Annotated, Any, cast
 
@@ -71,8 +71,7 @@ from metadata.readers.dataframe.reader_factory import SupportedTypes
 from metadata.readers.models import ConfigSource
 from metadata.utils import fqn
 from metadata.utils.datalake.datalake_utils import (
-    DataFrameColumnParser,
-    fetch_dataframe_first_chunk,
+    infer_file_columns,
 )
 from metadata.utils.entity_reference import require_entity_reference_id
 from metadata.utils.helpers import retry_with_docker_host
@@ -83,15 +82,59 @@ from metadata.utils.path_pattern import (
     group_files_by_table,
     infer_structure_format,
     pattern_to_regex,
+    pick_sample_keys,
+    sample_key_candidates,
 )
 from metadata.utils.schema_inference import NO_LIMITS, InferenceLimits, InferenceReport
 from metadata.utils.storage_metadata_config import (
     StorageMetadataConfigException,
     get_manifest,
 )
-from metadata.utils.storage_utils import DEFAULT_EXCLUDE_SEGMENTS
+from metadata.utils.storage_utils import DEFAULT_EXCLUDE_SEGMENTS, is_excluded_artifact
 
 logger = ingestion_logger()
+
+
+def iter_schema_sample_keys(
+    source: "StorageServiceSource",
+    bucket_name: str,
+    prefix: str,
+    structure_format: str | None,
+    fetch_batch: Callable[[str | None], tuple[Iterable[tuple[str | None, int | None]], str | None]],
+    max_batches: int,
+) -> Iterable[str]:
+    """Select samples from bounded listing batches and fetch later batches only on demand."""
+    continuation = None
+    found_samples = False
+    try:
+        for _ in range(max_batches):
+            objects, continuation = fetch_batch(continuation)
+            eligible = [
+                key
+                for key, size in objects
+                if key and size != 0 and not key.endswith(KEY_SEPARATOR) and not is_excluded_artifact(key)
+            ]
+            candidates = sample_key_candidates(eligible, structure_format)
+            if candidates:
+                found_samples = True
+                yield from pick_sample_keys(candidates)
+            if not continuation:
+                break
+        else:
+            source._listing_incomplete = True
+            source.status.warning(
+                f"{bucket_name}/{prefix.rstrip(KEY_SEPARATOR)}",
+                f"Stopped schema sampling after {max_batches} listing batches while more objects remained.",
+            )
+    except Exception:
+        logger.debug(traceback.format_exc())
+        source._listing_incomplete = True
+        logger.warning("Error when trying to list objects in bucket %s at prefix %s", bucket_name, prefix)
+        return
+
+    if not found_samples:
+        logger.warning("No sample files found in %s with %s extension", prefix, structure_format)
+
 
 KEY_SEPARATOR = "/"
 OPENMETADATA_TEMPLATE_FILE_NAME = "openmetadata.json"
@@ -550,8 +593,8 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         limits: InferenceLimits = NO_LIMITS,
         report: InferenceReport | None = None,
     ) -> list[TableColumn]:
-        """Extract Column related metadata from s3"""
-        data_structure_details, raw_data = fetch_dataframe_first_chunk(
+        """Use the same bounded file inference as the data lake table source."""
+        return infer_file_columns(
             config_source=config_source,
             client=client,
             file_fqn=DatalakeTableSchemaWrapper(
@@ -560,20 +603,10 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
                 file_extension=SupportedTypes(metadata_entry.structureFormat),
                 separator=metadata_entry.separator,
             ),
-            fetch_raw_data=True,
             session=session,
+            limits=limits,
+            report=report,
         )
-        if data_structure_details:
-            data_structure_details = next(data_structure_details)
-            column_parser = DataFrameColumnParser.create(
-                data_structure_details,
-                SupportedTypes(metadata_entry.structureFormat),
-                raw_data=raw_data,
-                limits=limits,
-                report=report,
-            )
-            return column_parser.get_columns()
-        return []
 
     @staticmethod
     def _partition_columns_to_table_columns(
@@ -610,7 +643,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
     def _get_columns_from_samples(
         self,
         container_name: str,
-        sample_keys: list[str],
+        sample_keys: Iterable[str],
         metadata_entry: MetadataEntry,
         config_source: ConfigSource,
         client: Any,
@@ -619,7 +652,9 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         """Partition columns plus the columns of the first sample file that yields any"""
         extracted_cols: list[TableColumn] = []
         read_errors: list[Exception] = []
+        attempted_keys: list[str] = []
         for sample_key in sample_keys:
+            attempted_keys.append(sample_key)
             inference_report = InferenceReport()
             try:
                 extracted_cols = (
@@ -643,13 +678,13 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
             inference_report.emit(self.status, f"{container_name}/{sample_key}", self.inference_limits)
             if extracted_cols:
                 break
-        if read_errors and len(read_errors) == len(sample_keys):
+        if read_errors and len(read_errors) == len(attempted_keys):
             # every sample failed to parse: surface it the way a single-file read failure always was
             raise read_errors[-1]
         if not extracted_cols:
             self.status.warning(
                 f"{container_name}/{metadata_entry.dataPath.strip(KEY_SEPARATOR)}",
-                f"No columns could be inferred from the sampled files {sample_keys}; they may be empty",
+                f"No columns could be inferred from the sampled files {attempted_keys}; they may be empty",
             )
         partition_cols = self._partition_columns_to_table_columns(metadata_entry.partitionColumns)
         return partition_cols + extracted_cols
