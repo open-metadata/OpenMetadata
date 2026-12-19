@@ -1,9 +1,9 @@
 # A lineage node's children page and draw in lower-cased name, then fqnHash, order
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-15 (initial)
+- **Revisions:** v1 2026-12-15 (initial) · v2 2026-12-16 (UI passes ELK the order as node positions; same-name ties drawn by FQN)
 - **Deciders:** Rohit0301
-- **Guard:** `EsUtilsTest` / `OsUtilsTest` (sort fields), `AbstractLineageGraphBuilderTest` (upstream order and tie-break), `FilteredLineagePageTest` (filtered order), `ElkLayoutUtils.integration.test.ts` (drawn order), `LineageResourceIT#testDirectionalLineagePagesChildrenByName`
+- **Guard:** `EsUtilsTest` / `OsUtilsTest` (sort fields), `AbstractLineageGraphBuilderTest` (upstream order and tie-break), `FilteredLineagePageTest` (filtered order), `EntityLineageNodeUtils.test.ts` (`createNodes` order), `ElkLayoutUtils.integration.test.ts` (drawn order), `LineageResourceIT#testDirectionalLineagePagesChildrenByName`
 - **Related:** #40431
 
 ## Context
@@ -37,3 +37,18 @@ Known gaps, accepted as rare: `name.keyword` has `ignore_above: 256`, so the sea
 name last while the client sides sort it by name; Java and JS compare UTF-16 code units while the
 engine compares UTF-8 bytes, which differ for supplementary characters and U+E000–U+FFFF; and
 lower-casing `İ` differs between Lucene and `toLowerCase`.
+
+## Amendment
+v2 2026-12-16 (#40756) replaces how the UI keeps that order; server paging is unchanged.
+- `PREFER_NODES` is dropped: its model-order pass grows about cubically with a layer's nodes and
+  froze the tab on a 2,551-node graph (over 100 s). ELK runs with `semiInteractive` crossing
+  minimisation instead, which keeps each layer in the order of the `elk.position` given per node
+  (the 2,551-node graph lays out in about 1–2 s).
+- `getELKLayoutedElements` ranks the nodes walking out from the root, one layer at a time per
+  direction: a layer is ordered by the mean rank of its parents, so siblings stay together, and
+  ties keep the `createNodes` order (every "Load more" last, the rest by lower-cased name compared
+  by code point, then FQN). With several parents per node this is one barycenter pass, so crossings
+  there are best effort. ELK's in-layer constraints (`positionChoiceConstraint`, `inLayerSuccOf`)
+  were tried and had no effect.
+- The UI breaks same-name ties by FQN rather than `fqnHash`, so two same-named children split
+  across a page boundary can be drawn in the opposite order to how they were paged. Accepted as rare.

@@ -14,7 +14,6 @@
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk.bundled.js';
 import type { Edge, Node } from 'reactflow';
 import { NODE_WIDTH } from '../../../constants/Lineage.constants';
-import { EntityLineageNodeType } from '../../../enums/entity.enum';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { getNodeHeight } from '../../CanvasUtils';
 
@@ -30,31 +29,70 @@ import { getNodeHeight } from '../../CanvasUtils';
  */
 const loadElkLayout = async () => (await import('./ELKUtil/ELKUtil')).default;
 
-const isLoadMoreNode = (node: Node) =>
-  node.type === EntityLineageNodeType.LOAD_MORE;
-
-// Binary order, like the server's keyword sort; localeCompare would disagree
-// with it on accented and other non-ASCII names.
-const compareCodePoints = (a: string, b: string) =>
-  a < b ? -1 : Number(a > b);
+const addParent = (
+  parentsByChild: Map<string, Set<string>>,
+  child: string,
+  parent: string
+) => {
+  parentsByChild.set(
+    child,
+    (parentsByChild.get(child) ?? new Set()).add(parent)
+  );
+};
 
 /**
- * ELK keeps this input order among nodes it can place equally well (it still
- * minimises crossings first). It matches how the server pages a node's children
- * (lower-cased name, then fqnHash), so a "Load more" page lands after the
- * children already shown, and each parent's "Load more" ends its group
- * (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
+ * Ranks nodes walking out from the root, one layer at a time and each direction
+ * on its own: a layer is ordered by the mean rank of its parents, so siblings
+ * stay together under their parent, and ties keep the input (`createNodes`)
+ * order: name, then "Load more" last. Nodes the walk does not reach follow in
+ * input order.
  */
-const compareNodesForLayout = (a: Node, b: Node) =>
-  Number(isLoadMoreNode(a)) - Number(isLoadMoreNode(b)) ||
-  compareCodePoints(
-    (a.data?.node?.name ?? '').toLowerCase(),
-    (b.data?.node?.name ?? '').toLowerCase()
-  ) ||
-  compareCodePoints(
-    a.data?.node?.fqnHash ?? a.data?.node?.fullyQualifiedName ?? '',
-    b.data?.node?.fqnHash ?? b.data?.node?.fullyQualifiedName ?? ''
-  );
+const getLayoutRanks = (nodes: Node[], edges: Edge[]) => {
+  const inputIndex = new Map(nodes.map((node, index) => [node.id, index]));
+  const downstreamParents = new Map<string, Set<string>>();
+  const upstreamParents = new Map<string, Set<string>>();
+  edges.forEach(({ source, target }) => {
+    addParent(downstreamParents, target, source);
+    addParent(upstreamParents, source, target);
+  });
+
+  const ranks = new Map<string, number>();
+  const root = nodes.find((node) => node.data?.isRootNode);
+  if (root) {
+    ranks.set(root.id, 0);
+  }
+
+  [downstreamParents, upstreamParents].forEach((parentsByChild) => {
+    let layer = root ? [root.id] : [];
+    while (layer.length > 0) {
+      const current = new Set(layer);
+      const next: { id: string; parentRank: number; index: number }[] = [];
+      parentsByChild.forEach((parents, child) => {
+        const placed = [...parents].filter((parent) => current.has(parent));
+        if (!ranks.has(child) && placed.length > 0) {
+          const total = placed.reduce((sum, p) => sum + (ranks.get(p) ?? 0), 0);
+          next.push({
+            id: child,
+            parentRank: total / placed.length,
+            index: inputIndex.get(child) ?? 0,
+          });
+        }
+      });
+      layer = next
+        .sort((a, b) => a.parentRank - b.parentRank || a.index - b.index)
+        .map(({ id }) => id);
+      layer.forEach((id) => ranks.set(id, ranks.size));
+    }
+  });
+
+  nodes.forEach((node) => {
+    if (!ranks.has(node.id)) {
+      ranks.set(node.id, ranks.size);
+    }
+  });
+
+  return ranks;
+};
 
 export const getELKLayoutedElements = async (
   nodes: Node[],
@@ -62,21 +100,23 @@ export const getELKLayoutedElements = async (
   columnsHavingLineage: Map<string, Set<string>> = new Map()
 ) => {
   const { nodeFilterState, isColumnLevelLineage } = useLineageStore.getState();
-  const elkNodes: ElkNode[] = [...nodes]
-    .sort(compareNodesForLayout)
-    .map((node) => {
-      const isColumnOnlyFilterActive =
-        (isColumnLevelLineage || nodeFilterState.get(node.id)) ?? false;
-      const columns = columnsHavingLineage.get(node.id)?.size ?? 0;
+  const ranks = getLayoutRanks(nodes, edges);
+  const elkNodes: ElkNode[] = nodes.map((node) => {
+    const isColumnOnlyFilterActive =
+      (isColumnLevelLineage || nodeFilterState.get(node.id)) ?? false;
+    const columns = columnsHavingLineage.get(node.id)?.size ?? 0;
 
-      const nodeHeight = getNodeHeight(node, isColumnOnlyFilterActive, columns);
+    const nodeHeight = getNodeHeight(node, isColumnOnlyFilterActive, columns);
 
-      return {
-        id: node.id,
-        width: NODE_WIDTH,
-        height: nodeHeight,
-      };
-    });
+    return {
+      id: node.id,
+      width: NODE_WIDTH,
+      height: nodeHeight,
+      // semiInteractive crossing minimisation keeps each layer in this order
+      // (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
+      layoutOptions: { 'elk.position': `(0, ${ranks.get(node.id) ?? 0})` },
+    };
+  });
 
   const elkEdges: ElkExtendedEdge[] = edges.map((edge) => ({
     id: edge.id,
