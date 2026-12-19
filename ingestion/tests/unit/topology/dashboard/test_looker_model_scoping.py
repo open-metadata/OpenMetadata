@@ -27,11 +27,13 @@ from metadata.generated.schema.entity.data.dashboardDataModel import (
     DashboardDataModel,
     DataModelType,
 )
+from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.filterPattern import FilterPattern
+from metadata.ingestion.lineage.models import Dialect
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.source.dashboard.looker.bulk_parser import BulkLkmlParser
 from metadata.ingestion.source.dashboard.looker.metadata import (
@@ -480,14 +482,32 @@ def test_extends_parent_is_queued_for_standalone_lineage(looker, tmp_path):
         queued.append((view.name, model_name))
         yield from original(self, view, project_name, model_name)
 
+    table = Table(
+        id=uuid.uuid4(),
+        name="orders",
+        databaseSchema=EntityReference(id=uuid.uuid4(), type="databaseSchema"),
+        columns=[Column(name="id", dataType=DataType.BIGINT)],
+    )
+
     parser = _extends_only_project(tmp_path)
-    _sweep_explore_and_lineage(
+    records = _sweep_explore_and_lineage(
         looker,
         parser,
-        extra_patches=(patch.object(LookerSource, "_add_standalone_view_lineage", spy),),
+        extra_patches=(
+            patch.object(LookerSource, "_add_standalone_view_lineage", spy),
+            patch.object(LookerSource, "get_db_service_prefixes", return_value=["svc.db"]),
+            patch.object(LookerSource, "_get_db_dialect", return_value=Dialect.ANSI),
+            patch.object(LookerSource, "_resolve_source_tables", return_value=[table]),
+        ),
     )
 
     assert ("orders", "main") in queued
+    parent = looker._views_cache["main_orders_view"]
+    lineage = rights(records, AddLineageRequest)
+    assert any(
+        request.edge.fromEntity.id.root == table.id.root and request.edge.toEntity.id.root == parent.id.root
+        for request in lineage
+    ), f"emitted lineage: {lineage}"
 
 
 def test_extends_parent_honours_data_model_filter_pattern(looker, tmp_path):
