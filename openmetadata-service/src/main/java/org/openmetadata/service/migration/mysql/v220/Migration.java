@@ -63,6 +63,6 @@ public class Migration extends MigrationProcessImpl {
     // Live writes and the scheduled search and RDF repairs keep both projections current; installs
     // still on a shipped weekly full reindex move to on-demand runs. A schedule an operator chose,
     // including the old weekly one chosen again after the upgrade, is kept.
-    ReindexScheduleMigration.retireOnce(migrationDAO, getVersion(), collectionDAO);
+    ReindexScheduleMigration.retireOnce(migrationDAO, getVersion(), handle, MYSQL);
   }
 }

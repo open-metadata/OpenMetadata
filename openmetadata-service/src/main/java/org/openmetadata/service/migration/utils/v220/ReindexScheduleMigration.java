@@ -12,17 +12,15 @@
  */
 package org.openmetadata.service.migration.utils.v220;
 
-import java.util.List;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Map;
+import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
-import org.openmetadata.schema.entity.app.App;
-import org.openmetadata.schema.entity.app.AppSchedule;
-import org.openmetadata.schema.entity.app.ScheduleTimeline;
-import org.openmetadata.schema.type.Include;
+import org.jdbi.v3.core.Handle;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.jdbi3.CollectionDAO;
-import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.MigrationDAO;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.DataMigrationStep;
 
 /**
@@ -33,7 +31,7 @@ import org.openmetadata.service.migration.utils.DataMigrationStep;
  */
 @Slf4j
 public final class ReindexScheduleMigration {
-  static final String STEP_NAME = "retireShippedWeeklyReindexes";
+  public static final String STEP_NAME = "retireShippedWeeklyReindexes";
 
   /** Each reindex application and the weekly cron it shipped with. */
   static final Map<String, String> SHIPPED_WEEKLY_CRONS =
@@ -41,44 +39,67 @@ public final class ReindexScheduleMigration {
           "SearchIndexingApplication", "30 0 * * 0",
           "RdfIndexApp", "0 0 * * 6");
 
+  private static final String APP_SCHEDULE = "appSchedule";
+  private static final String SCHEDULE_TIMELINE = "scheduleTimeline";
+  private static final String CRON_EXPRESSION = "cronExpression";
+  private static final String CUSTOM = "Custom";
+  private static final String NONE = "None";
+
+  private static final String SELECT_APP = "SELECT json FROM installed_apps WHERE name = :name";
+  private static final String UPDATE_APP_MYSQL =
+      "UPDATE installed_apps SET json = :json WHERE name = :name";
+  private static final String UPDATE_APP_POSTGRES =
+      "UPDATE installed_apps SET json = CAST(:json AS JSONB) WHERE name = :name";
+
   private ReindexScheduleMigration() {}
 
   /** A failure leaves the schedules for the next run of this version and continues the upgrade. */
   public static void retireOnce(
-      final MigrationDAO migrationDAO, final String version, final CollectionDAO collectionDAO) {
+      final MigrationDAO migrationDAO,
+      final String version,
+      final Handle handle,
+      final ConnectionType connectionType) {
     try {
       DataMigrationStep.runOnce(
-          migrationDAO, version, STEP_NAME, () -> retireShippedWeeklyReindexes(collectionDAO));
+          migrationDAO, version, STEP_NAME, () -> migrate(handle, connectionType));
     } catch (RuntimeException e) {
       LOG.error("Could not retire the weekly reindex schedules; continuing the upgrade", e);
     }
   }
 
-  static void retireShippedWeeklyReindexes(final CollectionDAO collectionDAO) {
-    final List<String> applications =
-        collectionDAO
-            .applicationDAO()
-            .listAfter(new ListFilter(Include.ALL), Integer.MAX_VALUE, "", "");
-    for (final String applicationJson : applications) {
-      retireIfShipped(collectionDAO, JsonUtils.readValue(applicationJson, App.class));
+  public static void migrate(final Handle handle, final ConnectionType connectionType) {
+    SHIPPED_WEEKLY_CRONS.forEach(
+        (name, shippedCron) -> retireIfShipped(handle, connectionType, name, shippedCron));
+  }
+
+  private static void retireIfShipped(
+      final Handle handle,
+      final ConnectionType connectionType,
+      final String name,
+      final String shippedCron) {
+    final Optional<String> stored =
+        handle.createQuery(SELECT_APP).bind("name", name).mapTo(String.class).findOne();
+    if (stored.isPresent()
+        && JsonUtils.readTree(stored.get()) instanceof ObjectNode application
+        && retireShippedSchedule(application, shippedCron)) {
+      handle
+          .createUpdate(
+              connectionType == ConnectionType.MYSQL ? UPDATE_APP_MYSQL : UPDATE_APP_POSTGRES)
+          .bind("name", name)
+          .bind("json", application.toString())
+          .execute();
+      LOG.info("Moved {} from its shipped weekly schedule to on-demand runs", name);
     }
   }
 
-  private static void retireIfShipped(final CollectionDAO collectionDAO, final App application) {
-    if (isOnShippedWeeklySchedule(application)) {
-      application.setAppSchedule(new AppSchedule().withScheduleTimeline(ScheduleTimeline.NONE));
-      collectionDAO.applicationDAO().update(application);
-      LOG.info(
-          "Moved {} from its shipped weekly schedule to on-demand runs", application.getName());
+  static boolean retireShippedSchedule(final ObjectNode application, final String shippedCron) {
+    final JsonNode schedule = application.path(APP_SCHEDULE);
+    final boolean shipped =
+        CUSTOM.equals(schedule.path(SCHEDULE_TIMELINE).asText())
+            && shippedCron.equals(schedule.path(CRON_EXPRESSION).asText());
+    if (shipped) {
+      application.putObject(APP_SCHEDULE).put(SCHEDULE_TIMELINE, NONE);
     }
-  }
-
-  static boolean isOnShippedWeeklySchedule(final App application) {
-    final AppSchedule schedule = application.getAppSchedule();
-    final String shippedCron = SHIPPED_WEEKLY_CRONS.get(application.getName());
-    return shippedCron != null
-        && schedule != null
-        && schedule.getScheduleTimeline() == ScheduleTimeline.CUSTOM
-        && shippedCron.equals(schedule.getCronExpression());
+    return shipped;
   }
 }
