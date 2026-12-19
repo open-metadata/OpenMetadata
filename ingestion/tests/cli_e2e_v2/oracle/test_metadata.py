@@ -118,7 +118,8 @@ def test_lineage_view_references_tables(cli, oracle):
     # Prove the DDL landed before asserting on edges parsed from it, so a missing-DDL
     # regression is distinguishable from a parser regression.
     expect.poll(oracle.table_query(SUMMARY_VIEW)).satisfies(table_has_schema_definition("LEFT JOIN"))
-    expect.poll(oracle.table_query(STAR_VIEW)).satisfies(table_has_schema_definition("SELECT *"))
+    # Oracle expands SELECT * into the column list when it stores a view, so the definition names them.
+    expect.poll(oracle.table_query(STAR_VIEW)).satisfies(table_has_schema_definition('select "id","customer_id"'))
 
     # processQueryLineage=False: the ingestion account has no query-history access, and
     # this asserts view lineage specifically.
@@ -142,7 +143,7 @@ def test_lineage_view_references_tables(cli, oracle):
 
     expect.poll(lineage_query(oracle.om, view)).satisfies(check)
 
-    # v1 proved a `SELECT *` view carries column lineage too: one edge per base column.
+    # v1 proved a view created with `SELECT *` carries column lineage too: one edge per base column.
     base = oracle.table_fqn(STAR_VIEW_BASE.upper())
     columns = [
         column.name for column in oracle.source.baseline.metadata.tables[f"{oracle.source.schema}.{STAR_VIEW_BASE}"].c

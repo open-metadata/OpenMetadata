@@ -34,8 +34,8 @@ from ..features.database.common_baseline import (
 from ..features.database.source import SqlSourceBaseline, TableSeed
 
 SUMMARY_VIEW = "customer_txn_summary"
-# A `SELECT *` view: the stored text names no column, so its column lineage has to
-# come from expanding the star against the base table.
+# A view created with `SELECT *` (v1's case). Oracle stores it with the star expanded into the
+# base table's columns, so every column must carry lineage.
 STAR_VIEW = "txn_select_star"
 STAR_VIEW_BASE = "transactions"
 
