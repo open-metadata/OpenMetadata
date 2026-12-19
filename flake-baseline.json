@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-18T03:17:34Z",
+  "generatedAt": "2026-12-19T03:19:09Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "47736857843",
-      "sourceSha": "419dcdb6bb642f602d6e69424b1017f587098ca6",
-      "recordedAt": "2026-12-07T03:24:11Z"
-    },
     {
       "runId": "48458604872",
       "sourceSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
@@ -53,6 +48,11 @@
       "runId": "50210547825",
       "sourceSha": "5769fe57b756bec748378c106a04fd9d619ee595",
       "recordedAt": "2026-12-18T03:17:34Z"
+    },
+    {
+      "runId": "50432498991",
+      "sourceSha": "e4f776a3e19203696058381e7f1e9069683df9f1",
+      "recordedAt": "2026-12-19T03:19:09Z"
     }
   ],
   "entries": {
@@ -65,6 +65,16 @@
       "title": "Lineage tab with a very large lineage response \u203a keeps the page responsive while it processes 52,550 edges",
       "lastSeenSha": "3c3778d2633aec82c56c40b5f5c0d26895ef1fae",
       "hardFailure": true
+    },
+    "GlobalSettings :: Features/Workflows/ChangeRequestReviewLifecycle.spec.ts :: Change request review lifecycle \u203a an edit that needs two approvals is published only after the second": {
+      "observations": [
+        "50432498991"
+      ],
+      "project": "GlobalSettings",
+      "file": "Features/Workflows/ChangeRequestReviewLifecycle.spec.ts",
+      "title": "Change request review lifecycle \u203a an edit that needs two approvals is published only after the second",
+      "lastSeenSha": "e4f776a3e19203696058381e7f1e9069683df9f1",
+      "hardFailure": false
     },
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case": {
       "observations": [
