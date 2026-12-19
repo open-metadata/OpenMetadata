@@ -156,7 +156,7 @@ Read `${CLAUDE_SKILL_DIR}/standards/registration.md` for detailed instructions. 
 
 | Step | File | Change |
 |------|------|--------|
-| 1 | `openmetadata-spec/.../entity/services/{serviceType}Service.json` | Add to type enum + connection oneOf |
+| 1 | `openmetadata-spec/.../entity/services/{serviceType}Service.json` | Add to type enum + `javaEnums` at the same index + connection oneOf |
 | 2 | `ingestion/setup.py` | Add connector pip extras block |
 | 3 | `ingestion/src/metadata/examples/workflows/{name}.yaml` | Runnable CLI workflow example (`metadata ingest -c`) |
 | 4 | `openmetadata-ui/.../utils/{ServiceType}ServiceUtils.tsx` | Import schema + add switch case |

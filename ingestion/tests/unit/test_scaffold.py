@@ -33,6 +33,7 @@ from metadata.cli.scaffold import (
     _prompt_multiline,
     _prompt_optional,
     generate_connection_schema,
+    generate_connector_context,
     generate_test_connection_json,
     get_repo_root,
     run_scaffold_cli,
@@ -415,6 +416,25 @@ class TestGenerateTestConnectionJson:
         step_names = [s["name"] for s in result["steps"]]
         assert "CheckAccess" in step_names
         assert "GetModels" in step_names
+
+
+# ---------------------------------------------------------------------------
+# generate_connector_context
+# ---------------------------------------------------------------------------
+
+
+class TestGenerateConnectorContext:
+    def test_registration_adds_java_enum_at_same_index(self, tmp_path):
+        p = ConnectorProfile()
+        p.name = "my_db"
+        p.service_type = "database"
+        context = generate_connector_context(p, tmp_path)
+
+        register_step = context.split("## Step 3: Register the Connector")[1].split("## Step 4")[0]
+        assert '`"MyDb"` to the `databaseServiceType` enum array' in register_step
+        assert '`{"name": "MyDb"}` to its `javaEnums` array' in register_step
+        assert "at the same index as in `enum`" in register_step
+        assert "JavaEnumsAlignmentTest" in register_step
 
 
 # ---------------------------------------------------------------------------
