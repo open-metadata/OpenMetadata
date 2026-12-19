@@ -22,7 +22,7 @@ import { EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { useExploreCache } from '../hooks/useExploreCache';
 import { QueryFieldInterface } from '../pages/ExplorePage/ExplorePage.interface';
-import * as miscAPI from '../rest/miscAPI';
+import { postAggregateFieldOptions } from '../rest/miscAPI';
 import {
   nlqSearch,
   searchEntityTypeCounts,
@@ -37,8 +37,16 @@ import {
   getSubLevelHierarchyKey,
   updateTreeData,
 } from './ExplorePureUtils';
-import { fetchEntityData, getAggregationOptions } from './ExploreUtils';
+import {
+  fetchEntityData,
+  getAggregationOptions,
+  getAggregationOptionsWith,
+} from './ExploreUtils';
 
+jest.mock('../rest/miscAPI', () => ({
+  ...jest.requireActual('../rest/miscAPI'),
+  postAggregateFieldOptions: jest.fn(),
+}));
 jest.mock('../rest/searchAPI');
 jest.mock('./ToastUtils');
 
@@ -48,9 +56,9 @@ const mockEntityTypeCounts = searchEntityTypeCounts as jest.Mock;
 
 describe('Explore Utils', () => {
   it('passes search text to independent aggregation requests', async () => {
-    const postAggregateSpy = jest
-      .spyOn(miscAPI, 'postAggregateFieldOptions')
-      .mockResolvedValue({ data: {} } as never);
+    const postAggregateSpy = (
+      postAggregateFieldOptions as jest.Mock
+    ).mockResolvedValue({ data: {} });
 
     await getAggregationOptions(
       SearchIndex.DATA_ASSET,
@@ -72,6 +80,30 @@ describe('Explore Utils', () => {
       queryText: 'customer',
       size: 10,
     });
+  });
+
+  it('posts independent aggregations through the bound poster', async () => {
+    (postAggregateFieldOptions as jest.Mock).mockClear();
+    const postAggregation = jest.fn().mockResolvedValue({ data: {} });
+
+    await getAggregationOptionsWith(postAggregation)(
+      SearchIndex.ALL,
+      EntityFields.SERVICE,
+      'look',
+      '{}',
+      true,
+      false,
+      10
+    );
+
+    expect(postAggregation).toHaveBeenCalledWith({
+      fieldName: EntityFields.SERVICE,
+      fieldValue: 'look',
+      index: SearchIndex.ALL,
+      query: '{}',
+      size: 10,
+    });
+    expect(postAggregateFieldOptions).not.toHaveBeenCalled();
   });
 
   it('should return undefined if data is empty', () => {

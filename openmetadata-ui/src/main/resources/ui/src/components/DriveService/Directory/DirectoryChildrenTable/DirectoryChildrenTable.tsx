@@ -11,11 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  EmptyPlaceholder,
-  Tooltip,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { Tooltip, Typography } from '@openmetadata/ui-core-components';
 import { Assets } from '@openmetadata/ui-core-components/icons';
 import { toLower } from 'lodash';
 import { useMemo } from 'react';
@@ -26,10 +22,18 @@ import {
   Directory,
   EntityReference,
 } from '../../../../generated/entity/data/directory';
+import { useColumnSearch } from '../../../../hooks/useColumnSearch';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import {
+  highlightSearchText,
+  renderHighlightedText,
+} from '../../../../utils/EntitySearchUtils';
 import { getColumnSorter } from '../../../../utils/EntitySortUtils';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import { descriptionTableObject } from '../../../../utils/TableColumn.util';
+import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import NoSearchResultsPlaceholder from '../../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
+import RichTextEditorPreviewerNew from '../../../common/RichTextEditor/RichTextEditorPreviewNew';
 import { ColumnsType } from '../../../common/Table/Table.interface';
 import Table from '../../../common/Table/TableV2';
 import { useGenericContext } from '../../../Customization/GenericProvider/GenericContext';
@@ -37,6 +41,10 @@ import { useGenericContext } from '../../../Customization/GenericProvider/Generi
 function DirectoryChildrenTable() {
   const { t } = useTranslation();
   const { data: containerData } = useGenericContext<Directory>();
+
+  const { searchText, searchedData, searchProps } = useColumnSearch(
+    containerData.children ?? []
+  );
 
   const columns: ColumnsType<EntityReference> = useMemo(
     () => [
@@ -55,7 +63,9 @@ function DirectoryChildrenTable() {
                 record.type as EntityType,
                 record.fullyQualifiedName ?? ''
               )}>
-              {getEntityName(record)}
+              {renderHighlightedText(
+                highlightSearchText(getEntityName(record), searchText)
+              )}
             </Link>
           </div>
         ),
@@ -78,31 +88,41 @@ function DirectoryChildrenTable() {
           </Tooltip>
         ),
       },
-      ...descriptionTableObject(),
+      ...descriptionTableObject<EntityReference>({
+        render: (text: string) => (
+          <RichTextEditorPreviewerNew
+            markdown={highlightSearchText(text, searchText)}
+          />
+        ),
+      }),
     ],
-    []
+    [searchText]
   );
 
   return (
     <Table
       columns={columns}
       data-testid="container-list-table"
-      dataSource={containerData.children}
+      dataSource={searchedData}
       locale={{
-        emptyText: (
+        emptyText: searchText ? (
           <div className="tw:relative tw:min-h-70">
-            <EmptyPlaceholder
-              icon={<Assets className="tw:text-utility-gray-600" />}
+            <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+          </div>
+        ) : (
+          <div className="tw:relative tw:min-h-70">
+            <NoDataPlaceholder
+              icon={<Assets />}
               title={t('message.no-entity-data-available', {
                 entity: t('label.file-plural'),
               })}
-              variant="blank"
             />
           </div>
         ),
       }}
       pagination={false}
       rowKey="id"
+      searchProps={searchProps}
       size="small"
     />
   );

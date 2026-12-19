@@ -149,8 +149,8 @@ describe('TaskDescriptionPreviewer', () => {
     const style = parser.style;
 
     expect(style.display).toBe('-webkit-box');
-    expect(style['WebkitBoxOrient']).toBe('vertical');
-    expect(style['WebkitLineClamp']).toBe('2');
+    expect(style).toHaveProperty('WebkitBoxOrient', 'vertical');
+    expect(style).toHaveProperty('WebkitLineClamp', '2');
     expect(style.overflow).toBe('hidden');
   });
 
@@ -381,11 +381,11 @@ describe('TaskDescriptionPreviewer', () => {
 
   it('should render correct button text based on readMore state', () => {
     const mockT = jest.fn((key) => {
-      if (key === 'label.view-more') {
-        return 'View More';
+      if (key === 'label.show-more-lowercase') {
+        return 'Show more';
       }
-      if (key === 'label.view-less') {
-        return 'View Less';
+      if (key === 'label.show-less-lowercase') {
+        return 'Show less';
       }
 
       return key;

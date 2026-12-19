@@ -25,7 +25,7 @@ import { Trash01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { startCase } from 'lodash';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAsyncDeleteProvider } from '../../../context/AsyncDeleteProvider/AsyncDeleteProvider';
 import { EntityType } from '../../../enums/entity.enum';
@@ -54,12 +54,14 @@ const DeleteEntityModal = ({
   isAsyncDelete = false,
   isRecursiveDelete,
   afterDeleteAction,
+  onDeleteFailure,
   successMessage,
   deleteOptions,
   onDelete,
   isDeleting = false,
 }: DeleteWidgetModalProps) => {
   const { t } = useTranslation();
+  const titleId = useId();
   const { currentUser } = useApplicationStore();
   const { onLogoutHandler } = useAuthProvider();
   const { handleOnAsyncEntityDeleteConfirm } = useAsyncDeleteProvider();
@@ -195,6 +197,7 @@ const DeleteEntityModal = ({
           prepareType,
           isRecursiveDelete: isRecursiveDelete ?? false,
           afterDeleteAction,
+          onDeleteFailure,
         });
       } finally {
         setIsLoading(false);
@@ -216,6 +219,7 @@ const DeleteEntityModal = ({
     handleOnEntityDeleteConfirm,
     handleOnEntityDeleteCancel,
     afterDeleteAction,
+    onDeleteFailure,
   ]);
 
   useEffect(() => {
@@ -238,6 +242,7 @@ const DeleteEntityModal = ({
       }>
       <Modal>
         <Dialog
+          aria-labelledby={titleId}
           data-testid="delete-modal"
           width={480}
           onClose={handleOnEntityDeleteCancel}>
@@ -250,6 +255,7 @@ const DeleteEntityModal = ({
             />
             <Typography
               data-testid="modal-header"
+              id={titleId}
               size="text-md"
               weight="semibold">
               {t('label.delete')} &quot;{entityName}&quot; {entityTypeName}
@@ -257,6 +263,7 @@ const DeleteEntityModal = ({
           </Dialog.Header>
           <Dialog.Content className="tw:px-5 tw:sm:px-5">
             <RadioGroup
+              aria-labelledby={titleId}
               className="tw:gap-3"
               size="md"
               value={deletionType}

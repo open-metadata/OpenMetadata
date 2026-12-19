@@ -10,17 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Typography } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
+import { Task as TaskIcon } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, isUndefined } from 'lodash';
 import { ReactNode, useEffect, useMemo, useRef } from 'react';
-import { ReactComponent as FeedEmptyIcon } from '../../../assets/svg/ic-task-empty.svg';
-import { ERROR_PLACEHOLDER_TYPE } from '../../../enums/common.enum';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
-import ErrorPlaceHolderNew from '../../common/ErrorWithPlaceholder/ErrorPlaceHolderNew';
+import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
+import { getConversationTimestamp } from '../ActivityFeedTab/ActivityFeedTab.utils';
 
 type MergedFeedItem =
   | { type: 'feed'; id: string; timestamp: number; feed: Conversation }
@@ -31,8 +29,6 @@ type MergedFeedItem =
       activity: ActivityEvent;
     };
 
-const getConversationTimestamp = (feed: Conversation): number =>
-  feed.updatedAt ?? feed.createdAt ?? 0;
 interface ActivityFeedListV1Props {
   feedList?: Conversation[];
   activityList?: ActivityEvent[];
@@ -41,21 +37,12 @@ interface ActivityFeedListV1Props {
   onFeedClick?: (feed: Conversation) => void;
   onActivityClick?: (activity: ActivityEvent) => void;
   activeFeedId?: string;
-  hidePopover: boolean;
   isForFeedTab?: boolean;
   emptyPlaceholderText: ReactNode;
-  componentsVisibility?: {
-    showThreadIcon?: boolean;
-    showRepliesContainer?: boolean;
-  };
+  emptyPlaceholderDescription?: ReactNode;
   selectedThread?: Conversation;
   selectedActivity?: ActivityEvent;
-  onAfterClose?: () => void;
-  onUpdateEntityDetails?: () => void;
   handlePanelResize?: (isFullWidth: boolean) => void;
-  isFullWidth?: boolean;
-  isFeedWidget?: boolean;
-  isFullSizeWidget?: boolean;
 }
 
 const ActivityFeedListV1New = ({
@@ -66,17 +53,12 @@ const ActivityFeedListV1New = ({
   onFeedClick,
   onActivityClick,
   activeFeedId,
-  hidePopover = false,
   isForFeedTab = false,
-  isFullWidth,
   emptyPlaceholderText,
+  emptyPlaceholderDescription,
   selectedThread,
   selectedActivity,
-  onAfterClose,
-  onUpdateEntityDetails,
   handlePanelResize,
-  isFeedWidget = false,
-  isFullSizeWidget = false,
 }: ActivityFeedListV1Props) => {
   const mergedList = useMemo<MergedFeedItem[]>(() => {
     const feedItems: MergedFeedItem[] = (feedList ?? []).map((feed) => ({
@@ -104,10 +86,6 @@ const ActivityFeedListV1New = ({
   const autoSelectedIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
-    if (isFeedWidget) {
-      return;
-    }
-
     const firstItem = mergedList[0];
     if (isUndefined(firstItem)) {
       return;
@@ -148,7 +126,6 @@ const ActivityFeedListV1New = ({
     selectedActivity,
     onFeedClick,
     onActivityClick,
-    isFeedWidget,
   ]);
 
   useEffect(() => {
@@ -160,51 +137,30 @@ const ActivityFeedListV1New = ({
       item.type === 'activity' ? (
         <FeedPanelBodyV1New
           activity={item.activity}
-          handlePanelResize={handlePanelResize}
-          hidePopover={hidePopover}
           isActive={activeFeedId === item.id}
-          isFeedWidget={isFeedWidget}
           isForFeedTab={isForFeedTab}
-          isFullSizeWidget={isFullSizeWidget}
-          isFullWidth={isFullWidth}
           key={item.id}
           showThread={showThread}
           onActivityClick={onActivityClick}
-          onAfterClose={onAfterClose}
-          onUpdateEntityDetails={onUpdateEntityDetails}
         />
       ) : (
         <FeedPanelBodyV1New
           feed={item.feed}
-          handlePanelResize={handlePanelResize}
-          hidePopover={hidePopover}
           isActive={activeFeedId === item.id}
-          isFeedWidget={isFeedWidget}
           isForFeedTab={isForFeedTab}
-          isFullSizeWidget={isFullSizeWidget}
-          isFullWidth={isFullWidth}
           key={item.id}
           showThread={showThread}
-          onAfterClose={onAfterClose}
           onFeedClick={onFeedClick}
-          onUpdateEntityDetails={onUpdateEntityDetails}
         />
       )
     );
   }, [
     mergedList,
     activeFeedId,
-    hidePopover,
     isForFeedTab,
     showThread,
-    isFullWidth,
-    isFullSizeWidget,
-    isFeedWidget,
-    handlePanelResize,
     onActivityClick,
     onFeedClick,
-    onAfterClose,
-    onUpdateEntityDetails,
   ]);
   if (isLoading) {
     return <Loader />;
@@ -218,24 +174,20 @@ const ActivityFeedListV1New = ({
         className="p-x-md no-data-placeholder-container h-full"
         data-testid="no-data-placeholder-container"
         id="feedData">
-        <ErrorPlaceHolderNew
-          icon={<FeedEmptyIcon height={140} width={140} />}
-          type={ERROR_PLACEHOLDER_TYPE.CUSTOM}>
-          <Typography as="div" className="placeholder-text tw:break-words">
-            {emptyPlaceholderText}
-          </Typography>
-        </ErrorPlaceHolderNew>
+        <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+          <NoDataPlaceholder
+            data-testid="no-data-placeholder"
+            description={emptyPlaceholderDescription}
+            icon={<TaskIcon />}
+            title={emptyPlaceholderText}
+          />
+        </div>
       </div>
     );
   }
 
   return (
-    <div
-      className={classNames({
-        'feed-widget-padding': isForFeedTab,
-        'activity-feed-tab-padding': !isForFeedTab,
-      })}
-      id="feedData">
+    <div className="activity-feed-tab-padding" id="feedData">
       {feeds}
     </div>
   );

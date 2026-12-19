@@ -41,14 +41,15 @@ export interface CreateGlossary {
      */
     name: string;
     /**
-     * Ontology modeling, layering, import, and IRI settings for this glossary.
-     */
-    ontologyConfiguration?: OntologyConfiguration;
-    /**
      * Owners of this glossary
      */
-    owners?:   EntityReference[];
-    provider?: ProviderType;
+    owners?: EntityReference[];
+    /**
+     * Typed properties this glossary declares. They apply to every term in the glossary, at any
+     * depth.
+     */
+    propertyDefinitions?: GlossaryTermProperty[];
+    provider?:            ProviderType;
     /**
      * User references of the reviewers for this glossary.
      */
@@ -60,42 +61,7 @@ export interface CreateGlossary {
 }
 
 /**
- * Ontology modeling, layering, import, and IRI settings for this glossary.
- *
- * Ontology modeling and namespace settings inherited by every term in a glossary.
- */
-export interface OntologyConfiguration {
-    /**
-     * Absolute base IRI used when minting governed concepts.
-     */
-    baseIri?: string;
-    /**
-     * Ontology models this model depends on. Dependencies must point to the same or a more
-     * foundational layer.
-     */
-    imports?: EntityReference[];
-    /**
-     * Verified ontology library packs installed into this model, keyed by stable pack ID.
-     */
-    installedPacks: OntologyPackInstallation[];
-    /**
-     * IRI suffix pattern. Supported placeholders are {glossary}, {term}, and {uuid}.
-     */
-    iriMintingPattern: string;
-    layer:             Layer;
-    /**
-     * Prefix registry used for display, authoring, import, and export.
-     */
-    prefixes: Prefix[];
-    /**
-     * Whether the model is an installed reference model that cannot be edited directly.
-     */
-    readOnly: boolean;
-}
-
-/**
- * Ontology models this model depends on. Dependencies must point to the same or a more
- * foundational layer.
+ * Owners of this glossary
  *
  * This schema defines the EntityReferenceList type used for referencing an entity.
  * EntityReference is used for capturing relationships from one entity to another. For
@@ -151,42 +117,75 @@ export interface EntityReference {
 }
 
 /**
- * Durable provenance and version state for an installed ontology library pack.
+ * A typed property that a glossary declares for every term in it, or that a glossary term
+ * declares for itself and, when inheritable, for every term below it. See
+ * ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values.
  */
-export interface OntologyPackInstallation {
-    installedAt: number;
-    installedBy: string;
-    license:     string;
-    licenseUrl:  string;
-    modules:     OntologyPackModuleInstallation[];
-    packId:      string;
-    sourceUrl:   string;
-    version:     string;
+export interface GlossaryTermProperty {
+    /**
+     * Datatype of the property's values. It never changes after the property is declared.
+     */
+    datatype: GlossaryTermPropertyDatatype;
+    /**
+     * What the property captures.
+     */
+    description?: string;
+    /**
+     * Label shown for the property. It can change at any time.
+     */
+    displayName?: string;
+    /**
+     * Entity types an `entityReference` property may name, such as `user`, `team` or `table`.
+     * Required for `entityReference` and rejected otherwise.
+     */
+    entityTypes?: string[];
+    /**
+     * Allowed values of an `enum` property. Required for `enum` and rejected otherwise.
+     */
+    enumValues?: string[];
+    /**
+     * Term definitions only. When true, which is also the meaning of an absent flag, every term
+     * below the declaring term has the property. A glossary definition that carries it is
+     * rejected.
+     */
+    inheritable?: boolean;
+    /**
+     * When true the property holds up to 100 values. Allowed for `string`, `enum` and
+     * `entityReference` only.
+     */
+    multiValued?: boolean;
+    /**
+     * Name of the property. Values are keyed by it, so it never changes.
+     */
+    name: string;
+    /**
+     * When true every term the property applies to must hold a value, and the server refuses a
+     * write of a term that lacks one.
+     */
+    required?: boolean;
+    /**
+     * Display unit for the values. Nothing converts between units.
+     */
+    unit?: string;
 }
 
 /**
- * Verified ontology pack module recorded as installation provenance.
+ * Datatype of the property's values. It never changes after the property is declared.
+ *
+ * Datatype of a glossary term property. Values are stored as lexical strings and checked
+ * against the matching XSD datatype.
  */
-export interface OntologyPackModuleInstallation {
-    moduleId: string;
-    sha256:   string;
-}
-
-/**
- * Governance layer of an ontology model.
- */
-export enum Layer {
-    L1 = "L1",
-    L2 = "L2",
-    L3 = "L3",
-}
-
-/**
- * A compact IRI prefix and its absolute namespace.
- */
-export interface Prefix {
-    namespace: string;
-    prefix:    string;
+export enum GlossaryTermPropertyDatatype {
+    Boolean = "boolean",
+    Date = "date",
+    DateTime = "dateTime",
+    Decimal = "decimal",
+    EntityReference = "entityReference",
+    Enum = "enum",
+    Integer = "integer",
+    Markdown = "markdown",
+    String = "string",
+    URL = "url",
 }
 
 /**

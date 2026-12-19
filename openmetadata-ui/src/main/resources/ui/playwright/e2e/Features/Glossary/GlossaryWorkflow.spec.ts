@@ -17,6 +17,7 @@ import { Glossary } from '../../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../../support/glossary/GlossaryTerm';
 import { UserClass } from '../../../support/user/UserClass';
 import { performAdminLogin } from '../../../utils/admin';
+import { okJson } from '../../../utils/apiResponse';
 import {
   descriptionBox,
   getApiContext,
@@ -24,6 +25,7 @@ import {
 } from '../../../utils/common';
 import { fillDeleteConfirmationIfPresent } from '../../../utils/entity';
 import {
+  getGlossaryApprovalWorkflowSnapshot,
   performExpandAll,
   selectActiveGlossary,
 } from '../../../utils/glossary';
@@ -153,9 +155,9 @@ test.describe('Term Status Transitions', { tag: ['@workflow'] }, () => {
 
     await expect(termRow).toBeVisible();
 
-    const statusBadge = termRow.locator('.status-badge');
-
-    await expect(statusBadge).toHaveText(/^(Draft|In Review)$/);
+    await expect(termRow.getByTestId('proposal-status-badge')).toContainText(
+      'Proposed by'
+    );
   });
 
   // T-C18: Create term - inherits glossary reviewers
@@ -219,8 +221,8 @@ test(
       const termRow = reviewer2Page.locator(`[data-row-key*="${termName}"]`);
 
       await expect(termRow).toBeVisible();
-      await expect(termRow.locator('.status-badge')).toHaveText(
-        /^(Draft|In Review)$/
+      await expect(termRow.getByTestId('proposal-status-badge')).toContainText(
+        'Proposed by'
       );
 
       const approveBtn = reviewer2Page.getByTestId(`${termName}-approve-btn`);
@@ -236,7 +238,7 @@ test(
 );
 
 test(
-  'should display correct status badge color and icon',
+  'should show a human proposal badge and source icon',
   { tag: ['@workflow'] },
   async ({ page }) => {
     const { apiContext, afterAction } = await getApiContext(page);
@@ -263,24 +265,64 @@ test(
       await selectActiveGlossary(page, glossary.data.displayName);
 
       const termName = `StatusBadgeTerm${Date.now()}`;
-      await createGlossaryTermFromForm(page, {
+      const createdResponse = await createGlossaryTermFromForm(page, {
         name: termName,
         description: 'Test term for status badge',
       });
+      const created = await okJson<{ id: string; fullyQualifiedName: string }>(
+        createdResponse,
+        'createdGlossaryTerm'
+      );
+
+      await expect
+        .poll(
+          async () => {
+            const term = await okJson<{ entityStatus: string }>(
+              await apiContext.get(`/api/v1/glossaryTerms/${created.id}`),
+              'pendingGlossaryTerm'
+            );
+
+            return term.entityStatus;
+          },
+          { timeout: 30000 }
+        )
+        .toBe('In Review');
+      // The popover fetches the newest run's stage rows once, on open, and
+      // shows "No Workflow History Found" for a run that has none yet. The
+      // term's status says nothing about those rows, so wait for them.
+      await expect
+        .poll(
+          async () => {
+            const { instances } = await getGlossaryApprovalWorkflowSnapshot(
+              apiContext,
+              created.fullyQualifiedName
+            );
+
+            return (
+              instances.length > 0 &&
+              instances.every((instance) => instance.stages.length > 0)
+            );
+          },
+          { timeout: 30000 }
+        )
+        .toBe(true);
+      await page.reload({ waitUntil: 'domcontentloaded' });
 
       const termRow = page.locator(`[data-row-key*="${termName}"]`);
 
       await expect(termRow).toBeVisible();
 
-      const statusBadge = termRow.locator('.status-badge');
-
-      await expect(async () => {
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await expect(statusBadge).toHaveText('In Review', { timeout: 5000 });
-      }).toPass({ timeout: 30000 });
-
-      await expect(statusBadge).toHaveClass(/inReview/);
-      await expect(statusBadge).toBeVisible();
+      const statusBadge = termRow.getByTestId('proposal-status-badge');
+      await expect(statusBadge).toContainText('Proposed by');
+      await expect(statusBadge.getByTestId('proposer-person')).toBeVisible();
+      await expect(termRow.getByTestId('proposal-source-person')).toBeVisible();
+      await statusBadge.hover();
+      await expect(page.getByTestId('workflow-history-popover')).toBeVisible();
+      await expect(
+        page
+          .getByTestId('workflow-history-popover')
+          .getByTestId('workflow-history-widget')
+      ).toBeVisible();
     } finally {
       await glossary.delete(apiContext);
       await afterAction();
@@ -508,7 +550,7 @@ test.describe('Workflow History', { tag: ['@workflow'] }, () => {
 
     // Look for status indicator - could be badge, tag, or status column
     const statusIndicator = termRow
-      .locator('[data-testid="status"], .status-badge, .ant-tag')
+      .locator('[data-testid="status"], .status-badge')
       .first();
 
     if (await statusIndicator.isVisible({ timeout: 3000 }).catch(() => false)) {
@@ -561,6 +603,9 @@ test(
   'should delete parent term and cascade delete children',
   { tag: ['@workflow'] },
   async ({ page }) => {
+    // The async delete job can take well past the default budget on a loaded
+    // merge-queue runner; the 404 poll below needs room to wait it out.
+    test.slow();
     const { apiContext, afterAction } = await getApiContext(page);
     const glossary = new Glossary();
     let parentTerm: GlossaryTerm;
@@ -611,8 +656,27 @@ test(
       await page.getByTestId('confirm-button').click();
       await deleteRes;
 
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
+      // The async endpoint only queues the delete job; re-opening the glossary
+      // before the job commits renders the terms that are still in the DB.
+      for (const term of [parentTerm, childTerm]) {
+        await expect
+          .poll(
+            async () =>
+              (
+                await apiContext.get(
+                  `/api/v1/glossaryTerms/${term.responseData.id}`
+                )
+              ).status(),
+            { timeout: 90_000 }
+          )
+          .toBe(404);
+      }
+
+      // The UI returned to the glossary on the 202, while the job was still
+      // running; it must drop the rows by itself once the job completes.
+      await expect(page.getByTestId('entity-header-display-name')).toHaveText(
+        glossary.responseData.displayName
+      );
 
       await expect(
         page.locator(`[data-row-key*="${parentTerm.responseData.name}"]`)

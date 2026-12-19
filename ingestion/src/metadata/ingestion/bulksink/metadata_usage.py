@@ -22,7 +22,7 @@ import json
 import os
 import shutil
 import traceback
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -30,7 +30,8 @@ from pydantic import ValidationError
 
 from metadata.config.common import ConfigModel
 from metadata.entity_resolution.engine import EntityResolver
-from metadata.entity_resolution.table import TableResolver, TableServiceBinding
+from metadata.entity_resolution.table import TableResolver
+from metadata.generated.schema.api.data.createQuery import CreateQueryRequest
 from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.table import (
     ColumnJoins,
@@ -58,7 +59,7 @@ from metadata.utils import fqn
 from metadata.utils.constants import UTF_8
 from metadata.utils.life_cycle_utils import get_query_type
 from metadata.utils.logger import ingestion_logger
-from metadata.utils.time_utils import convert_timestamp
+from metadata.utils.time_utils import convert_timestamp, utc_from_timestamp
 
 logger = ingestion_logger()
 
@@ -82,14 +83,16 @@ class MetadataUsageBulkSink(BulkSink):
         config: MetadataUsageSinkConfig,
         metadata: OpenMetadata,
         *,
-        table_services: tuple[TableServiceBinding, ...] = (),
+        table_service_types: dict[str, str] | None = None,
+        life_cycle_query_type: Callable[[CreateQueryRequest], str | None] = get_query_type,
     ):
         super().__init__()
         self.config = config
         self.service_name = None
         self.wrote_something = False
         self.metadata = metadata
-        self.table_services = table_services
+        self.table_service_types = table_service_types or {}
+        self.life_cycle_query_type = life_cycle_query_type
         self.table_join_dict = {}
         self.table_usage_map = {}
         self.today = datetime.today().strftime("%Y-%m-%d")
@@ -140,7 +143,7 @@ class MetadataUsageBulkSink(BulkSink):
             table_usage_request = None
             try:
                 table_usage_request = UsageRequest(
-                    date=datetime.fromtimestamp(convert_timestamp(value_dict["usage_date"])).strftime("%Y-%m-%d"),
+                    date=utc_from_timestamp(convert_timestamp(value_dict["usage_date"])).strftime("%Y-%m-%d"),
                     count=value_dict["usage_count"],
                 )
                 self.metadata.publish_table_usage(value_dict["table_entity"], table_usage_request)
@@ -185,7 +188,7 @@ class MetadataUsageBulkSink(BulkSink):
         Handle table usage.
         """
         resolver = EntityResolver(self.metadata)
-        table_resolver = TableResolver(resolver, self.table_services)
+        table_resolver = TableResolver(resolver, self.table_service_types)
         try:
             for file_handler in self.iterate_files():
                 self.table_usage_map = {}
@@ -269,7 +272,7 @@ class MetadataUsageBulkSink(BulkSink):
                 self.get_table_usage_and_joins(
                     table_entities,
                     table_usage,
-                    table_resolver=TableResolver(resolver, self.table_services),
+                    table_resolver=TableResolver(resolver, self.table_service_types),
                 )
             finally:
                 resolver.close()
@@ -329,7 +332,7 @@ class MetadataUsageBulkSink(BulkSink):
         Method to get Table Joins
         """
         # TODO: Clean up how we are passing dates from query parsing to here to use timestamps instead of strings
-        start_date = datetime.fromtimestamp(int(table_usage.date) / 1000)
+        start_date = utc_from_timestamp(int(table_usage.date) / 1000)
         table_joins: TableJoins = TableJoins(columnJoins=[], directTableJoins=[], startDate=start_date.date())
         column_joins_dict = {}
         for column_join in table_usage.joins:
@@ -417,7 +420,7 @@ class MetadataUsageBulkSink(BulkSink):
                     user = self.metadata.get_cached_user_reference(name=model_str(create_query.users[0]))
                 elif create_query.usedBy:
                     process_user = create_query.usedBy[0]
-                query_type = get_query_type(create_query=create_query)
+                query_type = self.life_cycle_query_type(create_query)
                 if query_type:
                     access_details = AccessDetails(
                         timestamp=Timestamp(create_query.queryDate.root),
@@ -428,7 +431,8 @@ class MetadataUsageBulkSink(BulkSink):
                     if not life_cycle_attr or life_cycle_attr.timestamp.root < access_details.timestamp.root:
                         setattr(life_cycle, query_type, access_details)
 
-            self.metadata.patch_life_cycle(entity=table_entity, life_cycle=life_cycle)
+            if any((life_cycle.created, life_cycle.updated, life_cycle.accessed)):
+                self.metadata.patch_life_cycle(entity=table_entity, life_cycle=life_cycle)
 
         except Exception as err:
             error = f"Unable to get life cycle data for table {table_entity.fullyQualifiedName}: {err}"

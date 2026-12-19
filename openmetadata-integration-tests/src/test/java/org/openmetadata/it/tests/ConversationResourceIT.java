@@ -40,6 +40,8 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -60,6 +62,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.ConversationFilterType;
 import org.openmetadata.schema.type.ConversationSource;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Paging;
 import org.openmetadata.schema.type.ReactionType;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -70,6 +73,7 @@ import org.openmetadata.sdk.fluent.DatabaseSchemas;
 import org.openmetadata.sdk.fluent.Databases;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
@@ -192,6 +196,34 @@ class ConversationResourceIT {
     deleteConversation(first.getId());
     deleteConversation(second.getId());
     deleteConversation(third.getId());
+  }
+
+  @Test
+  void testReactivatedThreadSurfacesInLastActivityWindow(TestNamespace ns) throws Exception {
+    Table table = createTestTable(ns, "window");
+    String about = entityLink(table);
+    Conversation oldThread = createConversation(about, "Old thread created before the window");
+    long createdAt = oldThread.getCreatedAt();
+
+    Thread.sleep(20);
+    addReply(oldThread.getId(), "Fresh reply bumps last activity into the window");
+    Conversation reactivated = getConversation(oldThread.getId());
+    long lastActivity = reactivated.getUpdatedAt();
+    assertTrue(lastActivity > createdAt, "reply must advance updatedAt past createdAt");
+
+    ConversationList inWindow = listConversations(about, 100, lastActivity, null);
+    assertContainsConversation(inWindow, oldThread.getId());
+    assertEquals(
+        1,
+        inWindow.getPaging().getTotal(),
+        "reactivated thread must be listed and counted when the window opens after creation");
+
+    ConversationList beforeActivity = listConversations(about, 100, null, lastActivity - 1);
+    assertFalse(
+        containsConversation(beforeActivity, oldThread.getId()),
+        "thread whose last activity is after the window end must be excluded");
+
+    deleteConversation(oldThread.getId());
   }
 
   @Test
@@ -392,6 +424,43 @@ class ConversationResourceIT {
   }
 
   @Test
+  void testDotNotationColumnLinkIsRejectedWithTheColumnLinkToUse(TestNamespace ns)
+      throws Exception {
+    Table table = createTestTable(ns, "dot-column-link");
+    String tableFqn = table.getFullyQualifiedName();
+    String dotLink = "<#E::table::%s.id>".formatted(tableFqn);
+    String expectedLink = "<#E::table::%s::columns::id>".formatted(tableFqn);
+
+    InvalidRequestException createError =
+        assertThrows(
+            InvalidRequestException.class, () -> createConversation(dotLink, "Dot column link"));
+    assertTrue(createError.getMessage().contains(expectedLink), createError.getMessage());
+
+    InvalidRequestException listError =
+        assertThrows(InvalidRequestException.class, () -> listConversationsWithFields(dotLink));
+    assertTrue(listError.getMessage().contains(expectedLink), listError.getMessage());
+
+    // A name that is not a column gets the same answer, so the reply does not reveal which
+    // columns a table has.
+    String notAColumnLink = "<#E::table::%s.no_such_column>".formatted(tableFqn);
+    InvalidRequestException notAColumnError =
+        assertThrows(
+            InvalidRequestException.class,
+            () -> createConversation(notAColumnLink, "Not a column"));
+    assertTrue(
+        notAColumnError.getMessage().contains("::columns::no_such_column>"),
+        notAColumnError.getMessage());
+
+    String missingTableLink =
+        "<#E::table::%s.missing_table.id>"
+            .formatted(table.getDatabaseSchema().getFullyQualifiedName());
+    ApiException notFound =
+        assertThrows(
+            ApiException.class, () -> createConversation(missingTableLink, "Missing table"));
+    assertEquals(404, notFound.getStatusCode(), notFound.getMessage());
+  }
+
+  @Test
   void testOwnerFollowsAndMentionsFilters(TestNamespace ns) throws Exception {
     Table table = createTestTable(ns, "user-filters");
     User admin = SdkClients.adminClient().users().getByName("admin");
@@ -447,6 +516,83 @@ class ConversationResourceIT {
     assertContainsConversation(mentioned, mentionConversation.getId());
     assertContainsConversation(ownedOrFollowed, ownerConversation.getId());
     assertThrows(InvalidRequestException.class, () -> listWithInvalidFilter(testUser.getId()));
+  }
+
+  @Test
+  void testReplyMentionListsTheConversationForTheMentionedUser(TestNamespace ns) throws Exception {
+    Table table = createTestTable(ns, "reply-mention");
+    User mentioned = UserTestFactory.createUser(ns, "reply_mentioned");
+    Conversation conversation =
+        createConversation(entityLink(table), "A conversation nobody is mentioned in");
+    Conversation other = createConversation(entityLink(table), "Another conversation");
+
+    // The form the UI's mention picker sends: the entity link, piped to its markdown link.
+    String name = mentioned.getName();
+    addReply(
+        conversation.getId(),
+        "Hey <#E::user::" + name + "|[@" + name + "](/users/" + name + ")>, take a look");
+
+    ConversationList mentions =
+        listConversations(
+            SdkClients.adminClient(),
+            null,
+            mentioned.getId(),
+            ConversationFilterType.MENTIONS,
+            100,
+            null,
+            null,
+            null);
+
+    assertEquals(
+        List.of(conversation.getId()),
+        mentions.getData().stream().map(Conversation::getId).toList());
+    assertFalse(containsConversation(mentions, other.getId()));
+  }
+
+  @Test
+  void testMentionsListAndCountOnlyConversationsAboutViewableEntities(TestNamespace ns)
+      throws Exception {
+    Table table = createTestTable(ns, "mentions-view");
+    User user =
+        DenyPolicyPrincipals.userDeniedWhen(
+            ns.shortPrefix("mention_view"), Entity.TABLE, MetadataOperation.VIEW_BASIC, null);
+    OpenMetadataClient userClient =
+        SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+    String mention = "Hello <#E::user::" + user.getName() + ">";
+    Conversation onTable = createConversation(entityLink(table), mention);
+    Conversation onSchema =
+        createConversation(
+            "<#E::databaseSchema::" + table.getDatabaseSchema().getFullyQualifiedName() + ">",
+            mention);
+
+    ConversationList mentioned =
+        listConversations(
+            userClient, null, user.getId(), ConversationFilterType.MENTIONS, 100, null, null, null);
+
+    assertContainsConversation(mentioned, onSchema.getId());
+    assertFalse(containsConversation(mentioned, onTable.getId()));
+    assertEquals(1, mentioned.getPaging().getTotal());
+
+    // One row per page (e.g. an unread badge): every page reports the same total, including the
+    // page that hides nothing itself.
+    String after = null;
+    List<UUID> listed = new ArrayList<>();
+    for (int page = 0; page < 2; page++) {
+      ConversationList onePerPage =
+          listConversations(
+              userClient,
+              null,
+              user.getId(),
+              ConversationFilterType.MENTIONS,
+              1,
+              after,
+              null,
+              null);
+      assertEquals(1, onePerPage.getPaging().getTotal(), "total on page " + page);
+      onePerPage.getData().forEach(conversation -> listed.add(conversation.getId()));
+      after = onePerPage.getPaging().getAfter();
+    }
+    assertEquals(List.of(onSchema.getId()), listed);
   }
 
   @Test
@@ -616,6 +762,26 @@ class ConversationResourceIT {
       String about, int limit, String after, String before, Boolean resolved) throws Exception {
     return listConversations(
         SdkClients.adminClient(), about, null, null, limit, after, before, resolved);
+  }
+
+  private static ConversationList listConversations(
+      String about, int limit, Long startTs, Long endTs) throws Exception {
+    RequestOptions.Builder options =
+        RequestOptions.builder().queryParam("limit", String.valueOf(limit));
+    if (about != null) {
+      options.queryParam("entityLink", about);
+    }
+    if (startTs != null) {
+      options.queryParam("startTs", startTs.toString());
+    }
+    if (endTs != null) {
+      options.queryParam("endTs", endTs.toString());
+    }
+    String json =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, CONVERSATIONS_PATH, null, options.build());
+    return MAPPER.readValue(json, ConversationList.class);
   }
 
   private static ConversationList listConversations(

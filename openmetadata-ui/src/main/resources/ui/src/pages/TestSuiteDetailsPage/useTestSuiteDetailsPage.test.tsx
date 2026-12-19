@@ -16,6 +16,7 @@ import { ReactNode } from 'react';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
 import { SORT_ORDER } from '../../enums/common.enum';
 import { EntityTabs } from '../../enums/entity.enum';
+import { TestCaseStatus } from '../../generated/tests/testCase';
 import { getIngestionPipelines } from '../../rest/ingestionPipelineAPI';
 import {
   addTestCasesToLogicalTestSuiteBulk,
@@ -79,6 +80,7 @@ jest.mock('../../hooks/useEntityPermissions/useEntityPermissions', () => ({
 }));
 
 let mockTestSuiteFQN = 'bundle_suite_fqn';
+let mockLocationSearch = '';
 let queryClient: QueryClient;
 
 const Wrapper = ({ children }: { children: ReactNode }) => (
@@ -88,8 +90,30 @@ const Wrapper = ({ children }: { children: ReactNode }) => (
 const renderTestSuiteDetailsHook = () =>
   renderHook(() => useTestSuiteDetailsPage(), { wrapper: Wrapper });
 
+const serveTestCasePages = (total: number) =>
+  (getListTestCaseBySearch as jest.Mock).mockImplementation(
+    async ({
+      offset = 0,
+      limit = 15,
+    }: {
+      offset?: number;
+      limit?: number;
+    }) => ({
+      data: Array.from(
+        { length: Math.max(0, Math.min(limit, total - offset)) },
+        (_, i) => ({ id: `tc-${offset + i + 1}`, name: `tc_${offset + i + 1}` })
+      ),
+      paging: { total },
+    })
+  );
+
+const requestedOffsets = () =>
+  (getListTestCaseBySearch as jest.Mock).mock.calls.map(
+    ([{ offset }]) => offset
+  );
+
 const runTimeoutsImmediately = () => {
-  const originalSetTimeout = window.setTimeout.bind(window);
+  const originalSetTimeout = global.setTimeout.bind(global);
 
   return jest
     .spyOn(global, 'setTimeout')
@@ -147,7 +171,10 @@ jest.mock('react-router-dom', () => ({
 
 jest.mock('../../hooks/useCustomLocation/useCustomLocation', () => ({
   __esModule: true,
-  default: () => ({ pathname: '/test-suites/bundle_suite_fqn', search: '' }),
+  default: () => ({
+    pathname: '/test-suites/bundle_suite_fqn',
+    search: mockLocationSearch,
+  }),
 }));
 
 jest.mock('../../utils/TestCaseUtils', () => ({
@@ -172,6 +199,7 @@ describe('useTestSuiteDetailsPage', () => {
       },
     });
     mockTestSuiteFQN = 'bundle_suite_fqn';
+    mockLocationSearch = '';
     setMockPermissions(mockPermissions);
     (getTestSuiteByName as jest.Mock).mockResolvedValue(mockTestSuite);
     (getListTestCaseBySearch as jest.Mock).mockResolvedValue({
@@ -236,6 +264,35 @@ describe('useTestSuiteDetailsPage', () => {
       expect.objectContaining({ signal: expect.anything() })
     );
     expect(getIngestionPipelines).not.toHaveBeenCalled();
+  });
+
+  it('should open Bulk Edit with the suite list filters', async () => {
+    const { ExtraTestCaseDropdownOptions } = jest.requireMock(
+      '../../utils/TestCaseUtils'
+    );
+    const { result } = renderTestSuiteDetailsHook();
+
+    await waitFor(() => {
+      expect(result.current.testSuite).toEqual(mockTestSuite);
+    });
+
+    await act(async () => {
+      await result.current.fetchTestCases({
+        testCaseStatus: TestCaseStatus.Failed,
+        offset: 20,
+      });
+      await result.current.handleTestCaseSearch(' tc_9 ');
+    });
+
+    expect(ExtraTestCaseDropdownOptions).toHaveBeenLastCalledWith(
+      mockTestSuite.fullyQualifiedName,
+      expect.anything(),
+      false,
+      expect.anything(),
+      expect.anything(),
+      'testSuite',
+      { testCaseStatus: TestCaseStatus.Failed, q: 'tc_9' }
+    );
   });
 
   it('should preserve search input whitespace while normalizing the request', async () => {
@@ -993,6 +1050,112 @@ describe('useTestSuiteDetailsPage', () => {
       expect.any(Object)
     );
   });
+
+  it('should list the rows of the page restored from the URL', async () => {
+    mockLocationSearch = '?currentPage=3';
+    serveTestCasePages(50);
+    const { result } = renderTestSuiteDetailsHook();
+
+    await waitFor(() => {
+      expect(result.current.testCaseResult[0]?.id).toBe('tc-31');
+    });
+
+    expect(result.current.pagingData.currentPage).toBe(3);
+    expect(requestedOffsets()).toEqual([30]);
+
+    act(() => {
+      result.current.pagingData.pagingHandler({ currentPage: 2 });
+    });
+
+    await waitFor(() => {
+      expect(result.current.testCaseResult[0]?.id).toBe('tc-16');
+    });
+  });
+
+  it('should restore the page when going back to a suite from an empty one', async () => {
+    serveTestCasePages(0);
+    const { result, rerender } = renderTestSuiteDetailsHook();
+
+    await waitFor(() => {
+      expect(result.current.testSuite).toEqual(mockTestSuite);
+      expect(result.current.isTestCaseLoading).toBe(false);
+    });
+
+    (getListTestCaseBySearch as jest.Mock).mockClear();
+    serveTestCasePages(50);
+    (getTestSuiteByName as jest.Mock).mockResolvedValue({
+      ...mockTestSuite,
+      id: 'another-suite-id',
+    });
+    mockTestSuiteFQN = 'another_suite_fqn';
+    mockLocationSearch = '?currentPage=3';
+    rerender();
+
+    await waitFor(() => {
+      expect(result.current.testCaseResult[0]?.id).toBe('tc-31');
+    });
+
+    expect(result.current.pagingData.currentPage).toBe(3);
+    expect(requestedOffsets()).toEqual([30]);
+  });
+
+  it('should open the last page when the page in the URL no longer exists', async () => {
+    mockLocationSearch = '?currentPage=9';
+    serveTestCasePages(20);
+    const { result } = renderTestSuiteDetailsHook();
+
+    await waitFor(() => {
+      expect(result.current.testCaseResult[0]?.id).toBe('tc-16');
+    });
+
+    expect(result.current.pagingData.currentPage).toBe(2);
+    expect(requestedOffsets()).toEqual([120, 15]);
+  });
+
+  it.each([
+    {
+      action: 'sorting',
+      perform: (page: ReturnType<typeof useTestSuiteDetailsPage>) =>
+        page.handleSortTestCase({
+          sortField: 'name.keyword',
+          sortType: SORT_ORDER.DESC,
+        }),
+    },
+    {
+      action: 'searching',
+      perform: (page: ReturnType<typeof useTestSuiteDetailsPage>) =>
+        page.handleTestCaseSearch('tc'),
+    },
+    {
+      action: 'changing the page size',
+      perform: (page: ReturnType<typeof useTestSuiteDetailsPage>) =>
+        page.pagingData.onShowSizeChange?.(25),
+    },
+  ])(
+    'should request only the first page when $action on a later page',
+    async ({ perform }) => {
+      mockLocationSearch = '?currentPage=3';
+      serveTestCasePages(50);
+      const { result } = renderTestSuiteDetailsHook();
+
+      await waitFor(() => {
+        expect(result.current.testCaseResult[0]?.id).toBe('tc-31');
+      });
+
+      (getListTestCaseBySearch as jest.Mock).mockClear();
+
+      await act(async () => {
+        await perform(result.current);
+      });
+
+      await waitFor(() => {
+        expect(result.current.testCaseResult[0]?.id).toBe('tc-1');
+      });
+
+      expect(result.current.pagingData.currentPage).toBe(1);
+      expect(requestedOffsets()).toEqual([0]);
+    }
+  );
 
   it('should stay on the first page when it comes back empty', async () => {
     (getListTestCaseBySearch as jest.Mock).mockResolvedValue({

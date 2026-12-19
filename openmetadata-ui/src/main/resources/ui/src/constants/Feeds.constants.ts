@@ -50,11 +50,6 @@ export const TOOLBAR_ITEMS = [
   ['insertMention', 'insertRef'],
 ];
 
-export enum TaskOperation {
-  RESOLVE = 'resolve',
-  REJECT = 'close',
-}
-
 export enum PanelTab {
   TASKS = 'tasks',
   CONVERSATIONS = 'conversations',
@@ -91,7 +86,12 @@ export enum EntityField {
   DATA_TYPE_DISPLAY = 'dataTypeDisplay',
 }
 
-export const ANNOUNCEMENT_BG = '#FFFDF8';
-export const ANNOUNCEMENT_BORDER = '#FFC143';
-export const TASK_BORDER = '#C6B5F6';
-export const GLOBAL_BORDER = '#dde3ea';
+// Matches the feed footer avatar button (a 24px avatar plus the xs padding) so each AvatarStack slot fits it.
+export const FEED_FOOTER_AVATAR_SIZE = 28;
+
+// Feed message content that renders without text, such as an image-only post or a divider.
+export const FEED_MESSAGE_RENDERED_CONTENT_SELECTOR =
+  'img, hr, table, iframe, video, svg, [data-type]';
+
+// ADR:2026-10-24-conversation-drawers-are-40vw-wide-with-a-480px-floor
+export const FEED_DRAWER_WIDTH = 'max(40vw, 480px)';

@@ -10,7 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { DetailPageWidgetKeys } from '../../enums/CustomizeDetailPage.enum';
+import {
+  DetailPageWidgetKeys,
+  GlossaryTermDetailPageWidgetKeys,
+} from '../../enums/CustomizeDetailPage.enum';
 import { EntityTabs } from '../../enums/entity.enum';
 import { MetricDetailsClassBase } from './MetricDetailsClassBase';
 
@@ -48,7 +51,7 @@ describe('MetricDetailsClassBase', () => {
     ).toEqual([]);
   });
 
-  it('stacks the hierarchy and definition widgets inside the wide left panel', () => {
+  it('stacks the hierarchy, definition, dimensions and measures widgets inside the wide left panel', () => {
     const layout = metricDetails.getDefaultLayout(EntityTabs.OVERVIEW);
     const leftPanel = layout.find(
       (widget) => widget.i === DetailPageWidgetKeys.LEFT_PANEL
@@ -62,16 +65,39 @@ describe('MetricDetailsClassBase', () => {
       DetailPageWidgetKeys.DESCRIPTION,
       DetailPageWidgetKeys.METRIC_HIERARCHY,
       DetailPageWidgetKeys.METRIC_DEFINITION,
+      DetailPageWidgetKeys.METRIC_DIMENSIONS,
+      DetailPageWidgetKeys.METRIC_MEASURES,
     ]);
   });
 
-  it('does not offer dimensions or measures in the customization widget list', () => {
+  it('shows and offers the Reviewers widget so approval-workflow reviewers are editable', () => {
+    const layout = metricDetails.getDefaultLayout(EntityTabs.OVERVIEW);
     const widgetKeys = metricDetails
       .getCommonWidgetList()
       .map((widget) => widget.fullyQualifiedName);
 
-    expect(widgetKeys).not.toContain(DetailPageWidgetKeys.METRIC_DIMENSIONS);
-    expect(widgetKeys).not.toContain(DetailPageWidgetKeys.METRIC_MEASURES);
+    expect(
+      layout.some(({ i }) => i === GlossaryTermDetailPageWidgetKeys.REVIEWER)
+    ).toBe(true);
+    expect(widgetKeys).toContain(GlossaryTermDetailPageWidgetKeys.REVIEWER);
+    expect(
+      metricDetails.getWidgetHeight(GlossaryTermDetailPageWidgetKeys.REVIEWER)
+    ).toBe(2);
+  });
+
+  it('offers dimensions and measures in the customization widget list', () => {
+    const widgetKeys = metricDetails
+      .getCommonWidgetList()
+      .map((widget) => widget.fullyQualifiedName);
+
+    expect(widgetKeys).toContain(DetailPageWidgetKeys.METRIC_DIMENSIONS);
+    expect(widgetKeys).toContain(DetailPageWidgetKeys.METRIC_MEASURES);
+    expect(
+      metricDetails.getWidgetHeight(DetailPageWidgetKeys.METRIC_DIMENSIONS)
+    ).toBe(3);
+    expect(
+      metricDetails.getWidgetHeight(DetailPageWidgetKeys.METRIC_MEASURES)
+    ).toBe(3);
   });
 
   it('returns a configured height for the hierarchy and definition widgets', () => {

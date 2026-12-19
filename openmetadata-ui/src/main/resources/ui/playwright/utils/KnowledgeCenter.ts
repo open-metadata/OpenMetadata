@@ -18,13 +18,14 @@ import {
 } from '../constant/KnowledgeCenter.constant';
 import { SidebarItem } from '../constant/sidebar';
 import { TopicClass } from '../support/entity/TopicClass';
-import { redirectToHomePage } from './common';
+import { clickIgnoringToasts, redirectToHomePage } from './common';
 import {
   escapeESReservedCharacters,
   openClassificationTagPicker,
   waitForAllLoadersToDisappear,
 } from './entity';
 import { sidebarClick } from './sidebar';
+import { clickUntilVisible } from './waitHelpers';
 
 const ARTICLE_PATH_PREFIX = '/context-center/articles/';
 const FQN_PLACEHOLDER = ':fqn';
@@ -43,7 +44,7 @@ export const deletePage = async (
   await expect(page.getByTestId('confirm-button')).toBeVisible();
 
   const deleteResponse = page.waitForResponse(
-    `/api/v1/contextCenter/pages/*?recursive=${!isQuickLink}&hardDelete=${isQuickLink}`
+    `/api/v1/contextCenter/pages/*?recursive=${!isQuickLink}&hardDelete=true`
   );
 
   // Register before clicking so we don't miss the response the app fires
@@ -148,14 +149,6 @@ export const updateVotes = async (page: Page) => {
   await expect(page.locator('[data-testid="down-vote-count"]')).toHaveText('1');
 };
 
-export const updateFollowers = async (page: Page) => {
-  await page.click('[data-testid="entity-follow-button"]');
-
-  await expect(
-    page.locator('[data-testid="entity-follow-button"] > .ant-typography')
-  ).toHaveText('1');
-};
-
 export const readArticleData = async (
   page: Page,
   data: {
@@ -239,7 +232,8 @@ export const createQuickLink = async (
   await page.getByRole('option', { name: dataAsset.entity.name }).click();
   await page.keyboard.press('Escape');
 
-  await modal.getByRole('button', { name: 'Save' }).click();
+  // Toasts from parallel workers stack over the modal footer.
+  await clickIgnoringToasts(modal.getByRole('button', { name: 'Save' }));
 };
 
 export const readQuickLink = async (
@@ -311,22 +305,21 @@ export const updateQuickLink = async (
   await descriptionTextarea.press('ControlOrMeta+a');
   await descriptionTextarea.fill(knowledgePageQuickLink.updatedDescription);
 
-  const tagsTrigger = modal.getByTestId('tags-container');
-  await tagsTrigger.click();
-
-  const searchInput = page
-    .getByTestId('drop-down-menu')
-    .getByTestId('search-input');
-  await searchInput.waitFor({ state: 'visible' });
-  await searchInput.fill(knowledgePageQuickLink.tag);
-
-  await page
-    .getByTestId('drop-down-menu')
-    .getByTestId(knowledgePageQuickLink.tagFqn)
-    .click();
+  const tagPicker = page.getByTestId('drop-down-menu');
+  const searchInput = tagPicker.getByTestId('search-input');
+  const tagOption = tagPicker.getByTestId(knowledgePageQuickLink.tagFqn);
+  // The tag picker is a non-modal react-aria popover, which closes on any
+  // scroll of the window or the trigger's ancestors. While the articles page
+  // behind the modal is still settling, that can shut it right after it opens
+  // or after the search is typed, so open, search and pick are retried as one.
+  await expect(async () => {
+    await clickUntilVisible(modal.getByTestId('tags-container'), searchInput);
+    await searchInput.fill(knowledgePageQuickLink.tag, { timeout: 5_000 });
+    await tagOption.click({ timeout: 5_000 });
+  }).toPass({ timeout: 60_000, intervals: [500, 1_000] });
 
   await page.keyboard.press('Escape');
-  await modal.getByRole('button', { name: 'Save' }).click();
+  await clickIgnoringToasts(modal.getByRole('button', { name: 'Save' }));
 
   await readQuickLink(page, {
     displayName: knowledgePageQuickLink.updatedDisplayName,
@@ -787,7 +780,9 @@ export const verifyContentPersistence = async (
 ): Promise<void> => {
   await waitForAutoSave(page);
 
-  await page.reload();
+  // `load` waits on every in-flight XHR, which can outlast the test timeout on a
+  // slow runner; the editor and text waits below are the readiness signal.
+  await page.reload({ waitUntil: 'domcontentloaded' });
   await waitForAllLoadersToDisappear(page);
 
   const editor = await getEditor(page, true);

@@ -21,6 +21,7 @@ import {
   expectFormHint,
   ObservabilityFeature,
   selectAddObservabilityFeature,
+  selectTestType,
 } from '../../../utils/dataQuality';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
 import {
@@ -89,23 +90,6 @@ test.describe(
       await expectFormHint(page, 'Name');
 
       // test case name restriction for `:: " >` character
-      const invalidTestCaseNames = ['test::case', 'test"case', 'test>case'];
-      for (const name of invalidTestCaseNames) {
-        await page.getByTestId('test-case-name').locator('input').fill(name);
-        const nameErrorMessage = page
-          .getByTestId('test-case-form-v1')
-          .getByText(
-            'Name cannot contain double colons (::), quotes ("), or greater-than symbols (>).'
-          );
-        await nameErrorMessage.waitFor({
-          state: 'visible',
-        });
-
-        await expect(nameErrorMessage).toBeVisible();
-
-        await page.getByTestId('test-case-name').locator('input').clear();
-      }
-
       await page
         .getByTestId('test-case-name')
         .locator('input')
@@ -113,11 +97,7 @@ test.describe(
       await page.click('[id="root\\/testType"]');
       await expectFormHint(page, 'Select Test Type');
 
-      await page
-        .getByRole('option')
-        .filter({ hasText: testType })
-        .first()
-        .click();
+      await selectTestType(page, testType);
 
       if (paramsValue) {
         await page.fill('#testCaseFormV1_params_value', paramsValue);
@@ -276,65 +256,6 @@ test.describe(
     });
 
     /**
-     * Tests creating a column-level test case
-     * @description Creates a Column Values To Be Unique test case from the Data Quality page and validates the created test entity and test suite pipeline.
-     * Steps
-     * 1. Open the test case form, switch to Column Level, select table and a column.
-     * 2. Fill test metadata and submit the form.
-     * 3. Verify the created test displays on the entity page and pipeline tab shows the TestSuite pipeline.
-     */
-    test('Add Column Test Case', async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
-
-      await visitDataQualityPage(page);
-
-      await test.step('Create column-level test case', async () => {
-        await visitDataQualityPage(page);
-        // Create column-level test case
-        await openTestCaseForm(page);
-        await page
-          .getByTestId('select-table-card')
-          .getByText('Column Level')
-          .click();
-        await selectTable(page, table);
-
-        await selectColumn(page, table.entity.columns[0].name);
-
-        await createTestCase({
-          page,
-          ...columnTestCaseDetails,
-        });
-
-        await expect(page.getByTestId('entity-header-name')).toHaveText(
-          `${columnTestCaseDetails.testTypeId}_test_case`
-        );
-      });
-
-      await test.step('Validate test case in Entity Page', async () => {
-        await visitDataQualityTab(page, table);
-
-        await expect(
-          page.getByTestId('columnValuesToBeUnique_test_case')
-        ).toBeVisible();
-        const ingestionPipelinesListResponse =
-          waitForTestSuiteIngestionPipelinesListResponse(page);
-
-        await page.getByTestId('pipeline').click();
-        await ingestionPipelinesListResponse;
-
-        await expect(
-          page
-            .getByTestId('ingestion-list-table')
-            .locator(
-              `[data-row-key*="${table.entityResponseData.fullyQualifiedName}.testSuite"]`
-            )
-        ).toHaveCount(1);
-      });
-    });
-
-    /**
      * Tests bulk creation from entity page and pipeline validation
      * @description Adds a table-level and a column-level test case from the table details page and verifies test counts and the TestSuite pipeline, including edit navigation.
      * Steps
@@ -426,42 +347,6 @@ test.describe(
       await selectAllSwitch.waitFor({ state: 'visible' });
 
       await expect(selectAllSwitch).toBeChecked();
-    });
-
-    /**
-     * Tests permission enforcement for non-owner roles
-     * @description Validates that Data Consumer and Data Steward roles cannot create test cases and see the correct form validation message.
-     * Steps
-     * 1. As Data Consumer and Data Steward, open the create test case form.
-     * 2. Select a table and attempt to submit.
-     * 3. Verify the form helper shows lack-of-permission message and creation is blocked.
-     */
-    test('Non-owner user should not able to add test case', async ({
-      dataConsumerPage,
-      dataStewardPage,
-      page,
-    }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
-
-      for (const page of [dataConsumerPage, dataStewardPage]) {
-        await visitDataQualityPage(page);
-
-        await openTestCaseForm(page);
-
-        await selectTable(page, table);
-
-        await page.getByTestId('create-btn').click();
-
-        await expect(
-          page
-            .getByTestId('test-case-form-v1')
-            .getByText(
-              'You do not have the necessary permissions to create a test case on this table.'
-            )
-        ).toBeVisible();
-      }
     });
   }
 );

@@ -67,10 +67,32 @@ export const forceInteractionRequired = async (
   await request.post(`${MOCK_OIDC_BASE_URL}/test/force-interaction-required`);
 };
 
-export const resetMockOidc = async (
-  request: APIRequestContext
-): Promise<void> => {
-  await request.post(`${MOCK_OIDC_BASE_URL}/test/reset`);
+/**
+ * Returns an ID token for a seeded mock-IdP account, signed with the key the
+ * mock publishes at its JWKS URL. For fixtures that mock the IdP's browser SDK
+ * but still need a token the OM server verifies like a real IdP token.
+ * `tenantId` becomes the token's `tid` claim, as in an Entra ID token.
+ */
+export const mintMockOidcIdToken = async (
+  request: APIRequestContext,
+  options: {
+    audience: string;
+    expiresInSeconds: number;
+    account?: string;
+    tenantId?: string;
+  }
+): Promise<string> => {
+  const response = await request.post(`${MOCK_OIDC_BASE_URL}/test/id-token`, {
+    data: options,
+  });
+  if (!response.ok()) {
+    throw new Error(
+      `mock IdP /test/id-token returned ${response.status()}: ${await response.text()}`
+    );
+  }
+  const { idToken } = (await response.json()) as { idToken: string };
+
+  return idToken;
 };
 
 export const getMockOidcState = async (
@@ -108,13 +130,6 @@ export const setTokenEndpointError = async (
   return configureMockOidc(request, {
     tokenEndpointError: { errorCode, httpStatus },
   });
-};
-
-export const setDefaultLoginAccount = async (
-  request: APIRequestContext,
-  accountId: string
-): Promise<MockOidcState> => {
-  return configureMockOidc(request, { defaultLoginAccount: accountId });
 };
 
 export const getMetrics = async (
@@ -158,10 +173,3 @@ export const MOCK_AUTH0_CLIENT_ID = 'openmetadata-auth0-client';
 export const MOCK_AUTH0_DOMAIN = MOCK_OIDC_BASE_URL;
 
 export const MOCK_OIDC_BASE = MOCK_OIDC_BASE_URL;
-
-// Seeded mock account whose sub differs from the email local-part — used to
-// verify OIDC self-signup persists the mapped email claim (issue #29189).
-export const MOCK_OIDC_MAPPED_CLAIM_ACCOUNT = {
-  sub: 'claim-user',
-  email: 'claim.user.mapped@open-metadata.org',
-};

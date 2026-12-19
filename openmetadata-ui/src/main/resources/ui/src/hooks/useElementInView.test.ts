@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { renderHook } from '@testing-library/react-hooks';
+import { act, renderHook } from '@testing-library/react-hooks';
 import { useElementInView } from './useElementInView';
 
 describe('useElementInView', () => {
@@ -18,5 +18,27 @@ describe('useElementInView', () => {
     const { result } = renderHook(() => useElementInView({}));
 
     expect(result.current).toEqual([expect.any(Object), expect.any(Boolean)]);
+  });
+
+  it('takes the latest entry when the observer batches several', () => {
+    window.IntersectionObserver = jest.fn(() => ({
+      observe: jest.fn(),
+      unobserve: jest.fn(),
+    })) as unknown as typeof IntersectionObserver;
+
+    const { result } = renderHook(() => useElementInView({}));
+    const [notify] = jest.mocked(window.IntersectionObserver).mock.calls[0];
+
+    act(() =>
+      notify(
+        [
+          { isIntersecting: false },
+          { isIntersecting: true },
+        ] as IntersectionObserverEntry[],
+        {} as IntersectionObserver
+      )
+    );
+
+    expect(result.current[1]).toBe(true);
   });
 });

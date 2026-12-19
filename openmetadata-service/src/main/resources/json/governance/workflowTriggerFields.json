@@ -43,7 +43,6 @@
     "directory",
     "domain",
     "duration",
-    "effectiveAttributes",
     "endDate",
     "entity",
     "entityFQN",
@@ -294,7 +293,7 @@
     ],
     "glossary": [
       "mutuallyExclusive",
-      "ontologyConfiguration"
+      "propertyDefinitions"
     ],
     "glossaryTerm": [
       "style",
@@ -305,11 +304,9 @@
       "relatedTerms",
       "references",
       "conceptMappings",
-      "attributes",
-      "realizedIn",
-      "conceptType",
-      "ontologySource",
-      "mutuallyExclusive"
+      "mutuallyExclusive",
+      "propertyDefinitions",
+      "propertyValues"
     ],
     "classification": [
       "disabled",

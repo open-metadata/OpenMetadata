@@ -14,13 +14,17 @@ Unit tests for MCP client module
 
 import json
 import tempfile
-from unittest.mock import ANY, MagicMock, patch
+from contextlib import asynccontextmanager
+from unittest.mock import patch
 
+import anyio
 import pytest
+from mcp import types
+from mcp.server.lowlevel import Server
 
 from metadata.ingestion.source.mcp.client import (
+    MAX_LIST_PAGES,
     STDIO_TRANSPORT_REMOVED_MSG,
-    HttpTransport,
     McpClient,
     McpProtocolError,
     McpServerInfo,
@@ -97,178 +101,159 @@ class TestStdioTransportRemoved:
         assert "Unsupported transport" in str(exc_info.value)
 
 
-class TestHttpTransport:
-    """Tests for HttpTransport class"""
+def _server(fail_tools: bool = False) -> Server:
+    """An in-process MCP server: two pages of tools, one resource and one prompt."""
+    pages = {
+        None: types.ListToolsResult(
+            tools=[types.Tool(name="search", input_schema={"type": "object"})], next_cursor="page-2"
+        ),
+        "page-2": types.ListToolsResult(tools=[types.Tool(name="read", input_schema={"type": "object"})]),
+    }
 
-    def test_initialization(self):
-        transport = HttpTransport(
-            url="http://localhost:8080/",
-            api_key="test-api-key-00000",  # NOSONAR
-            timeout=30,
-        )
-        assert transport.url == "http://localhost:8080"
-        assert transport.api_key == "test-api-key-00000"
-        assert transport.timeout == 30
+    async def list_tools(_ctx, params):
+        if fail_tools:
+            raise ValueError("tools unavailable")
+        return pages[params.cursor if params else None]
 
-    def test_url_trailing_slash_removed(self):
-        transport = HttpTransport(url="http://example.com/api/")
-        assert transport.url == "http://example.com/api"
-
-    def test_connect_sets_headers(self):
-        transport = HttpTransport(
-            url="http://localhost:8080",
-            api_key="test-api-key-00000",  # NOSONAR
-        )
-        transport.connect()
-        assert "Authorization" in transport.session.headers
-        assert transport.session.headers["Authorization"] == "Bearer test-api-key-00000"
-        assert transport.session.headers["Content-Type"] == "application/json"
-        # StreamableHTTP servers may reply with JSON or an SSE stream.
-        assert "text/event-stream" in transport.session.headers["Accept"]
-
-    @patch("requests.Session.post")
-    def test_send_request_success(self, mock_post):
-        mock_response = MagicMock()
-        mock_response.headers = {"Content-Type": "application/json"}
-        mock_response.json.return_value = {
-            "jsonrpc": "2.0",
-            "id": "123",
-            "result": {"tools": []},
-        }
-        mock_response.raise_for_status = MagicMock()
-        mock_post.return_value = mock_response
-
-        transport = HttpTransport(url="http://localhost:8080")
-        transport.connect()
-        result = transport.send_request("tools/list")
-
-        assert result == {"tools": []}
-        mock_post.assert_called_once_with(
-            "http://localhost:8080",
-            json=ANY,
-            headers={},
-            timeout=30,
+    async def list_resources(_ctx, _params):
+        return types.ListResourcesResult(
+            resources=[types.Resource(uri="file:///notes.txt", name="notes", mime_type="text/plain")]
         )
 
-    @patch("requests.Session.post")
-    def test_send_request_error_response(self, mock_post):
-        mock_response = MagicMock()
-        mock_response.headers = {"Content-Type": "application/json"}
-        mock_response.json.return_value = {
-            "jsonrpc": "2.0",
-            "id": "123",
-            "error": {"code": -32600, "message": "Invalid Request"},
-        }
-        mock_response.raise_for_status = MagicMock()
-        mock_post.return_value = mock_response
-
-        transport = HttpTransport(url="http://localhost:8080")
-        transport.connect()
-
-        with pytest.raises(McpProtocolError) as exc_info:
-            transport.send_request("invalid/method")
-        assert "Invalid Request" in str(exc_info.value)
-
-    @patch("requests.Session.post")
-    def test_send_request_parses_event_stream(self, mock_post):
-        """A StreamableHTTP server may reply with an SSE-framed JSON-RPC message."""
-        mock_response = MagicMock()
-        mock_response.headers = {"Content-Type": "text/event-stream"}
-        mock_response.text = 'event: message\ndata: {"jsonrpc": "2.0", "id": "1", "result": {"ok": true}}\n\n'
-        mock_response.raise_for_status = MagicMock()
-        mock_post.return_value = mock_response
-
-        transport = HttpTransport(url="http://localhost:8080")
-        transport.connect()
-        result = transport.send_request("initialize")
-
-        assert result == {"ok": True}
-
-    @patch("requests.Session.post")
-    def test_event_stream_skips_leading_notification(self, mock_post):
-        """An SSE stream may emit notifications before the response; skip them."""
-        mock_response = MagicMock()
-        mock_response.headers = {"Content-Type": "text/event-stream"}
-        mock_response.text = (
-            'data: {"jsonrpc": "2.0", "method": "notifications/progress"}\n\n'
-            'data: {"jsonrpc": "2.0", "id": "1", "result": {"ok": true}}\n\n'
+    async def list_prompts(_ctx, _params):
+        return types.ListPromptsResult(
+            prompts=[types.Prompt(name="summarize", arguments=[types.PromptArgument(name="topic", required=True)])]
         )
-        mock_response.raise_for_status = MagicMock()
-        mock_post.return_value = mock_response
 
-        transport = HttpTransport(url="http://localhost:8080")
-        transport.connect()
-        result = transport.send_request("initialize")
+    return Server(
+        "stub",
+        version="1.0",
+        on_list_tools=list_tools,
+        on_list_resources=list_resources,
+        on_list_prompts=list_prompts,
+    )
 
-        assert result == {"ok": True}
 
-    @patch("requests.Session.post")
-    def test_event_stream_parses_crlf_multiline_data(self, mock_post):
-        """SSE data fields use CRLF framing and preserve newlines between fields."""
-        mock_response = MagicMock()
-        mock_response.headers = {"Content-Type": "text/event-stream"}
-        mock_response.text = 'data: {"jsonrpc": "2.0",\r\ndata: "id": "1",\r\ndata: "result": {"ok": true}}\r\n\r\n'
-        mock_response.raise_for_status = MagicMock()
-        mock_post.return_value = mock_response
-
-        transport = HttpTransport(url="http://localhost:8080/mcp")
-        transport.connect()
-
-        assert transport.send_request("initialize") == {"ok": True}
-        assert mock_post.call_args.args[0] == "http://localhost:8080/mcp"
-
-    @patch("requests.Session.post")
-    def test_session_id_captured_and_resent(self, mock_post):
-        """The Mcp-Session-Id from the first response is echoed on later requests."""
-        first = MagicMock()
-        first.headers = {"Content-Type": "application/json", "Mcp-Session-Id": "sess-123"}
-        first.json.return_value = {"result": {}}
-        first.raise_for_status = MagicMock()
-        second = MagicMock()
-        second.headers = {"Content-Type": "application/json"}
-        second.json.return_value = {"result": {}}
-        second.raise_for_status = MagicMock()
-        mock_post.side_effect = [first, second]
-
-        transport = HttpTransport(url="http://localhost:8080")
-        transport.connect()
-        transport.send_request("initialize")
-        assert transport._session_id == "sess-123"
-        transport._protocol_version = "2025-03-26"
-
-        transport.send_request("tools/list")
-        sent_headers = mock_post.call_args.kwargs.get("headers")
-        assert sent_headers is not None
-        assert sent_headers.get("Mcp-Session-Id") == "sess-123"
-        assert sent_headers.get("MCP-Protocol-Version") == "2025-03-26"
-
-    def test_client_sends_negotiated_protocol_version_after_initialization(self):
-        transport = MagicMock(spec=HttpTransport)
-        transport.send_request.return_value = {
-            "protocolVersion": "2025-03-26",
-            "serverInfo": {},
-            "capabilities": {},
-        }
-        client = McpClient(McpServerInfo(name="server", transport="StreamableHTTP", url="http://server/mcp"))
-        client._transport = transport
-
+def _connected_client(server: Server) -> McpClient:
+    client = McpClient(server_config=McpServerInfo(name="stub", transport="StreamableHTTP", url="http://stub.invalid"))
+    client.connect()
+    with patch.object(McpClient, "_server", return_value=server):
         client.initialize()
+    return client
 
-        assert transport._protocol_version == "2025-03-26"
-        transport.send_notification.assert_called_once_with("notifications/initialized", {})
 
-    @patch("requests.Session.post")
-    def test_send_notification_logs_on_failure(self, mock_post):
-        """send_notification should log warnings, not silently swallow errors"""
-        mock_post.side_effect = ConnectionError("server down")
+class TestMcpClientAgainstServer:
+    """The SDK session end to end, against an in-process server instead of HTTP."""
 
-        transport = HttpTransport(url="http://localhost:8080")
-        transport.connect()
+    def test_reads_every_page_in_the_shape_the_converters_read(self):
+        client = _connected_client(_server())
+        try:
+            tools = client.list_tools()
+            resources = client.list_resources()
+            prompts = client.list_prompts()
+        finally:
+            client.close()
 
-        with patch("metadata.ingestion.source.mcp.client.logger") as mock_logger:
-            transport.send_notification("notifications/initialized", {})
-            mock_logger.error.assert_called_once()
-            assert "server down" in str(mock_logger.error.call_args)
+        assert [tool["name"] for tool in tools] == ["search", "read"]
+        assert tools[0]["inputSchema"] == {"type": "object"}
+        assert resources == [{"name": "notes", "uri": "file:///notes.txt", "mimeType": "text/plain"}]
+        assert prompts[0]["arguments"] == [{"name": "topic", "required": True}]
+        assert client.server_config.server_info["name"] == "stub"
+        assert client.server_config.server_info["protocolVersion"] == types.LATEST_PROTOCOL_VERSION
+        assert client.server_config.tools == tools
+
+    def test_a_server_that_never_stops_paging_is_read_up_to_the_cap(self):
+        cursors = []
+
+        async def list_tools(_ctx, params):
+            cursors.append(params.cursor if params else None)
+            tool = types.Tool(name=f"tool-{len(cursors)}", input_schema={"type": "object"})
+            return types.ListToolsResult(tools=[tool], next_cursor=f"page-{len(cursors) + 1}")
+
+        client = _connected_client(Server("endless", on_list_tools=list_tools))
+        try:
+            tools = client.list_tools()
+        finally:
+            client.close()
+
+        assert len(cursors) == MAX_LIST_PAGES
+        assert len(tools) == MAX_LIST_PAGES
+
+    def test_a_repeated_cursor_stops_the_listing(self):
+        calls = []
+
+        async def list_tools(_ctx, _params):
+            calls.append(1)
+            return types.ListToolsResult(tools=[], next_cursor="same")
+
+        client = _connected_client(Server("looping", on_list_tools=list_tools))
+        try:
+            client.list_tools()
+        finally:
+            client.close()
+
+        assert len(calls) == 2
+
+    def test_one_malformed_tool_fails_the_listing(self):
+        # The SDK's server refuses to send a bad tool, so the reply is injected under the client.
+        async def raw_reply(*_args, **_kwargs):
+            return {
+                "cacheScope": "private",
+                "resultType": "complete",
+                "ttlMs": 0,
+                "tools": [{"name": "good", "inputSchema": {"type": "object"}}, {"name": "no-schema"}],
+            }
+
+        client = _connected_client(_server())
+        try:
+            with (
+                patch.object(client._client.session._dispatcher, "send_raw_request", raw_reply),
+                pytest.raises(McpProtocolError, match=r"1 validation error.*\ntools\.1\.inputSchema"),
+            ):
+                client.list_tools()
+        finally:
+            client.close()
+
+    def test_a_failed_listing_is_a_protocol_error(self):
+        client = _connected_client(_server(fail_tools=True))
+        try:
+            with pytest.raises(McpProtocolError, match="Failed to list tools"):
+                client.list_tools()
+        finally:
+            client.close()
+
+
+class TestTransports:
+    """The credential reaches the server on either transport."""
+
+    def test_the_bearer_header_goes_on_both_transports(self):
+        sent = {}
+
+        @asynccontextmanager
+        async def streamable_http_client(_url, http_client):
+            sent["StreamableHTTP"] = http_client.headers.get("Authorization")
+            yield None
+
+        def sse_client(_url, headers, **_kwargs):
+            sent["SSE"] = headers.get("Authorization")
+
+        async def open_streamable(client):
+            async with client._server():
+                pass
+
+        module = "metadata.ingestion.source.mcp.client"
+        with (
+            patch(f"{module}.streamable_http_client", streamable_http_client),
+            patch(f"{module}.sse_client", sse_client),
+        ):
+            streamable, sse = (
+                McpClient(McpServerInfo(name="s", transport=transport, url="http://s.invalid", api_key="k"))
+                for transport in ("StreamableHTTP", "SSE")
+            )
+            anyio.run(open_streamable, streamable)
+            sse._server()
+
+        assert sent == {"StreamableHTTP": "Bearer k", "SSE": "Bearer k"}
 
 
 class TestMcpClient:

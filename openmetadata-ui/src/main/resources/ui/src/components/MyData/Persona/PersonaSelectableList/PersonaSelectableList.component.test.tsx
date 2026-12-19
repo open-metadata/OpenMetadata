@@ -11,21 +11,13 @@
  *  limitations under the License.
  */
 
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { EntityReference } from '../../../../generated/entity/type';
 import { PersonaSelectableList } from './PersonaSelectableList.component';
 
 const mockGetAllPersonas = jest.fn();
 const mockSearchPersonas = jest.fn();
-// Captures the Select's onChange so a test can emulate antd reporting the full
-// multi-select value (all FQNs), not just the option just clicked.
-let latestOnChange: ((value: string[]) => void) | undefined;
 
 jest.mock('../../../../rest/PersonaAPI', () => ({
   getAllPersonas: (...args: unknown[]) => mockGetAllPersonas(...args),
@@ -47,44 +39,6 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-jest.mock('antd', () => {
-  const antd = jest.requireActual('antd');
-
-  return {
-    ...antd,
-    Select: ({
-      options,
-      onSearch,
-      onChange,
-    }: {
-      options?: { label: string; value: string }[];
-      onSearch?: (value: string) => void;
-      onChange?: (value: string[]) => void;
-    }) => {
-      latestOnChange = onChange;
-
-      return (
-        <div>
-          {/* eslint-disable-next-line jsx-a11y/control-has-associated-label -- test mock */}
-          <input
-            data-testid="persona-search"
-            onChange={(e) => onSearch?.(e.target.value)}
-          />
-          {(options ?? []).map((option: { label: string; value: string }) => (
-            <div
-              data-testid={`option-${option.value}`}
-              key={option.value}
-              role="presentation"
-              onClick={() => onChange?.([option.value])}>
-              {option.label}
-            </div>
-          ))}
-        </div>
-      );
-    },
-  };
-});
-
 const PERSONAS = [
   {
     id: 'p1',
@@ -100,6 +54,18 @@ const PERSONAS = [
   },
 ];
 
+const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+const openAndType = async (text: string) => {
+  const input = screen.getByRole('combobox');
+  await user.clear(input);
+  await user.type(input, text);
+  // The search is debounced by 300ms.
+  await act(async () => {
+    jest.advanceTimersByTime(300);
+  });
+};
+
 describe('PersonaSelectableList', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -108,6 +74,40 @@ describe('PersonaSelectableList', () => {
       paging: { total: PERSONAS.length },
     });
     mockSearchPersonas.mockResolvedValue([PERSONAS[0]]);
+  });
+
+  it('renders the popover title in the default type style without titleProps', async () => {
+    render(
+      <PersonaSelectableList
+        hasPermission
+        selectedPersonas={[]}
+        onUpdate={jest.fn()}
+      />
+    );
+
+    await user.click(screen.getByTestId('edit-user-persona'));
+
+    const title = await screen.findByText('label.persona');
+
+    expect(title).not.toHaveClass('tw:text-sm');
+    expect(title).not.toHaveClass('tw:font-semibold');
+  });
+
+  it('applies titleProps size and weight to the popover title', async () => {
+    render(
+      <PersonaSelectableList
+        hasPermission
+        selectedPersonas={[]}
+        titleProps={{ size: 'text-sm', weight: 'semibold' }}
+        onUpdate={jest.fn()}
+      />
+    );
+
+    await user.click(screen.getByTestId('edit-user-persona'));
+
+    const title = await screen.findByText('label.persona');
+
+    expect(title).toHaveClass('tw:text-sm', 'tw:font-semibold');
   });
 
   it('loads the initial persona page via getAllPersonas', async () => {
@@ -135,10 +135,8 @@ describe('PersonaSelectableList', () => {
 
     await waitFor(() => expect(mockGetAllPersonas).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByTestId('edit-user-persona'));
-    fireEvent.change(screen.getByTestId('persona-search'), {
-      target: { value: 'ana' },
-    });
+    await user.click(screen.getByTestId('edit-user-persona'));
+    await openAndType('ana');
 
     await waitFor(() =>
       expect(mockSearchPersonas).toHaveBeenCalledWith('ana', 50)
@@ -155,16 +153,16 @@ describe('PersonaSelectableList', () => {
       />
     );
 
-    fireEvent.click(screen.getByTestId('edit-user-persona'));
-    fireEvent.change(screen.getByTestId('persona-search'), {
-      target: { value: 'ana' },
-    });
+    await user.click(screen.getByTestId('edit-user-persona'));
+    await openAndType('ana');
 
     await waitFor(() =>
-      expect(screen.queryByTestId('option-steward')).not.toBeInTheDocument()
+      expect(
+        screen.queryByTestId('persona-option-Steward')
+      ).not.toBeInTheDocument()
     );
 
-    expect(screen.getByTestId('option-analyst')).toBeInTheDocument();
+    expect(screen.getByTestId('persona-option-Analyst')).toBeInTheDocument();
     expect(mockSearchPersonas).not.toHaveBeenCalled();
     expect(mockGetAllPersonas).not.toHaveBeenCalled();
   });
@@ -186,24 +184,16 @@ describe('PersonaSelectableList', () => {
       />
     );
 
-    fireEvent.click(screen.getByTestId('edit-user-persona'));
-    const searchInput = screen.getByTestId('persona-search');
+    await user.click(screen.getByTestId('edit-user-persona'));
 
-    fireEvent.change(searchInput, { target: { value: 'ana' } });
-    await waitFor(() =>
-      expect(screen.getByTestId('option-analyst')).toBeInTheDocument()
-    );
+    await openAndType('ana');
+    await user.click(await screen.findByTestId('persona-option-Analyst'));
 
-    fireEvent.change(searchInput, { target: { value: 'stew' } });
-    await waitFor(() =>
-      expect(screen.getByTestId('option-steward')).toBeInTheDocument()
-    );
+    // 'analyst' is not in the 'stew' results, yet it must survive the save.
+    await openAndType('stew');
+    await user.click(await screen.findByTestId('persona-option-Steward'));
 
-    // antd reports the full multi-select value; 'analyst' is no longer in the
-    // current search page, yet it must survive the save.
-    act(() => latestOnChange?.(['analyst', 'steward']));
-
-    fireEvent.click(screen.getByTestId('user-profile-persona-edit-save'));
+    await user.click(screen.getByTestId('user-profile-persona-edit-save'));
 
     await waitFor(() =>
       expect(onUpdate).toHaveBeenCalledWith([

@@ -15,6 +15,7 @@ import {
   Badge,
   Box,
   Button,
+  ButtonUtility,
   Card,
   FeaturedIcon,
   FileUploadDropZone,
@@ -22,7 +23,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  AlertTriangle,
+  Alert as AlertIcon,
   Check,
   CheckCircle,
   ChevronRight,
@@ -51,12 +52,15 @@ import {
   CSVImportResult,
   Status,
 } from '../../../../../../generated/type/csvImportResult';
+import { useUnsavedChangesPrompt } from '../../../../../../hooks/discovery/personal-space/useUnsavedChangesPrompt';
 import {
   CSVImportAsyncWebsocketResponse,
   CSVImportJobType,
 } from '../../../../../../interface/entity/csv.interface';
+import { resolveCsvImportResult } from '../../../../../../rest/csvAPI';
 import { importTeam, importUserInTeam } from '../../../../../../rest/teamsAPI';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
+import UnsavedChangesPrompt from '../../components/UnsavedChangesPrompt';
 import { STAGE_ICON_CLASS } from './Members.constants';
 import type {
   ActiveJob,
@@ -102,7 +106,7 @@ const ImportStepper: FC<{ activeStep: VALIDATION_STEP }> = ({ activeStep }) => {
                 align="center"
                 className={`tw:size-4 tw:rounded-full tw:text-[10px] tw:font-semibold ${circleClass}`}
                 justify="center">
-                {isDone ? <Check size={10} strokeWidth={2.5} /> : index + 1}
+                {isDone ? <Check size={10} /> : index + 1}
               </Box>
               {t(step.name)}
             </Badge>
@@ -143,12 +147,12 @@ const SelectedFileCard: FC<{
             {`${file.sizeLabel} · ${rowCountLabel}`}
           </Typography>
         </Box>
-        <Button
-          aria-label={t('label.remove')}
-          color="tertiary"
+        <ButtonUtility
           data-testid="remove-file"
-          iconLeading={XClose}
-          onPress={onRemove}
+          icon={XClose}
+          size="lg"
+          tooltip={t('label.remove')}
+          onClick={onRemove}
         />
       </Box>
     </Card>
@@ -255,12 +259,7 @@ const AbortCard: FC<{ reason?: string; onBack: () => void }> = ({
       data-testid="import-aborted"
       variant="muted">
       <Box align="center" className="tw:p-10" direction="col" gap={4}>
-        <FeaturedIcon
-          color="error"
-          icon={AlertTriangle}
-          size="lg"
-          theme="light"
-        />
+        <FeaturedIcon color="error" icon={AlertIcon} size="lg" theme="light" />
         <Box align="center" direction="col" gap={1}>
           <Typography className="tw:text-primary" weight="semibold">
             {t('label.aborted')}
@@ -468,6 +467,10 @@ const MembersImportForm: FC<MembersImportFormProps> = ({
   const [activeStep, setActiveStep] = useState<VALIDATION_STEP>(
     VALIDATION_STEP.UPLOAD
   );
+  // A validated file not yet imported is work the user would lose.
+  const { runGuarded, promptProps } = useUnsavedChangesPrompt(
+    Boolean(selectedFile) && activeStep === VALIDATION_STEP.EDIT_VALIDATE
+  );
   const [processingType, setProcessingType] = useState<ProcessingType>();
   const [activeJob, setActiveJob] = useState<ActiveJob>();
   const activeJobRef = useRef<CSVImportJobType>();
@@ -522,7 +525,10 @@ const MembersImportForm: FC<MembersImportFormProps> = ({
   );
 
   const processImportResponse = useCallback(
-    (response: CSVImportAsyncWebsocketResponse, job: CSVImportJobType) => {
+    async (
+      response: CSVImportAsyncWebsocketResponse,
+      job: CSVImportJobType
+    ) => {
       setActiveJob({ jobId: response.jobId, status: response.status });
       // A FAILED job must clear the spinner and drop back to an actionable step,
       // otherwise the form hangs on the ProcessingBanner with no footer/retry.
@@ -541,13 +547,37 @@ const MembersImportForm: FC<MembersImportFormProps> = ({
       if (response.status !== 'COMPLETED') {
         return;
       }
-      setCsvImportResult(response.result);
+      // The completion frame is thin; fetch the persisted result by job id so a large
+      // result never travels through the websocket relay (an inline result is used as-is).
+      let importResult = response.result;
+      try {
+        importResult = await resolveCsvImportResult(
+          response.jobId,
+          response.result
+        );
+      } catch (error) {
+        showErrorToast(error as AxiosError);
+      }
+      if (!importResult) {
+        // The result could not be fetched; the toast above already informed the user.
+        // Keep the user on an actionable step instead of advancing to an empty preview.
+        setProcessingType(undefined);
+        setActiveStep(
+          job.type === 'initialLoad'
+            ? VALIDATION_STEP.UPLOAD
+            : VALIDATION_STEP.EDIT_VALIDATE
+        );
+        activeJobRef.current = undefined;
+
+        return;
+      }
+      setCsvImportResult(importResult);
       setProcessingType(undefined);
       // An aborted dry-run keeps the user on the upload step so the abort card
       // can offer a retry; a clean one advances to preview.
       if (
         job.type === 'initialLoad' &&
-        response.result?.status !== Status.Aborted
+        importResult?.status !== Status.Aborted
       ) {
         setActiveStep(VALIDATION_STEP.EDIT_VALIDATE);
       }
@@ -565,7 +595,7 @@ const MembersImportForm: FC<MembersImportFormProps> = ({
       const buffered = pendingResponseRef.current;
       if (buffered && buffered.jobId === job.jobId) {
         pendingResponseRef.current = undefined;
-        processImportResponse(buffered, job);
+        void processImportResponse(buffered, job);
       }
     },
     [processImportResponse]
@@ -642,7 +672,7 @@ const MembersImportForm: FC<MembersImportFormProps> = ({
       if (response.jobId !== job.jobId) {
         return;
       }
-      processImportResponse(response, job);
+      void processImportResponse(response, job);
     };
 
     socket.on(SOCKET_EVENTS.CSV_IMPORT_CHANNEL, handleCsvImportChannel);
@@ -781,6 +811,7 @@ const MembersImportForm: FC<MembersImportFormProps> = ({
         direction="col"
         gap={6}>
         <ImportStepper activeStep={activeStep} />
+        <UnsavedChangesPrompt {...promptProps} />
         {renderBody()}
       </Box>
 
@@ -790,7 +821,7 @@ const MembersImportForm: FC<MembersImportFormProps> = ({
           canConfirm={canConfirmImport}
           hasFile={Boolean(selectedFile)}
           onBack={handleBack}
-          onClose={onClose}
+          onClose={() => runGuarded(onClose)}
           onImport={handleImport}
           onNext={handleStartPreview}
         />

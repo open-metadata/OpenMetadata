@@ -39,7 +39,7 @@ public class CassandraConnectionClassConverter extends ClassConverter {
     CassandraConnection cassandraConnection =
         (CassandraConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(cassandraConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", cassandraConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(cassandraConnection::setAuthType);
 
     convertProperty(cassandraConnection, "sslConfig", SSL_SOURCE_CLASSES);

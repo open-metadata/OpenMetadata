@@ -11,19 +11,29 @@
  *  limitations under the License.
  */
 
-import { Skeleton, Table, Typography } from '@openmetadata/ui-core-components';
+import {
+  ButtonUtility,
+  Skeleton,
+  Table,
+  Typography,
+} from '@openmetadata/ui-core-components';
 import {
   ChevronDown,
   ChevronRight,
 } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, isNil, isUndefined } from 'lodash';
 import Qs from 'qs';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  MouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { SortDescriptor } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router-dom';
-import { PAGE_SIZE_LARGE } from '../../../../../constants/constants';
-import { ERROR_PLACEHOLDER_TYPE } from '../../../../../enums/common.enum';
 import {
   EntityTabs,
   EntityType,
@@ -40,6 +50,7 @@ import { useFqn } from '../../../../../hooks/useFqn';
 import {
   getTableColumnsByFQN,
   searchTableColumnsByFQN,
+  TableColumnSortBy,
 } from '../../../../../rest/tableAPI';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import { getTableFQNFromColumnFQN } from '../../../../../utils/FqnUtils';
@@ -50,8 +61,8 @@ import {
 import { getEntityDetailsPath } from '../../../../../utils/RouterUtils';
 import { getSkeletonMockData } from '../../../../../utils/Skeleton.utils';
 import { pruneEmptyChildren } from '../../../../../utils/TablePureUtils';
-import ErrorPlaceHolder from '../../../../common/ErrorWithPlaceholder/ErrorPlaceHolder';
-import FilterTablePlaceHolder from '../../../../common/ErrorWithPlaceholder/FilterTablePlaceHolder';
+import NoSearchResultsPlaceholder from '../../../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
+import PermissionPlaceholder from '../../../../common/EmptyPlaceholder/PermissionPlaceholder';
 import NextPrevious from '../../../../common/NextPrevious/NextPrevious';
 import { PagingHandlerParams } from '../../../../common/NextPrevious/NextPrevious.interface';
 import Searchbar from '../../../../common/SearchBarComponent/SearchBar.component';
@@ -90,6 +101,7 @@ const ColumnProfileTable = () => {
   const [data, setData] = useState<ModifiedColumn[]>([]);
   const [isColumnsLoading, setIsColumnsLoading] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
+  const latestRequestRef = useRef(0);
   const [sortDescriptor, setSortDescriptor] = useState<
     SortDescriptor | undefined
   >(undefined);
@@ -101,7 +113,7 @@ const ColumnProfileTable = () => {
     handlePageChange,
     handlePageSizeChange,
     handlePagingChange,
-  } = usePaging(PAGE_SIZE_LARGE);
+  } = usePaging();
 
   const tableDetailsWithColumns = useMemo(
     () => ({ ...tableProfiler, columns: data as Column[] } as TableType),
@@ -144,36 +156,6 @@ const ColumnProfileTable = () => {
     [t]
   );
 
-  const sortedData = useMemo((): ModifiedColumn[] => {
-    if (!sortDescriptor?.column) {
-      return data;
-    }
-
-    const columnComparators: Record<
-      string,
-      (a: ModifiedColumn, b: ModifiedColumn) => number
-    > = {
-      name: (a, b) => a.name.localeCompare(b.name),
-      dataType: (a, b) => a.dataType.localeCompare(b.dataType),
-      nullProportion: (a, b) =>
-        (a.profile?.nullProportion || 0) - (b.profile?.nullProportion || 0),
-      uniqueProportion: (a, b) =>
-        (a.profile?.uniqueProportion || 0) - (b.profile?.uniqueProportion || 0),
-      distinctProportion: (a, b) =>
-        (a.profile?.distinctProportion || 0) -
-        (b.profile?.distinctProportion || 0),
-      valuesCount: (a, b) =>
-        (a.profile?.valuesCount || 0) - (b.profile?.valuesCount || 0),
-    };
-
-    const comparator = columnComparators[sortDescriptor.column as string];
-    const sorted = comparator ? [...data].sort(comparator) : [...data];
-
-    return sortDescriptor?.direction === 'descending'
-      ? sorted.reverse()
-      : sorted;
-  }, [data, sortDescriptor]);
-
   const flatRows = useMemo((): FlatRow[] => {
     const result: FlatRow[] = [];
 
@@ -197,10 +179,10 @@ const ColumnProfileTable = () => {
       });
     };
 
-    addRows(sortedData, 0);
+    addRows(data, 0);
 
     return result;
-  }, [sortedData, expandedKeys]);
+  }, [data, expandedKeys]);
 
   const handleToggleExpand = useCallback((key: string) => {
     setExpandedKeys((prev) => {
@@ -220,55 +202,72 @@ const ColumnProfileTable = () => {
     handlePageChange(1);
   };
 
+  // The server sorts every column before paging, so a new sort starts again from page 1.
+  const handleSortChange = (descriptor: SortDescriptor) => {
+    setSortDescriptor(descriptor);
+    handlePageChange(1);
+  };
+
   const fetchTableColumnWithProfiler = useCallback(
     async (page: number, search: string) => {
       if (!tableFqn) {
         return;
       }
 
+      // A slower, superseded request (an earlier sort, page or search) must not overwrite a newer one.
+      const requestId = ++latestRequestRef.current;
+      const isLatest = () => requestId === latestRequestRef.current;
       setIsColumnsLoading(true);
       try {
-        const offset = (page - 1) * pageSize;
+        const params = {
+          limit: pageSize,
+          offset: (page - 1) * pageSize,
+          fields: TabSpecificField.PROFILE,
+          ...(sortDescriptor?.column && {
+            sortBy: sortDescriptor.column as TableColumnSortBy,
+            sortOrder:
+              sortDescriptor.direction === 'descending'
+                ? ('desc' as const)
+                : ('asc' as const),
+          }),
+        };
         const response = search
-          ? await searchTableColumnsByFQN(tableFqn, {
-              q: search,
-              limit: pageSize,
-              offset: offset,
-              fields: TabSpecificField.PROFILE,
-            })
-          : await getTableColumnsByFQN(tableFqn, {
-              limit: pageSize,
-              offset: offset,
-              fields: TabSpecificField.PROFILE,
-            });
+          ? await searchTableColumnsByFQN(tableFqn, { ...params, q: search })
+          : await getTableColumnsByFQN(tableFqn, params);
 
-        setData(pruneEmptyChildren(response.data) || []);
-        handlePagingChange(response.paging);
+        if (isLatest()) {
+          setData(pruneEmptyChildren(response.data) || []);
+          handlePagingChange(response.paging);
+        }
       } catch {
-        setData([]);
-        handlePagingChange({
-          offset: 1,
-          total: 0,
-        });
+        if (isLatest()) {
+          setData([]);
+          handlePagingChange({
+            offset: 1,
+            total: 0,
+          });
+        }
       } finally {
-        setIsColumnsLoading(false);
+        if (isLatest()) {
+          setIsColumnsLoading(false);
+        }
       }
     },
-    [tableFqn, pageSize, searchText]
+    [tableFqn, pageSize, sortDescriptor, handlePagingChange]
   );
 
   const handleColumnProfilePageChange = useCallback(
     ({ currentPage }: PagingHandlerParams) => {
       handlePageChange(currentPage);
     },
-    [paging, fetchTableColumnWithProfiler, searchText]
+    [handlePageChange]
   );
 
   useEffect(() => {
     if (tableFqn) {
       fetchTableColumnWithProfiler(currentPage, searchText);
     }
-  }, [tableFqn, currentPage, searchText, pageSize]);
+  }, [tableFqn, currentPage, searchText, fetchTableColumnWithProfiler]);
 
   const renderProportionCell = (value: number | undefined) => (
     <Table.Cell className="tw:w-50">
@@ -322,22 +321,21 @@ const ColumnProfileTable = () => {
             <div className="d-inline-flex items-start gap-1 flex-column">
               <div className="d-inline-flex items-baseline tw:gap-1">
                 {hasChildren ? (
-                  <button
+                  <ButtonUtility
                     aria-expanded={isExpanded}
-                    className="tw:p-0 tw:bg-transparent tw:border-0 tw:cursor-pointer tw:inline-flex"
+                    aria-label={
+                      isExpanded ? t('label.collapse') : t('label.expand')
+                    }
                     data-testid="expand-icon"
-                    onClick={(e) => {
+                    icon={isExpanded ? ChevronDown : ChevronRight}
+                    size="xs"
+                    onClick={(e: MouseEvent) => {
                       e.stopPropagation();
                       handleToggleExpand(rowKey);
-                    }}>
-                    {isExpanded ? (
-                      <ChevronDown className="tw:size-4" />
-                    ) : (
-                      <ChevronRight className="tw:size-4" />
-                    )}
-                  </button>
+                    }}
+                  />
                 ) : (
-                  <span className="tw:inline-block tw:w-4" />
+                  <span className="tw:inline-block tw:w-5" />
                 )}
                 <Link
                   className="break-word p-0 d-block text-link-color tw:font-medium hover:tw:underline"
@@ -407,10 +405,12 @@ const ColumnProfileTable = () => {
 
   if (permissions && !permissions?.ViewDataProfile) {
     return (
-      <ErrorPlaceHolder
-        permissionValue={Operation.ViewDataProfile}
-        type={ERROR_PLACEHOLDER_TYPE.PERMISSION}
-      />
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <PermissionPlaceholder
+          data-testid="permission-error-placeholder"
+          permissionValue={Operation.ViewDataProfile}
+        />
+      </div>
     );
   }
 
@@ -452,7 +452,7 @@ const ColumnProfileTable = () => {
               containerStyle={{ maxHeight: 500, overflowY: 'auto' }}
               data-testid="column-profile-table"
               sortDescriptor={sortDescriptor}
-              onSortChange={setSortDescriptor}>
+              onSortChange={handleSortChange}>
               <Table.Header columns={columnList}>
                 {(col) => (
                   <Table.Head
@@ -481,7 +481,9 @@ const ColumnProfileTable = () => {
                       ))}
                     </div>
                   ) : (
-                    <FilterTablePlaceHolder />
+                    <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+                      <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+                    </div>
                   )
                 }>
                 {({ id, record, depth, hasChildren }) =>

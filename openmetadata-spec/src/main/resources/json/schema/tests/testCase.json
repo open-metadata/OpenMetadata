@@ -7,6 +7,70 @@
   "javaType": "org.openmetadata.schema.tests.TestCase",
   "javaInterfaces": ["org.openmetadata.schema.EntityInterface<org.openmetadata.schema.type.EntityStatus>"],
   "definitions": {
+    "generatedByBinding": {
+      "type": "object",
+      "javaType": "org.openmetadata.schema.tests.TestCaseGeneratedByBinding",
+      "description": "One table binding that the statement of a generated test was built from, with the binding revision of its class.",
+      "properties": {
+        "conceptId": {
+          "description": "Id of the class that binds the table.",
+          "$ref": "../type/basic.json#/definitions/uuid"
+        },
+        "assetId": {
+          "description": "Id of the bound table.",
+          "$ref": "../type/basic.json#/definitions/uuid"
+        },
+        "revision": {
+          "description": "Revision of the bindings of the class when the test was generated.",
+          "type": "integer",
+          "minimum": 0,
+          "existingJavaType": "java.lang.Long"
+        }
+      },
+      "required": ["conceptId", "assetId", "revision"],
+      "additionalProperties": false
+    },
+    "generatedBy": {
+      "type": "object",
+      "javaType": "org.openmetadata.schema.tests.TestCaseGeneratedBy",
+      "description": "Where a generated test comes from: the part of a shape constraint it checks on one table. Only a suggestion that creates the test and the server's own reconcile set it, and the test definition, the entity link and the parameter values of such a test cannot be edited.",
+      "properties": {
+        "identity": {
+          "description": "Lowercase hex SHA-256 that names the check. It holds no test definition and no value of the constraint, so a changed bound keeps it.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "shape": {
+          "description": "The shape whose constraint the test checks.",
+          "$ref": "../type/entityReference.json"
+        },
+        "constraintId": {
+          "description": "Id of the constraint within its shape.",
+          "type": "string"
+        },
+        "part": {
+          "description": "The part of the constraint the test checks: minCount, maxCount, class, datatype, range, in or pattern.",
+          "type": "string"
+        },
+        "class": {
+          "description": "The class whose records the test counts violations of.",
+          "$ref": "../type/entityReference.json"
+        },
+        "readBindings": {
+          "description": "Every table binding the statement was built from.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/generatedByBinding" },
+          "default": []
+        },
+        "contentDigest": {
+          "description": "Lowercase hex SHA-256 of the canonical JSON of the test definition, the entity link and the parameter values.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": ["identity", "shape", "constraintId", "part", "class", "readBindings", "contentDigest"],
+      "additionalProperties": false
+    },
     "testCaseParameterValue": {
       "type": "object",
       "javaType": "org.openmetadata.schema.tests.TestCaseParameterValue",
@@ -147,6 +211,10 @@
     "inspectionQuery": {
       "description": "SQL query to retrieve the failed rows for this test case.",
       "$ref": "../type/basic.json#/definitions/sqlQuery"
+    },
+    "generatedBy": {
+      "description": "Present when the server generated this test from a shape constraint. A create or a patch that sends it is refused, and so is a change to the test definition, the entity link or the parameter values of such a test.",
+      "$ref": "#/definitions/generatedBy"
     },
     "domains" : {
       "description": "Domains the test case belongs to. When not set, the test case inherits the domain from the table it belongs to.",

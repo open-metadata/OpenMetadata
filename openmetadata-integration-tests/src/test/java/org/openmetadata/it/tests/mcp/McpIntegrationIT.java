@@ -2,6 +2,7 @@ package org.openmetadata.it.tests.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.http.HttpRequest;
@@ -9,20 +10,31 @@ import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.schema.api.data.CreateDashboardDataModel;
+import org.openmetadata.schema.api.data.CreateDashboardDataModel.DashboardServiceType;
+import org.openmetadata.schema.api.services.CreateDashboardService;
+import org.openmetadata.schema.entity.data.DashboardDataModel;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DashboardService;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.DataModelType;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 
 public class McpIntegrationIT extends McpTestBase {
 
@@ -79,6 +91,26 @@ public class McpIntegrationIT extends McpTestBase {
   }
 
   @Test
+  void searchMetadataExampleCanBeCalledUnchanged() throws Exception {
+    JsonNode list = executeMcpRequest(McpTestUtils.createJsonRpcRequest("tools/list", Map.of()));
+    JsonNode search =
+        StreamSupport.stream(list.at("/result/tools").spliterator(), false)
+            .filter(tool -> "search_metadata".equals(tool.path("name").asText()))
+            .findFirst()
+            .orElseThrow();
+    JsonNode examples = search.at("/inputSchema/examples");
+    assertThat(examples.isArray()).isTrue();
+    assertThat(examples.size()).isEqualTo(1);
+    Map<String, Object> arguments =
+        OBJECT_MAPPER.convertValue(examples.get(0), new TypeReference<>() {});
+    JsonNode response =
+        executeMcpRequest(McpTestUtils.createToolCallRequest("search_metadata", arguments));
+    assertThat(response.has("error")).isFalse();
+    assertThat(response.at("/result/isError").asBoolean(true)).isFalse();
+    assertThat(response.at("/result/structuredContent/results").isArray()).isTrue();
+  }
+
+  @Test
   void testMcpPromptsList() throws Exception {
     Map<String, Object> promptsListRequest = new HashMap<>();
     promptsListRequest.put("jsonrpc", "2.0");
@@ -91,6 +123,16 @@ public class McpIntegrationIT extends McpTestBase {
     JsonNode result = responseJson.get("result");
     assertThat(result.has("prompts")).isTrue();
     assertThat(result.get("prompts").isArray()).isTrue();
+  }
+
+  @Test
+  void testMcpPromptsGet() throws Exception {
+    Map<String, Object> promptGetRequest =
+        McpTestUtils.createPromptGetRequest("search_metadata", Map.of("query", "customer"));
+
+    JsonNode responseJson = executeMcpRequest(promptGetRequest);
+    assertThat(responseJson.has("error")).isFalse();
+    assertThat(responseJson.at("/result/messages/0/content/text").asText()).contains("customer");
   }
 
   @Test
@@ -112,6 +154,124 @@ public class McpIntegrationIT extends McpTestBase {
     String responseText = responseJson.get("result").get("content").get(0).get("text").asText();
     assertThat(responseText).contains("extension");
     assertThat(responseText).contains(propertyValue);
+  }
+
+  @Test
+  void testGetEntityDetailsFitsLookMlBatchAndCapsLargeModelSql() throws Exception {
+    String serviceName = "mcp_lookml_" + UUID.randomUUID().toString().substring(0, 8);
+    DashboardService service =
+        post(
+            "services/dashboardServices",
+            new CreateDashboardService()
+                .withName(serviceName)
+                .withServiceType(DashboardServiceType.Looker),
+            DashboardService.class);
+    String sql = "view: orders {} ".repeat(1_250);
+    String largeSql = "view: orders {} ".repeat(9_375);
+    List<DashboardDataModel> models = new ArrayList<>();
+    for (int i = 0; i < 7; i++) {
+      models.add(
+          post(
+              "dashboard/datamodels",
+              new CreateDashboardDataModel()
+                  .withName("model_" + i)
+                  .withService(service.getFullyQualifiedName())
+                  .withDataModelType(DataModelType.LookMlView)
+                  .withColumns(
+                      List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)))
+                  .withSql(i == 6 ? largeSql : sql),
+              DashboardDataModel.class));
+    }
+    List<String> references =
+        models.stream()
+            .map(model -> Entity.DASHBOARD_DATA_MODEL + ":" + model.getFullyQualifiedName())
+            .toList();
+
+    Map<String, Object> batch =
+        McpTestUtils.createToolCallRequest(
+            "get_entity_details", Map.of("entities", references.subList(0, 6)));
+    JsonNode partial = readSuccessfulEntityDetails(batch);
+    assertThat(partial.path("truncated").asBoolean()).isTrue();
+    assertThat(partial.path("requested").asInt()).isEqualTo(6);
+    assertThat(partial.path("returned").asInt()).isEqualTo(6);
+    assertThat(partial.path("omitted").asInt()).isEqualTo(2);
+    JsonNode slots = partial.path("entities");
+    assertThat(slots.size()).isEqualTo(6);
+    for (int i = 0; i < 4; i++) {
+      JsonNode model = slots.get(i);
+      assertThat(model.path("fullyQualifiedName").asText())
+          .isEqualTo(models.get(i).getFullyQualifiedName());
+      assertThat(model.path("sql").asText()).isEqualTo(sql);
+      assertThat(model.has("sqlTruncated")).isFalse();
+    }
+    for (int i = 4; i < 6; i++) {
+      assertThat(slots.get(i))
+          .isEqualTo(
+              OBJECT_MAPPER.valueToTree(
+                  Map.of("index", i, "requested", references.get(i), "omitted", true)));
+    }
+
+    String largeFqn = models.getLast().getFullyQualifiedName();
+    JsonNode large =
+        readSuccessfulEntityDetails(
+            McpTestUtils.createGetEntityToolCall(Entity.DASHBOARD_DATA_MODEL, largeFqn));
+    assertThat(large.path("fullyQualifiedName").asText()).isEqualTo(largeFqn);
+    assertThat(large.path("sql").asText()).isEqualTo(largeSql.substring(0, 60_000) + "...");
+    assertThat(large.path("sqlTruncated").asBoolean()).isTrue();
+  }
+
+  private JsonNode readSuccessfulEntityDetails(Map<String, Object> request) throws Exception {
+    JsonNode response = executeMcpRequest(request);
+    assertThat(response.has("error")).isFalse();
+    JsonNode result = response.path("result");
+    assertThat(result.path("isError").isBoolean()).isTrue();
+    assertThat(result.path("isError").asBoolean()).isFalse();
+    JsonNode structured = result.path("structuredContent");
+    assertThat(structured.isObject()).isTrue();
+    assertThat(OBJECT_MAPPER.readTree(result.at("/content/0/text").asText())).isEqualTo(structured);
+    return structured;
+  }
+
+  @Test
+  void testGetEntityDetailsMasksServiceConnectionPassword() throws Exception {
+    Map<String, Object> toolCallRequest =
+        McpTestUtils.createGetEntityToolCall(
+            Entity.DATABASE_SERVICE, testTable.getService().getFullyQualifiedName());
+    JsonNode responseJson = executeMcpRequest(toolCallRequest);
+
+    String responseText = responseJson.get("result").get("content").get(0).get("text").asText();
+    JsonNode config = OBJECT_MAPPER.readTree(responseText).at("/connection/config");
+    assertThat(config.at("/authType/password").asText())
+        .isEqualTo(PasswordEntityMasker.PASSWORD_MASK);
+    assertThat(config.at("/hostPort").asText()).isEqualTo("localhost:3306");
+  }
+
+  @Test
+  void testPatchEntityOnServiceSavesTheDescriptionAndLeavesTheConnection() throws Exception {
+    String serviceFqn = testTable.getService().getFullyQualifiedName();
+    String description = "patched through MCP " + UUID.randomUUID().toString().substring(0, 8);
+
+    JsonNode patched =
+        executeMcpRequest(
+            McpTestUtils.createPatchEntityToolCall(
+                Entity.DATABASE_SERVICE,
+                serviceFqn,
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\""
+                    + description
+                    + "\"}]"));
+    JsonNode refused =
+        executeMcpRequest(
+            McpTestUtils.createPatchEntityToolCall(
+                Entity.DATABASE_SERVICE,
+                serviceFqn,
+                "[{\"op\":\"replace\",\"path\":\"/connection/config/hostPort\","
+                    + "\"value\":\"example.invalid:3306\"}]"));
+
+    assertThat(patched.path("result").path("isError").asBoolean(false)).isFalse();
+    assertThat(refused.path("result").path("isError").asBoolean(false)).isTrue();
+    JsonNode stored = get("services/databaseServices/name/" + serviceFqn, JsonNode.class);
+    assertThat(stored.path("description").asText()).isEqualTo(description);
+    assertThat(stored.at("/connection/config/hostPort").asText()).isEqualTo("localhost:3306");
   }
 
   private static void addStringCustomProperty(String entityType, String propertyName)
@@ -569,6 +729,162 @@ public class McpIntegrationIT extends McpTestBase {
     assertThat(seen)
         .as("every edge is returned exactly once across the pages")
         .containsExactlyInAnyOrderElementsOf(expected);
+  }
+
+  /** root -> mid -> far and root -> other, each table in its own service. */
+  private record FilterGraph(String suffix, Table root, Table mid, Table far, Table other) {}
+
+  private FilterGraph createFilterGraph() throws Exception {
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    Table root = createServiceDatabaseSchemaTable("mcp_filter_root_" + suffix);
+    Table mid = createServiceDatabaseSchemaTable("mcp_filter_mid_" + suffix);
+    Table far = createServiceDatabaseSchemaTable("mcp_filter_far_" + suffix);
+    Table other = createServiceDatabaseSchemaTable("mcp_filter_other_" + suffix);
+    addLineageEdge(root, mid);
+    addLineageEdge(mid, far);
+    addLineageEdge(root, other);
+    return new FilterGraph(suffix, root, mid, far, other);
+  }
+
+  /**
+   * An edge is judged by the asset it leads to, before paging: the edge into the wanted service
+   * is kept although the hop before it is dropped, and totalEdges counts only what was kept.
+   */
+  @Test
+  void lineageServicesFilterKeepsTheEdgeIntoTheServicePastADroppedHop() throws Exception {
+    FilterGraph graph = createFilterGraph();
+
+    JsonNode byService =
+        filteredDownstream(
+            graph.root(), Map.of("services", List.of(graph.far().getService().getName())));
+
+    JsonNode kept = byService.get("downstream");
+    assertThat(kept.size()).isEqualTo(1);
+    assertThat(kept.get(0).get("fromFQN").asText()).isEqualTo(graph.mid().getFullyQualifiedName());
+    assertThat(kept.get(0).get("toFQN").asText()).isEqualTo(graph.far().getFullyQualifiedName());
+    assertThat(byService.get("filteredEdges").asInt()).isEqualTo(2);
+    assertThat(byService.get("totalEdges").asInt()).as("filtered before paging").isEqualTo(1);
+  }
+
+  /**
+   * The permission filter keeps only what stays connected to the root and skips admins, so only a
+   * non-admin shows the edge filter runs after it.
+   */
+  @Test
+  void lineageFilterKeepsTheEdgePastADroppedHopForANonAdmin() throws Exception {
+    FilterGraph graph = createFilterGraph();
+    String tagFqn = createRestrictedTag(graph.suffix());
+    for (Table table : List.of(graph.root(), graph.mid(), graph.far(), graph.other())) {
+      tagTable(table.getId().toString(), tagFqn);
+    }
+    String token =
+        createUserDeniedByCondition(graph.suffix(), String.format("!matchAnyTag('%s')", tagFqn));
+
+    JsonNode asNonAdmin =
+        filteredDownstream(
+            graph.root(), Map.of("services", List.of(graph.far().getService().getName())), token);
+
+    assertThat(asNonAdmin.get("downstream").size()).isEqualTo(1);
+  }
+
+  /** An owner set on the schema reaches its tables, and names match regardless of case. */
+  @Test
+  void lineageOwnersFilterMatchesAnOwnerInheritedFromTheSchema() throws Exception {
+    FilterGraph graph = createFilterGraph();
+    JsonNode team =
+        post(
+            "teams",
+            Map.of("name", "MCP_Filter_Owner_" + graph.suffix(), "teamType", "Group"),
+            JsonNode.class);
+    patch(
+        "databaseSchemas/" + graph.far().getDatabaseSchema().getId(),
+        String.format(
+            "[{\"op\":\"add\",\"path\":\"/owners\",\"value\":[{\"id\":\"%s\",\"type\":\"team\"}]}]",
+            team.get("id").asText()));
+
+    JsonNode byOwner =
+        filteredDownstream(
+            graph.root(),
+            Map.of("owners", List.of(team.get("name").asText().toLowerCase(Locale.ROOT))));
+
+    assertThat(byOwner.get("downstream").size()).isEqualTo(1);
+    assertThat(byOwner.get("downstream").get(0).get("toFQN").asText())
+        .isEqualTo(graph.far().getFullyQualifiedName());
+    assertThat(byOwner.get("filteredEdges").asInt()).isEqualTo(2);
+  }
+
+  /** filteredEdges is always reported, so an emptied graph does not read as "no lineage". */
+  @Test
+  void lineageFilterReportsFilteredEdgesWhetherItRemovesAllOrNone() throws Exception {
+    FilterGraph graph = createFilterGraph();
+
+    JsonNode noTables =
+        filteredDownstream(graph.root(), Map.of("excludeEntityTypes", List.of(Entity.TABLE)));
+    JsonNode allTables =
+        filteredDownstream(graph.root(), Map.of("entityTypes", List.of(Entity.TABLE)));
+
+    assertThat(noTables.get("downstream").size()).isZero();
+    assertThat(noTables.get("filteredEdges").asInt()).isEqualTo(3);
+    assertThat(allTables.get("downstream").size()).isEqualTo(3);
+    assertThat(allTables.get("filteredEdges").asInt()).isZero();
+  }
+
+  /** A mistyped entity type is an error naming it, not a filter that silently does nothing. */
+  @Test
+  void lineageFilterRejectsAnUnknownEntityType() throws Exception {
+    Table root =
+        createServiceDatabaseSchemaTable(
+            "mcp_filter_typo_" + UUID.randomUUID().toString().substring(0, 8));
+
+    String response =
+        executeMcpRequest(
+                McpTestUtils.createGetLineageToolCall(
+                    Entity.TABLE,
+                    root.getFullyQualifiedName(),
+                    Map.of("excludeEntityTypes", List.of("dashboards"))))
+            .toString();
+
+    assertThat(response).contains("Unknown entity type").contains("dashboards");
+  }
+
+  /**
+   * The unmapped count is taken before the edge filters, so it is the same whatever they name and
+   * cannot reveal an asset the caller cannot view; a filtered call says so.
+   */
+  @Test
+  void columnLineageCountsUnmappedEdgesBeforeTheFilters() throws Exception {
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    Table root = createServiceDatabaseSchemaTable("mcp_colfilter_root_" + suffix);
+    Table kept = createServiceDatabaseSchemaTable("mcp_colfilter_kept_" + suffix);
+    Table dropped = createServiceDatabaseSchemaTable("mcp_colfilter_dropped_" + suffix);
+    addLineageEdge(root, kept);
+    addLineageEdge(root, dropped);
+    String column = columnFqn(root, "id");
+
+    JsonNode unfiltered = filteredDownstream(root, Map.of("column", column));
+    JsonNode byService =
+        filteredDownstream(
+            root, Map.of("column", column, "services", List.of(kept.getService().getName())));
+
+    assertThat(unfiltered.get("columnUnmappedEdges").asInt()).isEqualTo(2);
+    assertThat(byService.get("columnUnmappedEdges").asInt()).isEqualTo(2);
+    assertThat(byService.get("message").asText()).contains("taken before entityTypes");
+  }
+
+  private JsonNode filteredDownstream(Table root, Map<String, Object> filter) throws Exception {
+    return filteredDownstream(root, filter, authToken);
+  }
+
+  private JsonNode filteredDownstream(Table root, Map<String, Object> filter, String token)
+      throws Exception {
+    Map<String, Object> options = new HashMap<>(filter);
+    options.put("upstreamDepth", 0);
+    options.put("downstreamDepth", 2);
+    return toolPayload(
+        executeMcpRequest(
+            McpTestUtils.createGetLineageToolCall(
+                Entity.TABLE, root.getFullyQualifiedName(), options),
+            token));
   }
 
   private void addSqlLineageEdge(Table from, Table to, String sql) throws Exception {

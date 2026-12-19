@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import {
+  Box,
   Breadcrumbs,
   Button as CoreButton,
   Card,
@@ -19,6 +20,7 @@ import {
   Owner,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { RankingDetails } from '@openmetadata/ui-core-components/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import classNames from 'classnames';
 import { isEmpty, isObject, isString, startCase, uniqueId } from 'lodash';
@@ -26,8 +28,6 @@ import type { ExtraInfo } from 'Models';
 import { forwardRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { ReactComponent as ScoreIcon } from '../../../assets/svg/score.svg';
-import { useTourProvider } from '../../../context/TourProvider/TourProvider';
 import { EntityType } from '../../../enums/entity.enum';
 import {
   EntityStatus,
@@ -136,6 +136,8 @@ const getReadableExplanation = (description: string) => {
   if (signalMatch?.[1]) {
     return signalMatch[1];
   }
+
+  return undefined;
 };
 
 /**
@@ -262,8 +264,8 @@ const BreadcrumbAndScoreCell = ({
         items={breadcrumbItems}
       />
       {score !== undefined && (
-        <div className="flex items-center gap-1 score-container">
-          <ScoreIcon />
+        <div className="flex items-center gap-1 score-container tw:rounded-md tw:bg-utility-blue-50 tw:p-1.5">
+          <RankingDetails className="tw:text-utility-blue-700" size={12} />
 
           <Typography className="text-xs score">
             <span className="font-normal">
@@ -283,7 +285,6 @@ const EntityTitleColumn = ({
   entityLink,
   handlePrefetch,
   hasGlossaryTermStatus,
-  isTourOpen,
   openEntityInNewPage,
   source,
 }: {
@@ -292,7 +293,6 @@ const EntityTitleColumn = ({
   entityLink: ReturnType<typeof searchClassBase.getEntityLink>;
   handlePrefetch: () => void;
   hasGlossaryTermStatus: boolean;
-  isTourOpen: boolean;
   openEntityInNewPage?: boolean;
   source: ExploreSearchCardProps['source'];
 }) => (
@@ -301,60 +301,52 @@ const EntityTitleColumn = ({
     data-testid={`${
       source.service?.name ? `${source.service.name}-` : 'explore-card-'
     }${source.name}`}>
-    {isTourOpen ? (
-      <CoreButton color="link-color" data-testid={source.fullyQualifiedName}>
+    <div className="w-full d-flex items-center">
+      {entityIcon}
+
+      <Link
+        className={classNames('d-flex no-underline line-height-22 ', {
+          'w-max-full': !hasGlossaryTermStatus,
+          'm-r-xs': hasGlossaryTermStatus,
+        })}
+        data-testid="entity-link"
+        state={{ breadcrumbData: breadcrumbs }}
+        target={searchClassBase.getSearchEntityLinkTarget(
+          source,
+          openEntityInNewPage
+        )}
+        to={isObject(entityLink) ? entityLink.pathname : entityLink}
+        onFocus={handlePrefetch}
+        onMouseEnter={handlePrefetch}>
         <Typography
-          className="text-lg font-medium text-link-color"
-          data-testid="entity-header-display-name">
+          className="tw:text-link tw:wrap-anywhere tw:whitespace-normal"
+          data-testid="entity-header-display-name"
+          size="text-sm"
+          weight="medium">
           {renderHighlightedText(searchClassBase.getEntityName(source))}
         </Typography>
-      </CoreButton>
-    ) : (
-      <div className="w-full d-flex items-center">
-        {entityIcon}
+      </Link>
 
-        <Link
-          className={classNames('d-flex no-underline line-height-22 ', {
-            'w-max-full': !hasGlossaryTermStatus,
-            'm-r-xs': hasGlossaryTermStatus,
-          })}
-          data-testid="entity-link"
-          state={{ breadcrumbData: breadcrumbs }}
-          target={searchClassBase.getSearchEntityLinkTarget(
-            source,
-            openEntityInNewPage
-          )}
-          to={isObject(entityLink) ? entityLink.pathname : entityLink}
-          onFocus={handlePrefetch}
-          onMouseEnter={handlePrefetch}>
-          <Typography
-            className="text-lg font-medium text-link-color break-word whitespace-normal"
-            data-testid="entity-header-display-name">
-            {renderHighlightedText(searchClassBase.getEntityName(source))}
-          </Typography>
-        </Link>
-
-        {/* Column docs carry the parent table's certification; a column isn't certified itself */}
-        {source.entityType !== EntityType.TABLE_COLUMN &&
-          !isEmpty((source as Table)?.certification?.tagLabel?.tagFQN) && (
-            <div className="tw:ml-1.5">
-              <CertificationTag
-                certification={
-                  (source as Table).certification as AssetCertification
-                }
-              />
-            </div>
-          )}
-
-        {hasGlossaryTermStatus && (
-          <EntityStatusBadge
-            status={
-              (source as GlossaryTerm).entityStatus ?? EntityStatus.Approved
-            }
-          />
+      {/* Column docs carry the parent table's certification; a column isn't certified itself */}
+      {source.entityType !== EntityType.TABLE_COLUMN &&
+        !isEmpty((source as Table)?.certification?.tagLabel?.tagFQN) && (
+          <div className="tw:ml-1.5">
+            <CertificationTag
+              certification={
+                (source as Table).certification as AssetCertification
+              }
+            />
+          </div>
         )}
-      </div>
-    )}
+
+      {hasGlossaryTermStatus && (
+        <EntityStatusBadge
+          status={
+            (source as GlossaryTerm).entityStatus ?? EntityStatus.Approved
+          }
+        />
+      )}
+    </div>
   </div>
 );
 
@@ -404,9 +396,9 @@ const SignalBoostsSection = ({
 
   return (
     <div
-      className="ranking-score-explanation"
+      className="ranking-score-explanation tw:flex tw:flex-col tw:gap-1"
       data-testid="ranking-signal-boosts">
-      <div className="ranking-details-header">
+      <div className="ranking-details-header tw:flex tw:items-center tw:justify-between tw:gap-2">
         <Typography className="text-xs font-medium">
           {t('label.signal-boost-plural')}
         </Typography>
@@ -423,17 +415,19 @@ const SignalBoostsSection = ({
         </Typography>
       </div>
       {signalBoosts.contributions.map(({ label, value }) => (
-        <div
+        <Box
+          align="baseline"
           className="ranking-score-contributor"
           data-testid="ranking-signal-contributor"
+          gap={2}
           key={`${label}-${value}`}>
-          <Typography className="text-xs font-medium">
+          <Typography className="text-xs font-medium tw:w-14 tw:shrink-0">
             {`+${formatScoreValue(value)}`}
           </Typography>
-          <Typography className="text-xs" color="secondary">
+          <Typography className="text-xs tw:min-w-0" color="secondary">
             {label}
           </Typography>
-        </div>
+        </Box>
       ))}
       {signalBoosts.lexicalScore !== undefined ? (
         <Typography
@@ -468,61 +462,80 @@ const RankingDetailsSection = ({
   }
 
   return (
-    <div className="ranking-details-container" data-testid="ranking-details">
-      <div className="ranking-details-header">
-        <Typography className="ranking-details-title">
-          {t('label.ranking-detail-plural')}
-        </Typography>
-        {score !== undefined && (
-          <Typography
-            className="ranking-details-score"
-            data-testid="ranking-score">
-            {t('label.score')}: {formatScoreValue(score)}
-          </Typography>
-        )}
-      </div>
-      {rankingStages.length > 0 ? (
-        <div className="ranking-stage-list">
-          {rankingStages.map(({ description, label, name }) => (
-            <div
-              className="ranking-stage-item"
-              data-testid={`ranking-stage-${name}`}
-              key={name}>
-              <Typography className="text-xs font-medium">{label}</Typography>
-              <Typography className="text-xs" color="secondary">
-                {description}
+    <Card
+      className="ranking-details-container tw:mt-2"
+      data-testid="ranking-details"
+      size="sm"
+      variant="muted">
+      <Card.Content>
+        <Box className="tw:gap-1.5" direction="col">
+          <div className="ranking-details-header tw:flex tw:items-center tw:justify-between tw:gap-2">
+            <Typography
+              className="ranking-details-title tw:leading-4.5"
+              size="text-xs"
+              weight="semibold">
+              {t('label.ranking-detail-plural')}
+            </Typography>
+            {score !== undefined && (
+              <Typography
+                className="ranking-details-score tw:leading-4.5"
+                color="secondary"
+                data-testid="ranking-score"
+                size="text-xs">
+                {t('label.score')}: {formatScoreValue(score)}
               </Typography>
+            )}
+          </div>
+          {rankingStages.length > 0 ? (
+            <div className="ranking-stage-list tw:flex tw:flex-col tw:gap-1">
+              {rankingStages.map(({ description, label, name }) => (
+                <Box
+                  align="baseline"
+                  className="ranking-stage-item"
+                  colGap={2}
+                  data-testid={`ranking-stage-${name}`}
+                  key={name}>
+                  <Typography className="text-xs font-medium tw:min-w-22 tw:shrink-0">
+                    {label}
+                  </Typography>
+                  <Typography className="text-xs tw:min-w-0" color="secondary">
+                    {description}
+                  </Typography>
+                </Box>
+              ))}
             </div>
-          ))}
-        </div>
-      ) : null}
-      {scoreReasons.length > 0 ? (
-        <div
-          className="ranking-score-explanation"
-          data-testid="ranking-score-explanation">
-          <Typography className="text-xs font-medium">
-            {t('label.reason')}
-          </Typography>
-          {scoreReasons.map(({ description, value }) => (
+          ) : null}
+          {scoreReasons.length > 0 ? (
             <div
-              className="ranking-score-contributor"
-              data-testid="ranking-score-contributor"
-              key={`${description}-${value}`}>
+              className="ranking-score-explanation tw:flex tw:flex-col tw:gap-1"
+              data-testid="ranking-score-explanation">
               <Typography className="text-xs font-medium">
-                {formatScoreValue(value)}
+                {t('label.reason')}
               </Typography>
-              <Typography className="text-xs" color="secondary">
-                {description}
-              </Typography>
+              {scoreReasons.map(({ description, value }) => (
+                <Box
+                  align="baseline"
+                  className="ranking-score-contributor"
+                  data-testid="ranking-score-contributor"
+                  gap={2}
+                  key={`${description}-${value}`}>
+                  <Typography className="text-xs font-medium tw:w-14 tw:shrink-0">
+                    {formatScoreValue(value)}
+                  </Typography>
+                  <Typography className="text-xs tw:min-w-0" color="secondary">
+                    {description}
+                  </Typography>
+                </Box>
+              ))}
             </div>
-          ))}
-        </div>
-      ) : null}
-      <SignalBoostsSection signalBoosts={signalBoosts} t={t} />
-      <Typography className="text-xs" color="secondary">
-        {t('message.search-ranking-signals-explanation')}
-      </Typography>
-    </div>
+          ) : null}
+          <SignalBoostsSection signalBoosts={signalBoosts} t={t} />
+          <Typography className="text-xs" color="secondary">
+            {t('message.search-ranking-signals-explanation')}
+          </Typography>
+        </Box>
+      </Card.Content>
+    </Card>
   );
 };
 
@@ -550,12 +563,12 @@ const ExploreSearchCard: React.FC<ExploreSearchCardProps> = forwardRef<
       matchedQueries,
       highlight,
       classNameForBreadcrumb,
+      variant,
     },
     ref
   ) => {
     const { t } = useTranslation();
     const { tab } = useRequiredParams<{ tab: string }>();
-    const { isTourOpen } = useTourProvider();
     const queryClient = useQueryClient();
 
     const source = useMemo(
@@ -733,9 +746,6 @@ const ExploreSearchCard: React.FC<ExploreSearchCardProps> = forwardRef<
               avatarSize={24}
               isCompactView={false}
               owners={(source as TableColumnSearchSource)?.owners ?? []}
-              placeHolder={t('label.no-entity', {
-                entity: t('label.owner-plural'),
-              })}
               showLabel={false}
             />
           ),
@@ -754,6 +764,7 @@ const ExploreSearchCard: React.FC<ExploreSearchCardProps> = forwardRef<
                 icon={source.tier.style?.iconURL}
                 label={getTagName(source.tier)}
                 size="sm"
+                tooltip={getTagName(source.tier)}
               />
             );
 
@@ -803,9 +814,6 @@ const ExploreSearchCard: React.FC<ExploreSearchCardProps> = forwardRef<
                 avatarSize={24}
                 isCompactView={false}
                 owners={(source?.owners as EntityReference[]) ?? []}
-                placeHolder={t('label.no-entity', {
-                  entity: t('label.owner-plural'),
-                })}
                 showLabel={false}
               />
             ),
@@ -898,7 +906,6 @@ const ExploreSearchCard: React.FC<ExploreSearchCardProps> = forwardRef<
             entityLink={entityLink}
             handlePrefetch={handlePrefetch}
             hasGlossaryTermStatus={hasGlossaryTermStatus}
-            isTourOpen={isTourOpen}
             openEntityInNewPage={openEntityInNewPage}
             source={source}
           />
@@ -918,7 +925,6 @@ const ExploreSearchCard: React.FC<ExploreSearchCardProps> = forwardRef<
       onCheckboxChange,
       entityIcon,
       handlePrefetch,
-      isTourOpen,
       openEntityInNewPage,
     ]);
 
@@ -928,6 +934,7 @@ const ExploreSearchCard: React.FC<ExploreSearchCardProps> = forwardRef<
         data-testid={'table-data-card_' + (source.fullyQualifiedName ?? '')}
         id={id}
         ref={ref}
+        variant={variant}
         onClick={(e) => {
           // Toggling selection must not also open the summary panel.
           if ((e.target as HTMLElement).closest('.assets-checkbox')) {

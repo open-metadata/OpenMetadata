@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Select } from '../components/base/select/select';
 
 const ITEMS = [
@@ -87,6 +87,17 @@ export const Sizes: StoryObj = {
   render: () => (
     <div
       style={{ display: 'flex', flexDirection: 'column', gap: 12, width: 280 }}>
+      <Select
+        fontSize="xs"
+        items={ITEMS}
+        placeholder="Extra small select"
+        size="xs">
+        {(item) => (
+          <Select.Item id={item.id} key={item.id} textValue={item.label}>
+            {item.label}
+          </Select.Item>
+        )}
+      </Select>
       <Select items={ITEMS} placeholder="Small select" size="sm">
         {(item) => (
           <Select.Item id={item.id} key={item.id} textValue={item.label}>

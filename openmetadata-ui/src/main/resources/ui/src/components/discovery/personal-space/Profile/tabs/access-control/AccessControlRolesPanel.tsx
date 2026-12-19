@@ -15,7 +15,6 @@ import {
   Box,
   Button,
   ButtonUtility,
-  EmptyPlaceholder,
   PaginationCardWithControls,
   Popover,
   PopoverTrigger,
@@ -26,7 +25,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Trash01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { isEmpty, isUndefined } from 'lodash';
+import { isEmpty } from 'lodash';
 import React, {
   useCallback,
   useEffect,
@@ -36,9 +35,8 @@ import React, {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  PAGE_SIZE_BASE,
-  PAGE_SIZE_LARGE,
-  PAGE_SIZE_MEDIUM,
+  LIST_PAGE_SIZE_OPTIONS,
+  NO_DATA_PLACEHOLDER,
 } from '../../../../../../constants/constants';
 import {
   NO_PERMISSION_FOR_ACTION,
@@ -51,18 +49,23 @@ import { Operation } from '../../../../../../generated/entity/policies/policy';
 import { Role } from '../../../../../../generated/entity/teams/role';
 import { EntityReference } from '../../../../../../generated/entity/type';
 import { Paging } from '../../../../../../generated/type/paging';
-import { useHashPagingParams } from '../../../../../../hooks/useSettingsHash';
-import { getRoles } from '../../../../../../rest/rolesAPIV1';
-import { hardDeleteEntity } from '../../../../../../utils/DeleteWidget/DeleteWidgetUtils';
+import {
+  useHashPagingParams,
+  useSettingsHash,
+} from '../../../../../../hooks/useSettingsHash';
+import { getRoles, searchRolesPaged } from '../../../../../../rest/rolesAPIV1';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
+import { shouldShowPager } from '../../../../../../utils/PaginationUtils';
 import {
   checkPermission,
   LIST_CAP,
   userPermissions,
 } from '../../../../../../utils/PermissionsUtils';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
-import DeleteModal from '../../../../../common/DeleteModal/DeleteModal';
+import DeleteEntityPopover from '../../../../../common/DeleteWidget/DeleteEntityPopover';
+import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/RichTextEditorPreviewerV1';
+import Searchbar from '../../../../../common/SearchBarComponent/SearchBar.component';
 import type { AccessControlView } from './AccessControl.types';
 
 const MAX_CURSOR_CACHE_PAGES = 100;
@@ -80,27 +83,24 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
   const { t } = useTranslation();
   const {
     page: currentPage,
-    pageSize: hashPageSize,
+    resolvedPageSize: pageSize,
+    savePageSize,
     cursor: hashCursor,
     cursorType: hashCursorType,
     setPage: setHashPage,
-  } = useHashPagingParams();
-  const pageSize = hashPageSize || PAGE_SIZE_BASE;
+  } = useHashPagingParams(LIST_PAGE_SIZE_OPTIONS);
 
   const [roles, setRoles] = useState<Role[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [selectedRole, setSelectedRole] = useState<Role>();
-  const [isDeleting, setIsDeleting] = useState(false);
   const [paging, setPaging] = useState<Paging>({ total: 0 });
   const [cursorCache, setCursorCache] = useState<Map<number, Paging>>(
     new Map()
   );
+  const { state: hashState, updateParams } = useSettingsHash();
+  const [searchValue, setSearchValue] = useState(hashState.params.search ?? '');
   const fetchRequestIdRef = useRef(0);
 
-  const showPagination = useMemo(
-    () => Boolean(paging.before || paging.after) || paging.total > pageSize,
-    [paging, pageSize]
-  );
+  const showPagination = shouldShowPager(roles);
 
   const { permissions } = usePermissionProvider();
 
@@ -174,28 +174,54 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
     }
   };
 
-  const handleAfterDeleteAction = useCallback(() => {
-    setHashPage(1, undefined, undefined, pageSize);
-    setCursorCache(new Map());
-    fetchRoles(undefined, 1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setHashPage, pageSize]);
+  const fetchSearchedRoles = async (query: string, targetPage: number) => {
+    const requestId = ++fetchRequestIdRef.current;
+    setIsLoading(true);
+    try {
+      const data = await searchRolesPaged(query, {
+        fields: 'policies',
+        limit: pageSize,
+        offset: (targetPage - 1) * pageSize,
+      });
 
-  const handleRoleDelete = useCallback(async () => {
-    setIsDeleting(true);
-    const isSuccess = await hardDeleteEntity(
-      getEntityName(selectedRole).toString(),
-      selectedRole?.id ?? '',
-      EntityType.ROLE
-    );
-
-    if (isSuccess) {
-      handleAfterDeleteAction();
+      if (requestId === fetchRequestIdRef.current) {
+        setRoles(data.data ?? []);
+        setPaging(data.paging);
+      }
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    } finally {
+      if (requestId === fetchRequestIdRef.current) {
+        setIsLoading(false);
+      }
     }
+  };
 
-    setSelectedRole(undefined);
-    setIsDeleting(false);
-  }, [selectedRole, handleAfterDeleteAction]);
+  const loadFirstPage = (query: string) => {
+    updateParams({
+      search: query || undefined,
+      page: '1',
+      cursorType: undefined,
+      cursor: undefined,
+      pageSize: String(pageSize),
+    });
+    setCursorCache(new Map());
+    if (query) {
+      fetchSearchedRoles(query, 1);
+    } else {
+      fetchRoles(undefined, 1);
+    }
+  };
+
+  const handleSearch = (value: string) => {
+    setSearchValue(value);
+    loadFirstPage(value);
+  };
+
+  const handleAfterDeleteAction = useCallback(() => {
+    loadFirstPage(searchValue);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [updateParams, pageSize, searchValue]);
 
   const handleRoleClick = (role: Role) => {
     onNavigate({
@@ -261,6 +287,13 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
       return;
     }
 
+    if (searchValue) {
+      setHashPage(newPage, undefined, undefined, pageSize);
+      fetchSearchedRoles(searchValue, newPage);
+
+      return;
+    }
+
     if (newPage === 1) {
       setHashPage(1, undefined, undefined, pageSize);
       fetchRoles(undefined, 1);
@@ -276,19 +309,26 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
       return;
     }
 
-    // Sequential forward navigation through uncached pages
+    // Sequential forward navigation through uncached pages; going back uses
+    // the shown page's `before` cursor (ADR:2026-10-16-cursor-paged-lists-jump-by-walking).
     if (newPage > currentPage) {
       await navigateSequentially(newPage);
+    } else if (newPage === currentPage - 1 && paging.before) {
+      setHashPage(newPage, 'before', paging.before, pageSize);
+      fetchRoles({ before: paging.before }, newPage);
     }
   };
 
   const handlePageSizeChange = (size: number) => {
+    savePageSize(size);
     setHashPage(1, undefined, undefined, size);
     setCursorCache(new Map());
   };
 
   useEffect(() => {
-    if (currentPage <= 1 || !hashCursor) {
+    if (searchValue) {
+      fetchSearchedRoles(searchValue, currentPage);
+    } else if (currentPage <= 1 || !hashCursor) {
       if (currentPage > 1) {
         setHashPage(1, undefined, undefined, pageSize);
       }
@@ -307,7 +347,7 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
     if (!viewPolicyPermission) {
       return (
         <Typography
-          className="tw:truncate tw:block"
+          className="tw:max-w-full tw:truncate tw:block tw:text-left"
           key={key}
           size="text-sm"
           tooltip={t(NO_PERMISSION_TO_VIEW)}>
@@ -318,10 +358,12 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
 
     return (
       <Button
-        className="tw:truncate tw:block"
+        className="tw:max-w-full tw:truncate tw:block tw:text-left"
         color="link-color"
         key={key}
         size="sm"
+        tooltip={getEntityName(policy)}
+        tooltipPlacement="top"
         onPress={() =>
           onNavigate({
             type: 'policies-detail',
@@ -340,7 +382,7 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
     const hasMore = listLength > LIST_CAP;
 
     if (!policies?.length) {
-      return '--';
+      return NO_DATA_PLACEHOLDER;
     }
 
     return (
@@ -355,8 +397,8 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
               size="xs">
               {t('label.plus-count-more', { count: listLength - LIST_CAP })}
             </Button>
-            <Popover className="tw:max-h-80! tw:overflow-scroll">
-              <Box className="tw:p-3" direction="col" gap={1}>
+            <Popover className="tw:overflow-y-auto" maxHeight={320}>
+              <Box className="tw:max-w-xs tw:p-3" direction="col" gap={1}>
                 {policies.slice(LIST_CAP).map(renderPolicyItem)}
               </Box>
             </Popover>
@@ -397,20 +439,26 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
 
       case 'actions':
         return (
-          <ButtonUtility
-            color="tertiary"
-            data-testid={`delete-action-${getEntityName(role)}`}
-            icon={Trash01}
-            isDisabled={!deleteRolePermission}
-            size="xs"
-            tooltip={
-              deleteRolePermission
-                ? t('label.delete-entity', { entity: t('label.role') })
-                : t(NO_PERMISSION_FOR_ACTION)
-            }
-            tooltipPlacement="left"
-            onPress={() => setSelectedRole(role)}
-          />
+          <DeleteEntityPopover
+            afterDeleteAction={handleAfterDeleteAction}
+            allowSoftDelete={false}
+            data-testid="delete-role-popover"
+            entityId={role.id}
+            entityName={getEntityName(role)}
+            entityType={EntityType.ROLE}>
+            <ButtonUtility
+              data-testid={`delete-action-${getEntityName(role)}`}
+              icon={Trash01}
+              isDisabled={!deleteRolePermission}
+              size="lg"
+              tooltip={
+                deleteRolePermission
+                  ? t('label.delete-entity', { entity: t('label.role') })
+                  : t(NO_PERMISSION_FOR_ACTION)
+              }
+              tooltipPlacement="left"
+            />
+          </DeleteEntityPopover>
         );
 
       default:
@@ -431,7 +479,7 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
           align="center"
           className="tw:min-h-32 tw:relative"
           justify="center">
-          <EmptyPlaceholder
+          <NoDataPlaceholder
             title={t('label.no-entity-found', {
               entity: t('label.role-plural'),
             })}
@@ -449,7 +497,24 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
       data-testid="roles-list-container"
       direction="col"
       gap={4}>
-      <TableCard.Root className="tw:flex tw:flex-col" size="compact">
+      <TableCard.Root
+        className="tw:flex tw:flex-col"
+        size="compact"
+        variant="muted">
+        <Box className="tw:p-4">
+          <Searchbar
+            removeMargin
+            showClearSearch
+            containerClassName="tw:w-full tw:max-w-80"
+            placeholder={`${t('label.search-for-type', {
+              type: t('label.role'),
+            })}...`}
+            searchBarDataTestId="roles-search"
+            searchValue={searchValue}
+            typingInterval={300}
+            onSearch={handleSearch}
+          />
+        </Box>
         <div className="tw:overflow-y-auto">
           <Table
             aria-label={t('label.role-plural')}
@@ -488,32 +553,16 @@ const AccessControlRolesPanel: React.FC<AccessControlRolesPanelProps> = ({
         </div>
         {showPagination && (
           <PaginationCardWithControls
+            minimal
             page={currentPage}
             pageSize={pageSize}
-            pageSizeOptions={[
-              PAGE_SIZE_BASE,
-              PAGE_SIZE_MEDIUM,
-              PAGE_SIZE_LARGE,
-            ]}
+            pageSizeOptions={LIST_PAGE_SIZE_OPTIONS}
             total={totalPages}
             onPageChange={handlePageNavigation}
             onPageSizeChange={handlePageSizeChange}
           />
         )}
       </TableCard.Root>
-
-      {selectedRole && (
-        <DeleteModal
-          entityTitle={getEntityName(selectedRole).toString()}
-          isDeleting={isDeleting}
-          message={t('message.permanently-delete-common-message', {
-            entity: getEntityName(selectedRole).toString().toLowerCase(),
-          })}
-          open={!isUndefined(selectedRole)}
-          onCancel={() => setSelectedRole(undefined)}
-          onDelete={handleRoleDelete}
-        />
-      )}
     </Box>
   );
 };

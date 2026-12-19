@@ -17,6 +17,7 @@ import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import RichTextEditorPreviewerV1 from '../../../../../components/common/RichTextEditor/RichTextEditorPreviewerV1';
 import { ActivityChange, INBOX_RECESSED_SURFACE_CLASS } from '../inbox.utils';
+import { ACTIVITY_CARD_PANEL_HOVER_CLASS } from './ActivityFeedItem.constants';
 
 type ChangeTone = 'error' | 'success';
 
@@ -133,20 +134,24 @@ const ChangeHeader = ({
  */
 const ActivityChangePanel = ({ change }: { change: ActivityChange }) => {
   const { t } = useTranslation();
-  const { labelKey, before, after, isText, unchanged = [] } = change;
+  const { labelKey, label, before, after, isText, unchanged = [] } = change;
   // Kept values belong to both sides, so either shows when there are any.
   const showBefore = before.length > 0 || unchanged.length > 0;
   const showAfter = after.length > 0 || unchanged.length > 0;
 
   return (
-    <Box
-      className="tw:overflow-hidden tw:rounded-lg tw:border tw:border-secondary"
-      data-testid="activity-change-panel"
-      direction="col">
+    // A bordered surface of its own, not a layout Box: on a hovered activity
+    // card it takes a background (ACTIVITY_CARD_PANEL_HOVER_CLASS).
+    <div
+      className={classNames(
+        'tw:flex tw:flex-col tw:overflow-hidden tw:rounded-lg tw:border tw:border-secondary',
+        ACTIVITY_CARD_PANEL_HOVER_CLASS
+      )}
+      data-testid="activity-change-panel">
       <ChangeHeader
         added={after.length}
         isText={isText}
-        label={t(labelKey)}
+        label={label ?? t(labelKey)}
         removed={before.length}
       />
       {/* Top-aligned columns split by a rule, the arrow sitting on it. */}
@@ -180,7 +185,7 @@ const ActivityChangePanel = ({ change }: { change: ActivityChange }) => {
           />
         )}
       </Box>
-    </Box>
+    </div>
   );
 };
 

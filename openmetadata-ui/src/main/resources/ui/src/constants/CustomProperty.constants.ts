@@ -14,22 +14,27 @@
 import {
   Clock,
   ClockStopwatch,
+  Column,
   DateTimeType,
   DateType,
   EntityReferenceListType,
   EntityReferenceType,
   EnumType,
   Hourglass01,
+  IconProps,
   IntegerType,
   Link03,
   Mail01,
   MarkdownType,
   NumberType,
+  Schema,
   SqlQueryType,
   StringType,
   Table,
   TimestampType,
 } from '@openmetadata/ui-core-components/icons';
+import { ComponentType } from 'react';
+import { EntityType } from '../enums/entity.enum';
 
 export const PROPERTY_TYPES_WITH_FORMAT = ['date-cp', 'dateTime-cp', 'time-cp'];
 
@@ -123,6 +128,16 @@ export const ENTITY_REFERENCE_OPTIONS = [
     value: 'metric',
     label: 'Metric',
   },
+  {
+    key: 'domain',
+    value: 'domain',
+    label: 'Domain',
+  },
+  {
+    key: 'dataProduct',
+    value: 'dataProduct',
+    label: 'Data Product',
+  },
 ];
 
 // supported date formats on backend
@@ -151,7 +166,7 @@ export const SUPPORTED_DATE_TIME_FORMATS = [
 // supported time formats on backend
 export const SUPPORTED_TIME_FORMATS = ['HH:mm:ss'];
 
-export const SUPPORTED_DATE_TIME_FORMATS_ANTD_FORMAT_MAPPING = {
+export const SUPPORTED_DATE_TIME_FORMATS_MOMENT_FORMAT_MAPPING = {
   'yyyy-MM-dd': 'YYYY-MM-DD',
   'dd MMM yyyy': 'DD MMM YYYY',
   'MM/dd/yyyy': 'MM/DD/YYYY',
@@ -185,26 +200,35 @@ export const SUPPORTED_FORMAT_MAP = {
   'time-cp': SUPPORTED_TIME_FORMATS,
 };
 
+/** The kind of child field a column-level custom-property type applies to. */
+export const CHILD_FIELD_APPLIES_TO: Partial<
+  Record<EntityType, { icon: ComponentType<IconProps>; labelKey: string }>
+> = {
+  [EntityType.TABLE_COLUMN]: { icon: Column, labelKey: 'label.table-column' },
+  [EntityType.TOPIC_FIELD]: { icon: Schema, labelKey: 'label.schema-field' },
+};
+
 export const TABLE_TYPE_CUSTOM_PROPERTY = 'table-cp';
 
 export const HYPERLINK_TYPE_CUSTOM_PROPERTY = 'hyperlink-cp';
 
-export const CUSTOM_PROPERTIES_ICON_MAP = {
-  'date-cp': DateType,
-  'dateTime-cp': DateTimeType,
-  duration: Hourglass01,
-  email: Mail01,
-  entityReference: EntityReferenceType,
-  entityReferenceList: EntityReferenceListType,
-  enum: EnumType,
-  'hyperlink-cp': Link03,
-  integer: IntegerType,
-  markdown: MarkdownType,
-  number: NumberType,
-  sqlQuery: SqlQueryType,
-  string: StringType,
-  'table-cp': Table,
-  'time-cp': Clock,
-  timeInterval: ClockStopwatch,
-  timestamp: TimestampType,
-};
+export const CUSTOM_PROPERTIES_ICON_MAP: Partial<Record<string, typeof Table>> =
+  {
+    'date-cp': DateType,
+    'dateTime-cp': DateTimeType,
+    duration: Hourglass01,
+    email: Mail01,
+    entityReference: EntityReferenceType,
+    entityReferenceList: EntityReferenceListType,
+    enum: EnumType,
+    'hyperlink-cp': Link03,
+    integer: IntegerType,
+    markdown: MarkdownType,
+    number: NumberType,
+    sqlQuery: SqlQueryType,
+    string: StringType,
+    'table-cp': Table,
+    'time-cp': Clock,
+    timeInterval: ClockStopwatch,
+    timestamp: TimestampType,
+  };

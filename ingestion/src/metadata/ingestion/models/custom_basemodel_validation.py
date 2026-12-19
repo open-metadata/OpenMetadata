@@ -13,6 +13,7 @@ Validation logic for Custom Pydantic BaseModel
 """
 
 import logging
+import re
 from collections.abc import Callable
 from enum import Enum
 from typing import Any
@@ -26,6 +27,10 @@ RESERVED_QUOTE_KEYWORD = "__reserved__quote__"
 RESERVED_NEWLINE_KEYWORD = "__reserved__newline__"
 RESERVED_CARRIAGE_RETURN_KEYWORD = "__reserved__carriage_return__"
 RESERVED_TAB_KEYWORD = "__reserved__tab__"
+# The server refuses every control character in a name, so the ones without a keyword above are
+# stored by their hex code: ADR:2026-11-01-openlineage-fields-resolve-against-stored-columns
+CONTROL_CHARACTER = re.compile(r"[\x00-\x1f]")
+RESERVED_CONTROL_KEYWORD = re.compile(r"__reserved__x([01][0-9a-f])__")
 
 
 class TransformDirection(Enum):
@@ -69,6 +74,7 @@ def _initialize_transformable_entities():
     from metadata.generated.schema.entity.data.table import (
         ColumnName,
         ColumnProfile,
+        DataModel,
         Table,
         TableData,
     )
@@ -80,7 +86,7 @@ def _initialize_transformable_entities():
         {
             # Fetch models - decode reserved keywords back to original characters
             Table: {
-                "fields": {"name", "columns", "children", "tableConstraints"},
+                "fields": {"name", "columns", "children", "tableConstraints", "dataModel"},
                 "direction": TransformDirection.DECODE,
             },
             DashboardDataModel: {
@@ -98,6 +104,9 @@ def _initialize_transformable_entities():
             },
             TableData: {"fields": {"columns"}, "direction": TransformDirection.ENCODE},
             ColumnName: {"fields": {"root"}, "direction": TransformDirection.ENCODE},
+            # Sent standalone via PUT /tables/{id}/dataModel, so it must be encoded; when it
+            # comes back nested in a fetched Table, the Table DECODE reverts it
+            DataModel: {"fields": {"columns"}, "direction": TransformDirection.ENCODE},
             CreateTableRequest: {
                 "fields": {"name", "columns", "children", "tableConstraints"},
                 "direction": TransformDirection.ENCODE,
@@ -115,7 +124,7 @@ def _initialize_transformable_entities():
 
 
 def revert_separators(value):
-    return (
+    reverted = (
         value.replace(RESERVED_COLON_KEYWORD, "::")
         .replace(RESERVED_ARROW_KEYWORD, ">")
         .replace(RESERVED_QUOTE_KEYWORD, '"')
@@ -123,10 +132,11 @@ def revert_separators(value):
         .replace(RESERVED_CARRIAGE_RETURN_KEYWORD, "\r")
         .replace(RESERVED_TAB_KEYWORD, "\t")
     )
+    return RESERVED_CONTROL_KEYWORD.sub(lambda match: chr(int(match.group(1), 16)), reverted)
 
 
 def replace_separators(value):
-    return (
+    replaced = (
         value.replace("::", RESERVED_COLON_KEYWORD)
         .replace(">", RESERVED_ARROW_KEYWORD)
         .replace('"', RESERVED_QUOTE_KEYWORD)
@@ -134,6 +144,7 @@ def replace_separators(value):
         .replace("\r", RESERVED_CARRIAGE_RETURN_KEYWORD)
         .replace("\t", RESERVED_TAB_KEYWORD)
     )
+    return CONTROL_CHARACTER.sub(lambda match: f"__reserved__x{ord(match.group()):02x}__", replaced)
 
 
 def get_entity_config(model: Any | None) -> dict[str, Any] | None:
@@ -183,6 +194,12 @@ def transform_all_names(obj, transformer):
             for constraint in table_constraints:
                 if hasattr(constraint, "columns"):
                     constraint.columns = [transformer(col) for col in constraint.columns]
+
+    # Transform table data model columns
+    if hasattr(obj, "dataModel"):
+        data_model = getattr(obj, "dataModel")  # noqa: B009
+        if data_model is not None:
+            transform_all_names(data_model, transformer)
 
     if transformer == replace_separators and type(name) == str:  # noqa: E721
         obj.name = transformer(name)

@@ -10,19 +10,20 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Typography } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
+import { Box, Button, Typography } from '@openmetadata/ui-core-components';
+import { LinkExternal01 } from '@openmetadata/ui-core-components/icons';
 import { isNil } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
-import { ReactComponent as IconExternalLink } from '../../../assets/svg/external-links.svg';
-import { ICON_DIMENSION } from '../../../constants/constants';
+import { createPath } from 'react-router-dom';
+import { NO_DATA_PLACEHOLDER_CLASS_NAME } from '../../../constants/EntitySummaryPanelUtils.constant';
+import { getSafeHttpUrl } from '../../../utils/StringUtils';
 import {
   CommonEntitySummaryInfoV1Props,
   EntityInfoItemV1,
 } from './CommonEntitySummaryInfoV1.interface';
-import './OverviewSection.less';
+
+const OVERVIEW_ROW_CLASS = 'overview-row tw:min-h-5 tw:[word-break:break-word]';
 
 const CommonEntitySummaryInfoV1: React.FC<CommonEntitySummaryInfoV1Props> = ({
   entityInfo,
@@ -57,63 +58,81 @@ const CommonEntitySummaryInfoV1: React.FC<CommonEntitySummaryInfoV1Props> = ({
 
   const renderInfoValue = (info: EntityInfoItemV1) => {
     if (!info.isLink) {
-      return isNil(info.value) ? '-' : info.value;
-    }
-
-    if (info.isExternal && info.value !== '-') {
       return (
-        <a
-          className="summary-item-link"
-          href={info.url}
-          rel="noopener noreferrer"
-          target="_blank">
-          {info.value}
-          <IconExternalLink
-            className="m-l-xs tw:inline-block tw:align-middle"
-            data-testid="external-link-icon"
-            {...ICON_DIMENSION}
-          />
-        </a>
+        <Typography
+          className="tw:flex-1"
+          data-testid={`${info.name}-value`}
+          size="text-xs"
+          weight="medium">
+          {isNil(info.value) ? '-' : info.value}
+        </Typography>
       );
     }
 
+    // Rendered outside Typography: the global `.prose-typography a` rule in
+    // fonts.less would otherwise restyle the link Button's colour and weight.
+    const isExternal = info.isExternal && info.value !== '-';
+    const url = info.isExternal ? getSafeHttpUrl(info.url) : info.url;
+    const to = info.linkProps ?? url ?? '';
+
     return (
-      <Link
-        className="summary-item-link"
-        to={info.linkProps ?? info.url ?? ''}
-        onClick={onLinkClick}>
-        {info.value}
-      </Link>
+      <div className="tw:flex-1" data-testid={`${info.name}-value`}>
+        {isExternal ? (
+          <Button
+            className="tw:whitespace-normal"
+            color="link-color"
+            href={url}
+            iconTrailing={
+              <LinkExternal01 data-testid="external-link-icon" size={14} />
+            }
+            rel="noopener noreferrer"
+            size="xs"
+            target="_blank">
+            {info.value}
+          </Button>
+        ) : (
+          <Button
+            className="tw:whitespace-normal"
+            color="link-color"
+            href={typeof to === 'string' ? to : createPath(to)}
+            size="xs"
+            onPress={onLinkClick}>
+            {info.value}
+          </Button>
+        )}
+      </div>
     );
   };
 
   return (
-    <div className="overview-section">
+    <Box className="overview-section" direction="col" gap={3}>
       {visibleEntityInfo.length === 0 ? (
-        <div className="overview-row">
+        <Box align="start" className={OVERVIEW_ROW_CLASS} gap={4}>
           <Typography
-            className="no-data-placeholder"
+            className={NO_DATA_PLACEHOLDER_CLASS_NAME}
             data-testid="no-data-placeholder">
             {t('label.no-overview-available')}
           </Typography>
-        </div>
+        </Box>
       ) : (
         visibleEntityInfo.map((info) => (
-          <div className="overview-row" key={info.name}>
-            <span
-              className={classNames('overview-label')}
-              data-testid={`${info.name}-label`}>
+          <Box
+            align="start"
+            className={OVERVIEW_ROW_CLASS}
+            gap={4}
+            key={info.name}>
+            <Typography
+              className="tw:w-30 tw:shrink-0 tw:text-secondary"
+              data-testid={`${info.name}-label`}
+              size="text-xs"
+              weight="regular">
               {info.name}
-            </span>
-            <span
-              className={classNames('overview-value text-grey-body')}
-              data-testid={`${info.name}-value`}>
-              {renderInfoValue(info)}
-            </span>
-          </div>
+            </Typography>
+            {renderInfoValue(info)}
+          </Box>
         ))
       )}
-    </div>
+    </Box>
   );
 };
 

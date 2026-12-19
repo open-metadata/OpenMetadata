@@ -17,16 +17,32 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchListFilter;
+import org.openmetadata.service.security.AuthorizationException;
+import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.auth.CatalogSecurityContext;
 
 /**
  * Pins the in-memory slimming that {@link RootCauseAnalysisTool} applies to the raw {@code
@@ -57,6 +73,20 @@ class RootCauseAnalysisToolTest {
     ref.put("type", type);
     ref.put("fqnHash", fqnHash);
     return ref;
+  }
+
+  @Test
+  void downstreamWalkStartsAtTheAnalysedEntity() {
+    UUID rootId = UUID.randomUUID();
+    RootCauseAnalysisTool.RcaRequest request =
+        new RootCauseAnalysisTool.RcaRequest(
+            "svc.db.schema.t", "table", 3, 2, null, false, false, null, null, null, null);
+
+    SearchLineageRequest downstream = RootCauseAnalysisTool.downstreamRequest(request, rootId);
+
+    assertEquals(rootId, downstream.getRootId());
+    assertEquals("table", downstream.getEntityType());
+    assertEquals(2, downstream.getDownstreamDepth());
   }
 
   @Test
@@ -319,6 +349,43 @@ class RootCauseAnalysisToolTest {
   }
 
   @Test
+  void failingTestsOfAnAssetAreWithheldWithoutViewTests() {
+    Authorizer authorizer = mock(Authorizer.class);
+    CatalogSecurityContext securityContext = mock(CatalogSecurityContext.class);
+    doThrow(new AuthorizationException("denied"))
+        .when(authorizer)
+        .authorize(
+            eq(securityContext),
+            argThat(context -> context.getOperations(null).contains(MetadataOperation.VIEW_TESTS)),
+            any());
+    RootCauseAnalysisTool.RcaRequest request =
+        new RootCauseAnalysisTool.RcaRequest(
+            "svc.db.payroll",
+            "table",
+            1,
+            1,
+            null,
+            false,
+            false,
+            null,
+            securityContext,
+            authorizer,
+            null);
+    Map<String, Object> node = new HashMap<>();
+    node.put("fullyQualifiedName", "svc.db.payroll");
+    node.put("entityType", "table");
+    node.put("testSuite", Map.of("id", "suite-id"));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      Map<String, Object> result =
+          new RootCauseAnalysisTool().addTestCaseResultForTestSuite(node, request);
+
+      assertThat(result).containsKey("note").doesNotContainKey("testCaseResults");
+      entity.verify(() -> Entity.getEntityTimeSeriesRepository(any()), never());
+    }
+  }
+
+  @Test
   void summaryDistinguishesLocalFailuresFromInheritedOnes() {
     String fqn = "sample_data.ecommerce_db.shopify.dim_address";
 
@@ -340,5 +407,19 @@ class RootCauseAnalysisToolTest {
 
     String clean = RootCauseAnalysisTool.summarize(fqn, 0, false);
     assertTrue(clean.contains("No failing tests found"), clean);
+  }
+
+  @Test
+  void producerFlagsOnlySoftDeletedNodes() {
+    EntityReference live =
+        new EntityReference().withFullyQualifiedName("svc.db.raw").withType("table");
+    EntityReference deleted =
+        new EntityReference()
+            .withFullyQualifiedName("svc.db.old")
+            .withType("table")
+            .withDeleted(true);
+
+    assertFalse(RootCauseAnalysisTool.producerOf(live).containsKey("deleted"));
+    assertEquals(Boolean.TRUE, RootCauseAnalysisTool.producerOf(deleted).get("deleted"));
   }
 }

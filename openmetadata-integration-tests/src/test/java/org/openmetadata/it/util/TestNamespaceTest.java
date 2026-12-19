@@ -1,6 +1,7 @@
 package org.openmetadata.it.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -8,6 +9,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestNamespaceTest {
 
@@ -31,6 +35,23 @@ class TestNamespaceTest {
   }
 
   @Test
+  void shortPrefixesStayDistinctAcrossInvocationsOfTheSameMethod() {
+    final int invocations = 65_536;
+    final Set<String> prefixes = ConcurrentHashMap.newKeySet(invocations);
+
+    IntStream.range(0, invocations)
+        .parallel()
+        .forEach(
+            ignored -> {
+              final TestNamespace namespace = new TestNamespace("TestNamespaceTest");
+              namespace.setMethodId("parameterizedMethod");
+              prefixes.add(namespace.shortPrefix());
+            });
+
+    assertEquals(invocations, prefixes.size());
+  }
+
+  @Test
   void uniqueShortIdsDisperseTheCounterAcrossEverySuffixPosition() {
     final TestNamespace namespace = new TestNamespace("TestNamespaceTest");
     final List<String> identifiers =
@@ -46,5 +67,19 @@ class TestNamespaceTest {
                             .count()
                         > 1,
                     "Expected suffix position %d to vary".formatted(position)));
+  }
+
+  private static final Set<String> PARAMETERIZED_PREFIXES = ConcurrentHashMap.newKeySet();
+
+  @ParameterizedTest
+  @ValueSource(strings = {"first", "second"})
+  @ExtendWith(TestNamespaceExtension.class)
+  void parameterizedInvocationsReceiveDistinctPrefixes(
+      final String ignored, final TestNamespace ns) {
+    final String prefix = ns.prefix("table");
+    assertNotEquals("", prefix);
+    assertTrue(
+        PARAMETERIZED_PREFIXES.add(prefix),
+        "Each parameterized invocation must get a distinct prefix, duplicate: " + prefix);
   }
 }

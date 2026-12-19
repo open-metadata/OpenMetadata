@@ -1,19 +1,15 @@
 package org.openmetadata.it.util;
 
-import java.sql.SQLException;
-import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
-import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 
-/** Decorates the real SQL logger for isolated tests, excluding background-job statements. */
+/** Counts matching SQL statements via a thread-safe multiplexed {@link SqlLogger}. */
 public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
-  private final Jdbi jdbi;
-  private final SqlLogger delegate;
+  private final JdbiSqlLoggerRegistry.Registration registration;
   private final String fragment;
   private final Predicate<StatementContext> inScope;
   private final AtomicInteger count = new AtomicInteger();
@@ -49,11 +45,9 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
   }
 
   SqlQueryCounter(Jdbi jdbi, String fragment, Predicate<StatementContext> inScope) {
-    this.jdbi = jdbi;
     this.inScope = inScope;
-    this.delegate = jdbi.getConfig(SqlStatements.class).getSqlLogger();
-    this.fragment = fragment.toLowerCase(Locale.ROOT);
-    jdbi.setSqlLogger(this);
+    this.fragment = SqlFailureProbe.matchable(fragment);
+    this.registration = JdbiSqlLoggerRegistry.register(jdbi, this);
   }
 
   public int count() {
@@ -65,7 +59,7 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
    * the match and the scope can be exercised without a database.
    */
   boolean record(final StatementContext context, final String renderedSql) {
-    if (inScope.test(context) && renderedSql.toLowerCase(Locale.ROOT).contains(fragment)) {
+    if (inScope.test(context) && SqlFailureProbe.matchable(renderedSql).contains(fragment)) {
       count.incrementAndGet();
       return true;
     }
@@ -80,21 +74,10 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
   @Override
   public void logBeforeExecution(StatementContext context) {
     record(context, context.getRenderedSql());
-    delegate.logBeforeExecution(context);
-  }
-
-  @Override
-  public void logAfterExecution(StatementContext context) {
-    delegate.logAfterExecution(context);
-  }
-
-  @Override
-  public void logException(StatementContext context, SQLException exception) {
-    delegate.logException(context, exception);
   }
 
   @Override
   public void close() {
-    jdbi.setSqlLogger(delegate);
+    registration.close();
   }
 }

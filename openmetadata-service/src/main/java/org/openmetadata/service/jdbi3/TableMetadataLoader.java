@@ -11,6 +11,7 @@ import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.ExtensibleFieldInterface;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.CustomMetric;
 import org.openmetadata.schema.type.Column;
@@ -124,14 +125,15 @@ public final class TableMetadataLoader {
   }
 
   /** Sets each column's extension from its exact persisted key, clearing columns without one. */
-  public void loadColumnExtensions(final UUID tableId, final List<Column> columns) {
+  public void loadColumnExtensions(
+      final UUID tableId, final List<? extends ExtensibleFieldInterface> columns) {
     if (nullOrEmpty(columns)) {
       return;
     }
     // Column extensions are persisted for nested children too, so hydrate the whole column tree;
     // otherwise a nested column reads back with no extension and an unchanged re-ingest records
     // a spurious change.
-    final Map<String, List<Column>> columnsByKey =
+    final Map<String, List<ExtensibleFieldInterface>> columnsByKey =
         indexColumnKeys(EntityUtil.getFlattenedEntityField(columns));
     try {
       // Older rows can carry another jsonSchema; the exact persisted key is authoritative.
@@ -149,14 +151,14 @@ public final class TableMetadataLoader {
    * For reads that did not ask for {@code extension}: drops reference properties from the inline
    * copy (for example a cached row written before 2.1), so they are served only with their rows.
    */
-  public void stripColumnReferences(final List<Column> columns) {
+  public void stripColumnReferences(final List<? extends ExtensibleFieldInterface> columns) {
     final String columnType = CustomPropertyReferences.columnTypeOf(holderType);
     if (columnType == null || nullOrEmpty(columns)) {
       return;
     }
     final Predicate<String> isReference =
         CustomPropertyReferences.referencePropertiesOf(columnType);
-    for (final Column column : EntityUtil.getFlattenedEntityField(columns)) {
+    for (final ExtensibleFieldInterface column : EntityUtil.getFlattenedEntityField(columns)) {
       if (column.getExtension() != null) {
         column.setExtension(
             CustomPropertyReferences.withReferences(column.getExtension(), null, isReference));
@@ -164,7 +166,8 @@ public final class TableMetadataLoader {
     }
   }
 
-  private void applyColumnReferences(final UUID tableId, final Map<String, List<Column>> byKey) {
+  private void applyColumnReferences(
+      final UUID tableId, final Map<String, List<ExtensibleFieldInterface>> byKey) {
     final String columnType = CustomPropertyReferences.columnTypeOf(holderType);
     if (columnType == null) {
       return;
@@ -184,9 +187,10 @@ public final class TableMetadataLoader {
                                 column.getExtension(), values, isReference))));
   }
 
-  private Map<String, List<Column>> indexColumnKeys(final List<Column> columns) {
-    final Map<String, List<Column>> byKey = new HashMap<>();
-    for (final Column column : columns) {
+  private Map<String, List<ExtensibleFieldInterface>> indexColumnKeys(
+      final List<? extends ExtensibleFieldInterface> columns) {
+    final Map<String, List<ExtensibleFieldInterface>> byKey = new HashMap<>();
+    for (final ExtensibleFieldInterface column : columns) {
       column.setExtension(null);
       try {
         final String key = FullyQualifiedName.buildHash(column.getFullyQualifiedName());
@@ -198,7 +202,8 @@ public final class TableMetadataLoader {
     return byKey;
   }
 
-  private void applyColumnExtension(final ExtensionRecord record, final List<Column> columns) {
+  private void applyColumnExtension(
+      final ExtensionRecord record, final List<ExtensibleFieldInterface> columns) {
     try {
       final Object extension = JsonUtils.readValue(record.extensionJson(), Object.class);
       columns.forEach(column -> column.setExtension(extension));

@@ -10,7 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { expect } from 'storybook/test';
+import { Avatar } from '../components/base/avatar/avatar';
 import { Tag, TagGroup, TagList } from '../components/base/tags/tags';
 
 const meta = {
@@ -111,6 +113,33 @@ export const WithAvatar: StoryObj = {
       </TagList>
     </TagGroup>
   ),
+};
+
+// Element children have no text React Aria can read, so the tag's accessible
+// name and type-to-select text come from `textValue`.
+export const WithElementChildren: StoryObj = {
+  render: () => (
+    <TagGroup label="Owners" size="md">
+      <TagList>
+        <Tag id="jane" textValue="Jane Smith">
+          <Avatar initials="JS" size="xxs" />
+          <span>Jane Smith</span>
+        </Tag>
+        <Tag id="data-team" textValue="Data Platform">
+          <Avatar initials="DP" size="xxs" />
+          <span>Data Platform</span>
+        </Tag>
+      </TagList>
+    </TagGroup>
+  ),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole('row', { name: 'Jane Smith' })
+    ).toBeInTheDocument();
+    await expect(
+      canvas.getByRole('row', { name: 'Data Platform' })
+    ).toBeInTheDocument();
+  },
 };
 
 export const WithClose: StoryObj = {

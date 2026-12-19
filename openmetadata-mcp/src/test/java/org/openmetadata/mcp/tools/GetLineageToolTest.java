@@ -158,6 +158,12 @@ class GetLineageToolTest {
     return upstream.getFirst();
   }
 
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> firstDownstreamEdge(Map<String, Object> response) {
+    List<Map<String, Object>> downstream = (List<Map<String, Object>>) response.get("downstream");
+    return downstream.getFirst();
+  }
+
   @Test
   void slimsToTableLevelByDefault() {
     EntityLineage lineage = singleUpstreamEdge("SELECT 1", List.of());
@@ -175,6 +181,36 @@ class GetLineageToolTest {
     assertEquals("QueryLineage", edge.get("source"));
     assertTrue(edge.containsKey("tempLineageTables"), "temp-table path must be preserved");
     assertFalse(edge.containsKey("columnsLineage"), "column lineage must be off by default");
+  }
+
+  @Test
+  void flagsOnlySoftDeletedEdgeEndpoints() {
+    EntityReference root = ref("orders", "db.public.orders").withDeleted(false);
+    EntityReference deletedUpstream = ref("raw_orders", "db.raw.raw_orders").withDeleted(true);
+    EntityReference deletedDownstream =
+        ref("orders_report", "db.mart.orders_report").withDeleted(true);
+    EntityLineage lineage =
+        new EntityLineage()
+            .withEntity(root)
+            .withNodes(List.of(deletedUpstream, deletedDownstream))
+            .withUpstreamEdges(
+                List.of(
+                    new Edge().withFromEntity(deletedUpstream.getId()).withToEntity(root.getId())))
+            .withDownstreamEdges(
+                List.of(
+                    new Edge()
+                        .withFromEntity(root.getId())
+                        .withToEntity(deletedDownstream.getId())));
+
+    Map<String, Object> response =
+        GetLineageTool.enforceSizeBudget(GetLineageTool.toSlim(lineage, false));
+    Map<String, Object> upstream = firstUpstreamEdge(response);
+    Map<String, Object> downstream = firstDownstreamEdge(response);
+
+    assertEquals(Boolean.TRUE, upstream.get("fromDeleted"));
+    assertFalse(upstream.containsKey("toDeleted"));
+    assertFalse(downstream.containsKey("fromDeleted"));
+    assertEquals(Boolean.TRUE, downstream.get("toDeleted"));
   }
 
   @Test

@@ -10,78 +10,14 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect, Page } from '@playwright/test';
-import { getApiContext } from './common';
+import { expect, Locator, Page } from '@playwright/test';
 
 export const mockScoreMode = 'first';
 export const mockBoostMode = 'replace';
-export const mockEntitySearchSettings = {
-  key: 'preferences.search-settings.tables',
-  url: 'settings/preferences/search-settings/tables',
-};
 
 export const mockColumnSearchSettings = {
   key: 'preferences.search-settings.tableColumn',
   url: 'settings/preferences/search-settings/tableColumn',
-};
-
-export const mockEntitySearchConfig = {
-  assetType: 'table',
-  searchFields: [
-    { field: 'displayName.keyword', boost: 20, matchType: 'exact' },
-    { field: 'name.keyword', boost: 20, matchType: 'exact' },
-    { field: 'name', boost: 10, matchType: 'phrase' },
-    { field: 'name.ngram', boost: 1, matchType: 'fuzzy' },
-    { field: 'name.compound', boost: 8, matchType: 'standard' },
-    { field: 'displayName', boost: 10, matchType: 'phrase' },
-    { field: 'displayName.ngram', boost: 1, matchType: 'fuzzy' },
-    { field: 'description', boost: 2, matchType: 'standard' },
-    { field: 'displayName.compound', boost: 8, matchType: 'standard' },
-    { field: 'fullyQualifiedName', boost: 5, matchType: 'standard' },
-    { field: 'fqnParts', boost: 5, matchType: 'standard' },
-    { field: 'columns.name.keyword', boost: 2, matchType: 'exact' },
-    { field: 'columns.displayName.keyword', boost: 2, matchType: 'exact' },
-    { field: 'columnNamesFuzzy', boost: 1.5, matchType: 'standard' },
-    { field: 'aliases', boost: 5, matchType: 'standard' },
-    { field: 'aliases.keyword', boost: 10, matchType: 'exact' },
-  ],
-  highlightFields: ['name', 'description', 'displayName', 'aliases'],
-  matchTypeBoostMultipliers: {
-    exactMatchMultiplier: 2,
-    fuzzyMatchMultiplier: 1,
-    phraseMatchMultiplier: 1.5,
-  },
-  aggregations: [
-    {
-      name: 'database.displayName.keyword',
-      type: 'terms',
-      field: 'database.displayName.keyword',
-      script: '',
-    },
-    {
-      name: 'databaseSchema.displayName.keyword',
-      type: 'terms',
-      field: 'databaseSchema.displayName.keyword',
-      script: '',
-    },
-  ],
-  termBoosts: [],
-  fieldValueBoosts: [
-    {
-      field: 'usageSummary.monthlyStats.count',
-      factor: 0.000025,
-      modifier: 'log1p',
-      missing: 0,
-    },
-    {
-      field: 'usageSummary.monthlyStats.percentileRank',
-      factor: 0.0025,
-      modifier: 'none',
-      missing: 0,
-    },
-  ],
-  scoreMode: 'sum',
-  boostMode: 'multiply',
 };
 
 // A rail click farther than this from the handle cannot land on the handle
@@ -95,7 +31,7 @@ const SLIDER_HANDLE_CLEARANCE_PX = 12;
  * all, and a rail click lands within about a pixel of the target, which is
  * several steps off. So a rail click only closes a large gap, and the arrow
  * keys, which move the handle exactly one `step` per press, finish the job.
- * Every attempt re-reads `aria-valuenow`, so a missed click or a dropped key
+ * Every attempt re-reads the thumb's value, so a missed click or a dropped key
  * is retried from the slider's real state.
  */
 export async function setSliderValue(
@@ -108,13 +44,16 @@ export async function setSliderValue(
   step = 0.1
 ) {
   const slider = page.getByTestId(testId).filter({ visible: true });
-  const rail = slider.locator('.ant-slider');
+  // The core Slider's track is the horizontal element directly under the
+  // react-aria slider root, which also carries data-orientation.
+  const rail = slider.locator(
+    '.react-aria-Slider > div[data-orientation="horizontal"]'
+  );
   const handle = slider.getByRole('slider');
 
   const toSteps = (v: number) => Math.round((v - min) / step);
   const target = toSteps(value);
-  const currentSteps = async () =>
-    toSteps(Number(await handle.getAttribute('aria-valuenow')));
+  const currentSteps = async () => toSteps(Number(await handle.inputValue()));
 
   await expect(async () => {
     const box = await rail.boundingBox();
@@ -166,27 +105,25 @@ export const openMatchingFieldsPanel = async (page: Page) => {
     .catch(() => false);
 
   if (!isMatchingFieldsPanelOpen) {
-    await page
-      .locator('.ant-collapse-header')
-      .filter({ hasText: 'Matching Fields' })
-      .getByText('Matching Fields')
-      .click();
+    await page.getByRole('button', { name: 'Matching Fields' }).click();
 
     await firstFieldHeader.waitFor({ state: 'visible' });
   }
 };
 
-export const restoreDefaultSearchSettings = async (page: Page) => {
-  const { apiContext } = await getApiContext(page);
-
-  const response = await apiContext.put(
-    '/api/v1/system/settings/reset/searchSettings'
-  );
-  const data = await response.json();
-
-  const tableConfig = data?.assetTypeConfigurations?.find(
-    (config: { assetType: string }) => config.assetType === 'table'
-  );
-
-  expect(tableConfig).toEqual(mockEntitySearchConfig);
+// Expanding a panel smooth-scrolls it, and react-aria closes a select popover
+// whose trigger scrolls, so retry until the value sticks.
+export const selectSettingOption = async (
+  page: Page,
+  select: Locator,
+  optionName: string
+) => {
+  const trigger = select.getByRole('button');
+  await expect(async () => {
+    await trigger.click();
+    await page.getByRole('option', { name: optionName }).click({
+      timeout: 2_000,
+    });
+    await expect(trigger).toHaveText(optionName, { timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
 };

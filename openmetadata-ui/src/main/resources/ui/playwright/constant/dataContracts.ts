@@ -206,23 +206,6 @@ export const DATA_CONTRACT_SECURITY_CONSUMER_DETAILS = {
   ],
 };
 
-export const DATA_CONTRACT_SEMANTIC_OPERATIONS = {
-  is: 'Is',
-  is_not: 'Is Not',
-  any_in: 'Any in',
-  not_in: 'Not in',
-  is_set: 'Is Set',
-  is_not_set: 'Is Not Set',
-  less: '<',
-  greater: '>',
-  less_equal: '<=',
-  greater_equal: '>=',
-  contains: 'Contains',
-  not_contains: 'Not contains',
-  between: 'Between',
-  not_between: 'Not between',
-};
-
 // ODCS Sample YAMLs for Import/Export Testing
 
 // Minimal ODCS contract - just required fields
@@ -535,6 +518,9 @@ description:
   purpose: This is a draft contract under review.
 `;
 
+// ODCS v3.1.0 SLA properties allow no timezone key; an availability time carries its timezone in valueExt.
+export const ODCS_SLA_TIMEZONE = 'GMT-05:00 (America/New York)';
+
 export const ODCS_VALID_WITH_TIMESTAMPS_YAML = `apiVersion: v3.1.0
 kind: DataContract
 id: timestamp-contract
@@ -547,14 +533,12 @@ slaProperties:
   - property: freshness
     value: "6"
     unit: hour
-    timezone: GMT+00:00 UTC
   - property: latency
     value: "15"
     unit: minute
-  - property: availability
-    value: "99.9"
-    unit: percent
-    timezone: GMT-05:00 America/New_York
+  - property: availabilityTime
+    value: "09:00"
+    valueExt: "${ODCS_SLA_TIMEZONE}"
 `;
 
 export const ODCS_VALID_QUALITY_RULES_YAML = `apiVersion: v3.1.0

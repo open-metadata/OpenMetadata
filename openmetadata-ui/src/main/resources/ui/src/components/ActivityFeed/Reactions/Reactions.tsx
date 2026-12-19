@@ -13,24 +13,19 @@
 
 import '@github/g-emoji-element';
 import {
-  Button,
+  ButtonUtility,
   Popover,
   PopoverTrigger,
 } from '@openmetadata/ui-core-components';
 import { FaceSmile } from '@openmetadata/ui-core-components/icons';
-import classNames from 'classnames';
 import { groupBy } from 'lodash';
 import { FC, MouseEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as AddReactionIcon } from '../../../assets/svg/ic-add-emoji.svg';
 import {
   REACTION_LIST,
   REACTION_TYPE_LIST,
 } from '../../../constants/reactions.constant';
-import {
-  ReactionOperation,
-  ReactionsVariant,
-} from '../../../enums/reactions.enum';
+import { ReactionOperation } from '../../../enums/reactions.enum';
 import {
   Reaction as ReactionProp,
   ReactionType,
@@ -39,11 +34,14 @@ import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import Emoji from './Emoji';
 import Reaction from './Reaction';
 
-const isPill = (variant: ReactionsVariant) => variant === ReactionsVariant.Pill;
-
 interface ReactionsProps {
   reactions: ReactionProp[];
-  variant?: ReactionsVariant;
+  /**
+   * What the tray marks as already picked; defaults to `reactions`. Lets a
+   * reaction shown outside the pills (the Inbox's Like is the thumbs up) still
+   * read as picked, and be taken back, in the tray.
+   */
+  pickedReactions?: ReactionProp[];
   onReactionSelect: (
     reaction: ReactionType,
     operation: ReactionOperation
@@ -52,7 +50,7 @@ interface ReactionsProps {
 
 const Reactions: FC<ReactionsProps> = ({
   reactions,
-  variant = ReactionsVariant.Default,
+  pickedReactions = reactions,
   onReactionSelect,
 }) => {
   const { t } = useTranslation();
@@ -69,7 +67,7 @@ const Reactions: FC<ReactionsProps> = ({
    * @returns true if current user has reacted with {reactionType}
    */
   const isReacted = (reactionType: ReactionType) => {
-    return reactions.some(
+    return pickedReactions.some(
       (reactionItem) =>
         reactionItem.user.id === currentUser?.id &&
         reactionType === reactionItem.reactionType
@@ -89,6 +87,12 @@ const Reactions: FC<ReactionsProps> = ({
     );
   });
 
+  // The tray goes once every reaction is picked: there is nothing left to add,
+  // and each pill takes its own back.
+  const canAddReaction = REACTION_LIST.some(
+    ({ reaction }) => !isReacted(reaction)
+  );
+
   // prepare dictionary for each emojis and corresponding users list
   const modifiedReactionObject = groupBy(reactions, 'reactionType');
 
@@ -102,54 +106,42 @@ const Reactions: FC<ReactionsProps> = ({
           key={reaction}
           reaction={reaction}
           reactionList={reactionListValue}
-          variant={variant}
           onReactionSelect={onReactionSelect}
         />
       )
     );
   });
 
+  const addReactionLabel = t('label.add-entity', {
+    entity: t('label.reaction-lowercase-plural'),
+  });
+
   return (
     <div
-      className={classNames(
-        'tw:inline-flex tw:items-center',
-        isPill(variant) ? 'tw:gap-1.5' : 'tw:gap-2'
-      )}
+      // Many reactions wrap onto a second row rather than past the card.
+      className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1.5"
       data-testid="feed-reaction-container">
       {emojis}
-      <PopoverTrigger isOpen={visible} onOpenChange={setVisible}>
-        <Button
-          aria-label={t('label.add-entity', {
-            entity: t('label.reaction-lowercase-plural'),
-          })}
-          className={
-            isPill(variant)
-              ? 'tw:h-6.5 tw:w-7 tw:rounded-full! tw:p-1! tw:*:data-icon:text-fg-secondary tw:hover:*:data-icon:text-fg-secondary_hover'
-              : 'tw:size-[22px] tw:rounded-md! tw:p-[3px]!'
-          }
-          color="tertiary"
-          data-testid="add-reactions"
-          iconLeading={
-            isPill(variant) ? (
-              <FaceSmile data-icon size={16} />
-            ) : (
-              <AddReactionIcon data-icon height={16} width={16} />
-            )
-          }
-          size="xs"
-          title={t('label.add-entity', {
-            entity: t('label.reaction-lowercase-plural'),
-          })}
-          onClick={(e: MouseEvent) => e.stopPropagation()}
-        />
-        <Popover
-          arrow
-          containerClassName="tw:flex tw:gap-2 tw:p-1"
-          data-testid="feed-reactions-popover"
-          placement="top start">
-          {reactionList}
-        </Popover>
-      </PopoverTrigger>
+      {canAddReaction && (
+        <PopoverTrigger isOpen={visible} onOpenChange={setVisible}>
+          <ButtonUtility
+            // The pill matches the reaction chips beside it.
+            className="tw:h-6.5 tw:w-7 tw:rounded-full! tw:p-1! tw:*:data-icon:size-4 tw:*:data-icon:text-fg-secondary tw:hover:*:data-icon:text-fg-secondary_hover"
+            data-testid="add-reactions"
+            icon={FaceSmile}
+            size="sm"
+            tooltip={addReactionLabel}
+            onClick={(e: MouseEvent) => e.stopPropagation()}
+          />
+          <Popover
+            arrow
+            containerClassName="tw:flex tw:gap-2 tw:p-1"
+            data-testid="feed-reactions-popover"
+            placement="top start">
+            {reactionList}
+          </Popover>
+        </PopoverTrigger>
+      )}
     </div>
   );
 };

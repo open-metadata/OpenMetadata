@@ -82,14 +82,17 @@ jest.mock('../../Suggestions/SuggestionsProvider/SuggestionsProvider', () => ({
 jest.mock('../RichTextEditor/RichTextEditorPreviewerV1', () =>
   jest
     .fn()
-    .mockImplementation(({ markdown, className, enableSeeMoreVariant }) => (
-      <div
-        data-classname={className}
-        data-see-more={String(enableSeeMoreVariant)}
-        data-testid="previewer">
-        {markdown}
-      </div>
-    ))
+    .mockImplementation(
+      ({ markdown, className, enableSeeMoreVariant, maxLength }) => (
+        <div
+          data-classname={className}
+          data-max-length={maxLength}
+          data-see-more={String(enableSeeMoreVariant)}
+          data-testid="previewer">
+          {markdown}
+        </div>
+      )
+    )
 );
 
 jest.mock(
@@ -180,6 +183,15 @@ describe('Description', () => {
     );
   });
 
+  it('should preview the entity description up to the raised character limit', () => {
+    render(<Description {...defaultProps} />);
+
+    expect(screen.getByTestId('previewer')).toHaveAttribute(
+      'data-max-length',
+      '600'
+    );
+  });
+
   it('should render the container and previewer without the card wrapper', () => {
     render(<Description {...defaultProps} />);
 
@@ -199,7 +211,10 @@ describe('Description', () => {
 
     expect(edit).toHaveAttribute('data-testid', 'edit-description');
     expect(ButtonUtility).toHaveBeenCalledWith(
-      expect.objectContaining({ color: 'tertiary' }),
+      expect.objectContaining({
+        'data-testid': 'edit-description',
+        icon: Edit01,
+      }),
       expect.anything()
     );
     expect(Button).not.toHaveBeenCalledWith(
@@ -224,12 +239,13 @@ describe('Description', () => {
   it('should use the core Edit01 icon for the edit button', () => {
     render(<Description {...defaultProps} />);
 
-    const editButtonProps = (Button as unknown as jest.Mock).mock.calls
-      .map(([props]) => props)
-      .find((props) => props['data-testid'] === 'edit-description');
-
-    // Same pencil as WidgetEditButton; every EditIconButton now defaults to Edit01.
-    expect(editButtonProps?.iconLeading).toBe(Edit01);
+    expect(ButtonUtility).toHaveBeenCalledWith(
+      expect.objectContaining({
+        'data-testid': 'edit-description',
+        icon: Edit01,
+      }),
+      expect.anything()
+    );
   });
 
   it('should hide the edit button when edit access is not granted', () => {

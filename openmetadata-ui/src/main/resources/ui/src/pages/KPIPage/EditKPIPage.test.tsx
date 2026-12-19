@@ -10,14 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
+import { Operation } from '../../generated/entity/policies/policy';
+import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
+import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import EditKPIPage from './EditKPIPage';
 import { KPI_DATA } from './KPIMock.mock';
 
 jest.mock('react-router-dom', () => ({
-  useParams: jest.fn().mockReturnValue({ useParams: 'description-kpi' }),
+  useParams: jest.fn().mockReturnValue({ fqn: 'description-kpi' }),
   useNavigate: jest.fn(),
 }));
 
@@ -44,14 +47,22 @@ jest.mock('../../rest/KpiAPI', () => ({
   patchKPI: jest.fn().mockImplementation(() => Promise.resolve(KPI_DATA)),
 }));
 
-jest.mock('../../hooks/authHooks', () => ({
-  useAuth: jest.fn().mockReturnValue({ isAdminUser: true }),
+const mockKpiPermissions = (permissions: OperationPermission) =>
+  (useEntityPermissions as jest.Mock).mockReturnValue({
+    permissions,
+    isLoading: false,
+    error: null,
+    refresh: jest.fn(),
+    ...getDerivedPermissionFlags(permissions, false),
+  });
+
+jest.mock('../../hooks/useEntityPermissions/useEntityPermissions', () => ({
+  useEntityPermissions: jest.fn(),
 }));
 
 jest.mock('../../utils/DataInsightPureUtils', () => ({
   ...jest.requireActual('../../utils/DataInsightUtils'),
   getKpiTargetValueByMetricType: jest.fn().mockReturnValue(10),
-  getDisabledDates: jest.fn().mockReturnValue(true),
   getDataInsightPathWithFqn: jest.fn().mockReturnValue(''),
 }));
 
@@ -64,19 +75,15 @@ jest.mock('../../components/common/ResizablePanels/ResizablePanels', () =>
   ))
 );
 
-jest.mock('../../constants/DataInsight.constants', () => ({
-  KPI_DATE_PICKER_FORMAT: 'YYY-MM-DD',
-}));
-
-jest.mock('../../components/common/DatePicker/DatePicker', () =>
-  jest.fn().mockImplementation((props) => <input type="text" {...props} />)
-);
-
 const mockProps = {
   pageTitle: 'edit-kpi',
 };
 
 describe('Edit KPI page', () => {
+  beforeEach(() => {
+    mockKpiPermissions({ [Operation.EditAll]: true } as OperationPermission);
+  });
+
   it('Should render all the components', async () => {
     render(<EditKPIPage {...mockProps} />, { wrapper: MemoryRouter });
 
@@ -132,8 +139,24 @@ describe('Edit KPI page', () => {
 
     const metricType = await screen.findByTestId('metricType');
 
-    expect(chart).toHaveClass('ant-select-disabled');
+    expect(within(chart).getByRole('button')).toBeDisabled();
 
-    expect(metricType).toHaveClass('ant-select-disabled');
+    expect(within(metricType).getByRole('button')).toBeDisabled();
+  });
+
+  it('shows Save to a user with EditAll on the KPI, admin or not', async () => {
+    render(<EditKPIPage {...mockProps} />, { wrapper: MemoryRouter });
+
+    expect(await screen.findByTestId('submit-btn')).toBeInTheDocument();
+    expect(useEntityPermissions).toHaveBeenCalledWith('kpi', 'description-kpi');
+  });
+
+  it('hides Save from a user without EditAll on the KPI', async () => {
+    mockKpiPermissions({ [Operation.EditAll]: false } as OperationPermission);
+
+    render(<EditKPIPage {...mockProps} />, { wrapper: MemoryRouter });
+
+    expect(await screen.findByTestId('kpi-form')).toBeInTheDocument();
+    expect(screen.queryByTestId('submit-btn')).not.toBeInTheDocument();
   });
 });

@@ -11,20 +11,17 @@
  *  limitations under the License.
  */
 
-import Icon from '@ant-design/icons/lib/components/Icon';
 import { getLayoutGutter } from '../../../../utils/common/layout.utils';
 
+import { LinkExternal01 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { ReactComponent as IconExternalLink } from '../../../../assets/svg/external-links.svg';
-import { ICON_DIMENSION } from '../../../../constants/constants';
 import { getSafeHttpUrl } from '../../../../utils/StringUtils';
 import { CommonEntitySummaryInfoProps } from './CommonEntitySummaryInfo.interface';
 
 import { Grid, Typography } from '@openmetadata/ui-core-components';
-import './common-entity-summary.less';
 
 function CommonEntitySummaryInfo({
   entityInfo,
@@ -49,24 +46,23 @@ function CommonEntitySummaryInfo({
         if (info.isLink && info.isExternal) {
           valueContent = (
             <a
-              className="summary-item-link"
+              className="summary-item-link tw:wrap-anywhere"
               data-testid={`${info.name}-value`}
               href={getSafeHttpUrl(info.url)}
               rel="noopener noreferrer"
               target="_blank">
               {info.value}
-              <Icon
-                className="m-l-xs"
-                component={IconExternalLink}
+              <LinkExternal01
+                className="tw:ml-2 tw:shrink-0"
                 data-testid="external-link-icon"
-                style={ICON_DIMENSION}
+                size={14}
               />
             </a>
           );
         } else if (info.isLink) {
           valueContent = (
             <Link
-              className="summary-item-link"
+              className="summary-item-link tw:wrap-anywhere"
               data-testid={`${info.name}-value`}
               to={info.linkProps ?? info.url ?? ''}>
               {info.value}

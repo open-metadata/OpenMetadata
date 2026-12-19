@@ -43,6 +43,7 @@ jest.mock('../../utils/EntityUtilClassBase', () => ({
   __esModule: true,
   default: {
     getEntityLink: jest.fn(() => '/entity-link'),
+    getHoverCardFamily: jest.fn(() => 'people'),
   },
 }));
 

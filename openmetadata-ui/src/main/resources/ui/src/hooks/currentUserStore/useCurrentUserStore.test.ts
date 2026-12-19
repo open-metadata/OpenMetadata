@@ -214,6 +214,7 @@ describe('useCurrentUserStore', () => {
             isSidebarCollapsed: false,
             selectedEntityTableColumns: {},
             globalPageSize: 15,
+            globalGridPageSize: 12,
             recentlySearched: [],
             recentlyViewed: [],
             recentlyViewedQuickLinks: [],
@@ -230,6 +231,7 @@ describe('useCurrentUserStore', () => {
         isSidebarCollapsed: false,
         selectedEntityTableColumns: {},
         globalPageSize: 15,
+        globalGridPageSize: 12,
         recentlySearched: [],
         recentlyViewed: [],
         recentlyViewedQuickLinks: [],
@@ -524,6 +526,62 @@ describe('useCurrentUserStore', () => {
         'auto'
       );
       expect(showErrorToastMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('backend-synced AI-mode intro video', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('marks the video seen on a new device when the server says so', () => {
+      hydrateBackendSyncedPreferences(
+        { id: 'u1', name: 'carol' },
+        {
+          preferences: [{ type: 'aiModeIntroVideo', config: { seen: true } }],
+        }
+      );
+
+      expect(
+        usePersistentStorage.getState().preferences.carol
+          .hasSeenAiModeIntroVideo
+      ).toBe(true);
+    });
+
+    it('PUTs the dismissal to the server', async () => {
+      jest.useFakeTimers();
+      seedCurrentUser({ id: 'u1', name: 'alice' });
+
+      const { setPreference } = renderUseCurrentUserPreferences();
+      setPreference({ hasSeenAiModeIntroVideo: true });
+      jest.advanceTimersByTime(300);
+      await Promise.resolve();
+
+      expect(putUserPreferenceMock).toHaveBeenCalledWith(
+        'u1',
+        'aiModeIntroVideo',
+        { seen: true }
+      );
+    });
+
+    it('migrates a dismissal stored only on this device to the server', async () => {
+      jest.useFakeTimers();
+      usePersistentStorage
+        .getState()
+        .setUserPreference('alice', { hasSeenAiModeIntroVideo: true });
+
+      hydrateBackendSyncedPreferences(
+        { id: 'u1', name: 'alice' },
+        { preferences: [] }
+      );
+      jest.advanceTimersByTime(300);
+      await Promise.resolve();
+
+      expect(putUserPreferenceMock).toHaveBeenCalledWith(
+        'u1',
+        'aiModeIntroVideo',
+        { seen: true }
+      );
     });
   });
 });

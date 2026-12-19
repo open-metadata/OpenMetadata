@@ -16,103 +16,74 @@ import {
   ButtonUtility,
   Dropdown,
   Tabs,
-  Tooltip,
-  TooltipTrigger,
   Typography,
 } from '@openmetadata/ui-core-components';
+import {
+  ChevronDown,
+  Download01,
+  Expand05,
+  FilterLines,
+  Minimize02,
+  Settings01,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
+import { isEqual } from 'lodash';
 import QueryString from 'qs';
 import {
   FC,
   memo,
   MouseEventHandler,
-  ReactNode,
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
-import { useFocusable } from 'react-aria';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { ReactComponent as DropdownIcon } from '../../../assets/svg/drop-down.svg';
-import { ReactComponent as EditIcon } from '../../../assets/svg/edit-new.svg';
-import { ReactComponent as DownloadIcon } from '../../../assets/svg/ic-download.svg';
-import { ReactComponent as ExitFullScreenIcon } from '../../../assets/svg/ic-exit-fullscreen.svg';
-import { ReactComponent as FilterLinesIcon } from '../../../assets/svg/ic-filter-lines.svg';
-import { ReactComponent as FullscreenIcon } from '../../../assets/svg/ic-fullscreen.svg';
-import { ReactComponent as SettingsOutlined } from '../../../assets/svg/ic-settings-gear.svg';
 import { getLineageDropdownItems } from '../../../constants/AdvancedSearch.constants';
 import {
   AGGREGATE_PAGE_SIZE_LARGE,
   FULLSCREEN_QUERY_PARAM_KEY,
 } from '../../../constants/constants';
 import { ExportTypes } from '../../../constants/Export.constants';
-import { SERVICE_TYPES } from '../../../constants/Services.constant';
 import { EntityFields } from '../../../enums/AdvancedSearch.enum';
 import { EntityType } from '../../../enums/entity.enum';
 import { SearchIndex } from '../../../enums/search.enum';
-import { LineageDirection } from '../../../generated/api/lineage/entityCountLineageRequest';
-import { LineageBand } from '../../../generated/api/lineage/lineageScene';
-import { LineagePlatformView } from '../../../hooks/lineage/types';
+import { LineageDirection } from '../../../generated/api/lineage/searchLineageRequest';
+import type { LineageTimeRange } from '../../../hooks/lineage/types';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
+import { useDomainStore } from '../../../hooks/useDomainStore';
 import { useFqn } from '../../../hooks/useFqn';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { LineageConfig } from '../../../interface/lineage.interface';
-import { QueryFieldInterface } from '../../../interface/queryFilter.interface';
-import { exportLineageByEntityCountAsync } from '../../../rest/lineageAPI';
-import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
-import { getSearchNameEsQuery } from '../../../utils/Lineage/LineagePureUtils';
+import {
+  exportColumnImpactAsync,
+  exportLineageByEntityCountAsync,
+  postLineageAggregateFieldOptions,
+} from '../../../rest/lineageAPI';
+import { getLineageDomainQuery } from '../../../utils/Lineage/LineageQuery.utils';
+import { getLineageDomainScope } from '../../../utils/Lineage/LineageUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import Searchbar from '../../common/SearchBarComponent/SearchBar.component';
-import { AssetsUnion } from '../../DataAssets/AssetsSelectionModal/AssetSelectionModal.interface';
 import { ExploreQuickFilterField } from '../../Explore/ExplorePage.interface';
 import ExploreQuickFilters from '../../Explore/ExploreQuickFilters';
+import { PostAggregation } from '../../Explore/ExploreQuickFilters.interface';
 import { useLineageHandlers } from '../../Lineage/Lineage/LineageHandlersContext';
 import { EImpactLevel } from '../../LineageTable/LineageTable.interface';
 import LineageConfigModal from './LineageConfigModal';
 import LineageSearchSelect from './LineageSearchSelect/LineageSearchSelect';
 import LineageTimeFilter from './LineageTimeFilter.component';
 
-type LineageFilterNodeData = {
-  node?: { id?: string };
-  sceneNode?: { sourceEntity?: { id?: string } };
-};
-
-const DisabledEditTooltipTrigger = ({
-  children,
-  label,
-}: {
-  children: ReactNode;
-  label: string;
-}) => {
-  const ref = useRef<HTMLSpanElement>(null);
-  // Disabled controls ignore the tooltip context; a focusable span keeps the
-  // hint available without nesting the disabled button in another button.
-  const { focusableProps } = useFocusable({}, ref);
-
-  return (
-    <span
-      {...focusableProps}
-      aria-label={label}
-      className="tw:inline-flex"
-      ref={ref}
-      role="group">
-      {children}
-    </span>
-  );
-};
-
 const CustomControls: FC<{
   nodeDepthOptions?: number[];
   onSearchValueChange?: (value: string) => void;
   searchValue?: string;
   queryFilterNodeIds?: string[];
-  deleted?: boolean;
-  hasEditAccess?: boolean;
   impactLevel?: EImpactLevel;
+  impactQueryFilter?: string;
+  columnFilterValue?: string;
+  columnDepth?: number;
   // Reset the host's pagination to page 1 when the user narrows the result set
   // via a quick-filter value change or "Clear all". Hosts that have no
   // pagination (e.g. the lineage graph view) simply omit the prop.
@@ -122,36 +93,28 @@ const CustomControls: FC<{
   onSearchValueChange,
   searchValue,
   queryFilterNodeIds,
-  deleted = false,
-  hasEditAccess = false,
   impactLevel,
+  impactQueryFilter,
+  columnFilterValue,
+  columnDepth,
   onPageReset,
 }) => {
   const { t } = useTranslation();
   const { onExportClick } = useLineageHandlers();
   const {
-    nodes,
     selectedQuickFilters,
     timeFilter,
     setSelectedQuickFilters,
     setTimeFilter,
   } = useLineageStore(
     useShallow((s) => ({
-      nodes: s.nodes,
       selectedQuickFilters: s.selectedQuickFilters,
       timeFilter: s.timeFilter,
       setSelectedQuickFilters: s.setSelectedQuickFilters,
       setTimeFilter: s.setTimeFilter,
     }))
   );
-  const {
-    lineageConfig,
-    toggleEditMode,
-    isEditMode,
-    platformView,
-    sceneBand,
-    setLineageConfig,
-  } = useLineageStore();
+  const { lineageConfig, setLineageConfig } = useLineageStore();
   const [filterSelectionActive, setFilterSelectionActive] = useState(false);
   const [dialogVisible, setDialogVisible] = useState(false);
   const navigate = useNavigate();
@@ -159,17 +122,17 @@ const CustomControls: FC<{
   const { fqn } = useFqn();
   const { entityType } = useRequiredParams<{ entityType: EntityType }>();
 
+  const { activeDomain, isDomainRestricted } = useDomainStore();
+
+  // Impact Analysis narrows filter options to the rows of its table. The graph
+  // narrows them to its domain scope; the server covers the rest of the lineage.
   const queryFilter = useMemo(() => {
-    const nodeIds = (nodes ?? [])
-      .map((node) => {
-        const nodeData = node.data as LineageFilterNodeData | undefined;
-
-        return nodeData?.sceneNode?.sourceEntity?.id ?? nodeData?.node?.id;
-      })
-      .filter(Boolean);
-    const filterNodeIds = queryFilterNodeIds ?? nodeIds;
-
-    if (filterNodeIds.length === 0) {
+    if (!queryFilterNodeIds) {
+      return getLineageDomainQuery(
+        getLineageDomainScope(isDomainRestricted, activeDomain)
+      );
+    }
+    if (!queryFilterNodeIds.length) {
       return undefined;
     }
 
@@ -178,37 +141,42 @@ const CustomControls: FC<{
         bool: {
           must: {
             terms: {
-              'id.keyword': filterNodeIds,
+              'id.keyword': queryFilterNodeIds,
             },
           },
         },
       },
     };
-  }, [nodes, queryFilterNodeIds]);
+  }, [queryFilterNodeIds, isDomainRestricted, activeDomain]);
 
-  // Query filter for table data & search values
-  const quickFilters = useMemo(() => {
-    const quickFilterQuery = getQuickFilterQuery(selectedQuickFilters);
-    const mustClauses: QueryFieldInterface[] = [];
-
-    // Add quick filter conditions (e.g., service field conditions)
-    if (quickFilterQuery?.query?.bool?.must) {
-      mustClauses.push(...quickFilterQuery.query.bool.must);
+  // The graph holds only the nodes loaded so far, so it asks the server for
+  // filter options over its whole lineage instead.
+  const postLineageAggregation = useMemo<PostAggregation | undefined>(() => {
+    if (queryFilterNodeIds) {
+      return undefined;
     }
 
-    // Add search value conditions for name and displayName using wildcard
-    if (searchValue) {
-      mustClauses.push(getSearchNameEsQuery(searchValue));
-    }
-
-    // Build final query only if we have conditions
-    const query =
-      mustClauses.length > 0
-        ? { query: { bool: { must: mustClauses } } }
-        : undefined;
-
-    return JSON.stringify(query);
-  }, [selectedQuickFilters, searchValue]);
+    return (aggregation) =>
+      postLineageAggregateFieldOptions(
+        {
+          fqn: fqn ?? '',
+          type: entityType,
+          upstreamDepth: lineageConfig.upstreamDepth,
+          downstreamDepth: lineageConfig.downstreamDepth,
+          startTime: timeFilter?.startTime,
+          endTime: timeFilter?.endTime,
+        },
+        aggregation
+      );
+  }, [
+    queryFilterNodeIds,
+    fqn,
+    entityType,
+    lineageConfig.upstreamDepth,
+    lineageConfig.downstreamDepth,
+    timeFilter?.startTime,
+    timeFilter?.endTime,
+  ]);
 
   const handleQuickFiltersValueSelect = useCallback(
     (field: ExploreQuickFilterField) => {
@@ -226,6 +194,14 @@ const CustomControls: FC<{
       });
     },
     [setSelectedQuickFilters, onPageReset]
+  );
+
+  const handleTimeFilterChange = useCallback(
+    (range: LineageTimeRange) => {
+      onPageReset?.();
+      setTimeFilter(range);
+    },
+    [setTimeFilter, onPageReset]
   );
 
   // Initialize quick filters on component mount
@@ -305,7 +281,7 @@ const CustomControls: FC<{
       });
       params['mode'] = key;
       handleClearAllFilters();
-      navigate({ search: QueryString.stringify(params) });
+      void navigate({ search: QueryString.stringify(params) });
     },
     [navigate, location.search, handleClearAllFilters]
   );
@@ -326,7 +302,7 @@ const CustomControls: FC<{
         }
       }
 
-      navigate(
+      void navigate(
         {
           search: QueryString.stringify(params, {
             encode: false,
@@ -360,7 +336,7 @@ const CustomControls: FC<{
         direction: lineageDirection,
         nodeDepth: nodeDepth,
         maxDepth: nodeDepth,
-        query_filter: quickFilters,
+        query_filter: impactQueryFilter,
         startTime: timeFilter?.startTime,
         endTime: timeFilter?.endTime,
       }),
@@ -369,22 +345,60 @@ const CustomControls: FC<{
       entityType,
       lineageDirection,
       nodeDepth,
-      quickFilters,
+      impactQueryFilter,
       timeFilter?.startTime,
       timeFilter?.endTime,
     ]
   );
 
   const handleExportClick = useCallback(() => {
-    if (activeTab === 'impact_analysis') {
-      onExportClick([ExportTypes.CSV], handleImpactAnalysisExport);
-    } else {
+    if (activeTab !== 'impact_analysis') {
       onExportClick([ExportTypes.CSV, ExportTypes.PNG]);
+
+      return;
     }
-  }, [activeTab, handleImpactAnalysisExport, onExportClick]);
+
+    if (impactLevel === EImpactLevel.ColumnLevel) {
+      if (columnDepth !== undefined) {
+        onExportClick([ExportTypes.CSV], () =>
+          exportColumnImpactAsync({
+            fqn,
+            entityType,
+            direction: lineageDirection,
+            depth: columnDepth,
+            queryFilter: impactQueryFilter,
+            columnFilter: columnFilterValue,
+            startTime: timeFilter?.startTime,
+            endTime: timeFilter?.endTime,
+          })
+        );
+      }
+
+      return;
+    }
+
+    onExportClick([ExportTypes.CSV], handleImpactAnalysisExport);
+  }, [
+    activeTab,
+    columnFilterValue,
+    columnDepth,
+    entityType,
+    fqn,
+    handleImpactAnalysisExport,
+    impactLevel,
+    impactQueryFilter,
+    lineageDirection,
+    onExportClick,
+    timeFilter?.endTime,
+    timeFilter?.startTime,
+  ]);
 
   const handleDialogSave = (newConfig: LineageConfig) => {
-    setLineageConfig(newConfig);
+    // An unchanged config would still refetch; the dialog may only have changed
+    // the temp-table preference, which redraws without one.
+    if (!isEqual(newConfig, lineageConfig)) {
+      setLineageConfig(newConfig);
+    }
     if (activeTab === 'impact_analysis') {
       updateURLParams({
         depth:
@@ -443,54 +457,6 @@ const CustomControls: FC<{
     },
     [updateURLParams]
   );
-  const lineageEditButton = useMemo(() => {
-    const isEditableLineageView =
-      hasEditAccess && !deleted && platformView === LineagePlatformView.None;
-    const showEditOption =
-      isEditableLineageView &&
-      entityType &&
-      !SERVICE_TYPES.includes(entityType as AssetsUnion);
-    const isLayerBand = sceneBand === LineageBand.Layer;
-    const editLabel = t('label.edit-entity', { entity: t('label.lineage') });
-    const editButton = (
-      <Button
-        aria-label={editLabel}
-        color={isEditMode ? 'primary' : 'secondary'}
-        data-testid="edit-lineage"
-        iconLeading={EditIcon}
-        isDisabled={isLayerBand}
-        onClick={toggleEditMode}
-      />
-    );
-
-    return showEditOption ? (
-      <Tooltip
-        placement="top"
-        title={
-          isLayerBand
-            ? t('label.zoom-in')
-            : t('label.edit-entity', { entity: t('label.lineage') })
-        }>
-        {isLayerBand ? (
-          <DisabledEditTooltipTrigger label={editLabel}>
-            {editButton}
-          </DisabledEditTooltipTrigger>
-        ) : (
-          editButton
-        )}
-      </Tooltip>
-    ) : null;
-  }, [
-    hasEditAccess,
-    deleted,
-    platformView,
-    entityType,
-    isEditMode,
-    sceneBand,
-    toggleEditMode,
-    t,
-  ]);
-
   const settingsButton = useMemo(() => {
     const handleSettingsClick = () => {
       setDialogVisible(true);
@@ -499,7 +465,8 @@ const CustomControls: FC<{
     return (
       <ButtonUtility
         data-testid="lineage-config"
-        icon={SettingsOutlined}
+        icon={Settings01}
+        size="lg"
         onClick={handleSettingsClick}
       />
     );
@@ -520,27 +487,26 @@ const CustomControls: FC<{
   );
 
   const fullScreenIcon = useMemo(
-    () => (isFullScreen ? ExitFullScreenIcon : FullscreenIcon),
+    () => (isFullScreen ? Minimize02 : Expand05),
     [isFullScreen]
   );
 
   const tabsSection = useMemo(
-    () =>
-      isEditMode ? null : (
-        <Tabs
-          selectedKey={activeTab}
-          onSelectionChange={(key) => handleTabChange(key as string)}>
-          <Tabs.List size="sm" type="button-border">
-            <Tabs.Item id="lineage" key="lineage">
-              {t('label.lineage')}
-            </Tabs.Item>
-            <Tabs.Item id="impact_analysis" key="impact_analysis">
-              {t('label.impact-analysis')}
-            </Tabs.Item>
-          </Tabs.List>
-        </Tabs>
-      ),
-    [isEditMode, activeTab, handleTabChange, t]
+    () => (
+      <Tabs
+        selectedKey={activeTab}
+        onSelectionChange={(key) => handleTabChange(key as string)}>
+        <Tabs.List size="sm" type="button-border">
+          <Tabs.Item id="lineage" key="lineage">
+            {t('label.lineage')}
+          </Tabs.Item>
+          <Tabs.Item id="impact_analysis" key="impact_analysis">
+            {t('label.impact-analysis')}
+          </Tabs.Item>
+        </Tabs.List>
+      </Tabs>
+    ),
+    [activeTab, handleTabChange, t]
   );
 
   const filterSelectionSection = useMemo(
@@ -550,7 +516,10 @@ const CustomControls: FC<{
           <div className="tw:flex tw:items-baseline">
             {activeTab === 'impact_analysis' && (
               <Dropdown.Root>
-                <Button className="tw:px-3.5 tw:py-2.5" color="tertiary">
+                <Button
+                  className="tw:px-3.5 tw:py-2.5"
+                  color="tertiary"
+                  iconTrailing={ChevronDown}>
                   <div className="tw:flex tw:items-center tw:gap-1">
                     <Typography as="span" className="tw:font-normal">
                       {`${t('label.node-depth')}:`}{' '}
@@ -560,7 +529,6 @@ const CustomControls: FC<{
                       className="tw:text-utility-brand-600 tw:font-normal">
                       {nodeDepth}
                     </Typography>
-                    <DropdownIcon height={12} width={12} />
                   </div>
                 </Button>
                 <Dropdown.Popover className="tw:max-w-32">
@@ -586,6 +554,7 @@ const CustomControls: FC<{
               fields={filteredQuickFilters}
               index={SearchIndex.ALL}
               optionPageSize={AGGREGATE_PAGE_SIZE_LARGE}
+              postAggregation={postLineageAggregation}
               showDeleted={false}
               onFieldValueSelect={handleQuickFiltersValueSelect}
             />
@@ -608,6 +577,7 @@ const CustomControls: FC<{
       nodeDepth,
       nodeDepthOptions,
       queryFilter,
+      postLineageAggregation,
       filteredQuickFilters,
       handleQuickFiltersValueSelect,
       filterApplied,
@@ -620,61 +590,54 @@ const CustomControls: FC<{
     <div>
       <div className={classNames('tw:flex tw:w-full tw:justify-between')}>
         <div className="tw:flex tw:items-center tw:gap-4">
-          <Tooltip placement="top" title={t('label.filter-plural')}>
-            <TooltipTrigger>
-              <Button
-                aria-label={t('label.filter-plural')}
-                color={filterSelectionActive ? 'primary' : 'secondary'}
-                data-testid="filters-button"
-                iconLeading={FilterLinesIcon}
-                onClick={toggleFilterSelection}
-              />
-            </TooltipTrigger>
-          </Tooltip>
+          <ButtonUtility
+            color={filterSelectionActive ? 'primary' : 'tertiary'}
+            data-testid="filters-button"
+            icon={FilterLines}
+            size="lg"
+            tooltip={t('label.filter-plural')}
+            onClick={toggleFilterSelection}
+          />
           {searchBarComponent}
         </div>
         <div className="tw:flex tw:gap-4 tw:items-center">
           {tabsSection}
 
-          {activeTab === 'impact_analysis' && (
-            <LineageTimeFilter
-              endTime={timeFilter?.endTime}
-              startTime={timeFilter?.startTime}
-              onChange={setTimeFilter}
-            />
-          )}
-          {lineageEditButton}
-          <Tooltip placement="top" title={exportButtonLabel}>
-            <TooltipTrigger>
-              <ButtonUtility
-                aria-label={exportButtonLabel}
-                data-testid="export-button"
-                disabled={isEditMode}
-                icon={DownloadIcon}
-                onClick={handleExportClick}
-              />
-            </TooltipTrigger>
-          </Tooltip>
+          <LineageTimeFilter
+            endTime={timeFilter?.endTime}
+            startTime={timeFilter?.startTime}
+            onChange={handleTimeFilterChange}
+          />
+
+          <ButtonUtility
+            aria-label={exportButtonLabel}
+            data-testid="export-button"
+            icon={Download01}
+            size="lg"
+            tooltip={exportButtonLabel}
+            onClick={handleExportClick}
+          />
+
           {settingsButton}
-          <Tooltip placement="top" title={fullScreenLabel}>
-            <TooltipTrigger>
-              <ButtonUtility
-                aria-label={fullScreenLabel}
-                icon={fullScreenIcon}
-                onClick={() =>
-                  updateURLParams({
-                    [FULLSCREEN_QUERY_PARAM_KEY]: !isFullScreen,
-                  })
-                }
-              />
-            </TooltipTrigger>
-          </Tooltip>
+
+          <ButtonUtility
+            aria-label={fullScreenLabel}
+            icon={fullScreenIcon}
+            size="lg"
+            tooltip={fullScreenLabel}
+            onClick={() =>
+              updateURLParams({
+                [FULLSCREEN_QUERY_PARAM_KEY]: !isFullScreen,
+              })
+            }
+          />
         </div>
       </div>
       {filterSelectionSection}
 
       <LineageConfigModal
         config={lineageConfig}
+        showTempTablesToggle={activeTab !== 'impact_analysis'}
         visible={dialogVisible}
         onCancel={() => setDialogVisible(false)}
         onSave={handleDialogSave}

@@ -32,7 +32,7 @@ export const styles = sortCx({
       // Selected styles
       'tw:selected:bg-active tw:selected:text-secondary_hover tw:selected:disabled:bg-disabled_subtle',
     ].join(' '),
-    icon: 'tw:pointer-events-none tw:text-fg-quaternary tw:transition-[inherit] tw:group-hover/button-group:text-fg-quaternary_hover tw:group-disabled/button-group:text-fg-disabled_subtle',
+    icon: 'tw:pointer-events-none tw:text-utility-gray-500 tw:transition-[inherit] tw:group-hover/button-group:text-utility-gray-600 tw:group-selected/button-group:text-current tw:group-disabled/button-group:text-fg-disabled_subtle',
   },
 
   sizes: {
@@ -115,6 +115,14 @@ interface ButtonGroupProps
   className?: string;
 }
 
+/**
+ * **What it is:** a segmented control of two to five options.
+ *
+ * **Use for** switching a view (grid / list) or a short range (7d / 30d / 90d). **Don't** build
+ * segmented filters from raw buttons.
+ *
+ * **In AI mode:** `size="sm"`, at the right end of a list toolbar.
+ */
 export const ButtonGroup = ({
   children,
   size = 'md',

@@ -123,6 +123,19 @@ const renderSubtitle = (subtitle: PageHeaderProps['subtitle']) =>
  *
  * Use it standalone, inside `PageLayout.Header`, or via the `PageLayout.PageHeader`
  * convenience compound.
+ *
+ * **What it is:** the page title block: breadcrumb, icon, title, subtitle, badge, actions, and a
+ * footer (usually tabs).
+ *
+ * **Use for** the one title of a page — it renders the only 20px heading. **Don't** build a title row
+ * with `Typography` instead.
+ *
+ * **In AI mode:** `variant="gradient"` (classic uses `flat`), `density="comfortable"`,
+ * breadcrumb inside the header, search `Input md autoComplete="off"` + `Button md primary` as
+ * actions, `footer` tabs. The `search` prop renders an `sm` search that already sets
+ * `autoComplete="off"` (ADR:2026-11-05-browser-autocomplete-only-on-form-fields).
+ *
+ * **Typography:** title 20/600, subtitle 14/400 secondary.
  */
 export const PageHeader = ({
   icon,
@@ -175,22 +188,35 @@ export const PageHeader = ({
       variant="default">
       <Box direction="col" gap={2}>
         {renderBreadcrumb(breadcrumb)}
-        <Box align="center" direction="row" gap={4}>
-          {leadingNode}
+        {/* Wraps so the actions drop below the title on narrow screens
+            instead of squeezing it. The icon and title stay together in one
+            non-wrapping group that keeps a readable width. */}
+        <Box align="center" direction="row" gap={4} wrap="wrap">
           <Box
-            className={cx(
-              'tw:min-w-0 tw:flex-1',
-              hasStats ? 'tw:gap-2' : 'tw:gap-0.5'
-            )}
-            direction="col">
-            <Box align="center" className="tw:min-w-0" direction="row" gap={2}>
-              {renderTitle(title)}
-              {badge != null && (
-                <Box className="tw:shrink-0 tw:empty:hidden">{badge}</Box>
+            align="center"
+            className="tw:min-w-0 tw:flex-1 tw:basis-60"
+            direction="row"
+            gap={4}>
+            {leadingNode}
+            <Box
+              className={cx(
+                'tw:min-w-0 tw:flex-1',
+                hasStats ? 'tw:gap-2' : 'tw:gap-0.5'
               )}
+              direction="col">
+              <Box
+                align="center"
+                className="tw:min-w-0"
+                direction="row"
+                gap={2}>
+                {renderTitle(title)}
+                {badge != null && (
+                  <Box className="tw:shrink-0 tw:empty:hidden">{badge}</Box>
+                )}
+              </Box>
+              {subtitle ? renderSubtitle(subtitle) : null}
+              {meta}
             </Box>
-            {subtitle ? renderSubtitle(subtitle) : null}
-            {meta}
           </Box>
           {search || actions ? (
             <Box
@@ -198,7 +224,9 @@ export const PageHeader = ({
               className="tw:ml-auto tw:shrink-0"
               direction="row"
               gap={4}>
-              {search ? <Input icon={Search} size="sm" {...search} /> : null}
+              {search ? (
+                <Input autoComplete="off" icon={Search} size="sm" {...search} />
+              ) : null}
               {actions}
             </Box>
           ) : null}

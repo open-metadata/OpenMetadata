@@ -54,18 +54,18 @@ def test_mapped_source_matches_ci_targeted_plan(tmp_path: Path) -> None:
         plan.reasons["playwright/e2e/Pages/Lineage/PlatformLineage.spec.ts"]
         == "impact-mapped"
     )
-    assert plan.reasons["playwright/e2e/Flow/Navbar.spec.ts"] == "smoke"
+    assert plan.reasons["playwright/e2e/Features/Dashboards.spec.ts"] == "smoke"
     assert "canary" not in plan.reasons.values()
     assert plan.unmapped_code_files == []
 
 
 def test_changed_spec_is_selected_and_delegated_spec_is_reported_not_run() -> None:
-    changed = f"{UI}playwright/e2e/Pages/Policies.spec.ts"
+    changed = f"{UI}playwright/e2e/Pages/Users.spec.ts"
     delegated = f"{UI}playwright/e2e/Features/KnowledgeGraph.spec.ts"
 
     plan = PLANNER.build_plan(REPO_ROOT, [changed, delegated])
 
-    assert plan.reasons["playwright/e2e/Pages/Policies.spec.ts"] == "changed"
+    assert plan.reasons["playwright/e2e/Pages/Users.spec.ts"] == "changed"
     assert "playwright/e2e/Features/KnowledgeGraph.spec.ts" not in plan.specs
     assert plan.delegated_changed_specs == [
         "playwright/e2e/Features/KnowledgeGraph.spec.ts"

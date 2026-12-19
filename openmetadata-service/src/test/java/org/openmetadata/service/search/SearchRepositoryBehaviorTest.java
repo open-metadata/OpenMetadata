@@ -3,37 +3,53 @@ package org.openmetadata.service.search;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.auth.oauth2.GoogleCredentials;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,11 +57,17 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.MockedConstruction;
@@ -56,20 +78,29 @@ import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
+import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
+import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
+import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.api.search.GlobalSettings;
 import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.configuration.LLMConfiguration;
 import org.openmetadata.schema.configuration.LLMEmbeddingsConfig;
 import org.openmetadata.schema.configuration.LLMEmbeddingsConfig.Provider;
+import org.openmetadata.schema.configuration.LLMGoogleConfig;
+import org.openmetadata.schema.configuration.LLMGoogleEmbeddingConfig;
 import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.data.QueryCostSearchResult;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
@@ -85,36 +116,63 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.UsageDetails;
+import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.search.IndexMappingLoader;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.apps.bundles.searchIndex.BulkConnectionBudget;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkSink;
 import org.openmetadata.service.apps.bundles.searchIndex.ElasticSearchBulkSink;
 import org.openmetadata.service.apps.bundles.searchIndex.IndexingFailureRecorder;
 import org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.EsUtils;
+import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.indexes.DocBuildContext;
+import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.search.indexes.SearchIndex;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageCacheKey;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
+import org.openmetadata.service.search.scripts.SoftDeleteScript;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
+import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
+import org.openmetadata.service.search.vector.ContextMemoryBodyTextContributor;
 import org.openmetadata.service.search.vector.ElasticSearchVectorService;
+import org.openmetadata.service.search.vector.InlineChildChunkAccessRefresh;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
+import org.openmetadata.service.search.vector.VectorDocBuilder;
+import org.openmetadata.service.search.vector.VectorEmbeddingHandler;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchQueryBuilder;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.search.vector.client.GoogleEmbeddingClient;
+import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.util.FullyQualifiedName;
+import org.slf4j.LoggerFactory;
+import os.org.opensearch.client.opensearch._types.ErrorResponse;
+import os.org.opensearch.client.opensearch._types.OpenSearchException;
 
 class SearchRepositoryBehaviorTest {
+  private static final String VERSION_CONFLICT = "version_conflict_engine_exception";
 
+  private static final String GLOBAL_ALIAS = "cluster_" + SearchClient.GLOBAL_SEARCH_ALIAS;
+  private static final String DATA_ASSET_ALIAS = "cluster_" + SearchClient.DATA_ASSET_SEARCH_ALIAS;
   private static final IndexMapping TABLE_MAPPING =
       IndexMapping.builder()
           .indexName("table_search_index")
@@ -225,6 +283,7 @@ class SearchRepositoryBehaviorTest {
           Entity.QUERY);
 
   private SearchClient searchClient;
+  private RecordingEngine engine;
   private SearchIndexFactory searchIndexFactory;
   private SearchRepository repository;
 
@@ -232,6 +291,8 @@ class SearchRepositoryBehaviorTest {
   void setUp() {
     searchClient = mock(SearchClient.class);
     when(searchClient.isClientAvailable()).thenReturn(true);
+    engine = new RecordingEngine();
+    when(searchClient.searchEngine()).thenReturn(engine);
     searchIndexFactory = mock(SearchIndexFactory.class);
     repository =
         newRepository(
@@ -309,7 +370,8 @@ class SearchRepositoryBehaviorTest {
         map.put(entityType, mock(org.openmetadata.service.jdbi3.EntityTimeSeriesRepository.class));
         org.openmetadata.service.search.capability.EntityIndexCapabilityRegistry.register(
             org.openmetadata.service.search.capability.EntityIndexCapability.forTimeSeries(
-                entityType));
+                entityType,
+                Entity.TEST_CASE_RESOLUTION_STATUS.equals(entityType) ? "testCase.deleted" : null));
       }
     } catch (Exception e) {
       throw new RuntimeException("Failed to register mock time-series repositories", e);
@@ -359,12 +421,14 @@ class SearchRepositoryBehaviorTest {
     if (Entity.TABLE.equals(entityType)) {
       descriptors.add(
           new PropagationDescriptor(
-              "tags", PropagationDescriptor.PropagationType.TAG_LABEL_LIST, null));
+                  "tags", PropagationDescriptor.PropagationType.TAG_LABEL_LIST, null)
+              .inheritedTermsOnlyFor(Entity.TABLE_COLUMN));
       descriptors.add(
           new PropagationDescriptor(
-              Entity.FIELD_DATA_PRODUCTS,
-              PropagationDescriptor.PropagationType.ENTITY_REFERENCE_LIST,
-              null));
+                  Entity.FIELD_DATA_PRODUCTS,
+                  PropagationDescriptor.PropagationType.ENTITY_REFERENCE_LIST,
+                  null)
+              .skipping(Entity.TABLE_COLUMN));
       descriptors.add(
           new PropagationDescriptor(
               "certification", PropagationDescriptor.PropagationType.EXTERNAL_HANDLER, null));
@@ -461,6 +525,16 @@ class SearchRepositoryBehaviorTest {
         List.of("di-data-assets-prod_table_search_index", "di-data-assets-prod-di-data-assets-*")) {
       assertEquals(index, diCluster.getIndexOrAliasName(index));
     }
+  }
+
+  @Test
+  void theOwnersMappingIsLookedUpOnTheIndexesAReadReaches() throws IOException {
+    SearchRepository prod = newRepository(Map.of(), "prod");
+    NonNestedOwnerIndexes.Found legacy =
+        new NonNestedOwnerIndexes.Found(Set.of("prod-di-data-assets-legacy-000001"), true);
+    when(searchClient.nonNestedOwnerIndexes("prod-di-data-assets-legacy")).thenReturn(legacy);
+
+    assertEquals(legacy, prod.getNonNestedOwnerIndexes("di-data-assets-legacy"));
   }
 
   @Test
@@ -977,7 +1051,7 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, Map<String, Object>>> updateCaptor =
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
-        .updateChildren(
+        .updateChildrenInBackground(
             eq(List.of("cluster_database")), fieldCaptor.capture(), updateCaptor.capture());
     assertEquals("service.id", fieldCaptor.getValue().getLeft());
     assertEquals("service-id", fieldCaptor.getValue().getRight());
@@ -985,32 +1059,223 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  void propagateInheritedFieldsToChildrenSubmitsNothingWhenTheChangeBuildsNoStatement()
+      throws IOException {
+    doReturn(
+            List.of(
+                new PropagationDescriptor(
+                    "parent", PropagationDescriptor.PropagationType.ENTITY_REFERENCE, null)))
+        .when(Entity.getEntityRepository(Entity.DATABASE_SERVICE))
+        .getSearchPropagationDescriptors();
+    EntityInterface<?> serviceEntity =
+        mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "svc");
+    ChangeDescription changeDescription =
+        changeDescription(List.of(), List.of(), List.of(new FieldChange().withName("parent")));
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DATABASE_SERVICE,
+        "service-id",
+        changeDescription,
+        DATABASE_SERVICE_MAPPING,
+        serviceEntity);
+
+    verify(searchClient, never())
+        .updateChildrenInBackground(anyList(), any(Pair.class), any(Pair.class));
+  }
+
+  @Test
   void propagateInheritedFieldsToChildrenUpdatesDomainChildrenAndDataProductsSeparately()
       throws IOException {
     EntityInterface<?> domainEntity = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+    EntityReference owner = new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER);
+    doReturn(List.of(owner)).when(domainEntity).getOwners();
     ChangeDescription changeDescription =
         changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue(List.of(owner))),
             List.of(),
-            List.of(
-                new FieldChange()
-                    .withName(Entity.FIELD_DISPLAY_NAME)
-                    .withOldValue("Old Domain")
-                    .withNewValue("New Domain")),
             List.of());
 
     repository.propagateInheritedFieldsToChildren(
         Entity.DOMAIN, "domain-id", changeDescription, DOMAIN_MAPPING, domainEntity);
 
+    // The reconciled, synchronous variant: the relabel pass that follows rewrites the same data
+    // products, and two concurrent passes over a document drop one of the writes.
     verify(searchClient)
         .updateChildren(
-            eq(List.of("cluster_domain_search_index")), any(Pair.class), any(Pair.class));
+            eq(List.of("cluster_domain_search_index")),
+            eq("parent.id"),
+            eq(List.of("domain-id")),
+            any(Pair.class));
     verify(searchClient)
         .updateChildren(
-            eq(List.of("cluster_data_product_search_index")), any(Pair.class), any(Pair.class));
+            eq(List.of("cluster_data_product_search_index")),
+            eq("domains.id"),
+            eq(List.of("domain-id")),
+            any(Pair.class));
+  }
+
+  /**
+   * A parent's owner change lists its embedded children from their entity indices by the same
+   * parent match the update-by-query uses, so their chunks can be rewritten.
+   */
+  @Test
+  void anOwnerChangeListsTheChildrenWhoseChunksFollowIt() throws Exception {
+    VectorIndexService vector = vectorSearchOn(repository);
+    EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "svc");
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DATABASE_SERVICE, "service-id", ownersAdded(), DATABASE_SERVICE_MAPPING, service);
+
+    assertEquals(
+        List.of("/cluster_database/_search?scroll=15m&ignore_unavailable=true service.id"),
+        awaitChildListings(vector, 1));
   }
 
   @Test
-  void propagateInheritedFieldsToChildrenSkipsAllChangesForTimeSeriesChildren() throws IOException {
+  void aDomainOwnerChangeListsItsSubDomainsAndDataProducts() throws Exception {
+    VectorIndexService vector = vectorSearchOn(repository);
+    EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
+
+    assertEquals(
+        List.of(
+            "/cluster_domain_search_index/_search?scroll=15m&ignore_unavailable=true parent.id",
+            "/cluster_data_product_search_index/_search?scroll=15m&ignore_unavailable=true"
+                + " domains.id"),
+        awaitChildListings(vector, 2));
+  }
+
+  @Test
+  void aChangeChunksDoNotFilterOnListsNoChildren() throws Exception {
+    VectorIndexService vector = vectorSearchOn(repository);
+    EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+    ChangeDescription described =
+        changeDescription(
+            List.of(),
+            List.of(new FieldChange().withName(Entity.FIELD_DESCRIPTION).withNewValue("new")),
+            List.of());
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DOMAIN, "domain-id", described, DOMAIN_MAPPING, domain);
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
+
+    assertEquals(2, awaitChildListings(vector, 2).size(), "only the owner change lists them");
+  }
+
+  /**
+   * Moving a data product to another domain re-homes its assets, so the chunks of the moved assets
+   * and of the children that inherit their domain follow, as they do for a parent's own change.
+   */
+  @Test
+  void aDataProductDomainMoveRefreshesTheMovedAssetsAndTheirChildren() throws Exception {
+    ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    EntityReference service =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DATABASE_SERVICE);
+    EntityReference table = new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE);
+    EntityReference sales =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.DOMAIN)
+            .withFullyQualifiedName("Sales");
+
+    repository.propagateInheritedDomainsToChildren(List.of(service, table), List.of(sales));
+
+    ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(List.of(service, table), scheduled.getValue().entities());
+    assertEquals(
+        List.of(
+            new ChildChunkAccessRefresh.Children(
+                List.of("cluster_database"),
+                List.of(Entity.DATABASE),
+                "service.id",
+                service.getId().toString())),
+        scheduled.getValue().children());
+  }
+
+  /**
+   * The move runs inside the data product's update transaction. The moved assets' chunks must be
+   * rewritten from what the move committed, not from what the database answered before it did.
+   */
+  @Test
+  void aDataProductMoveRefreshesTheMovedAssetsFromWhatTheMoveCommitted() throws Exception {
+    EntityReference from = new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN);
+    EntityReference to = new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN);
+    UUID orders = UUID.randomUUID();
+    Map<UUID, List<EntityReference>> committedDomains = new ConcurrentHashMap<>();
+    committedDomains.put(orders, List.of(from));
+    List<List<EntityReference>> rewritten = new ArrayList<>();
+    setPrivateField(
+        repository,
+        "childChunkAccess",
+        InlineChildChunkAccessRefresh.recording(
+            (type, ids) ->
+                ids.stream()
+                    .map(id -> new Table().withId(id).withDomains(committedDomains.get(id)))
+                    .toList(),
+            entities -> entities.forEach(entity -> rewritten.add(entity.getDomains()))));
+
+    SearchRepository.beginSearchWriteDeferral();
+    try {
+      repository.propagateInheritedDomainsToChildren(
+          List.of(new EntityReference().withId(orders).withType(Entity.TABLE)), List.of(to));
+      committedDomains.put(orders, List.of(to));
+      SearchRepository.drainSearchWriteDeferred()
+          .forEach(SearchRepository.DeferredSearchWrite::run);
+    } finally {
+      SearchRepository.clearSearchWriteDeferred();
+    }
+
+    assertEquals(List.of(List.of(to)), rewritten);
+  }
+
+  private VectorIndexService vectorSearchOn(SearchRepository target) throws Exception {
+    VectorIndexService vector = mock(VectorIndexService.class);
+    when(vector.executeGenericRequest(anyString(), anyString(), any()))
+        .thenReturn("{\"hits\":{\"hits\":[]}}");
+    setPrivateField(target, "vectorIndexService", vector);
+    target
+        .getSearchConfiguration()
+        .setNaturalLanguageSearch(
+            new NaturalLanguageSearchConfiguration()
+                .withEnabled(true)
+                .withSemanticSearchEnabled(true));
+    return vector;
+  }
+
+  /** Each first child page requested, as its endpoint and the parent field it matches on. */
+  private static List<String> awaitChildListings(VectorIndexService vector, int expected)
+      throws Exception {
+    ArgumentCaptor<String> endpoints = ArgumentCaptor.forClass(String.class);
+    ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
+    verify(vector, timeout(10_000).times(expected))
+        .executeGenericRequest(eq("POST"), endpoints.capture(), bodies.capture());
+    List<String> listings = new ArrayList<>();
+    for (int i = 0; i < endpoints.getAllValues().size(); i++) {
+      JsonNode term =
+          JsonUtils.readTree(bodies.getAllValues().get(i))
+              .at("/query/bool/filter/0/bool/should/0/term");
+      listings.add(endpoints.getAllValues().get(i) + " " + term.fieldNames().next());
+    }
+    return listings;
+  }
+
+  private ChangeDescription ownersAdded() {
+    EntityReference owner = new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER);
+    return changeDescription(
+        List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue(List.of(owner))),
+        List.of(),
+        List.of());
+  }
+
+  @Test
+  void propagateInheritedFieldsToChildrenSkipsNonTagChangesForTimeSeriesChildren()
+      throws IOException {
     IndexMapping timeSeriesOnlyMapping =
         IndexMapping.builder()
             .indexName("test_case_search_index")
@@ -1047,6 +1312,626 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  @SuppressWarnings("unchecked")
+  void propagateInheritedFieldsToChildrenRoutesTagsIntoEmbeddedTimeSeriesTestCase()
+      throws IOException {
+    IndexMapping tableWithTimeSeriesChildren =
+        IndexMapping.builder()
+            .indexName("table_search_index")
+            .alias("table")
+            .childAliases(
+                List.of(
+                    Entity.TEST_CASE_RESOLUTION_STATUS,
+                    Entity.TEST_CASE_RESULT,
+                    Entity.TABLE_COLUMN))
+            .indexMappingFile("/elasticsearch/%s/table_index_mapping.json")
+            .build();
+    EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    TagLabel oldTag =
+        new TagLabel()
+            .withTagFQN("Glossary.Old")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    TagLabel newTag =
+        new TagLabel()
+            .withTagFQN("Glossary.New")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    ChangeDescription changeDescription =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withNewValue(JsonUtils.pojoToJson(List.of(newTag)))),
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withOldValue(JsonUtils.pojoToJson(List.of(oldTag)))));
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.TABLE,
+        table.getId().toString(),
+        changeDescription,
+        tableWithTimeSeriesChildren,
+        table);
+
+    verify(searchClient)
+        .updateChildrenInBackground(
+            eq(List.of("cluster_tableColumn")), any(Pair.class), any(Pair.class));
+    ArgumentCaptor<Pair<String, String>> parentMatchCaptor = ArgumentCaptor.forClass(Pair.class);
+    ArgumentCaptor<Pair<String, Map<String, Object>>> updatesCaptor =
+        ArgumentCaptor.forClass(Pair.class);
+    verify(searchClient)
+        .updateChildren(
+            eq(List.of("cluster_testCaseResolutionStatus", "cluster_testCaseResult")),
+            parentMatchCaptor.capture(),
+            updatesCaptor.capture());
+
+    assertEquals("table.id", parentMatchCaptor.getValue().getKey());
+    assertEquals(table.getId().toString(), parentMatchCaptor.getValue().getValue());
+    String script = updatesCaptor.getValue().getKey();
+    assertTrue(script.contains("ctx._source.testCase.tags"));
+    assertTrue(script.contains("params.tagAdded"));
+    assertTrue(script.contains("params.tagDeleted"));
+    assertTrue(script.contains(TagLabel.LabelType.DERIVED.value()));
+    assertFalse(
+        script.contains(TagLabel.LabelType.PROPAGATED.value()),
+        "a lineage-propagated label belongs to the child and must not be removed");
+    assertFalse(
+        script.contains("ctx._source.classificationTags"),
+        "the root-tag re-separation script is invalid for time-series mappings");
+
+    Map<String, Object> params = updatesCaptor.getValue().getValue();
+    assertEquals(Set.of("tagAdded", "tagDeleted"), params.keySet());
+    assertTrue(
+        ((List<TagLabel>) params.get("tagAdded"))
+            .stream().allMatch(tag -> tag.getLabelType() == TagLabel.LabelType.DERIVED));
+    assertTrue(
+        ((List<TagLabel>) params.get("tagDeleted"))
+            .stream().allMatch(tag -> tag.getLabelType() == TagLabel.LabelType.DERIVED));
+  }
+
+  /**
+   * A tags-only change must leave the column documents to the tag cascade alone. Running the
+   * inherited-field update as well put two update-by-query operations on the same documents
+   * milliseconds apart; both are submitted with {@code conflicts=proceed}, so whichever lost the
+   * version race was skipped silently, and the tag write was usually the loser.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void tableTagOnlyChangeLeavesColumnDocsToTheTagCascade() throws Exception {
+    SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    Table table = mock(Table.class);
+    UUID tableId = UUID.randomUUID();
+    EntityReference tableRef =
+        new EntityReference().withId(tableId).withType(Entity.TABLE).withName("orders");
+    when(table.getEntityReference()).thenReturn(tableRef);
+    when(table.getId()).thenReturn(tableId);
+    when(table.getName()).thenReturn("orders");
+    when(table.getFullyQualifiedName()).thenReturn("svc.db.schema.orders");
+
+    TagLabel tag =
+        new TagLabel()
+            .withTagFQN("Glossary.Revenue")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    ChangeDescription tagChange =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withNewValue(JsonUtils.pojoToJson(List.of(tag)))),
+            List.of(),
+            List.of());
+
+    try (MockedStatic<SearchUtils> search =
+        mockStatic(SearchUtils.class, Mockito.CALLS_REAL_METHODS)) {
+      search.when(SearchUtils::isAccessControlEnabled).thenReturn(false);
+      invokePrivateMethod(
+          repo,
+          "syncTableColumns",
+          new Class<?>[] {Table.class, ChangeDescription.class},
+          table,
+          tagChange);
+    }
+    repo.propagateInheritedFieldsToChildren(
+        Entity.TABLE, tableId.toString(), tagChange, TABLE_MAPPING, table);
+
+    verify(searchClient, never()).deleteEntityByFields(anyList(), anyList());
+    verify(searchClient, never()).createEntities(anyString(), anyList());
+    verify(searchClient, never())
+        .updateChildren(
+            eq(List.of("cluster_column_search_index")),
+            eq(new ImmutablePair<>("table.id", tableId.toString())),
+            argThat(update -> SearchClient.DEFAULT_UPDATE_SCRIPT.equals(update.getKey())));
+
+    ArgumentCaptor<Pair<String, Map<String, Object>>> tagUpdateCaptor =
+        ArgumentCaptor.forClass(Pair.class);
+    verify(searchClient)
+        .updateChildrenInBackground(
+            eq(List.of("cluster_tableColumn")),
+            eq(new ImmutablePair<>("table.id", tableId.toString())),
+            tagUpdateCaptor.capture());
+    assertTrue(tagUpdateCaptor.getValue().getKey().contains("ctx._source.tags"));
+    List<TagLabel> inheritedTags =
+        (List<TagLabel>) tagUpdateCaptor.getValue().getValue().get("tagAdded");
+    assertEquals(1, inheritedTags.size());
+    assertEquals(TagLabel.LabelType.DERIVED, inheritedTags.getFirst().getLabelType());
+  }
+
+  /**
+   * Under search access control a column entry's policyTags carry its table's tags, which the tag
+   * cascade does not maintain, so a tags-only change rebuilds the entries.
+   */
+  @Test
+  void tableTagOnlyChangeRebuildsColumnDocsUnderSearchAccessControl() throws Exception {
+    SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    UUID tableId = UUID.randomUUID();
+    Table table =
+        new Table()
+            .withId(tableId)
+            .withName("orders")
+            .withFullyQualifiedName("svc.db.schema.orders")
+            .withColumns(
+                List.of(
+                    new Column()
+                        .withName("amount")
+                        .withFullyQualifiedName("svc.db.schema.orders.amount")
+                        .withDataType(ColumnDataType.INT)))
+            .withTags(List.of(new TagLabel().withTagFQN("PII.Sensitive")));
+    ChangeDescription tagChange =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_TAGS).withNewValue("[]")),
+            List.of(),
+            List.of());
+
+    try (MockedStatic<SearchUtils> search =
+        mockStatic(SearchUtils.class, Mockito.CALLS_REAL_METHODS)) {
+      search.when(SearchUtils::isAccessControlEnabled).thenReturn(true);
+      invokePrivateMethod(
+          repo,
+          "syncTableColumns",
+          new Class<?>[] {Table.class, ChangeDescription.class},
+          table,
+          tagChange);
+    }
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<Map<String, String>>> docs = ArgumentCaptor.forClass(List.class);
+    verify(searchClient).createEntities(eq("cluster_column_search_index"), docs.capture());
+    JsonNode columnDoc = JsonUtils.readTree(docs.getValue().getFirst().values().iterator().next());
+    assertEquals("PII.Sensitive", columnDoc.path("policyTags").path(0).asText());
+  }
+
+  /**
+   * A tags change made together with another field rebuilds the column documents rather than
+   * running the inherited-field update next to the tag cascade: those two would write different
+   * fields of the same documents at once, and conflicts=proceed drops whichever loses. The rebuilt
+   * documents carry the table's term already.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void tableTagChangeMixedWithAnotherFieldRebuildsTheColumnDocs() throws Exception {
+    SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    UUID tableId = UUID.randomUUID();
+    TagLabel term =
+        new TagLabel()
+            .withTagFQN("Glossary.Revenue")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    Table table =
+        new Table()
+            .withId(tableId)
+            .withName("orders")
+            .withFullyQualifiedName("svc.db.schema.orders")
+            .withTags(List.of(term))
+            .withColumns(
+                List.of(
+                    new Column()
+                        .withName("amount")
+                        .withFullyQualifiedName("svc.db.schema.orders.amount")));
+    ChangeDescription tagAndDescriptionChange =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withNewValue(JsonUtils.pojoToJson(List.of(term)))),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_DESCRIPTION)
+                    .withOldValue("old")
+                    .withNewValue("new")),
+            List.of());
+
+    invokePrivateMethod(
+        repo,
+        "syncTableColumns",
+        new Class<?>[] {Table.class, ChangeDescription.class},
+        table,
+        tagAndDescriptionChange);
+
+    verify(searchClient)
+        .deleteEntityByFields(
+            eq(List.of("cluster_column_search_index")),
+            eq(List.of(new ImmutablePair<>("table.id", tableId.toString()))));
+    verify(searchClient, never())
+        .updateChildren(
+            eq(List.of("cluster_column_search_index")),
+            any(Pair.class),
+            argThat(update -> SearchClient.DEFAULT_UPDATE_SCRIPT.equals(update.getKey())));
+    ArgumentCaptor<List<Map<String, String>>> docsCaptor = ArgumentCaptor.forClass(List.class);
+    verify(searchClient).createEntities(eq("cluster_column_search_index"), docsCaptor.capture());
+    JsonNode columnDoc =
+        JsonUtils.readTree(docsCaptor.getValue().getFirst().values().iterator().next());
+    assertEquals("Glossary.Revenue", columnDoc.path("tags").path(0).path("tagFQN").asText());
+    assertEquals(
+        TagLabel.LabelType.DERIVED.value(),
+        columnDoc.path("tags").path(0).path("labelType").asText());
+  }
+
+  /**
+   * A column cannot be followed, so a follow or unfollow of its table writes nothing to the column
+   * documents. They used to copy the table's followers, which listed the columns among a user's
+   * followed assets and rewrote every column document on each follow.
+   */
+  @Test
+  void tableFollowOnlyChangeLeavesColumnDocsAlone() throws Exception {
+    SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    EntityReference follower =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER);
+    Table table = followedTableWithOneColumn(follower);
+
+    invokePrivateMethod(
+        repo,
+        "syncTableColumns",
+        new Class<?>[] {Table.class, ChangeDescription.class},
+        table,
+        changeDescription(
+            List.of(
+                new FieldChange().withName(Entity.FIELD_FOLLOWERS).withNewValue(List.of(follower))),
+            List.of(),
+            List.of()));
+
+    verify(searchClient, never()).updateChildren(anyList(), any(Pair.class), any(Pair.class));
+    verify(searchClient, never()).deleteEntityByFields(anyList(), anyList());
+    verify(searchClient, never()).createEntities(anyString(), anyList());
+  }
+
+  /** The inherited fields a table change writes to its column documents leave out followers. */
+  @Test
+  @SuppressWarnings("unchecked")
+  void tableColumnsInheritedFieldUpdateCarriesNoFollowers() throws Exception {
+    SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    Table table =
+        followedTableWithOneColumn(
+            new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER));
+
+    invokePrivateMethod(
+        repo,
+        "syncTableColumns",
+        new Class<?>[] {Table.class, ChangeDescription.class},
+        table,
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_DESCRIPTION)
+                    .withOldValue("old")
+                    .withNewValue("new")),
+            List.of()));
+
+    ArgumentCaptor<Pair<String, Map<String, Object>>> update = ArgumentCaptor.forClass(Pair.class);
+    verify(searchClient)
+        .updateChildren(
+            eq(List.of("cluster_column_search_index")),
+            eq(new ImmutablePair<>("table.id", table.getId().toString())),
+            update.capture());
+    assertTrue(update.getValue().getValue().containsKey("table"));
+    assertFalse(update.getValue().getValue().containsKey(Entity.FIELD_FOLLOWERS));
+  }
+
+  private static Table followedTableWithOneColumn(EntityReference follower) {
+    return new Table()
+        .withId(UUID.randomUUID())
+        .withName("orders")
+        .withFullyQualifiedName("svc.db.schema.orders")
+        .withFollowers(List.of(follower))
+        .withColumns(
+            List.of(
+                new Column()
+                    .withName("amount")
+                    .withFullyQualifiedName("svc.db.schema.orders.amount")));
+  }
+
+  @Test
+  void retryPropagationDropsTagDeltaThatNoLongerMatchesTheParent() throws IOException {
+    EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    TagLabel removedAfterQueuedAdd =
+        new TagLabel()
+            .withTagFQN("Glossary.Removed")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    TagLabel readdedAfterQueuedDelete =
+        new TagLabel()
+            .withTagFQN("Glossary.Readded")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    when(table.getTags()).thenReturn(List.of(readdedAfterQueuedDelete));
+    ChangeDescription staleDelta =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withNewValue(List.of(removedAfterQueuedAdd))),
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withOldValue(List.of(readdedAfterQueuedDelete))));
+
+    replay(table, table, staleDelta);
+
+    verify(searchClient, never()).updateChildren(any(List.class), any(Pair.class), any(Pair.class));
+    verify(searchClient, never())
+        .updateChildrenInBackground(any(List.class), any(Pair.class), any(Pair.class));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void aReplayCarriesTheParentsOwnersAsTheyAreWhenItIsBuilt() throws IOException {
+    UUID tableId = UUID.randomUUID();
+    EntityInterface<?> loadedBeforeTheCascade = mockEntity(Entity.TABLE, tableId, "orders");
+    EntityReference ownerBeforeTheCascade =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER);
+    when(loadedBeforeTheCascade.getOwners()).thenReturn(List.of(ownerBeforeTheCascade));
+    EntityInterface<?> current = mockEntity(Entity.TABLE, tableId, "orders");
+    EntityReference currentOwner =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER);
+    when(current.getOwners()).thenReturn(List.of(currentOwner));
+
+    replay(
+        loadedBeforeTheCascade,
+        current,
+        changeDescription(
+            List.of(), List.of(new FieldChange().withName(Entity.FIELD_OWNERS)), List.of()));
+
+    ArgumentCaptor<Pair<String, Map<String, Object>>> updates = ArgumentCaptor.forClass(Pair.class);
+    verify(searchClient)
+        .updateChildrenInBackground(
+            eq(List.of("cluster_tableColumn")), any(Pair.class), updates.capture());
+    assertEquals(
+        List.of(currentOwner.getId()),
+        ((List<EntityReference>) updates.getValue().getValue().get("updatedOwners"))
+            .stream().map(EntityReference::getId).toList());
+  }
+
+  @Test
+  void aReplayOfAParentDeletedSinceItWasQueuedSendsNothing() throws IOException {
+    UUID tableId = UUID.randomUUID();
+    EntityInterface<?> table = mockEntity(Entity.TABLE, tableId, "orders");
+    when(table.getOwners())
+        .thenReturn(List.of(new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER)));
+
+    replay(
+        table,
+        null,
+        changeDescription(
+            List.of(), List.of(new FieldChange().withName(Entity.FIELD_OWNERS)), List.of()));
+
+    verify(searchClient, never())
+        .updateChildrenInBackground(any(List.class), any(Pair.class), any(Pair.class));
+  }
+
+  @Test
+  void aDisplayNameTheParentChangedAgainIsNotReplayedFromTheQueuedChange() throws IOException {
+    UUID tableId = UUID.randomUUID();
+    EntityInterface<?> current = mockEntity(Entity.TABLE, tableId, "orders");
+    when(current.getDisplayName()).thenReturn("Newer Orders");
+
+    replay(
+        current,
+        current,
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_DISPLAY_NAME)
+                    .withOldValue("Orders")
+                    .withNewValue("Queued Orders")),
+            List.of()));
+
+    verify(searchClient, never())
+        .updateChildrenInBackground(any(List.class), any(Pair.class), any(Pair.class));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void aDisplayNameTheParentStillHasIsReplayed() throws IOException {
+    UUID tableId = UUID.randomUUID();
+    EntityInterface<?> current = mockEntity(Entity.TABLE, tableId, "orders");
+    when(current.getDisplayName()).thenReturn("Queued Orders");
+
+    replay(
+        current,
+        current,
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_DISPLAY_NAME)
+                    .withOldValue("Orders")
+                    .withNewValue("Queued Orders")),
+            List.of()));
+
+    ArgumentCaptor<Pair<String, Map<String, Object>>> updates = ArgumentCaptor.forClass(Pair.class);
+    verify(searchClient)
+        .updateChildrenInBackground(
+            eq(List.of("cluster_tableColumn")), any(Pair.class), updates.capture());
+    assertEquals("Queued Orders", updates.getValue().getValue().get(Entity.FIELD_DISPLAY_NAME));
+  }
+
+  @Test
+  void aChildIndexThatCouldNotBeRefreshedBeforeAReplayIsLoggedAsAWarning() throws IOException {
+    UUID tableId = UUID.randomUUID();
+    EntityInterface<?> table = mockEntity(Entity.TABLE, tableId, "orders");
+    when(table.getOwners())
+        .thenReturn(List.of(new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER)));
+    doThrow(new IOException("refresh refused"))
+        .when(searchClient)
+        .refreshIndex("cluster_tableColumn");
+    Logger logger = (Logger) LoggerFactory.getLogger(SearchRepository.class);
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      replay(
+          table,
+          table,
+          changeDescription(
+              List.of(), List.of(new FieldChange().withName(Entity.FIELD_OWNERS)), List.of()));
+
+      assertTrue(
+          appender.list.stream()
+              .anyMatch(
+                  event ->
+                      event.getLevel() == Level.WARN
+                          && event.getFormattedMessage().contains("cluster_tableColumn")),
+          appender.list.toString());
+    } finally {
+      logger.detachAppender(appender);
+    }
+  }
+
+  @Test
+  void aPropagationScriptLeavesAChildItWouldNotChangeUnwritten() throws Exception {
+    EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    when(table.getOwners())
+        .thenReturn(List.of(new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER)));
+
+    String script =
+        invokeGetInheritedFieldChanges(
+                changeDescription(
+                    List.of(), List.of(new FieldChange().withName(Entity.FIELD_OWNERS)), List.of()),
+                table)
+            .getKey();
+
+    assertTrue(script.contains("ctx.op = 'noop'"), script);
+    assertTrue(script.contains("ctx._source.get('owners')"), script);
+  }
+
+  // Replays a queued change the way the retry worker does: the worker passes the parent it loaded
+  // before reindexing the children, and the parent read again from the database is current.
+  private void replay(
+      EntityInterface<?> passed, EntityInterface<?> current, ChangeDescription change)
+      throws IOException {
+    UUID id = passed.getId();
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      if (current == null) {
+        entities
+            .when(
+                () ->
+                    Entity.getEntity(
+                        eq(Entity.TABLE), eq(id), anyString(), eq(Include.ALL), eq(false)))
+            .thenThrow(EntityNotFoundException.byMessage("gone"));
+      } else {
+        entities
+            .when(
+                () ->
+                    Entity.getEntity(
+                        eq(Entity.TABLE), eq(id), anyString(), eq(Include.ALL), eq(false)))
+            .thenReturn(current);
+      }
+      repository.propagateEntityAfterRetry(passed, change);
+    }
+  }
+
+  @Test
+  void aReplayedPropagationRefreshesTheChildIndexItRewritesFirst() throws IOException {
+    EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    TagLabel currentTag =
+        new TagLabel()
+            .withTagFQN("Glossary.Current")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    when(table.getTags()).thenReturn(List.of(currentTag));
+
+    replay(
+        table,
+        table,
+        changeDescription(
+            List.of(
+                new FieldChange().withName(Entity.FIELD_TAGS).withNewValue(List.of(currentTag))),
+            List.of(),
+            List.of()));
+
+    InOrder replay = inOrder(searchClient);
+    replay.verify(searchClient).refreshIndex("cluster_tableColumn");
+    replay
+        .verify(searchClient)
+        .updateChildrenInBackground(
+            eq(List.of("cluster_tableColumn")), any(Pair.class), any(Pair.class));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void retryPropagationKeepsOnlyTagDeltaConsistentWithTheParent() throws IOException {
+    EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    TagLabel currentTag =
+        new TagLabel()
+            .withTagFQN("Glossary.Current")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    TagLabel removedTag =
+        new TagLabel()
+            .withTagFQN("Glossary.Removed")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    TagLabel staleAdd =
+        new TagLabel()
+            .withTagFQN("Glossary.StaleAdd")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    when(table.getTags()).thenReturn(List.of(currentTag));
+    ChangeDescription queuedDelta =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withNewValue(List.of(currentTag, staleAdd))),
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withOldValue(List.of(removedTag, currentTag))));
+
+    replay(table, table, queuedDelta);
+
+    ArgumentCaptor<Pair<String, Map<String, Object>>> updatesCaptor =
+        ArgumentCaptor.forClass(Pair.class);
+    verify(searchClient)
+        .updateChildrenInBackground(
+            eq(List.of("cluster_tableColumn")), any(Pair.class), updatesCaptor.capture());
+    Map<String, Object> params = updatesCaptor.getValue().getValue();
+    assertEquals(
+        List.of("Glossary.Current"),
+        ((List<TagLabel>) params.get("tagAdded")).stream().map(TagLabel::getTagFQN).toList());
+    assertEquals(
+        List.of("Glossary.Removed"),
+        ((List<TagLabel>) params.get("tagDeleted")).stream().map(TagLabel::getTagFQN).toList());
+  }
+
+  @Test
   void propagateInheritedFieldsToChildrenOnlyTargetsNonTimeSeriesChildren() throws IOException {
     EntityInterface<?> testCase = mockEntity(Entity.TEST_CASE, UUID.randomUUID(), "test_case");
     when(testCase.getOwners())
@@ -1079,13 +1964,121 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, Map<String, Object>>> updatesCaptor =
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
-        .updateChildren(targetsCaptor.capture(), any(Pair.class), updatesCaptor.capture());
+        .updateChildrenInBackground(
+            targetsCaptor.capture(), any(Pair.class), updatesCaptor.capture());
 
     assertEquals(List.of("cluster_tableColumn"), targetsCaptor.getValue());
     String entityChildScript = updatesCaptor.getValue().getLeft();
     assertTrue(entityChildScript.contains(Entity.FIELD_OWNERS));
     assertTrue(entityChildScript.contains(Entity.FIELD_DOMAINS));
     assertTrue(entityChildScript.contains(Entity.FIELD_DISPLAY_NAME));
+  }
+
+  @Test
+  void propagateInheritedFieldsToChildrenKeepsTableClassificationTagsOffColumnEntries()
+      throws IOException {
+    IndexMapping tableWithTestCases =
+        IndexMapping.builder()
+            .indexName("table_search_index")
+            .alias("table")
+            .childAliases(List.of(Entity.TEST_CASE, Entity.TABLE_COLUMN))
+            .indexMappingFile("/elasticsearch/%s/table_index_mapping.json")
+            .build();
+    EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    when(table.getOwners())
+        .thenReturn(List.of(new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER)));
+    TagLabel tag =
+        new TagLabel()
+            .withTagFQN("PII.Sensitive")
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    ChangeDescription changeDescription =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withNewValue(JsonUtils.pojoToJson(List.of(tag))),
+                new FieldChange().withName(Entity.FIELD_OWNERS)),
+            List.of(),
+            List.of());
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.TABLE, table.getId().toString(), changeDescription, tableWithTestCases, table);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<String>> targetsCaptor = ArgumentCaptor.forClass(List.class);
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Pair<String, Map<String, Object>>> updatesCaptor =
+        ArgumentCaptor.forClass(Pair.class);
+    verify(searchClient, times(2))
+        .updateChildrenInBackground(
+            targetsCaptor.capture(), any(Pair.class), updatesCaptor.capture());
+    Map<List<String>, Map<String, Object>> paramsByTargets = new HashMap<>();
+    for (int i = 0; i < targetsCaptor.getAllValues().size(); i++) {
+      paramsByTargets.put(
+          targetsCaptor.getAllValues().get(i), updatesCaptor.getAllValues().get(i).getRight());
+    }
+    Map<String, Object> testCaseParams = paramsByTargets.get(List.of("cluster_testCase"));
+    Map<String, Object> columnParams = paramsByTargets.get(List.of("cluster_tableColumn"));
+    assertTrue(testCaseParams.containsKey("tagAdded"));
+    assertTrue(testCaseParams.containsKey("updatedOwners"));
+    assertFalse(columnParams.containsKey("tagAdded"));
+    assertTrue(columnParams.containsKey("updatedOwners"));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void propagateInheritedFieldsToChildrenSendsColumnEntriesOnlyTheTermsTheyInherit()
+      throws IOException {
+    IndexMapping tableWithTestCases =
+        IndexMapping.builder()
+            .indexName("table_search_index")
+            .alias("table")
+            .childAliases(List.of(Entity.TEST_CASE, Entity.TABLE_COLUMN))
+            .indexMappingFile("/elasticsearch/%s/table_index_mapping.json")
+            .build();
+    EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    TagLabel classificationTag =
+        new TagLabel()
+            .withTagFQN("PII.Sensitive")
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    TagLabel term =
+        new TagLabel()
+            .withTagFQN("Glossary.Revenue")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    ChangeDescription changeDescription =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withNewValue(JsonUtils.pojoToJson(List.of(classificationTag, term)))),
+            List.of(),
+            List.of());
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.TABLE, table.getId().toString(), changeDescription, tableWithTestCases, table);
+
+    ArgumentCaptor<List<String>> targetsCaptor = ArgumentCaptor.forClass(List.class);
+    ArgumentCaptor<Pair<String, Map<String, Object>>> updatesCaptor =
+        ArgumentCaptor.forClass(Pair.class);
+    verify(searchClient, times(2))
+        .updateChildrenInBackground(
+            targetsCaptor.capture(), any(Pair.class), updatesCaptor.capture());
+    Map<List<String>, List<TagLabel>> addedByTargets = new HashMap<>();
+    for (int i = 0; i < targetsCaptor.getAllValues().size(); i++) {
+      addedByTargets.put(
+          targetsCaptor.getAllValues().get(i),
+          (List<TagLabel>) updatesCaptor.getAllValues().get(i).getRight().get("tagAdded"));
+    }
+    assertEquals(
+        List.of("PII.Sensitive", "Glossary.Revenue"),
+        addedByTargets.get(List.of("cluster_testCase")).stream().map(TagLabel::getTagFQN).toList());
+    List<TagLabel> columnTags = addedByTargets.get(List.of("cluster_tableColumn"));
+    assertEquals(
+        List.of("Glossary.Revenue"), columnTags.stream().map(TagLabel::getTagFQN).toList());
+    assertEquals(TagLabel.LabelType.DERIVED, columnTags.getFirst().getLabelType());
   }
 
   @Test
@@ -1117,7 +2110,8 @@ class SearchRepositoryBehaviorTest {
 
     @SuppressWarnings("unchecked")
     ArgumentCaptor<List<String>> targetsCaptor = ArgumentCaptor.forClass(List.class);
-    verify(searchClient).updateChildren(targetsCaptor.capture(), any(Pair.class), any(Pair.class));
+    verify(searchClient)
+        .updateChildrenInBackground(targetsCaptor.capture(), any(Pair.class), any(Pair.class));
 
     assertEquals(
         List.of("cluster_unregisteredChild", "cluster_tableColumn"), targetsCaptor.getValue());
@@ -1131,6 +2125,120 @@ class SearchRepositoryBehaviorTest {
 
     verify(searchClient)
         .deleteEntityByFQNPrefix("cluster_table_search_index", "svc.db.schema.orders");
+  }
+
+  @Test
+  void whileAnyServerReindexesAnEntityItsLiveWritesReachTheLiveAndTheStagedIndex()
+      throws IOException {
+    String staged = "cluster_table_search_index_rebuild_1797000000000";
+    EntityInterface<?> entity = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+
+    repository.syncClusterStagedIndices(Map.of(Entity.TABLE, staged));
+    repository.deleteEntityByFQNPrefix(entity);
+
+    assertEquals(
+        List.of("cluster_table_search_index", staged),
+        repository.getWriteIndexNames(TABLE_MAPPING));
+    assertEquals(
+        List.of("cluster_table_search_index", staged),
+        repository.getWriteFanoutTargets("cluster_table_search_index"));
+    verify(searchClient)
+        .deleteEntityByFQNPrefix("cluster_table_search_index", "svc.db.schema.orders");
+    verify(searchClient).deleteEntityByFQNPrefix(staged, "svc.db.schema.orders");
+
+    repository.syncClusterStagedIndices(Map.of());
+
+    assertEquals(
+        List.of("cluster_table_search_index"), repository.getWriteIndexNames(TABLE_MAPPING));
+  }
+
+  /**
+   * A staged index carries no alias until it is promoted, so an update-by-query rooted on the
+   * global alias alone missed it, and a tag removed while the reindex ran came back on promotion.
+   */
+  @Test
+  void anUpdateByQueryOnTheGlobalAliasAlsoReachesTheIndexesBeingRebuilt() throws IOException {
+    String staged = "cluster_table_search_index_rebuild_1797000000000";
+    repository.syncClusterStagedIndices(Map.of(Entity.TABLE, staged));
+
+    repository.deleteRelationshipFromSearch(UUID.randomUUID(), UUID.randomUUID());
+
+    verify(searchClient)
+        .updateChildren(eq(List.of(GLOBAL_ALIAS, staged)), any(Pair.class), any(Pair.class));
+  }
+
+  /**
+   * A child cascade reaches the child type's own staged index, never every one: a script written
+   * for column documents must not run on a staged table index another server is building.
+   */
+  @Test
+  void aChildCascadeReachesOnlyTheChildTypesOwnStagedIndex() throws IOException {
+    SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    String stagedColumns = "cluster_column_search_index_rebuild_1797000000000";
+    repo.syncClusterStagedIndices(
+        Map.of(
+            Entity.TABLE,
+            "cluster_table_search_index_rebuild_1797000000000",
+            Entity.TABLE_COLUMN,
+            stagedColumns));
+    Table table = mock(Table.class);
+    UUID tableId = UUID.randomUUID();
+    when(table.getId()).thenReturn(tableId);
+    when(table.getEntityReference())
+        .thenReturn(new EntityReference().withId(tableId).withType(Entity.TABLE));
+    when(table.getCertification())
+        .thenReturn(
+            new AssetCertification()
+                .withTagLabel(new TagLabel().withName("Gold").withTagFQN("Certification.Gold")));
+
+    try (MockedStatic<SettingsCache> settingsCache = columnIndexing(true)) {
+      repo.propagateCertificationTags(
+          Entity.TABLE,
+          table,
+          changeDescription(
+              List.of(),
+              List.of(
+                  new FieldChange()
+                      .withName("certification")
+                      .withOldValue("{}")
+                      .withNewValue("{}")),
+              List.of()));
+    }
+
+    verify(searchClient)
+        .updateChildren(
+            eq(List.of("cluster_tableColumn", stagedColumns)), any(Pair.class), any(Pair.class));
+  }
+
+  @Test
+  void aRecordedStagedIndexThatIsNotARebuildOfTheEntitysIndexIsNeverWrittenTo() {
+    repository.syncClusterStagedIndices(Map.of(Entity.TABLE, "cluster_user_search_index"));
+
+    assertEquals(
+        List.of("cluster_table_search_index"), repository.getWriteIndexNames(TABLE_MAPPING));
+  }
+
+  @Test
+  void aStagedIndexThisServerRetiredIsNotWrittenToAgainBecauseTheJobStillListsIt() {
+    String staged = "cluster_table_search_index_rebuild_1797000000000";
+    repository.registerStagedIndex(Entity.TABLE, staged);
+    repository.unregisterStagedIndex(Entity.TABLE, staged);
+
+    repository.syncClusterStagedIndices(Map.of(Entity.TABLE, staged));
+
+    assertEquals(
+        List.of("cluster_table_search_index"), repository.getWriteIndexNames(TABLE_MAPPING));
+  }
+
+  @Test
+  void stagedIndexesReadFromTheJobStopRoutingOnceTheyAreThirtySecondsOld() {
+    SearchRepository.ClusterStagedIndices read =
+        new SearchRepository.ClusterStagedIndices(Map.of("canonical", "staged"), 1_000);
+
+    assertEquals(Map.of("canonical", "staged"), read.current(1_000 + 30_000));
+    assertEquals(Map.of(), read.current(1_000 + 30_001));
   }
 
   @Test
@@ -1160,7 +2268,7 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void propagateGlossaryTagsMarksPropagatedTagsAsDerived() {
+  void propagateGlossaryTagsMarksPropagatedTagsAsDerived() throws IOException {
     TagLabel tagLabel =
         new TagLabel()
             .withTagFQN("Glossary.Term")
@@ -1181,15 +2289,14 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, Map<String, Object>>> updateCaptor =
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
-        .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS), any(Pair.class), updateCaptor.capture());
+        .updateChildren(eq(List.of(GLOBAL_ALIAS)), any(Pair.class), updateCaptor.capture());
     @SuppressWarnings("unchecked")
     List<TagLabel> propagated = (List<TagLabel>) updateCaptor.getValue().getRight().get("tagAdded");
     assertEquals(TagLabel.LabelType.DERIVED, propagated.getFirst().getLabelType());
   }
 
   @Test
-  void propagateGlossaryTagsMarksDeletedTagsAsDerived() {
+  void propagateGlossaryTagsMarksDeletedTagsAsDerived() throws IOException {
     TagLabel tagLabel =
         new TagLabel()
             .withTagFQN("Glossary.Term")
@@ -1210,15 +2317,14 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, Map<String, Object>>> updateCaptor =
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
-        .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS), any(Pair.class), updateCaptor.capture());
+        .updateChildren(eq(List.of(GLOBAL_ALIAS)), any(Pair.class), updateCaptor.capture());
     @SuppressWarnings("unchecked")
     List<TagLabel> deleted = (List<TagLabel>) updateCaptor.getValue().getRight().get("tagDeleted");
     assertEquals(TagLabel.LabelType.DERIVED, deleted.getFirst().getLabelType());
   }
 
   @Test
-  void propagateCertificationTagsUpdatesDataAssetsForCertificationTags() {
+  void propagateCertificationTagsUpdatesDataAssetsForCertificationTags() throws IOException {
     Tag tag = mock(Tag.class);
     when(tag.getClassification())
         .thenReturn(new EntityReference().withFullyQualifiedName("Certification"));
@@ -1231,7 +2337,7 @@ class SearchRepositoryBehaviorTest {
         Entity.TAG, tag, changeDescription(List.of(), List.of(), List.of()));
 
     verify(searchClient)
-        .updateChildren(eq(SearchClient.DATA_ASSET_SEARCH_ALIAS), any(Pair.class), any(Pair.class));
+        .updateChildren(eq(List.of(DATA_ASSET_ALIAS)), any(Pair.class), any(Pair.class));
   }
 
   @Test
@@ -1309,7 +2415,7 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void propagateCertificationTagsUsesOldFqnWhenTagRenamed() {
+  void propagateCertificationTagsUsesOldFqnWhenTagRenamed() throws IOException {
     Tag tag = mock(Tag.class);
     when(tag.getClassification())
         .thenReturn(new EntityReference().withFullyQualifiedName("Certification"));
@@ -1327,8 +2433,7 @@ class SearchRepositoryBehaviorTest {
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Pair<String, String>> keyCaptor = ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
-        .updateChildren(
-            eq(SearchClient.DATA_ASSET_SEARCH_ALIAS), keyCaptor.capture(), any(Pair.class));
+        .updateChildren(eq(List.of(DATA_ASSET_ALIAS)), keyCaptor.capture(), any(Pair.class));
     assertEquals("Certification.Gold", keyCaptor.getValue().getRight());
   }
 
@@ -1426,7 +2531,7 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void propagateCertificationTagsUsesQuotedOldNameWhenTagHasNoParentFqn() {
+  void propagateCertificationTagsUsesQuotedOldNameWhenTagHasNoParentFqn() throws IOException {
     Tag tag = mock(Tag.class);
     when(tag.getClassification())
         .thenReturn(new EntityReference().withFullyQualifiedName("Certification"));
@@ -1444,8 +2549,7 @@ class SearchRepositoryBehaviorTest {
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Pair<String, String>> keyCaptor = ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
-        .updateChildren(
-            eq(SearchClient.DATA_ASSET_SEARCH_ALIAS), keyCaptor.capture(), any(Pair.class));
+        .updateChildren(eq(List.of(DATA_ASSET_ALIAS)), keyCaptor.capture(), any(Pair.class));
     assertEquals("OldName", keyCaptor.getValue().getRight());
   }
 
@@ -1479,7 +2583,7 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void deleteEntityIndexRemovesTagReferencesFromChildren() {
+  void deleteEntityIndexRemovesTagReferencesFromChildren() throws IOException {
     EntityInterface<?> tag = mockEntity(Entity.TAG, UUID.randomUUID(), "revenue");
     when(tag.getFullyQualifiedName()).thenReturn("Glossary.Revenue");
 
@@ -1487,7 +2591,7 @@ class SearchRepositoryBehaviorTest {
 
     verify(searchClient)
         .updateChildren(
-            SearchClient.GLOBAL_SEARCH_ALIAS,
+            List.of(GLOBAL_ALIAS),
             new org.apache.commons.lang3.tuple.ImmutablePair<>("tags.tagFQN", "Glossary.Revenue"),
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
                 SearchClient.REMOVE_TAGS_CHILDREN_SCRIPT, Map.of("fqn", "Glossary.Revenue")));
@@ -1657,12 +2761,13 @@ class SearchRepositoryBehaviorTest {
             Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
     AggregationRequest aggregation = new AggregationRequest().withIndex("column_search_index");
 
+    SubjectContext reader = reader();
     Response search;
     Response aggregate;
     try (MockedStatic<SettingsCache> settingsCache = columnIndexing(false)) {
-      search = repo.search(new SearchRequest().withIndex(Entity.TABLE_COLUMN), null);
-      aggregate = repo.aggregate(aggregation);
-      repo.search(new SearchRequest().withIndex(Entity.TABLE), null);
+      search = repo.search(new SearchRequest().withIndex(Entity.TABLE_COLUMN), reader);
+      aggregate = repo.aggregate(aggregation, reader);
+      repo.search(new SearchRequest().withIndex(Entity.TABLE), reader);
     }
 
     for (Response response : List.of(search, aggregate)) {
@@ -1671,10 +2776,12 @@ class SearchRepositoryBehaviorTest {
       assertTrue(body.at("/hits/hits").isEmpty());
       assertTrue(body.get("aggregations").isObject());
     }
-    verify(searchClient, never())
-        .search(eq(new SearchRequest().withIndex(Entity.TABLE_COLUMN)), any());
-    verify(searchClient, never()).aggregate(aggregation);
-    verify(searchClient).search(eq(new SearchRequest().withIndex(Entity.TABLE)), any());
+    assertEquals(
+        List.of(new SearchRequest().withIndex(Entity.TABLE)),
+        engine.operations(ReadOperation.Search.class).stream()
+            .map(ReadOperation.Search::request)
+            .toList());
+    assertTrue(engine.operations(ReadOperation.Aggregate.class).isEmpty());
   }
 
   @Test
@@ -1932,6 +3039,40 @@ class SearchRepositoryBehaviorTest {
     assertEquals("Tier.Tier1", addedTags.get(1).getTagFQN());
   }
 
+  /**
+   * A change description can carry the labels as TagLabel objects rather than the JSON string a
+   * PATCH records. This pins that shape down: the script and params must come out the same either
+   * way.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void inheritedFieldChangesAcceptTagLabelObjectsNotJustJsonStrings() throws Exception {
+    EntityInterface<?> tableEntity = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+
+    TagLabel tag =
+        new TagLabel()
+            .withTagFQN("g.term")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.DERIVED);
+
+    ChangeDescription changeDescription =
+        changeDescription(
+            List.of(),
+            List.of(),
+            List.of(new FieldChange().withName("tags").withOldValue(List.of(tag))));
+
+    Pair<String, Map<String, Object>> updates =
+        invokeGetInheritedFieldChanges(changeDescription, tableEntity);
+
+    assertTrue(
+        updates.getLeft().contains("params.tagDeleted"),
+        () -> "delete script not generated: " + updates.getLeft());
+    List<TagLabel> deletedTags = (List<TagLabel>) updates.getRight().get("tagDeleted");
+    assertNotNull(deletedTags, "tagDeleted params missing");
+    assertEquals(1, deletedTags.size(), "the label list must survive conversion");
+    assertEquals("g.term", deletedTags.getFirst().getTagFQN());
+  }
+
   @Test
   @SuppressWarnings("unchecked")
   void inheritedFieldChangesDeleteTagsMarksThemAsDerived() throws Exception {
@@ -2081,6 +3222,13 @@ class SearchRepositoryBehaviorTest {
 
     String script = updates.getLeft();
     assertTrue(script.contains("equalsIgnoreCase"), "Delete script should match by tagFQN");
+    assertTrue(
+        script.contains("existingTag.labelType"),
+        "Delete script should only remove the cascade's DERIVED copies");
+    assertTrue(script.contains(TagLabel.LabelType.DERIVED.value()));
+    assertFalse(
+        script.contains(TagLabel.LabelType.PROPAGATED.value()),
+        "a lineage-propagated label belongs to the child and must not be removed");
     assertTrue(script.contains("ctx._source.tags.remove(i)"), "Script should remove matched tags");
     assertFalse(
         script.contains("Collections.sort"), "Delete-only script should not sort (no additions)");
@@ -2250,9 +3398,13 @@ class SearchRepositoryBehaviorTest {
     Pair<String, Map<String, Object>> updates =
         invokeGetInheritedFieldChanges(changeDescription, serviceEntity);
 
-    assertFalse(
-        updates.getLeft().contains("service.displayName"),
-        "NESTED_FIELD delete should be a no-op (no case in switch)");
+    assertEquals(
+        "String propagatedFieldsBefore = [ctx._source.get('service')].toString(); "
+            + "ctx._source.service.displayName = params.displayName;  "
+            + "if ([ctx._source.get('service')].toString().equals(propagatedFieldsBefore)) "
+            + "{ ctx.op = 'noop'; }",
+        updates.getLeft().strip());
+    assertEquals("svc", updates.getRight().get(Entity.FIELD_DISPLAY_NAME));
   }
 
   @Test
@@ -2319,17 +3471,13 @@ class SearchRepositoryBehaviorTest {
     when(queryEntity.getUpdatedAt()).thenReturn(1234L);
     when(queryEntity.getDescription()).thenReturn("Updated query description");
     when(queryEntity.getDomains()).thenReturn(List.of(queryDomain));
+    EntityReference follower = new EntityReference().withId(UUID.randomUUID());
 
     Map<String, Object> params = new HashMap<>();
     ChangeDescription changeDescription =
         changeDescription(
             List.of(
-                new FieldChange()
-                    .withName(Entity.FIELD_FOLLOWERS)
-                    .withNewValue(
-                        List.of(
-                            new EntityReference().withId(UUID.randomUUID()),
-                            new EntityReference().withId(UUID.randomUUID()))),
+                new FieldChange().withName(Entity.FIELD_FOLLOWERS).withNewValue(List.of(follower)),
                 new FieldChange().withName(Entity.FIELD_DESCRIPTION).withNewValue("ignored")),
             List.of(
                 new FieldChange()
@@ -2343,14 +3491,15 @@ class SearchRepositoryBehaviorTest {
     String script = repository.getScriptWithParams(queryEntity, params, changeDescription);
 
     assertTrue(script.contains("ctx._source.updatedAt=params.updatedAt;"));
-    assertTrue(script.contains("ctx._source.followers.addAll(params.followers);"));
+    assertTrue(script.contains("ctx._source.followers.removeAll(params.removedFollowers);"));
     assertTrue(script.contains("ctx._source.description = params.description;"));
     assertTrue(script.contains("ctx._source.usageSummary = params.usageSummary;"));
     assertTrue(script.contains("ctx._source.queryUsedIn = params.queryUsedIn;"));
     assertTrue(script.contains("ctx._source.domains = params.domains;"));
     assertEquals(1234L, params.get("updatedAt"));
     assertEquals("Updated query description", params.get(Entity.FIELD_DESCRIPTION));
-    assertNotNull(params.get(Entity.FIELD_FOLLOWERS));
+    assertEquals(List.of(follower.getId().toString()), params.get("addedFollowers"));
+    assertEquals(List.of(), params.get("removedFollowers"));
     assertNotNull(params.get(Entity.FIELD_USAGE_SUMMARY));
     assertEquals(List.of(Map.of("name", "dashboard")), params.get("queryUsedIn"));
     assertEquals(
@@ -2715,10 +3864,12 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void propagateToRelatedEntitiesUpdatesGlossaryTagFqnsAndDisplayNames() {
-    EntityInterface<?> glossaryTerm =
-        mockEntity(Entity.GLOSSARY_TERM, UUID.randomUUID(), "Revenue");
+  @SuppressWarnings("unchecked")
+  void propagateToRelatedEntitiesRelabelsGlossaryTermCopiesWithoutPrefixRewrite()
+      throws IOException {
+    EntityInterface<?> glossaryTerm = mockEntity(Entity.GLOSSARY_TERM, UUID.randomUUID(), "Income");
     when(glossaryTerm.getFullyQualifiedName()).thenReturn("BusinessGlossary.Income");
+    when(glossaryTerm.getDisplayName()).thenReturn("Income Display");
 
     ChangeDescription changeDescription =
         changeDescription(
@@ -2737,19 +3888,20 @@ class SearchRepositoryBehaviorTest {
     repository.propagateToRelatedEntities(
         Entity.GLOSSARY_TERM, changeDescription, TABLE_MAPPING, glossaryTerm);
 
-    verify(searchClient)
-        .updateByFqnPrefix(
-            SearchClient.GLOBAL_SEARCH_ALIAS,
-            "BusinessGlossary.Revenue",
-            "BusinessGlossary.Income",
-            "tags.tagFQN");
+    // The term's updater rewrites the tag FQNs on assets; the prefix script that used to run here
+    // also substring-replaced the assets' own FQNs.
+    verify(searchClient, never()).updateByFqnPrefix(any(), any(), any(), any());
+    ArgumentCaptor<Pair<String, Map<String, Object>>> update = ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
         .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS),
+            eq(List.of(GLOBAL_ALIAS)),
             eq(
                 new org.apache.commons.lang3.tuple.ImmutablePair<>(
                     "tags.tagFQN", "BusinessGlossary.Income")),
-            any(Pair.class));
+            update.capture());
+    assertEquals(
+        Map.of(Entity.FIELD_DISPLAY_NAME, "Income Display"),
+        update.getValue().getValue().get("updates"));
   }
 
   @Test
@@ -2771,7 +3923,38 @@ class SearchRepositoryBehaviorTest {
     when(pipelineStatus.getExecutionStatus())
         .thenReturn(org.openmetadata.schema.type.StatusType.Successful);
 
-    repository.bulkIndexPipelineExecutions(pipeline, List.of(pipelineStatus));
+    UUID ownerId = UUID.randomUUID();
+    UUID pipelineId = pipeline.getId();
+    Pipeline withAccessFields =
+        new Pipeline()
+            .withId(pipelineId)
+            .withName("pipeline")
+            .withFullyQualifiedName("service.pipeline")
+            .withService(service)
+            .withServiceType(
+                org.openmetadata.schema.api.services.CreatePipelineService.PipelineServiceType
+                    .Airflow)
+            .withOwners(List.of(new EntityReference().withId(ownerId).withType(Entity.USER)))
+            .withDomains(List.of())
+            .withTags(List.of());
+    when(pipeline.getEntityReference())
+        .thenReturn(new EntityReference().withId(pipelineId).withType(Entity.PIPELINE));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entity
+          .when(
+              () ->
+                  Entity.getEntity(
+                      Entity.PIPELINE,
+                      pipelineId,
+                      PipelineExecutionIndex.ACCESS_FIELDS,
+                      Include.ALL))
+          .thenReturn(withAccessFields);
+      entity
+          .when(() -> Entity.getEntityTags(Entity.PIPELINE, withAccessFields))
+          .thenReturn(List.of());
+      repository.bulkIndexPipelineExecutions(pipeline, List.of(pipelineStatus));
+    }
 
     @SuppressWarnings("unchecked")
     ArgumentCaptor<List<Map<String, String>>> docsCaptor = ArgumentCaptor.forClass(List.class);
@@ -2780,12 +3963,13 @@ class SearchRepositoryBehaviorTest {
     assertEquals(1, docsCaptor.getValue().size());
     String docId = docsCaptor.getValue().getFirst().keySet().iterator().next();
     assertEquals("service.pipeline_run-1_100", docId);
-    assertTrue(
-        docsCaptor.getValue().getFirst().values().iterator().next().contains("\"runtime\":60"));
+    String doc = docsCaptor.getValue().getFirst().values().iterator().next();
+    assertTrue(doc.contains("\"runtime\":60"));
+    assertTrue(doc.contains(ownerId.toString()), "the run carries its pipeline's owners: " + doc);
   }
 
   @Test
-  void updateEntityLoadsEntityFromRepositoryAndUpdatesIndex() {
+  void aTableReferenceRefreshPreservesVectorsEvenWhenItsFingerprintChanged() throws Exception {
     SearchRepository spyRepository = spy(repository);
     EntityReference entityReference =
         new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE);
@@ -2793,19 +3977,187 @@ class SearchRepositoryBehaviorTest {
     org.openmetadata.service.jdbi3.EntityRepository<EntityInterface<?>> entityRepository =
         mock(org.openmetadata.service.jdbi3.EntityRepository.class);
     EntityInterface<?> entity = mockEntity(Entity.TABLE, entityReference.getId(), "orders");
+    float[] embedding = new float[] {1};
+    Map<String, Object> stored = new HashMap<>(Map.of("embedding", embedding));
+    VectorIndexService vector = mock(VectorIndexService.class);
+    doAnswer(
+            call -> {
+              stored.clear();
+              return null;
+            })
+        .when(vector)
+        .clearEntityEmbedding(anyString(), anyString());
+    setPrivateField(spyRepository, "vectorEmbeddingHandler", new VectorEmbeddingHandler(vector));
 
     doNothing().when(spyRepository).updateEntityIndex(entity);
 
     try (var entityMock = mockStatic(Entity.class)) {
+      entityMock.when(Entity::getSearchRepository).thenReturn(spyRepository);
+      entityMock.when(() -> Entity.isVectorEmbeddable(entity)).thenReturn(true);
       entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(entityRepository);
       when(entityRepository.getFields("*")).thenReturn(null);
-      Mockito.<EntityInterface<?>>when(entityRepository.get(null, entityReference.getId(), null))
+      Mockito.<EntityInterface<?>>when(
+              entityRepository.get(null, entityReference.getId(), null, Include.NON_DELETED, false))
           .thenReturn(entity);
 
       spyRepository.updateEntity(entityReference);
     }
 
-    verify(spyRepository).updateEntityIndex(entity);
+    assertSame(embedding, stored.get("embedding"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aMemoryReferenceRefreshRemovesOldVectorSourceLabels(boolean deleted) throws Exception {
+    SearchRepository search =
+        spy(newRepository(Map.of(Entity.CONTEXT_MEMORY, TABLE_MAPPING), "cluster"));
+    ContextMemory memory =
+        new ContextMemory()
+            .withId(UUID.randomUUID())
+            .withName("memory")
+            .withFullyQualifiedName("memory")
+            .withQuestion("What is the refund window?")
+            .withAnswer("Thirty days")
+            .withDeleted(deleted)
+            .withSourceFile(
+                new EntityReference()
+                    .withId(UUID.randomUUID())
+                    .withType(Entity.CONTEXT_FILE)
+                    .withName("private-acquisition-plan"));
+    Map<String, Object> stored = new HashMap<>();
+    stored.put("textToEmbed", "source file: private-acquisition-plan");
+    stored.put("textToLLMContext", "source file: private-acquisition-plan");
+    VectorIndexService vector = mock(VectorIndexService.class);
+    EmbeddingClient embedding = mock(EmbeddingClient.class);
+    when(embedding.embed(anyString())).thenReturn(new float[] {1});
+    doAnswer(
+            call -> {
+              stored.clear();
+              return null;
+            })
+        .when(vector)
+        .clearEntityEmbedding(anyString(), anyString());
+    doAnswer(
+            call -> {
+              stored.putAll(VectorDocBuilder.buildEmbeddingFields(call.getArgument(0), embedding));
+              return null;
+            })
+        .when(vector)
+        .updateEntityEmbeddings(any(), anyString());
+    setPrivateField(search, "vectorEmbeddingHandler", new VectorEmbeddingHandler(vector));
+    when(searchIndexFactory.buildIndex(Entity.CONTEXT_MEMORY, memory))
+        .thenReturn(new MapBackedSearchIndex(memory, Map.of("answer", memory.getAnswer())));
+    doReturn(TABLE_MAPPING).when(search).getIndexMapping(Entity.CONTEXT_MEMORY);
+    @SuppressWarnings("unchecked")
+    EntityRepository<ContextMemory> memories = mock(EntityRepository.class);
+    Entity.registerEntity(ContextMemory.class, Entity.CONTEXT_MEMORY, memories);
+    doReturn(memory)
+        .when(memories)
+        .get(isNull(), eq(memory.getId()), any(), eq(Include.ALL), eq(false));
+    ContextMemoryBodyTextContributor.INSTANCE.register();
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class)) {
+      entities.when(Entity::getSearchRepository).thenReturn(search);
+      entities.when(() -> Entity.getEntityRepository(Entity.CONTEXT_MEMORY)).thenReturn(memories);
+      entities.when(() -> Entity.isSearchIndexable(memory)).thenReturn(true);
+      entities.when(() -> Entity.isVectorEmbeddable(memory)).thenReturn(true);
+      search.updateEntity(memory.getEntityReference(), Include.ALL);
+    }
+
+    assertFalse(stored.toString().contains("private-acquisition-plan"), stored.toString());
+    if (!deleted) {
+      assertTrue(stored.get("textToLLMContext").toString().contains("Thirty days"));
+      assertTrue(stored.get("textToEmbed").toString().contains("Thirty days"));
+    }
+  }
+
+  @Test
+  void aNormalMemoryWriteRemovesReplacedVectorTextWithoutEmbedding() throws Exception {
+    SearchRepository search =
+        newRepository(Map.of(Entity.CONTEXT_MEMORY, TABLE_MAPPING), "cluster");
+    ContextMemory memory =
+        new ContextMemory()
+            .withId(UUID.randomUUID())
+            .withName("memory")
+            .withFullyQualifiedName("memory")
+            .withQuestion("What is the refund window?")
+            .withAnswer("Thirty days");
+    Map<String, Object> stored =
+        new HashMap<>(
+            Map.of(
+                "answer", "Sixty days",
+                "textToEmbed", "Sixty days",
+                "textToLLMContext", "Sixty days",
+                "embedding", new float[] {1},
+                "fingerprint", "old-fingerprint"));
+    when(searchIndexFactory.buildIndex(Entity.CONTEXT_MEMORY, memory))
+        .thenReturn(new MapBackedSearchIndex(memory, Map.of("answer", memory.getAnswer())));
+    doAnswer(
+            call -> {
+              stored.putAll(call.<Map<String, Object>>getArgument(2));
+              return null;
+            })
+        .when(searchClient)
+        .updateEntity(anyString(), anyString(), any(), anyString());
+    VectorIndexService vector = mock(VectorIndexService.class);
+    AtomicReference<String> chunkText = new AtomicReference<>("Sixty days");
+    doAnswer(call -> chunkText.getAndSet(null)).when(vector).deleteEntityChunks(anyString());
+    doAnswer(
+            call -> {
+              ContextMemoryIndex.VECTOR_FIELDS.forEach(stored::remove);
+              return null;
+            })
+        .when(vector)
+        .clearEntityEmbedding(anyString(), anyString());
+    AtomicInteger providerCalls = new AtomicInteger();
+    doAnswer(call -> providerCalls.incrementAndGet())
+        .when(vector)
+        .updateEntityEmbeddings(any(), anyString());
+    setPrivateField(search, "vectorEmbeddingHandler", new VectorEmbeddingHandler(vector));
+    @SuppressWarnings("unchecked")
+    EntityRepository<ContextMemory> memories = mock(EntityRepository.class);
+    Entity.registerEntity(ContextMemory.class, Entity.CONTEXT_MEMORY, memories);
+    ContextMemoryBodyTextContributor.INSTANCE.register();
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class)) {
+      entities.when(Entity::getSearchRepository).thenReturn(search);
+      entities.when(() -> Entity.isSearchIndexable(memory)).thenReturn(true);
+      entities.when(() -> Entity.isVectorEmbeddable(memory)).thenReturn(true);
+      search.updateEntityIndex(memory);
+    }
+
+    assertEquals("Thirty days", stored.get("answer"));
+    assertFalse(stored.toString().contains("Sixty days"), stored.toString());
+    assertFalse(stored.containsKey("embedding"), stored.toString());
+    assertNull(chunkText.get(), "old chunks must disappear before embedding is attempted");
+    assertEquals(
+        0, providerCalls.get(), "ordinary indexing must leave provider calls asynchronous");
+  }
+
+  @Test
+  void updateEntityIncludingArchivedKeepsTheDeletedEntity() {
+    SearchRepository spyRepository = spy(repository);
+    EntityReference reference =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.CONTEXT_MEMORY);
+    @SuppressWarnings("unchecked")
+    EntityRepository<EntityInterface<?>> entityRepository = mock(EntityRepository.class);
+    EntityInterface<?> archived = mockEntity(Entity.CONTEXT_MEMORY, reference.getId(), "archived");
+    when(archived.getDeleted()).thenReturn(true);
+    doNothing().when(spyRepository).updateEntityIndex(archived);
+
+    try (var entityMock = mockStatic(Entity.class)) {
+      entityMock
+          .when(() -> Entity.getEntityRepository(Entity.CONTEXT_MEMORY))
+          .thenReturn(entityRepository);
+      Mockito.<EntityInterface<?>>when(
+              entityRepository.get(null, reference.getId(), null, Include.ALL, false))
+          .thenReturn(archived);
+
+      spyRepository.updateEntity(reference, Include.ALL);
+    }
+
+    verify(spyRepository).updateEntityIndex(archived);
+    assertTrue(archived.getDeleted());
   }
 
   @Test
@@ -2879,7 +4231,7 @@ class SearchRepositoryBehaviorTest {
     verify(searchClient).deleteEntity("cluster_domain_search_index", domain.getId().toString());
     verify(searchClient)
         .updateChildren(
-            SearchClient.GLOBAL_SEARCH_ALIAS,
+            List.of(GLOBAL_ALIAS),
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
                 "domains.id", domain.getId().toString()),
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
@@ -2903,7 +4255,7 @@ class SearchRepositoryBehaviorTest {
         .deleteEntity("cluster_data_product_search_index", dataProduct.getId().toString());
     verify(searchClient)
         .updateChildren(
-            SearchClient.GLOBAL_SEARCH_ALIAS,
+            List.of(GLOBAL_ALIAS),
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
                 "dataProducts.id", dataProduct.getId().toString()),
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
@@ -2963,6 +4315,125 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  void aConflictedCreateIsQueuedAndLoggedAsAWarning() throws Exception {
+    EntityInterface<?> entity = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    when(searchIndexFactory.buildIndex(Entity.TABLE, entity))
+        .thenReturn(new MapBackedSearchIndex(entity, Map.of("name", "orders")));
+    doThrow(searchFailure(409, VERSION_CONFLICT))
+        .when(searchClient)
+        .createEntity(anyString(), anyString(), anyString());
+
+    try (MockedStatic<SearchIndexRetryQueue> queue = mockStatic(SearchIndexRetryQueue.class)) {
+      List<ILoggingEvent> logged = repositoryLogsOf(() -> repository.createEntityIndex(entity));
+
+      queue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueue(
+                  eq(entity.getId().toString()), anyString(), eq(Entity.TABLE), any()));
+      assertWarnedWithoutErrors(logged);
+    }
+  }
+
+  @Test
+  void aRejectedCreateIsStillLoggedAsAnError() throws Exception {
+    EntityInterface<?> entity = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    when(searchIndexFactory.buildIndex(Entity.TABLE, entity))
+        .thenReturn(new MapBackedSearchIndex(entity, Map.of("name", "orders")));
+    doThrow(searchFailure(400, "mapper_parsing_exception"))
+        .when(searchClient)
+        .createEntity(anyString(), anyString(), anyString());
+
+    try (MockedStatic<SearchIndexRetryQueue> ignored = mockStatic(SearchIndexRetryQueue.class)) {
+      List<ILoggingEvent> logged = repositoryLogsOf(() -> repository.createEntityIndex(entity));
+
+      assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+    }
+  }
+
+  @Test
+  void aTimeSeriesConflictThatOutlastsTheRetryStaysAnError() throws Exception {
+    // The retry queue cannot rebuild a time-series record, so nothing repairs it.
+    EntityTimeSeriesInterface entity =
+        mockTimeSeriesEntity(Entity.TABLE, UUID.randomUUID(), "orders_ts");
+    when(searchIndexFactory.buildIndex(Entity.TABLE, entity))
+        .thenReturn(new MapBackedSearchIndex(entity, Map.of("timestamp", 42)));
+    doThrow(searchFailure(409, VERSION_CONFLICT))
+        .when(searchClient)
+        .createTimeSeriesEntity(anyString(), anyString(), anyString());
+
+    try (MockedStatic<SearchIndexRetryQueue> ignored = mockStatic(SearchIndexRetryQueue.class)) {
+      List<ILoggingEvent> logged =
+          repositoryLogsOf(() -> repository.createTimeSeriesEntity(entity));
+
+      assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+    }
+  }
+
+  @Test
+  void aConflictedSoftDeleteIsQueuedAndLoggedAsAWarning() throws Exception {
+    EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
+    doThrow(searchFailure(409, VERSION_CONFLICT))
+        .when(searchClient)
+        .softDeleteOrRestoreEntity(anyString(), anyString(), anyString());
+
+    try (MockedStatic<SearchIndexRetryQueue> queue = mockStatic(SearchIndexRetryQueue.class)) {
+      List<ILoggingEvent> logged =
+          repositoryLogsOf(() -> repository.softDeleteOrRestoreEntityIndex(service, true));
+
+      queue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueue(
+                  eq(service.getId().toString()), anyString(), nullable(String.class)));
+      assertWarnedWithoutErrors(logged);
+    }
+  }
+
+  @Test
+  void aRejectedSoftDeleteIsStillLoggedAsAnError() throws Exception {
+    EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
+    doThrow(searchFailure(400, "illegal_argument_exception"))
+        .when(searchClient)
+        .softDeleteOrRestoreEntity(anyString(), anyString(), anyString());
+
+    try (MockedStatic<SearchIndexRetryQueue> ignored = mockStatic(SearchIndexRetryQueue.class)) {
+      List<ILoggingEvent> logged =
+          repositoryLogsOf(() -> repository.softDeleteOrRestoreEntityIndex(service, true));
+
+      assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+    }
+  }
+
+  private static OpenSearchException searchFailure(int status, String type) {
+    return new OpenSearchException(
+        ErrorResponse.of(r -> r.status(status).error(e -> e.type(type).reason("held"))));
+  }
+
+  /** Only this test's thread: other test classes may log through SearchRepository concurrently. */
+  private static List<ILoggingEvent> repositoryLogsOf(Runnable write) {
+    Logger log = (Logger) LoggerFactory.getLogger(SearchRepository.class);
+    String thread = Thread.currentThread().getName();
+    ListAppender<ILoggingEvent> logged = new ListAppender<>();
+    logged.start();
+    log.addAppender(logged);
+    try {
+      write.run();
+    } finally {
+      log.detachAppender(logged);
+    }
+    return logged.list.stream().filter(e -> thread.equals(e.getThreadName())).toList();
+  }
+
+  private static void assertWarnedWithoutErrors(List<ILoggingEvent> logged) {
+    assertTrue(logged.stream().noneMatch(e -> e.getLevel().isGreaterOrEqual(Level.ERROR)));
+    assertTrue(
+        logged.stream()
+            .anyMatch(
+                e ->
+                    e.getLevel() == Level.WARN
+                        && e.getFormattedMessage().contains("queued for retry")));
+  }
+
+  @Test
   void softDeleteOrRestoreEntityIndexPropagatesServiceDeletionToChildren() throws Exception {
     EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
     String scriptTxt =
@@ -3015,7 +4486,8 @@ class SearchRepositoryBehaviorTest {
 
     ArgumentCaptor<List<String>> aliasCaptor = ArgumentCaptor.forClass(List.class);
     verify(searchClient)
-        .softDeleteOrRestoreChildren(aliasCaptor.capture(), any(String.class), any(List.class));
+        .softDeleteOrRestoreChildren(
+            aliasCaptor.capture(), eq(new SoftDeleteScript(true).painless()), any(List.class));
     List<String> aliases = aliasCaptor.getValue();
     assertFalse(
         aliases.contains("cluster_" + Entity.TEST_CASE_RESOLUTION_STATUS),
@@ -3029,8 +4501,8 @@ class SearchRepositoryBehaviorTest {
   }
 
   /**
-   * When every declared child alias is a time-series entity, propagation is a no-op — the
-   * search client must not be invoked at all rather than be invoked with an empty list.
+   * When every declared child alias is a time-series entity, the `deleted` script is not sent at
+   * all rather than sent with an empty list.
    */
   @Test
   void softDeleteOrRestoredChildrenIsNoOpWhenEveryChildIsTimeSeries() throws IOException {
@@ -3047,7 +4519,51 @@ class SearchRepositoryBehaviorTest {
     repository.softDeleteOrRestoredChildren(testCase, timeSeriesOnly, false);
 
     verify(searchClient, never())
-        .softDeleteOrRestoreChildren(any(List.class), any(String.class), any(List.class));
+        .softDeleteOrRestoreChildren(
+            any(List.class), eq(new SoftDeleteScript(false).painless()), any(List.class));
+  }
+
+  // The incident listing scopes on the embedded test case's flag, which no `deleted` script sets.
+  @Test
+  void softDeleteOrRestoredChildrenFlagsTheIncidentsOfASoftDeletedTestCase() throws IOException {
+    EntityReference testCase =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.TEST_CASE);
+
+    repository.softDeleteOrRestoredChildren(testCase, TEST_CASE_MAPPING, true);
+
+    assertIncidentTestCasesFlagged("testCase.id", testCase.getId(), true);
+  }
+
+  // A cascade soft-deletes the test cases under a service without search writes of their own.
+  @Test
+  void softDeleteOrRestoredChildrenFlagsTheIncidentsUnderARestoredService() throws IOException {
+    EntityReference service =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DATABASE_SERVICE);
+    IndexMapping serviceMapping =
+        IndexMapping.builder()
+            .indexName("database_service_search_index")
+            .alias("databaseService")
+            .childAliases(List.of(Entity.DATABASE, Entity.TEST_CASE_RESOLUTION_STATUS))
+            .indexMappingFile("/elasticsearch/%s/database_service_index_mapping.json")
+            .build();
+
+    repository.softDeleteOrRestoredChildren(service, serviceMapping, false);
+
+    assertIncidentTestCasesFlagged("service.id", service.getId(), false);
+  }
+
+  private static final String INCIDENT_ALIAS = "cluster_" + Entity.TEST_CASE_RESOLUTION_STATUS;
+
+  private void assertIncidentTestCasesFlagged(String parentField, UUID parentId, boolean deleted)
+      throws IOException {
+    ArgumentCaptor<String> script = ArgumentCaptor.forClass(String.class);
+    verify(searchClient)
+        .softDeleteOrRestoreChildren(
+            eq(List.of(INCIDENT_ALIAS)),
+            script.capture(),
+            eq(List.of(new ImmutablePair<>(parentField, parentId.toString()))));
+    assertTrue(
+        script.getValue().contains("ctx._source.testCase.deleted = " + deleted), script.getValue());
   }
 
   @Test
@@ -3097,11 +4613,37 @@ class SearchRepositoryBehaviorTest {
 
     String script = repository.getScriptWithParams(entity, params, changeDescription);
 
-    assertTrue(
-        script.contains(
-            "ctx._source.followers.removeAll(Collections.singleton(params.followers));"));
+    assertTrue(script.contains("ctx._source.followers.removeAll(params.removedFollowers);"));
     assertTrue(script.contains("ctx._source.description = null;"));
-    assertEquals(removedFollower.getId().toString(), params.get(Entity.FIELD_FOLLOWERS));
+    assertEquals(List.of(removedFollower.getId().toString()), params.get("removedFollowers"));
+    assertEquals(List.of(), params.get("addedFollowers"));
+  }
+
+  @Test
+  void getScriptWithParamsAddsAFollowerOnlyWhenTheDocumentLacksIt() {
+    EntityInterface<?> entity = mockEntity(Entity.TOPIC, UUID.randomUUID(), "orders");
+    EntityReference newFollower = new EntityReference().withId(UUID.randomUUID());
+    Map<String, Object> params = new HashMap<>();
+    ChangeDescription changeDescription =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_FOLLOWERS)
+                    .withNewValue(List.of(newFollower))),
+            List.of(),
+            List.of());
+
+    String script = repository.getScriptWithParams(entity, params, changeDescription);
+
+    assertEquals(
+        "ctx._source.updatedAt=params.updatedAt;"
+            + "if (ctx._source.followers == null) { ctx._source.followers = []; }"
+            + "ctx._source.followers.removeAll(params.removedFollowers);"
+            + "for (def follower : params.addedFollowers) {"
+            + " if (!ctx._source.followers.contains(follower)) { ctx._source.followers.add(follower); } }",
+        script);
+    assertEquals(List.of(newFollower.getId().toString()), params.get("addedFollowers"));
+    assertEquals(List.of(), params.get("removedFollowers"));
   }
 
   @Test
@@ -3122,41 +4664,293 @@ class SearchRepositoryBehaviorTest {
             + "{\"_source\":{\"id\":\""
             + UUID.randomUUID()
             + "\",\"fullyQualifiedName\":\"\",\"entityType\":\"table\"}}]}}";
-    when(searchClient.search(any(SearchRequest.class), eq(null)))
-        .thenReturn(Response.ok(payload).build());
+    engine.answer(ReadOperation.Search.class, Response.ok(payload).build());
 
     List<EntityReference> references =
         repository.getEntitiesContainingFQNFromES("svc.db.schema", 10, "table_search_index");
 
-    ArgumentCaptor<SearchRequest> requestCaptor = ArgumentCaptor.forClass(SearchRequest.class);
-    verify(searchClient).search(requestCaptor.capture(), eq(null));
-    assertEquals("cluster_table_search_index", requestCaptor.getValue().getIndex());
-    assertTrue(requestCaptor.getValue().getQueryFilter().contains("svc.db.schema"));
+    SearchRequest sent = engine.onlyOperation(ReadOperation.Search.class).request();
+    assertEquals("cluster_table_search_index", sent.getIndex());
+    assertTrue(sent.getQueryFilter().contains("svc.db.schema"));
+    assertSame(ReadPolicy.UNRESTRICTED, engine.policies().getFirst());
     assertEquals(2, references.size());
     assertTrue(references.stream().anyMatch(reference -> firstId.equals(reference.getId())));
     assertTrue(references.stream().anyMatch(reference -> secondId.equals(reference.getId())));
   }
 
   @Test
-  void searchLineageForExportBuildsRequestFromParameters() throws IOException {
-    SearchLineageResult result = new SearchLineageResult();
-    when(searchClient.searchLineage(any(SearchLineageRequest.class))).thenReturn(result);
-
-    SearchLineageResult actual =
-        repository.searchLineageForExport(
+  void exportRequestBuildsTheWholeLineageSearchFromParameters() {
+    SearchLineageRequest request =
+        SearchRepository.exportRequest(
             "svc.db.schema.orders", 2, 3, "{\"term\":true}", true, Entity.TABLE);
 
-    ArgumentCaptor<SearchLineageRequest> requestCaptor =
-        ArgumentCaptor.forClass(SearchLineageRequest.class);
-    verify(searchClient).searchLineage(requestCaptor.capture());
-    assertEquals(result, actual);
-    assertEquals("svc.db.schema.orders", requestCaptor.getValue().getFqn());
-    assertEquals(2, requestCaptor.getValue().getUpstreamDepth());
-    assertEquals(3, requestCaptor.getValue().getDownstreamDepth());
-    assertEquals("{\"term\":true}", requestCaptor.getValue().getQueryFilter());
-    assertTrue(requestCaptor.getValue().getIncludeDeleted());
+    assertEquals("svc.db.schema.orders", request.getFqn());
+    assertEquals(2, request.getUpstreamDepth());
+    assertEquals(3, request.getDownstreamDepth());
+    assertEquals("{\"term\":true}", request.getQueryFilter());
+    assertTrue(request.getIncludeDeleted());
+    assertEquals(SearchUtils.isConnectedVia(Entity.TABLE), request.getIsConnectedVia());
+    assertNotEquals(Boolean.TRUE, request.getGraphPage());
+  }
+
+  @Test
+  void exportRequestStartsAtTheResolvedRoot() {
+    UUID rootId = UUID.randomUUID();
+    SearchLineageRequest request =
+        SearchRepository.exportRequest(
+            "svc.db.schema.orders", 1, 1, null, false, Entity.STORED_PROCEDURE, rootId);
+
+    assertEquals(Entity.STORED_PROCEDURE, request.getEntityType());
+    assertEquals(rootId, request.getRootId());
+  }
+
+  @Test
+  void aRequestsDomainAndViewChecksShareOneWalkOfTheWholeLineage() throws IOException {
+    when(searchClient.searchLineage(any(SearchLineageRequest.class)))
+        .thenReturn(new SearchLineageResult().withNodes(new HashMap<>()));
+    SearchLineageRequest page =
+        new SearchLineageRequest()
+            .withFqn("svc.db.schema.orders")
+            .withPreservePaths(true)
+            .withGraphPage(true)
+            .withQueryFilter("{\"query\":{\"term\":{\"serviceType\":\"Mysql\"}}}");
+
+    repository.lineageWalkedForPage(page, null);
+    repository.lineageWalkedForPage(page, null);
+    repository.lineageWalkedForPage(JsonUtils.deepCopy(page, SearchLineageRequest.class), null);
+
+    // Once for the request, and once more for an equal but separate request.
+    verify(searchClient, times(2)).searchLineage(any(SearchLineageRequest.class));
+  }
+
+  /**
+   * root → mid → leaf, all in the caller's domains. A downstream page of the second item up to depth
+   * 2 holds leaf but not mid, which links it to the root; the page is cut from nodes already
+   * decided on the walk from the root, so leaf stays.
+   */
+  @Test
+  void aDomainOnlyPageKeepsADecidedNodeWhoseLinkToTheRootIsOnAnotherPage() throws IOException {
+    String root = "svc.db.schema.root";
+    String mid = "svc.db.schema.mid";
+    String leaf = "svc.db.schema.leaf";
+    EntityCountLineageRequest request =
+        new EntityCountLineageRequest()
+            .withFqn(root)
+            .withDirection(LineageDirection.DOWNSTREAM)
+            .withNodeDepth(2)
+            .withFrom(1)
+            .withSize(1);
+    LineageVisibility visibility =
+        LineageVisibility.EVERYTHING.with(
+            LineageDirection.DOWNSTREAM, Set.of(root, mid, leaf), true);
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(root, lineageNode(root));
+    nodes.put(leaf, lineageNode(leaf));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    edges.put("mid-leaf", lineageEdge(mid, leaf));
+    when(searchClient.searchLineageByEntityCount(request, visibility))
+        .thenReturn(new SearchLineageResult().withNodes(nodes).withDownstreamEdges(edges));
+
+    SearchLineageResult page =
+        repository.searchLineageByEntityCount(request, domainOnlySubject(), visibility);
+
+    assertEquals(Set.of(root, leaf), page.getNodes().keySet());
+    assertEquals(Set.of("mid-leaf"), page.getDownstreamEdges().keySet());
+  }
+
+  private static final String WALK_ROOT = "svc.db.schema.walk_root";
+  private static final String WALK_OWN_CHILD = "svc.db.schema.walk_own_child";
+  private static final String WALK_OWN_GRANDCHILD = "svc.db.schema.walk_own_grandchild";
+  private static final String OWN_DOMAIN = "own_domain";
+  private static final String OTHER_DOMAIN = "other_domain";
+  private static final int WALK_NODE_LIMIT = 3;
+  private static final int WALK_FOREIGN_CHILDREN = 4;
+
+  /**
+   * The nodes a caller limited by domain is left with are fewer than the walk reads, so the walk
+   * must not stop on its raw size: one hop holds more nodes than the limit, most of them outside
+   * the caller's domains, and the caller's own node has a child that fits under the limit once the
+   * others are pruned.
+   */
+  @Test
+  void aWalkForACallerLimitedByDomainDoesNotStopOnNodesTheirDomainsLeaveOut() throws IOException {
+    when(searchClient.walkLineage(any(SearchLineageRequest.class), anyInt()))
+        .thenAnswer(call -> downstreamWalkStoppedPast(call.getArgument(1, Integer.class)));
+
+    SearchLineageResult walk =
+        repository.walkLineage(downstreamWalk(), subjectLimitedTo(OWN_DOMAIN), WALK_NODE_LIMIT);
+
+    assertEquals(Set.of(WALK_ROOT, WALK_OWN_CHILD, WALK_OWN_GRANDCHILD), walk.getNodes().keySet());
+  }
+
+  @Test
+  void aWalkForACallerNotLimitedByDomainStopsAtTheNodeLimit() throws IOException {
+    when(searchClient.walkLineage(any(SearchLineageRequest.class), anyInt()))
+        .thenAnswer(call -> downstreamWalkStoppedPast(call.getArgument(1, Integer.class)));
+    SubjectContext everywhere = mock(SubjectContext.class);
+    when(everywhere.isAdmin()).thenReturn(false);
+    when(everywhere.hasDomainOnlyAccessRole()).thenReturn(false);
+
+    SearchLineageResult walk =
+        repository.walkLineage(downstreamWalk(), everywhere, WALK_NODE_LIMIT);
+
+    assertFalse(walk.getNodes().containsKey(WALK_OWN_GRANDCHILD));
+    assertEquals(WALK_FOREIGN_CHILDREN + 2, walk.getNodes().size());
+  }
+
+  private static SearchLineageRequest downstreamWalk() {
+    return new SearchLineageRequest()
+        .withFqn(WALK_ROOT)
+        .withDirection(LineageDirection.DOWNSTREAM)
+        .withUpstreamDepth(0)
+        .withDownstreamDepth(2);
+  }
+
+  /**
+   * The root, its first hop (an own child and foreign children), and the own child's child, which
+   * a walk reads only while it holds no more than {@code nodeLimit} nodes after the first hop, as
+   * the search stops after the hop that takes it past its limit.
+   */
+  private static SearchLineageResult downstreamWalkStoppedPast(int nodeLimit) {
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    Map<String, EsLineageData> edges = new HashMap<>();
+    nodes.put(WALK_ROOT, lineageNodeIn(WALK_ROOT, OWN_DOMAIN));
+    nodes.put(WALK_OWN_CHILD, lineageNodeIn(WALK_OWN_CHILD, OWN_DOMAIN));
+    edges.put(WALK_OWN_CHILD, lineageEdge(WALK_ROOT, WALK_OWN_CHILD));
+    for (int i = 0; i < WALK_FOREIGN_CHILDREN; i++) {
+      String foreign = "svc.db.schema.walk_foreign_" + i;
+      nodes.put(foreign, lineageNodeIn(foreign, OTHER_DOMAIN));
+      edges.put(foreign, lineageEdge(WALK_ROOT, foreign));
+    }
+    if (nodes.size() <= nodeLimit) {
+      nodes.put(WALK_OWN_GRANDCHILD, lineageNodeIn(WALK_OWN_GRANDCHILD, OWN_DOMAIN));
+      edges.put(WALK_OWN_GRANDCHILD, lineageEdge(WALK_OWN_CHILD, WALK_OWN_GRANDCHILD));
+    }
+    return new SearchLineageResult().withNodes(nodes).withDownstreamEdges(edges);
+  }
+
+  private static NodeInformation lineageNodeIn(String fqn, String domain) {
+    NodeInformation node = lineageNode(fqn);
+    node.getEntity().put("domains", List.of(Map.of("fullyQualifiedName", domain)));
+    return node;
+  }
+
+  /** A caller limited by domain who may see {@code domain} and what has no domain. */
+  private static SubjectContext subjectLimitedTo(String domain) {
+    SubjectContext subject = mock(SubjectContext.class);
+    when(subject.isAdmin()).thenReturn(false);
+    when(subject.hasDomainOnlyAccessRole()).thenReturn(true);
+    when(subject.hasDomains(anyList()))
+        .thenAnswer(
+            call -> {
+              List<EntityReference> domains = call.getArgument(0);
+              return domains.isEmpty()
+                  || domains.stream().anyMatch(ref -> domain.equals(ref.getFullyQualifiedName()));
+            });
+    return subject;
+  }
+
+  private static SubjectContext domainOnlySubject() {
+    SubjectContext subject = mock(SubjectContext.class);
+    when(subject.isAdmin()).thenReturn(false);
+    when(subject.hasDomainOnlyAccessRole()).thenReturn(true);
+    when(subject.hasDomains(anyList())).thenReturn(true);
+    return subject;
+  }
+
+  private static NodeInformation lineageNode(String fqn) {
+    Map<String, Object> entity = new HashMap<>();
+    entity.put("fullyQualifiedName", fqn);
+    entity.put("id", UUID.randomUUID().toString());
+    entity.put("entityType", Entity.TABLE);
+    return new NodeInformation().withEntity(entity);
+  }
+
+  private static EsLineageData lineageEdge(String from, String to) {
+    return new EsLineageData()
+        .withFromEntity(new RelationshipRef().withFullyQualifiedName(from))
+        .withToEntity(new RelationshipRef().withFullyQualifiedName(to));
+  }
+
+  @Test
+  void scopeAggregationToLineageEvaluatesNameWildcardsInMemory() {
+    SearchLineageResult lineage =
+        new SearchLineageResult()
+            .withNodes(
+                Map.of(
+                    "Prod.DW.View_Dim_Countries",
+                    new NodeInformation()
+                        .withEntity(
+                            Map.of(
+                                "fullyQualifiedName",
+                                "Prod.DW.View_Dim_Countries",
+                                "displayName",
+                                "View_Dim_Countries")),
+                    "Prod.DW.Orders",
+                    new NodeInformation()
+                        .withEntity(
+                            Map.of(
+                                "fullyQualifiedName", "Prod.DW.Orders", "displayName", "Orders"))));
+    AggregationRequest request =
+        new AggregationRequest()
+            .withIndex("all")
+            .withFieldName("fullyQualifiedName")
+            .withFieldValue(".*")
+            .withQuery(
+                "{\"query\":{\"bool\":{\"must\":[{\"bool\":{\"should\":["
+                    + "{\"wildcard\":{\"fullyQualifiedName\":{\"value\":\"*countries*\",\"case_insensitive\":true}}},"
+                    + "{\"wildcard\":{\"displayName.keyword\":{\"value\":\"*countries*\",\"case_insensitive\":true}}}],"
+                    + "\"minimum_should_match\":1}}]}}}");
+
+    AggregationRequest scoped = SearchRepository.scopeAggregationToLineage(request, lineage);
+    JsonNode parsed = JsonUtils.readTree(scoped.getQuery());
+    JsonNode must = parsed.path("query").path("bool").path("must");
+
+    assertEquals(1, must.size(), "Wildcard clause should be stripped after in-memory matching");
+    JsonNode hashes = must.get(0).path("terms").path("fqnHash.keyword");
+    assertEquals(1, hashes.size());
     assertEquals(
-        SearchUtils.isConnectedVia(Entity.TABLE), requestCaptor.getValue().getIsConnectedVia());
+        FullyQualifiedName.buildHash("Prod.DW.View_Dim_Countries"), hashes.get(0).asText());
+  }
+
+  @Test
+  void lineageToAggregateStampsRootIdentityAndSharedGraphWalkFields() throws IOException {
+    UUID rootId = UUID.randomUUID();
+    EntityReference root =
+        new EntityReference().withId(rootId).withType(Entity.PIPELINE).withName("etl");
+    LineageAggregationRequest request =
+        new LineageAggregationRequest()
+            .withFqn("airflow.etl")
+            .withUpstreamDepth(2)
+            .withDownstreamDepth(3)
+            .withIncludeDeleted(false);
+    when(searchClient.searchLineage(any(SearchLineageRequest.class)))
+        .thenReturn(new SearchLineageResult());
+
+    repository.lineageToAggregate(request, root, true, null);
+
+    ArgumentCaptor<SearchLineageRequest> captor =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    verify(searchClient).searchLineage(captor.capture());
+    SearchLineageRequest walked = captor.getValue();
+    assertEquals(Entity.PIPELINE, walked.getEntityType());
+    assertEquals(rootId, walked.getRootId());
+    assertEquals(true, walked.getIsConnectedVia());
+    assertEquals(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS, walked.getIncludeSourceFields());
+
+    SearchLineageRequest filteredWalk =
+        new SearchLineageRequest()
+            .withFqn("airflow.etl")
+            .withEntityType(Entity.PIPELINE)
+            .withRootId(rootId)
+            .withUpstreamDepth(2)
+            .withDownstreamDepth(3)
+            .withIncludeDeleted(false)
+            .withIsConnectedVia(true)
+            .withLayerFrom(0)
+            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+            .withIncludeSourceFields(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS);
+    assertEquals(LineageCacheKey.fromRequest(filteredWalk), LineageCacheKey.fromRequest(walked));
   }
 
   @Test
@@ -3266,6 +5060,27 @@ class SearchRepositoryBehaviorTest {
         () -> repository.createEmbeddingClient(embeddingConfigWithProvider(Provider.DJL)));
   }
 
+  @Test
+  void googleEmbeddingsUseVertexOnlyWhenProjectIsSet() throws Exception {
+    LLMConfiguration config = embeddingConfigWithProvider(Provider.GOOGLE);
+    config.getEmbeddings().setGoogle(new LLMGoogleEmbeddingConfig());
+    config.setGoogle(new LLMGoogleConfig().withApiKey("fixture").withVertexProject("   "));
+    try (var adc = mockStatic(GoogleCredentials.class)) {
+      assertInstanceOf(GoogleEmbeddingClient.class, repository.createEmbeddingClient(config));
+      adc.verifyNoInteractions();
+      GoogleCredentials credentials = mock(GoogleCredentials.class);
+      adc.when(GoogleCredentials::getApplicationDefault).thenReturn(credentials);
+      config.getGoogle().withVertexProject("test-project");
+      assertInstanceOf(
+          VertexAIEmbeddingClient.class,
+          repository.createEmbeddingClient(config),
+          "Setting vertexProject selects Vertex AI embeddings even when apiKey is set for chat");
+      config.getGoogle().withApiKey(null);
+      assertInstanceOf(VertexAIEmbeddingClient.class, repository.createEmbeddingClient(config));
+      adc.verify(GoogleCredentials::getApplicationDefault, times(2));
+    }
+  }
+
   private LLMConfiguration embeddingConfigWithProvider(Provider provider) {
     return new LLMConfiguration().withEmbeddings(new LLMEmbeddingsConfig().withProvider(provider));
   }
@@ -3295,11 +5110,16 @@ class SearchRepositoryBehaviorTest {
     SearchRepository spyRepository = spy(openSearchRepository);
     OpenSearchClient openSearchClient = mock(OpenSearchClient.class);
     os.org.opensearch.client.opensearch.OpenSearchClient rawClient =
-        mock(os.org.opensearch.client.opensearch.OpenSearchClient.class);
+        mock(os.org.opensearch.client.opensearch.OpenSearchClient.class, RETURNS_DEEP_STUBS);
     EmbeddingClient embeddingClient = mock(EmbeddingClient.class);
     OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
 
     when(openSearchClient.getNewClient()).thenReturn(rawClient);
+    when(rawClient._transport().options())
+        .thenThrow(new IllegalStateException("inspection unavailable"));
+    lenient()
+        .when(openSearchClient.getBulkConnectionBudget())
+        .thenReturn(BulkConnectionBudget.forPoolCapacity(1_000));
     when(embeddingClient.getDimension()).thenReturn(1536);
     doReturn(true).when(spyRepository).isVectorEmbeddingEnabled();
     doReturn(embeddingClient)
@@ -3323,7 +5143,28 @@ class SearchRepositoryBehaviorTest {
     assertSame(embeddingClient, spyRepository.getEmbeddingClient());
     assertSame(vectorService, spyRepository.getVectorIndexService());
     assertNotNull(spyRepository.getVectorEmbeddingHandler());
-    verify(vectorService).ensureHybridSearchPipeline(0.6, 0.4);
+  }
+
+  @Test
+  void registerStagedIndexStillRoutesWritesWhenTheEmbeddingMappingCheckFails() throws Exception {
+    SearchRepository repository =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING),
+            "cluster",
+            ElasticSearchConfiguration.SearchType.OPENSEARCH,
+            new NaturalLanguageSearchConfiguration());
+    OpenSearchClient openSearchClient = mock(OpenSearchClient.class);
+    when(openSearchClient.getNewClient()).thenThrow(new IllegalStateException("no client"));
+    EmbeddingClient embeddingClient = mock(EmbeddingClient.class);
+    when(embeddingClient.getDimension()).thenReturn(384);
+    setPrivateField(repository, "searchClient", openSearchClient);
+    setPrivateField(repository, "embeddingClient", embeddingClient);
+
+    repository.registerStagedIndex(Entity.TABLE, "table_search_index_rebuild_1");
+
+    assertEquals(
+        "table_search_index_rebuild_1",
+        repository.routeToStagedIfActive(TABLE_MAPPING.getIndexName("cluster")));
   }
 
   @Test
@@ -3343,6 +5184,9 @@ class SearchRepositoryBehaviorTest {
     ElasticSearchVectorService vectorService = mock(ElasticSearchVectorService.class);
 
     when(elasticSearchClient.getNewClient()).thenReturn(rawClient);
+    lenient()
+        .when(elasticSearchClient.getBulkConnectionBudget())
+        .thenReturn(BulkConnectionBudget.forPoolCapacity(1_000));
     when(embeddingClient.getDimension()).thenReturn(1536);
     doReturn(true).when(spyRepository).isVectorEmbeddingEnabled();
     doReturn(embeddingClient)
@@ -3377,40 +5221,70 @@ class SearchRepositoryBehaviorTest {
 
     assertSame(embeddingClient, spyRepository.getEmbeddingClient());
     assertSame(vectorService, spyRepository.getVectorIndexService());
+    assertTrue(spyRepository.reconcileEmbeddingMappings().isEmpty());
     assertNotNull(spyRepository.getVectorEmbeddingHandler());
   }
 
   @Test
-  void updateHybridSearchPipelineDelegatesOnlyForOpenSearchVectorService() throws Exception {
-    OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
-    setPrivateField(repository, "vectorIndexService", vectorService);
+  void getHybridWeightsReadsTheAdminWeightsOfTheSearchSettings() throws Exception {
+    SearchRepository openSearchRepository =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING),
+            "cluster",
+            ElasticSearchConfiguration.SearchType.OPENSEARCH,
+            new NaturalLanguageSearchConfiguration().withSemanticSearchEnabled(true));
+    SearchSettings adminWeights =
+        new SearchSettings()
+            .withGlobalSettings(
+                new GlobalSettings().withKeywordWeight(0.7).withSemanticWeight(0.7));
 
-    repository.updateHybridSearchPipeline(0.7, 0.3);
+    try (MockedStatic<SettingsCache> settingsCacheMock = mockStatic(SettingsCache.class)) {
+      settingsCacheMock
+          .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
+          .thenReturn(adminWeights);
 
-    verify(vectorService).ensureHybridSearchPipeline(0.7, 0.3);
+      assertEquals(
+          new SearchRepository.HybridWeights(0.7, 0.7), openSearchRepository.getHybridWeights());
+    }
+  }
 
-    setPrivateField(repository, "vectorIndexService", mock(VectorIndexService.class));
-    repository.updateHybridSearchPipeline(0.8, 0.2);
+  @Test
+  void getHybridWeightsFallsBackToTheDefaultsWithoutNaturalLanguageSearchConfiguration() {
+    SearchRepository unconfiguredRepository =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING),
+            "cluster",
+            ElasticSearchConfiguration.SearchType.ELASTICSEARCH,
+            null);
+
+    try (MockedStatic<SettingsCache> settingsCacheMock = mockStatic(SettingsCache.class)) {
+      settingsCacheMock
+          .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
+          .thenReturn(null);
+
+      assertEquals(
+          new SearchRepository.HybridWeights(0.6, 0.4), unconfiguredRepository.getHybridWeights());
+    }
   }
 
   @Test
   void requestAndAggregationWrappersDelegateToSearchClient() throws IOException {
     SearchRequest request = new SearchRequest().withQuery("orders");
-    SubjectContext subjectContext = mock(SubjectContext.class);
+    SubjectContext subjectContext = reader();
     AggregationRequest aggregationRequest = new AggregationRequest();
     Response response = Response.ok("payload").build();
     QueryCostSearchResult queryCostResult = mock(QueryCostSearchResult.class);
 
-    when(searchClient.previewSearch(request, subjectContext, null)).thenReturn(response);
-    when(searchClient.searchWithNLQ(request, subjectContext)).thenReturn(response);
-    when(searchClient.searchWithDirectQuery(request, subjectContext)).thenReturn(response);
+    engine.answer(ReadOperation.PreviewSearch.class, response);
+    engine.answer(ReadOperation.SourceUrlLookup.class, response);
+    engine.answer(ReadOperation.Aggregate.class, response);
+    engine.answer(ReadOperation.CountByType.class, response);
+    when(searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext)))
+        .thenReturn(response);
+    when(searchClient.searchWithDirectQuery(request, AccessScope.forUser(subjectContext)))
+        .thenReturn(response);
     when(searchClient.getDocByID("idx", "00000000-0000-0000-0000-000000000123"))
         .thenReturn(response);
-    when(searchClient.searchBySourceUrl("https://src")).thenReturn(response);
-    when(searchClient.aggregate(aggregationRequest)).thenReturn(response);
-    when(searchClient.aggregate(aggregationRequest, subjectContext)).thenReturn(response);
-    when(searchClient.getEntityTypeCounts(request, "global")).thenReturn(response);
-    when(searchClient.getEntityTypeCounts(request, "global", subjectContext)).thenReturn(response);
     when(searchClient.getQueryCostRecords("service")).thenReturn(queryCostResult);
 
     assertSame(response, repository.previewSearch(request, subjectContext, null));
@@ -3419,7 +5293,7 @@ class SearchRepositoryBehaviorTest {
     assertSame(
         response,
         repository.getDocument("idx", UUID.fromString("00000000-0000-0000-0000-000000000123")));
-    assertSame(response, repository.searchBySourceUrl("https://src"));
+    assertSame(response, repository.searchBySourceUrl("https://src", subjectContext));
     assertSame(response, repository.aggregate(aggregationRequest));
     // The subject-aware overload is what SearchResource.aggregate calls, so the aggregation
     // buckets are computed only over documents the caller is permitted to see.
@@ -3429,40 +5303,26 @@ class SearchRepositoryBehaviorTest {
     // what the same caller sees in the listing instead of being capped at org-wide memories.
     assertSame(response, repository.getEntityTypeCounts(request, "global", subjectContext));
     assertSame(queryCostResult, repository.getQueryCostRecords("service"));
+
+    List<ReadPolicy> aggregatePolicies = engine.policiesFor(ReadOperation.Aggregate.class);
+    assertSame(ReadPolicy.UNRESTRICTED, aggregatePolicies.get(0));
+    assertNotSame(ReadPolicy.UNRESTRICTED, aggregatePolicies.get(1));
+    List<ReadPolicy> countPolicies = engine.policiesFor(ReadOperation.CountByType.class);
+    assertSame(ReadPolicy.UNRESTRICTED, countPolicies.get(0));
+    assertNotSame(ReadPolicy.UNRESTRICTED, countPolicies.get(1));
   }
 
   @Test
   void listAndPaginationWrappersUseMappedIndices() throws IOException {
     SearchListFilter filter = mock(SearchListFilter.class);
     SearchSortFilter sortFilter = mock(SearchSortFilter.class);
-    SearchResultListMapper listMapper = mock(SearchResultListMapper.class);
-    SubjectContext subjectContext = mock(SubjectContext.class);
+    SearchResultListMapper listMapper = new SearchResultListMapper(List.of(), 3L);
+    SubjectContext subjectContext = reader();
 
     when(filter.getCondition(Entity.TABLE)).thenReturn("status = 'Active'");
     when(filter.getMemoryStatuses()).thenReturn(List.of(ContextMemoryStatus.DEPRECATED));
-    when(searchClient.listWithOffset(
-            "status = 'Active'", 25, 10, "cluster_table_search_index", sortFilter, "orders", null))
-        .thenReturn(listMapper);
-    when(searchClient.listWithOffset(
-            "status = 'Active'",
-            25,
-            10,
-            "cluster_table_search_index",
-            sortFilter,
-            "orders",
-            "query",
-            subjectContext,
-            List.of(ContextMemoryStatus.DEPRECATED)))
-        .thenReturn(listMapper);
-    when(searchClient.listWithDeepPagination(
-            "cluster_table_search_index",
-            "orders",
-            "status = 'Active'",
-            new String[] {"name"},
-            sortFilter,
-            15,
-            new Object[] {"after"}))
-        .thenReturn(listMapper);
+    engine.answer(ReadOperation.OffsetPage.class, listMapper);
+    engine.answer(ReadOperation.DeepPage.class, listMapper);
 
     assertSame(
         listMapper, repository.listWithOffset(filter, 25, 10, Entity.TABLE, sortFilter, "orders"));
@@ -3480,6 +5340,19 @@ class SearchRepositoryBehaviorTest {
             sortFilter,
             15,
             new Object[] {"after"}));
+
+    List<ReadOperation.OffsetPage> pages = engine.operations(ReadOperation.OffsetPage.class);
+    assertEquals("cluster_table_search_index", pages.get(0).index());
+    assertEquals("status = 'Active'", pages.get(0).filter());
+    assertEquals("orders", pages.get(0).query());
+    assertEquals("query", pages.get(1).queryString());
+    assertEquals(25, pages.get(0).spec().limit());
+    assertEquals(10, pages.get(0).spec().offset());
+    assertEquals(List.of(ContextMemoryStatus.DEPRECATED), pages.get(0).spec().memoryStatuses());
+    assertSame(ReadPolicy.UNRESTRICTED, engine.policiesFor(ReadOperation.OffsetPage.class).get(0));
+    ReadOperation.DeepPage deep = engine.onlyOperation(ReadOperation.DeepPage.class);
+    assertEquals("cluster_table_search_index", deep.index());
+    assertEquals(15, deep.spec().cursor().size());
   }
 
   @Test
@@ -3497,12 +5370,18 @@ class SearchRepositoryBehaviorTest {
     when(searchClient.searchPlatformLineage("alias", "{}", false)).thenReturn(lineageResult);
     when(searchClient.searchLineageWithDirection(lineageRequest)).thenReturn(lineageResult);
     when(searchClient.getLineagePaginationInfo(
-            "svc.db.orders", 1, 2, "{}", false, Entity.TABLE, null, null))
+            "svc.db.orders", 1, 2, "{}", false, Entity.TABLE, null, null, null))
         .thenReturn(paginationInfo);
     when(searchClient.searchLineageByEntityCount(entityCountRequest)).thenReturn(lineageResult);
     when(searchClient.searchEntityRelationship("svc.db.orders", 1, 2, "{}", false))
         .thenReturn(response);
-    when(searchClient.searchDataQualityLineage("svc.db.orders", 1, "{}", false, null))
+    when(searchClient.searchDataQualityLineage(
+            "svc.db.orders",
+            null,
+            1,
+            "{}",
+            false,
+            AccessScope.system(SystemReason.INTERNAL_QUALITY_LINEAGE)))
         .thenReturn(response);
     when(searchClient.searchSchemaEntityRelationship("svc.db.orders", 1, 2, "{}", false))
         .thenReturn(response);
@@ -3519,7 +5398,8 @@ class SearchRepositoryBehaviorTest {
         repository.getLineagePaginationInfo("svc.db.orders", 1, 2, "{}", false, Entity.TABLE));
     assertSame(lineageResult, repository.searchLineageByEntityCount(entityCountRequest));
     assertSame(response, repository.searchEntityRelationship("svc.db.orders", 1, 2, "{}", false));
-    assertSame(response, repository.searchDataQualityLineage("svc.db.orders", 1, "{}", false));
+    assertSame(
+        response, repository.searchDataQualityLineage("svc.db.orders", null, 1, "{}", false));
     assertSame(
         response, repository.searchSchemaEntityRelationship("svc.db.orders", 1, 2, "{}", false));
     assertSame(
@@ -3578,7 +5458,8 @@ class SearchRepositoryBehaviorTest {
       propagationOrder.verify(bulkSink).close();
       propagationOrder
           .verify(searchClient)
-          .updateChildren(eq(List.of("cluster_database")), any(Pair.class), any(Pair.class));
+          .updateChildrenInBackground(
+              eq(List.of("cluster_database")), any(Pair.class), any(Pair.class));
       verify(searchClient, never())
           .updateEntity(any(String.class), eq(serviceId), any(), any(String.class));
       retryQueue.verifyNoInteractions();
@@ -3722,7 +5603,8 @@ class SearchRepositoryBehaviorTest {
       repository.updateEntitiesIndex(List.of(failedService, successfulService));
 
       ArgumentCaptor<Pair<String, String>> parentMatch = ArgumentCaptor.forClass(Pair.class);
-      verify(searchClient).updateChildren(any(List.class), parentMatch.capture(), any(Pair.class));
+      verify(searchClient)
+          .updateChildrenInBackground(any(List.class), parentMatch.capture(), any(Pair.class));
       assertEquals(successfulService.getId().toString(), parentMatch.getValue().getValue());
       verify(bulkSinks.constructed().getFirst()).close();
       retryQueue.verify(
@@ -3734,7 +5616,8 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void createReindexHandlerAndDeleteRelationshipHelpersUseExpectedImplementations() {
+  void createReindexHandlerAndDeleteRelationshipHelpersUseExpectedImplementations()
+      throws IOException {
     repository.createReindexHandler();
 
     repository.deleteRelationshipFromSearch(
@@ -3743,7 +5626,7 @@ class SearchRepositoryBehaviorTest {
 
     verify(searchClient)
         .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS),
+            eq(List.of(GLOBAL_ALIAS)),
             eq(
                 new org.apache.commons.lang3.tuple.ImmutablePair<>(
                     "upstreamEntityRelationship.docId.keyword",
@@ -3756,7 +5639,7 @@ class SearchRepositoryBehaviorTest {
   void reportingWrappersDelegateToSearchClient() throws IOException {
     SearchAggregation searchAggregation = mock(SearchAggregation.class);
     SearchListFilter filter = mock(SearchListFilter.class);
-    SubjectContext subjectContext = mock(SubjectContext.class);
+    SubjectContext subjectContext = reader();
     jakarta.json.JsonObject aggregationResult = mock(jakarta.json.JsonObject.class);
     DataQualityReport report = new DataQualityReport();
     Response response = Response.ok("chart").build();
@@ -3769,12 +5652,9 @@ class SearchRepositoryBehaviorTest {
                 .SearchSchemaEntityRelationshipResult();
 
     when(filter.getCondition(Entity.TABLE)).thenReturn("deleted = false");
-    when(searchClient.searchByField("name", "orders", "table", false, 0, 10)).thenReturn(response);
-    when(searchClient.aggregate("query", Entity.TABLE, searchAggregation, "deleted = false"))
-        .thenReturn(aggregationResult);
-    when(searchClient.genericAggregation("query", "table", searchAggregation)).thenReturn(report);
-    when(searchClient.genericAggregation("query", "table", searchAggregation, subjectContext))
-        .thenReturn(report);
+    engine.answer(ReadOperation.FieldLookup.class, response);
+    engine.answer(ReadOperation.RawAggregate.class, aggregationResult);
+    engine.answer(ReadOperation.GenericAggregate.class, report);
     when(searchClient.listDataInsightChartResult(
             10L,
             20L,
@@ -3784,12 +5664,14 @@ class SearchRepositoryBehaviorTest {
             25,
             5,
             "{}",
-            "report_index"))
+            "raw_cost_analysis_report_data_index"))
         .thenReturn(response);
     when(searchClient.getSchemaEntityRelationship("svc.db.schema", "{}", "*", 1, 2, 3, 4, false))
         .thenReturn(schemaResult);
 
-    assertSame(response, repository.searchByField("name", "orders", "table", false, 0, 10));
+    assertSame(
+        response,
+        repository.searchByField("name", "orders", "table", false, 0, 10, subjectContext));
     assertSame(
         aggregationResult, repository.aggregate("query", Entity.TABLE, searchAggregation, filter));
     assertSame(report, repository.genericAggregation("query", "table", searchAggregation));
@@ -3798,6 +5680,7 @@ class SearchRepositoryBehaviorTest {
     assertSame(
         response,
         repository.listDataInsightChartResult(
+            AccessScope.system(AccessScope.SystemReason.UNIT_TEST),
             10L,
             20L,
             "tier1",
@@ -3806,7 +5689,7 @@ class SearchRepositoryBehaviorTest {
             25,
             5,
             "{}",
-            "report_index"));
+            "raw_cost_analysis_report_data_index"));
     assertSame(
         schemaResult,
         repository.getSchemaEntityRelationship("svc.db.schema", "{}", "*", 1, 2, 3, 4, false));
@@ -3934,10 +5817,17 @@ class SearchRepositoryBehaviorTest {
             "getInheritedFieldChanges",
             ChangeDescription.class,
             EntityInterface.class,
-            String.class);
+            String.class,
+            Predicate.class);
     method.setAccessible(true);
+    Predicate<PropagationDescriptor> everyDescriptor = descriptor -> true;
     return (Pair<String, Map<String, Object>>)
-        method.invoke(repository, changeDescription, entity, entity.getEntityReference().getType());
+        method.invoke(
+            repository,
+            changeDescription,
+            entity,
+            entity.getEntityReference().getType(),
+            everyDescriptor);
   }
 
   private boolean invokeRequiresPropagation(
@@ -4028,6 +5918,55 @@ class SearchRepositoryBehaviorTest {
     @Override
     public Map<String, Object> buildSearchIndexDocInternal(Map<String, Object> esDoc) {
       return document;
+    }
+  }
+
+  private static SubjectContext reader() {
+    return new SubjectContext(
+        new User().withId(UUID.randomUUID()).withName("reader").withIsAdmin(true), null);
+  }
+
+  /** Records every operation the gateway lets through and answers from canned results. */
+  private static final class RecordingEngine implements SearchEngine {
+    private final List<ReadOperation<?>> operations = new ArrayList<>();
+    private final List<ReadPolicy> policies = new ArrayList<>();
+    private final Map<Class<?>, Object> answers = new HashMap<>();
+
+    void answer(Class<?> operationType, Object result) {
+      answers.put(operationType, result);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <R> R execute(ReadOperation<R> operation, ReadPolicy policy) {
+      operations.add(operation);
+      policies.add(policy);
+      R result = (R) answers.get(operation.getClass());
+      return result != null ? result : empty(operation);
+    }
+
+    List<ReadPolicy> policies() {
+      return policies;
+    }
+
+    <T extends ReadOperation<?>> List<T> operations(Class<T> type) {
+      return operations.stream().filter(type::isInstance).map(type::cast).toList();
+    }
+
+    <T extends ReadOperation<?>> T onlyOperation(Class<T> type) {
+      List<T> matching = operations(type);
+      assertEquals(1, matching.size());
+      return matching.getFirst();
+    }
+
+    List<ReadPolicy> policiesFor(Class<? extends ReadOperation<?>> type) {
+      List<ReadPolicy> matching = new ArrayList<>();
+      for (int i = 0; i < operations.size(); i++) {
+        if (type.isInstance(operations.get(i))) {
+          matching.add(policies.get(i));
+        }
+      }
+      return matching;
     }
   }
 }

@@ -27,6 +27,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.FieldRelationshipDAO;
 import org.openmetadata.service.projection.FieldRelationshipMutation;
 import org.openmetadata.service.projection.ProjectionTarget;
@@ -44,7 +45,7 @@ class FieldRelationshipMutationCaptureIT extends FieldRelationshipCaptureTestBas
         "table.columns.column",
         "table.columns.column",
         Relationship.JOINED_WITH.ordinal());
-    fixture.dao().deleteAllByPrefix("service.db.table");
+    fixture.dao().deleteAllByPrefix("service.db.table", Entity.TABLE);
     assertEquals(0, fixture.count("field_relationship"));
     final var search = fixture.claims(ProjectionTarget.SEARCH);
     final var rdf = fixture.claims(ProjectionTarget.RDF);
@@ -251,7 +252,8 @@ class FieldRelationshipMutationCaptureIT extends FieldRelationshipCaptureTestBas
     fixture.seed(
         "incoming", "service.table.column", "column", "column", Relationship.JOINED_WITH.ordinal());
     fixture.seed("task.child", "taskTarget", "task", "table", Relationship.IS_ABOUT.ordinal());
-    fixture.dao().deleteAllByPrefixes(List.of("service.table", "task"));
+    fixture.dao().deleteAllByPrefix("service.table", Entity.TABLE);
+    fixture.dao().deleteAllByPrefix("task", Entity.PIPELINE);
     assertEquals(List.of("root", "sibling"), fixture.destinations());
     assertEquals(
         Set.of("outgoing", "service.table.column", "taskTarget"),
@@ -297,7 +299,7 @@ class FieldRelationshipMutationCaptureIT extends FieldRelationshipCaptureTestBas
                           Relationship.OWNS.ordinal(),
                           null);
                       dao.renameByToFQN("before", "after");
-                      dao.deleteAllByPrefix("after");
+                      dao.deleteAllByPrefix("after", Entity.TABLE);
                       throw new IllegalStateException("caller rollback");
                     }));
     assertEquals(List.of("before.child"), fixture.destinations());

@@ -14,15 +14,15 @@
 import {
   BookClosed,
   Code01,
-  Database01,
+  Database,
   Grid01,
   LayersThree01,
+  PlatformLineage,
   Shield01,
+  Sparkle,
   Zap,
 } from '@openmetadata/ui-core-components/icons';
 import { TFunction } from 'i18next';
-import { ReactComponent as LineageIcon } from '../../../assets/svg/agents/lineage.svg';
-import { ReactComponent as SparkleIcon } from '../../../assets/svg/agents/sparkle.svg';
 import { convertSecondsToHumanReadableFormat } from '../../../utils/date-time/DateTimeUtils';
 import {
   Agent,
@@ -45,6 +45,10 @@ export const ALL_AGENT_PERMISSIONS: AgentActionPermissions = {
   delete: true,
 };
 
+/** A running or queued agent has a run in flight. */
+export const isAgentActive = (status?: AgentStatus): boolean =>
+  status === 'running' || status === 'queued';
+
 // Single source of truth for every run entry point. An agent that is already
 // running or queued must not be triggerable again — a second trigger would
 // queue a duplicate run behind the one still waiting. A paused agent is not
@@ -56,8 +60,7 @@ export const canRunAgent = (
 ): boolean =>
   permissions.trigger &&
   agent.enabled !== false &&
-  agent.status !== 'running' &&
-  agent.status !== 'queued';
+  !isAgentActive(agent.status);
 
 export const fmtNum = (n: number): string => n.toLocaleString();
 
@@ -151,11 +154,11 @@ export const formatEtaShort = (info: EtaInfo, t: TFunction): string => {
 };
 
 export const AGENT_TYPE_ICON: Record<string, SvgComponent> = {
-  Metadata: Database01,
+  Metadata: Database,
   Usage: Zap,
   Profiler: Grid01,
-  Lineage: LineageIcon,
-  'Auto Classification': SparkleIcon,
+  Lineage: PlatformLineage,
+  'Auto Classification': Sparkle,
   dbt: Code01,
   Tier: LayersThree01,
   Documentation: BookClosed,
@@ -193,6 +196,7 @@ export const STATUS_PILL_META: Record<AgentStatus, PillMeta> = {
   running: { color: 'brand', pulse: true },
   success: { color: 'success' },
   failed: { color: 'error' },
+  stopped: { color: 'warning' },
   queued: { color: 'gray' },
   none: { color: 'gray' },
 };
@@ -244,10 +248,13 @@ export const RUN_DOT_CLASS: Record<string, string> = {
   skipped: 'tw:bg-utility-gray-300',
 };
 
+const IDLE_ICON_CLASS = 'tw:text-fg-quaternary';
+
 export const AGENT_ICON_CLASS: Record<AgentStatus, string> = {
   running: 'tw:text-fg-brand-primary',
   failed: 'tw:text-fg-error-primary',
   success: 'tw:text-fg-success-primary',
-  queued: 'tw:text-fg-quaternary',
-  none: 'tw:text-fg-quaternary',
+  stopped: IDLE_ICON_CLASS,
+  queued: IDLE_ICON_CLASS,
+  none: IDLE_ICON_CLASS,
 };

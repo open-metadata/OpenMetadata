@@ -22,11 +22,9 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from pydantic import BaseModel
 
 from metadata.data_quality.validations.base_test_handler import BaseTestValidator
-from metadata.domain.table_reference import normalize_table_reference
 from metadata.generated.schema.entity.services.connections.metadata.openMetadataConnection import (
     OpenMetadataConnection,
 )
-from metadata.generated.schema.entity.services.serviceType import ServiceType
 from metadata.generated.schema.metadataIngestion.workflow import Sink as WorkflowSink
 from metadata.ingestion.api.steps import BulkSink, Processor, Sink, Stage
 from metadata.utils.class_helper import get_service_type_from_source_type
@@ -36,7 +34,7 @@ from metadata.utils.logger import utils_logger
 from metadata.utils.singleton import Singleton
 
 if TYPE_CHECKING:
-    from metadata.domain.table_reference import TableReference
+    from metadata.generated.schema.entity.services.serviceType import ServiceType
 
 logger = utils_logger()
 
@@ -91,22 +89,6 @@ def get_module_dir(type_: str) -> str:
     -> clickhouse
     """
     return type_.split(TYPE_SEPARATOR)[0]  # noqa: PLC0207
-
-
-def import_table_reference_normalizer(
-    service_type: ServiceType, connection_type: str
-) -> Callable[["TableReference"], "TableReference"]:
-    """Load optional connector naming without importing its source or driver."""
-    module_name = (
-        f"metadata.ingestion.source.{service_type.name.lower()}.{get_module_dir(connection_type.lower())}.naming"
-    )
-    try:
-        module = importlib.import_module(module_name)
-    except ModuleNotFoundError as exc:
-        if exc.name and (exc.name == module_name or module_name.startswith(exc.name + ".")):
-            return normalize_table_reference
-        raise
-    return module.normalize_table_reference
 
 
 def get_module_name(type_: str) -> str:
@@ -224,6 +206,20 @@ def get_sink(
     return sink
 
 
+def get_custom_source_python_class(connection: object) -> str:
+    """
+    The `sourcePythonClass` of a custom connector. The field is optional in the
+    schema, but a custom connector cannot be imported without it.
+    """
+    source_python_class = getattr(connection, "sourcePythonClass", None)
+    if not source_python_class:
+        raise ValueError(
+            "sourcePythonClass is required for a custom connector:"
+            " set it to the module path of the connector's Source class"
+        )
+    return source_python_class
+
+
 def import_connection_fn(connection: BaseModel, function_name: str) -> Callable:
     """
     Import get_connection and test_connection from sources
@@ -241,7 +237,7 @@ def import_connection_fn(connection: BaseModel, function_name: str) -> Callable:
     # pylint: disable=consider-using-f-string
 
     if connection.type.value.lower().startswith(CUSTOM_CONNECTOR_PREFIX):
-        python_class_parts = connection.sourcePythonClass.rsplit(".", 1)
+        python_class_parts = get_custom_source_python_class(connection).rsplit(".", 1)
         python_module_path = ".".join(python_class_parts[:-1])
 
         _connection_fn = import_from_module("{}.{}".format(python_module_path, function_name))  # noqa: UP032
