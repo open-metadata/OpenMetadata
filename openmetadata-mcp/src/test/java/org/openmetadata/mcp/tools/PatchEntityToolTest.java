@@ -376,6 +376,7 @@ class PatchEntityToolTest {
   @ParameterizedTest
   @ValueSource(
       strings = {
+        "aiApplication",
         "announcement",
         "app",
         "contextFile",

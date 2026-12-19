@@ -40,6 +40,7 @@ import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.AIApplicationRepository;
@@ -566,5 +567,48 @@ public class AIApplicationResource extends EntityResource<AIApplication, AIAppli
       @Context SecurityContext securityContext,
       @Valid RestoreEntity restore) {
     return restoreEntity(uriInfo, securityContext, restore.getId());
+  }
+
+  /** Covers create and PUT. */
+  @Override
+  protected void authorizeCreateOrUpdate(
+      SecurityContext securityContext, AIApplication application, AIApplication stored) {
+    KnowledgeBaseLineageAuthorizer.authorize(authorizer, securityContext, stored, application);
+  }
+
+  @Override
+  public Response patchInternal(
+      UriInfo uriInfo,
+      SecurityContext securityContext,
+      UUID id,
+      JsonPatch patch,
+      ChangeSource changeSource,
+      String ifMatchHeader) {
+    if (KnowledgeBaseLineageAuthorizer.patchMayChangeKnowledgeBases(patch)) {
+      KnowledgeBaseLineageAuthorizer.authorizePatch(
+          authorizer,
+          securityContext,
+          repository.get(null, id, repository.getPatchFields(), Include.NON_DELETED, false),
+          patch);
+    }
+    return super.patchInternal(uriInfo, securityContext, id, patch, changeSource, ifMatchHeader);
+  }
+
+  @Override
+  public Response patchInternal(
+      UriInfo uriInfo,
+      SecurityContext securityContext,
+      String fqn,
+      JsonPatch patch,
+      ChangeSource changeSource,
+      String ifMatchHeader) {
+    if (KnowledgeBaseLineageAuthorizer.patchMayChangeKnowledgeBases(patch)) {
+      KnowledgeBaseLineageAuthorizer.authorizePatch(
+          authorizer,
+          securityContext,
+          repository.getByName(null, fqn, repository.getPatchFields(), Include.NON_DELETED, false),
+          patch);
+    }
+    return super.patchInternal(uriInfo, securityContext, fqn, patch, changeSource, ifMatchHeader);
   }
 }
