@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.search.ByQueryOutcome.COMPLETE;
 
 import java.io.IOException;
 import java.util.ArrayDeque;
@@ -37,7 +38,7 @@ class ByQueryPolicyTest {
 
   @Test
   void theTargetsAreRefreshedBeforeTheRequestSeesThem() throws IOException {
-    policy.apply(TARGET, () -> events.add("refresh"), attempts(ByQueryOutcome.COMPLETE));
+    policy.apply(TARGET, () -> events.add("refresh"), attempts(COMPLETE));
 
     assertEquals(List.of("refresh", "attempt"), events);
     assertTrue(repairs.isEmpty());
@@ -46,9 +47,7 @@ class ByQueryPolicyTest {
   @Test
   void conflictsAreRetriedAgainstAFreshRefresh() throws IOException {
     policy.apply(
-        TARGET,
-        () -> events.add("refresh"),
-        attempts(conflicts(4), conflicts(1), ByQueryOutcome.COMPLETE));
+        TARGET, () -> events.add("refresh"), attempts(conflicts(4), conflicts(1), COMPLETE));
 
     assertEquals(List.of("refresh", "attempt", "refresh", "attempt", "refresh", "attempt"), events);
     assertTrue(repairs.isEmpty(), "the last attempt finished the job");
@@ -62,7 +61,7 @@ class ByQueryPolicyTest {
         () ->
             UpdateByQueryReconciler.reconcile(
                 () -> {
-                  policy.apply(TARGET, () -> {}, attempts(conflicts(1), ByQueryOutcome.COMPLETE));
+                  policy.apply(TARGET, () -> {}, attempts(conflicts(1), COMPLETE));
                   return null;
                 },
                 () -> {},
@@ -72,7 +71,7 @@ class ByQueryPolicyTest {
     assertEquals(1, repairs.size(), "the skipped document is rebuilt from the database");
 
     events.clear();
-    policy.apply(TARGET, () -> {}, attempts(conflicts(1), ByQueryOutcome.COMPLETE));
+    policy.apply(TARGET, () -> {}, attempts(conflicts(1), COMPLETE));
     assertEquals(List.of("attempt", "attempt"), events, "a later request is retried again");
   }
 
@@ -100,6 +99,58 @@ class ByQueryPolicyTest {
                 attempts(new ByQueryOutcome(2, List.of("mapper_parsing_exception"), false))));
 
     assertEquals(List.of("attempt"), events, "a failed document would fail again");
+    assertEquals(1, repairs.size());
+  }
+
+  /** A rebuild deletes the index it replaced, under a request that resolved the alias before. */
+  @Test
+  void aRequestThatReachedADeletedIndexIsSentAgain() throws IOException {
+    policy.apply(
+        TARGET,
+        () -> events.add("refresh"),
+        attempts(shardGone(), new ByQueryOutcome(1, shardGone().failures(), false), COMPLETE));
+
+    assertEquals(List.of("refresh", "attempt", "refresh", "attempt", "refresh", "attempt"), events);
+    assertTrue(repairs.isEmpty(), "the last attempt finished the job");
+  }
+
+  @Test
+  void aRequestRefusedForADeletedIndexIsSentAgain() throws IOException {
+    final Deque<ByQueryPolicy.Attempt> remaining =
+        new ArrayDeque<>(
+            List.of(
+                () -> {
+                  throw new IOException("[search_phase_execution_exception] all shards failed");
+                },
+                () -> COMPLETE));
+
+    policy.apply(TARGET, () -> events.add("refresh"), () -> remaining.removeFirst().run());
+
+    assertEquals(List.of("refresh", "refresh"), events);
+    assertTrue(repairs.isEmpty());
+  }
+
+  @Test
+  void aShardStillGoneAfterTheLastAttemptIsRepairedAndThrown() {
+    assertThrows(
+        IncompleteSearchUpdateException.class,
+        () -> policy.apply(TARGET, () -> {}, attempts(shardGone(), shardGone(), shardGone())));
+
+    assertEquals(1, repairs.size());
+  }
+
+  @Test
+  void aRequestUnsafeToReplayIsNotSentAgainForADeletedIndex() {
+    assertThrows(
+        IncompleteSearchUpdateException.class,
+        () ->
+            ByQueryPolicy.withoutReplay(
+                () -> {
+                  policy.apply(TARGET, () -> {}, attempts(shardGone(), COMPLETE));
+                  return null;
+                }));
+
+    assertEquals(List.of("attempt"), events);
     assertEquals(1, repairs.size());
   }
 
@@ -141,7 +192,7 @@ class ByQueryPolicyTest {
                 () -> {
                   throw new IOException("cluster unavailable");
                 },
-                attempts(ByQueryOutcome.COMPLETE)));
+                attempts(COMPLETE)));
 
     assertEquals(1, repairs.size());
     assertTrue(events.isEmpty(), "nothing was sent");
@@ -153,6 +204,10 @@ class ByQueryPolicyTest {
       events.add("attempt");
       return remaining.removeFirst();
     };
+  }
+
+  private static ByQueryOutcome shardGone() {
+    return ByQueryOutcome.failed("search_phase_execution_exception: Partial shards failure");
   }
 
   private static ByQueryOutcome conflicts(final long count) {
