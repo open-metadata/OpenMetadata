@@ -28,7 +28,6 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.tests.NativeOntologyGraphScanProbe.AxiomClone;
 import org.openmetadata.it.tests.NativeOntologyGraphScanProbe.ScanObservation;
@@ -44,7 +43,6 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
 /** The axiom scan behind the data graph's concept edges: permission, page boundaries, keysets. */
-@Isolated("Counts SQL statements while serving the native data graph over HTTP")
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphEdgeScanIT extends BaseOntologyApprovalIT {
   @Test

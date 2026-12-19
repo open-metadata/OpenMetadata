@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -42,6 +43,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlFailureProbe;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateChart;
 import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Relationship;
@@ -118,6 +120,33 @@ class EntityRelationshipAtomicityIT {
                     Relationship.RELATED_TO));
     assertEquals(0, relationships(source.getId(), target.getId()));
     assertEquals(0, relationships(source.getId(), missing));
+  }
+
+  /**
+   * Edits of one session are folded into one version: the second starts from the version before the
+   * first, which still names the owner the first removed.
+   */
+  @Test
+  void anEditStillWorksAfterAFormerOwnerWasDeletedInTheSameSession(TestNamespace ns) {
+    final var owner = UserTestFactory.createUser(ns, "formerOwner");
+    final var service = DashboardServiceTestFactory.createMetabase(ns);
+    final var charts = SdkClients.adminClient().charts();
+    final Chart chart =
+        charts.create(
+            new CreateChart()
+                .withName(ns.prefix("formerOwner"))
+                .withService(service.getFullyQualifiedName())
+                .withOwners(List.of(owner.getEntityReference())));
+    final String id = chart.getId().toString();
+
+    charts.update(id, charts.get(id, "owners").withOwners(List.of()));
+    SdkClients.adminClient().users().delete(owner.getId().toString(), Map.of("hardDelete", "true"));
+    charts.update(id, charts.get(id, "owners").withDescription("edited after the deletion"));
+
+    final Chart edited = charts.get(id, "owners");
+    assertEquals("edited after the deletion", edited.getDescription());
+    assertTrue(edited.getOwners().isEmpty());
+    assertEquals(0, relationships(owner.getId(), chart.getId()));
   }
 
   @ParameterizedTest
